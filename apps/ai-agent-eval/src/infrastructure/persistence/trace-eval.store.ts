@@ -31,7 +31,7 @@ function traceEvalDir(): string {
 
 function evalFilePath(traceId: string): string {
   // Sanitize traceId so it's safe as a filename
-  const safe = traceId.replace(/[^a-zA-Z0-9_\-]/g, '_');
+  const safe = traceId.replace(/[^a-zA-Z0-9_-]/g, '_');
   return join(traceEvalDir(), `${safe}.json`);
 }
 

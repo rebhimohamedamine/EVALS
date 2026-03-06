@@ -82,7 +82,7 @@ const TASK_COMPLETING_TOOL_IDS = new Set([
   'selectChartType',
 ]);
 
-const RETRIEVAL_TOOL_IDS = new Set<string>();
+const _RETRIEVAL_TOOL_IDS = new Set<string>();
 
 const TODO_REMINDER =
   '\n\n<system-reminder>You completed a task. Call todowrite to set that todo to completed and continue with the next one.</system-reminder>';

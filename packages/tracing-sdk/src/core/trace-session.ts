@@ -2,7 +2,6 @@ import { v4 as uuidv4 } from 'uuid';
 import type { TracingHttpClient } from '../client/tracing-http-client';
 import type { FlushWorker } from './flush-worker';
 import type {
-  StepType,
   TokenUsage,
   AddStepPayload,
   CompleteTracePayload,
