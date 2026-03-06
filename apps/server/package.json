@@ -26,6 +26,7 @@
     "@qwery/repository-file": "workspace:*",
     "@qwery/shared": "workspace:*",
     "@qwery/telemetry": "workspace:*",
+    "@qwery/tracing-sdk": "workspace:*",
     "class-transformer": "^0.5.1",
     "hono": "^4.10.7",
     "zod": "catalog:"
