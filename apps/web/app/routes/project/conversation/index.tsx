@@ -9,6 +9,7 @@ import {
   useDeleteConversation,
 } from '~/lib/mutations/use-conversation';
 import { useGetConversationsByProject } from '~/lib/queries/use-get-conversations-by-project';
+import { getErrorKey } from '~/lib/utils/error-key';
 import { createPath } from '~/config/paths.config';
 import pathsConfig from '~/config/paths.config';
 import { Conversation as DomainConversation } from '@qwery/domain/entities';
@@ -43,12 +44,7 @@ export default function ConversationIndexPage() {
       navigate(createPath(pathsConfig.app.conversation, conversation.slug));
     },
     (error) => {
-      toast.error(
-        t('chat:create_error', {
-          error: error instanceof Error ? error.message : 'Unknown error',
-          defaultValue: 'Failed to create conversation: {{error}}',
-        }),
-      );
+      toast.error(getErrorKey(error, t));
     },
     projectId,
   );
@@ -135,12 +131,7 @@ export default function ConversationIndexPage() {
           toast.success(t('chat:update_success'));
         },
         onError: (error) => {
-          toast.error(
-            t('chat:update_error', {
-              error: error instanceof Error ? error.message : 'Unknown error',
-              defaultValue: 'Failed to update conversation: {{error}}',
-            }),
-          );
+          toast.error(getErrorKey(error, t));
         },
       },
     );
@@ -155,12 +146,7 @@ export default function ConversationIndexPage() {
         }
       },
       onError: (error) => {
-        toast.error(
-          t('chat:delete_error', {
-            error: error instanceof Error ? error.message : 'Unknown error',
-            defaultValue: 'Failed to delete conversation: {{error}}',
-          }),
-        );
+        toast.error(getErrorKey(error, t));
       },
     });
   };
@@ -212,7 +198,7 @@ export default function ConversationIndexPage() {
   const [isEditMode, setIsEditMode] = useState(false);
 
   return (
-    <div className="bg-background flex h-screen w-full flex-col overflow-hidden">
+    <div className="bg-background flex h-full w-full flex-col overflow-hidden">
       <div className="flex h-full flex-col">
         <section className="flex shrink-0 flex-col gap-6 px-8 py-6 lg:px-16 lg:py-10">
           <div className="flex items-center justify-between">
@@ -248,32 +234,34 @@ export default function ConversationIndexPage() {
           </div>
         </section>
 
-        <div className="min-h-0 flex-1 overflow-hidden px-8 lg:px-16">
-          {isLoading ? (
-            <div className="bg-muted/10 h-full w-full animate-pulse rounded-2xl" />
-          ) : (
-            <ConversationList
-              conversations={mappedConversations}
-              isLoading={isLoading}
-              currentConversationId={currentConversationId}
-              isProcessing={isProcessing}
-              processingConversationSlug={
-                processingConversationSlug || undefined
-              }
-              onConversationSelect={onConversationSelect}
-              onNewConversation={onNewConversation}
-              onConversationEdit={onConversationEdit}
-              onConversationDelete={onConversationDelete}
-              onConversationsDelete={onConversationsDelete}
-              showHeader={false}
-              showNewButton={false}
-              searchQuery={searchQuery}
-              onSearchQueryChange={setSearchQuery}
-              isEditMode={isEditMode}
-              onEditModeChange={setIsEditMode}
-              className="h-full"
-            />
-          )}
+        <div className="min-h-0 flex-1 overflow-auto">
+          <div className="h-full px-8 py-6 lg:px-16 lg:py-8">
+            {isLoading ? (
+              <div className="bg-muted/10 h-full w-full animate-pulse rounded-2xl" />
+            ) : (
+              <ConversationList
+                conversations={mappedConversations}
+                isLoading={isLoading}
+                currentConversationId={currentConversationId}
+                isProcessing={isProcessing}
+                processingConversationSlug={
+                  processingConversationSlug || undefined
+                }
+                onConversationSelect={onConversationSelect}
+                onNewConversation={onNewConversation}
+                onConversationEdit={onConversationEdit}
+                onConversationDelete={onConversationDelete}
+                onConversationsDelete={onConversationsDelete}
+                showHeader={false}
+                showNewButton={false}
+                searchQuery={searchQuery}
+                onSearchQueryChange={setSearchQuery}
+                isEditMode={isEditMode}
+                onEditModeChange={setIsEditMode}
+                className="h-full"
+              />
+            )}
+          </div>
         </div>
       </div>
     </div>
