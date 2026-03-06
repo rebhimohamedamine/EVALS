@@ -26,7 +26,10 @@ export async function readCollection<T>(filename: string): Promise<T[]> {
   return JSON.parse(raw) as T[];
 }
 
-export async function writeCollection<T>(filename: string, items: T[]): Promise<void> {
+export async function writeCollection<T>(
+  filename: string,
+  items: T[],
+): Promise<void> {
   const dir = getDataDir();
   await ensureDir(dir);
   const filePath = join(dir, filename);

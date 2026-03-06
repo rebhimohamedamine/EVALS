@@ -67,17 +67,31 @@ function buildContainer() {
       getTrace: new GetTraceUseCase(traceRepository),
       listTraces: new ListTracesUseCase(traceRepository),
       // ── Evaluation ─────────────────────────────────────────────────────────
-      createDatasetFromTraces: new CreateDatasetFromTracesUseCase(traceRepository, datasetRepository),
-      evaluateTracesDirectly: new EvaluateTracesDirectlyUseCase(traceRepository),
+      createDatasetFromTraces: new CreateDatasetFromTracesUseCase(
+        traceRepository,
+        datasetRepository,
+      ),
+      evaluateTracesDirectly: new EvaluateTracesDirectlyUseCase(
+        traceRepository,
+      ),
       createDataset: new CreateDatasetUseCase(datasetRepository),
       uploadExamples: new UploadExamplesUseCase(datasetRepository),
       listDatasets: new ListDatasetsUseCase(datasetRepository),
       getDataset: new GetDatasetUseCase(datasetRepository),
-      startEvaluationRun: new StartEvaluationRunUseCase(datasetRepository, evaluationRepository),
-      executeEvaluationRun: new ExecuteEvaluationRunUseCase(datasetRepository, evaluationRepository, agentExecutor),
+      startEvaluationRun: new StartEvaluationRunUseCase(
+        datasetRepository,
+        evaluationRepository,
+      ),
+      executeEvaluationRun: new ExecuteEvaluationRunUseCase(
+        datasetRepository,
+        evaluationRepository,
+        agentExecutor,
+      ),
       getEvaluationRun: new GetEvaluationRunUseCase(evaluationRepository),
       listEvaluationRuns: new ListEvaluationRunsUseCase(evaluationRepository),
-      listEvaluationResults: new ListEvaluationResultsUseCase(evaluationRepository),
+      listEvaluationResults: new ListEvaluationResultsUseCase(
+        evaluationRepository,
+      ),
     },
   };
 }

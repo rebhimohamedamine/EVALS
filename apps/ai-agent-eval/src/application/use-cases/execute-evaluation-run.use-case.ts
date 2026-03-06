@@ -1,5 +1,11 @@
-import { computeAllMetrics, newEvaluationResultId } from '../../domain/evaluation';
-import type { EvaluationRunId, EvaluationResult } from '../../domain/evaluation';
+import {
+  computeAllMetrics,
+  newEvaluationResultId,
+} from '../../domain/evaluation';
+import type {
+  EvaluationRunId,
+  EvaluationResult,
+} from '../../domain/evaluation';
 import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
 import type { EvaluationRepository } from '../../domain/ports/evaluation-repository.port';
 import type { AgentExecutorPort } from '../../domain/ports/agent-executor.port';
@@ -25,7 +31,9 @@ export class ExecuteEvaluationRunUseCase {
     const run = await this.evalRepo.findRunById(runId);
     if (!run) throw new EvaluationRunNotFoundError(runId);
 
-    await this.evalRepo.updateRunStatus(runId, 'running', { startedAt: new Date() });
+    await this.evalRepo.updateRunStatus(runId, 'running', {
+      startedAt: new Date(),
+    });
 
     const examples = await this.datasetRepo.listExamples(run.datasetId);
     let completed = 0;
@@ -33,8 +41,15 @@ export class ExecuteEvaluationRunUseCase {
 
     for (const example of examples) {
       try {
-        const response = await this.agentExecutor.executeAgent(example.input, example.context);
-        const metrics = computeAllMetrics({ goldenOutput: example.goldenOutput, agentOutput: response.output, config: run.metrics });
+        const response = await this.agentExecutor.executeAgent(
+          example.input,
+          example.context,
+        );
+        const metrics = computeAllMetrics({
+          goldenOutput: example.goldenOutput,
+          agentOutput: response.output,
+          config: run.metrics,
+        });
 
         const result: EvaluationResult = {
           id: newEvaluationResultId(),
@@ -48,11 +63,16 @@ export class ExecuteEvaluationRunUseCase {
         completed++;
       } catch (err) {
         failed++;
-        logger.warn({ exampleId: example.id, err }, '[eval] Example failed — skipping');
+        logger.warn(
+          { exampleId: example.id, err },
+          '[eval] Example failed — skipping',
+        );
       }
     }
 
-    await this.evalRepo.updateRunStatus(runId, 'completed', { completedAt: new Date() });
+    await this.evalRepo.updateRunStatus(runId, 'completed', {
+      completedAt: new Date(),
+    });
     return { runId, total: examples.length, completed, failed };
   }
 }

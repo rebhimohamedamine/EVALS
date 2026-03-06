@@ -31,7 +31,13 @@ type ResultRow = {
   run_id: string;
   example_id: string;
   agent_output: string;
-  metrics: Array<{ metric: string; category: string; score: number; passed: boolean; detail?: string }>;
+  metrics: Array<{
+    metric: string;
+    category: string;
+    score: number;
+    passed: boolean;
+    detail?: string;
+  }>;
   created_at: Date;
 };
 
@@ -41,10 +47,18 @@ function parseMetricsConfig(raw: unknown): EvaluationMetricsConfig {
   }
   const r = raw as Record<string, unknown>;
   return {
-    sql:     Array.isArray(r['sql'])     ? (r['sql'] as EvaluationMetricsConfig['sql'])     : [],
-    chart:   Array.isArray(r['chart'])   ? (r['chart'] as EvaluationMetricsConfig['chart'])   : [],
-    tool:    Array.isArray(r['tool'])    ? (r['tool'] as EvaluationMetricsConfig['tool'])    : [],
-    overall: Array.isArray(r['overall']) ? (r['overall'] as EvaluationMetricsConfig['overall']) : [],
+    sql: Array.isArray(r['sql'])
+      ? (r['sql'] as EvaluationMetricsConfig['sql'])
+      : [],
+    chart: Array.isArray(r['chart'])
+      ? (r['chart'] as EvaluationMetricsConfig['chart'])
+      : [],
+    tool: Array.isArray(r['tool'])
+      ? (r['tool'] as EvaluationMetricsConfig['tool'])
+      : [],
+    overall: Array.isArray(r['overall'])
+      ? (r['overall'] as EvaluationMetricsConfig['overall'])
+      : [],
   };
 }
 
@@ -67,15 +81,18 @@ function rowToResult(row: ResultRow): EvaluationResult {
   return {
     id: row.id as EvaluationResultId,
     runId: row.run_id as EvaluationRunId,
-    exampleId: row.example_id as import('../../domain/evaluation').DatasetExampleId,
+    exampleId:
+      row.example_id as import('../../domain/evaluation').DatasetExampleId,
     agentOutput: row.agent_output,
-    metrics: row.metrics.map((m): MetricResult => ({
-      metric: m.metric as MetricResult['metric'],
-      category: m.category as MetricCategory,
-      score: m.score,
-      passed: m.passed,
-      ...(m.detail != null ? { detail: m.detail } : {}),
-    })),
+    metrics: row.metrics.map(
+      (m): MetricResult => ({
+        metric: m.metric as MetricResult['metric'],
+        category: m.category as MetricCategory,
+        score: m.score,
+        passed: m.passed,
+        ...(m.detail != null ? { detail: m.detail } : {}),
+      }),
+    ),
     createdAt: row.created_at,
   };
 }
@@ -105,14 +122,20 @@ export class PostgresEvaluationRepository implements EvaluationRepository {
   }
 
   async findRunById(id: EvaluationRunId): Promise<EvaluationRun | null> {
-    const rows = await this.sql<RunRow[]>`SELECT * FROM eval_runs WHERE id = ${id}`;
+    const rows = await this.sql<
+      RunRow[]
+    >`SELECT * FROM eval_runs WHERE id = ${id}`;
     return rows[0] ? rowToRun(rows[0]) : null;
   }
 
   async listRuns(datasetId?: string): Promise<EvaluationRun[]> {
     const rows = datasetId
-      ? await this.sql<RunRow[]>`SELECT * FROM eval_runs WHERE dataset_id = ${datasetId} ORDER BY created_at DESC`
-      : await this.sql<RunRow[]>`SELECT * FROM eval_runs ORDER BY created_at DESC`;
+      ? await this.sql<
+          RunRow[]
+        >`SELECT * FROM eval_runs WHERE dataset_id = ${datasetId} ORDER BY created_at DESC`
+      : await this.sql<
+          RunRow[]
+        >`SELECT * FROM eval_runs ORDER BY created_at DESC`;
     return rows.map(rowToRun);
   }
 
@@ -134,7 +157,9 @@ export class PostgresEvaluationRepository implements EvaluationRepository {
   async updateRunStatus(
     id: EvaluationRunId,
     status: EvaluationRunStatus,
-    patch?: Partial<Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>>,
+    patch?: Partial<
+      Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>
+    >,
   ): Promise<void> {
     await this.sql`
       UPDATE eval_runs SET

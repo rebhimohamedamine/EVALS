@@ -109,9 +109,7 @@ export class TraceSession {
   /** Mark trace as failed. Non-blocking. */
   fail(payload: FailTracePayload): void {
     this.options.worker.enqueue(() =>
-      this.options.client
-        .failTrace(this.traceId, payload)
-        .then(() => void 0),
+      this.options.client.failTrace(this.traceId, payload).then(() => void 0),
     );
   }
 }

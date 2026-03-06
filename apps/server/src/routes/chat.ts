@@ -153,6 +153,34 @@ User request: ${cleanText}`;
           process.env.QWERY_MCP_SERVER_URL ??
           `${new URL(c.req.url).origin}/mcp`;
 
+        // ── Tracing (non-blocking, fail-silent) ────────────────────────────────
+        const tracing = getTracingSdk();
+        const lastUserMessage = messages.findLast(
+          (m) => normalizeUIRole(m.role) === 'user',
+        );
+        const extractText = (msg: unknown): string => {
+          if (!msg) return '';
+          if (typeof msg === 'string') return msg;
+          const m = msg as Record<string, unknown>;
+          if (typeof m['content'] === 'string') return m['content'];
+          if (Array.isArray(m['parts'])) {
+            return (m['parts'] as Array<Record<string, unknown>>)
+              .filter((p) => p['type'] === 'text')
+              .map((p) => p['text'])
+              .join(' ') as string;
+          }
+          return JSON.stringify(msg);
+        };
+        const traceSession = tracing
+          ? await tracing.startTrace({
+              projectId: slug,
+              agentVersion: '1',
+              modelName: model,
+              input: extractText(lastUserMessage),
+              metadata: { conversationSlug: slug, trigger: body.trigger },
+            })
+          : undefined;
+
         const response = await prompt({
           conversationSlug: slug,
           messages: validatedMessages,
@@ -162,69 +190,21 @@ User request: ${cleanText}`;
           telemetry,
           generateTitle: true,
           mcpServerUrl,
+          traceSession,
+        }).catch((err: unknown) => {
+          traceSession?.fail({
+            error: err instanceof Error ? err.message : String(err),
+          });
+          void tracing?.flush();
+          throw err;
         });
+
+        await tracing?.flush();
 
         return response;
       } catch (error) {
         return handleDomainException(error);
       }
-
-      const validatedMessages = await validateUIMessages({
-        messages: processedMessages,
-      });
-
-      const mcpServerUrl =
-        process.env.QWERY_MCP_SERVER_URL ?? `${new URL(c.req.url).origin}/mcp`;
-
-      // ── Tracing (non-blocking, fail-silent) ────────────────────────────────
-      const tracing = getTracingSdk();
-      const lastUserMessage = messages.findLast(
-        (m) => normalizeUIRole(m.role) === 'user',
-      );
-      const extractText = (msg: unknown): string => {
-        if (!msg) return '';
-        if (typeof msg === 'string') return msg;
-        const m = msg as Record<string, unknown>;
-        if (typeof m['content'] === 'string') return m['content'];
-        if (Array.isArray(m['parts'])) {
-          return (m['parts'] as Array<Record<string, unknown>>)
-            .filter((p) => p['type'] === 'text')
-            .map((p) => p['text'])
-            .join(' ') as string;
-        }
-        return JSON.stringify(msg);
-      };
-      const traceSession = tracing
-        ? await tracing.startTrace({
-            projectId: slug,
-            agentVersion: '1',
-            modelName: model,
-            input: extractText(lastUserMessage),
-            metadata: { conversationSlug: slug, trigger: body.trigger },
-          })
-        : undefined;
-
-      const response = await prompt({
-        conversationSlug: slug,
-        messages: validatedMessages,
-        model,
-        datasources,
-        repositories,
-        telemetry,
-        generateTitle: true,
-        mcpServerUrl,
-        traceSession,
-      }).catch((err: unknown) => {
-        traceSession?.fail({
-          error: err instanceof Error ? err.message : String(err),
-        });
-        void tracing?.flush();
-        throw err;
-      });
-
-      await tracing?.flush();
-
-      return response;
     },
   );
 

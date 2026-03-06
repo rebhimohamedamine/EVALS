@@ -105,7 +105,8 @@ function handleError(error: unknown): Response {
   if (error instanceof TraceDomainError) {
     return Response.json({ error: error.message }, { status: 422 });
   }
-  const message = error instanceof Error ? error.message : 'Internal server error';
+  const message =
+    error instanceof Error ? error.message : 'Internal server error';
   return Response.json({ error: message }, { status: 500 });
 }
 
@@ -154,7 +155,9 @@ export function createTracingRoutes(useCases: TracingUseCases) {
     try {
       const apiKey = c.get('apiKey');
       const trace = await useCases.getTrace.execute({
-        traceId: c.req.param('id') as ReturnType<typeof import('../../domain/trace').newTraceId>,
+        traceId: c.req.param('id') as ReturnType<
+          typeof import('../../domain/trace').newTraceId
+        >,
         apiKey,
       });
       return c.json(trace);
@@ -169,7 +172,9 @@ export function createTracingRoutes(useCases: TracingUseCases) {
       const body = c.req.valid('json');
       const apiKey = c.get('apiKey');
       const trace = await useCases.addStep.execute({
-        traceId: c.req.param('id') as ReturnType<typeof import('../../domain/trace').newTraceId>,
+        traceId: c.req.param('id') as ReturnType<
+          typeof import('../../domain/trace').newTraceId
+        >,
         apiKey,
         ...body,
       });
@@ -180,20 +185,26 @@ export function createTracingRoutes(useCases: TracingUseCases) {
   });
 
   // ─── POST /traces/:id/complete ──────────────────────────────────────────────
-  app.post('/:id/complete', zValidator('json', completeTraceSchema), async (c) => {
-    try {
-      const body = c.req.valid('json');
-      const apiKey = c.get('apiKey');
-      const trace = await useCases.completeTrace.execute({
-        traceId: c.req.param('id') as ReturnType<typeof import('../../domain/trace').newTraceId>,
-        apiKey,
-        ...body,
-      });
-      return c.json(trace);
-    } catch (e) {
-      return handleError(e);
-    }
-  });
+  app.post(
+    '/:id/complete',
+    zValidator('json', completeTraceSchema),
+    async (c) => {
+      try {
+        const body = c.req.valid('json');
+        const apiKey = c.get('apiKey');
+        const trace = await useCases.completeTrace.execute({
+          traceId: c.req.param('id') as ReturnType<
+            typeof import('../../domain/trace').newTraceId
+          >,
+          apiKey,
+          ...body,
+        });
+        return c.json(trace);
+      } catch (e) {
+        return handleError(e);
+      }
+    },
+  );
 
   // ─── POST /traces/:id/fail ──────────────────────────────────────────────────
   app.post('/:id/fail', zValidator('json', failTraceSchema), async (c) => {
@@ -201,7 +212,9 @@ export function createTracingRoutes(useCases: TracingUseCases) {
       const body = c.req.valid('json');
       const apiKey = c.get('apiKey');
       const trace = await useCases.failTrace.execute({
-        traceId: c.req.param('id') as ReturnType<typeof import('../../domain/trace').newTraceId>,
+        traceId: c.req.param('id') as ReturnType<
+          typeof import('../../domain/trace').newTraceId
+        >,
         apiKey,
         ...body,
       });

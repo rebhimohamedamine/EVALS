@@ -67,7 +67,9 @@ const STEP_KIND: Record<StepType, string> = {
 
 function toListItem(trace: Trace): DashboardTraceListItem {
   const convId = String(trace.metadata['conversationId'] ?? trace.projectId);
-  const convSlug = String(trace.metadata['conversationSlug'] ?? trace.projectId);
+  const convSlug = String(
+    trace.metadata['conversationSlug'] ?? trace.projectId,
+  );
   return {
     traceId: trace.id,
     conversationId: convId,
@@ -79,7 +81,9 @@ function toListItem(trace: Trace): DashboardTraceListItem {
     durationMs: trace.totalLatencyMs,
     status: trace.status === 'failed' ? 'error' : 'ok',
     tokens: { total: trace.totalTokenUsage.totalTokens },
-    toolCalls: trace.steps.filter((s) => s.type === 'tool_call').map((s) => s.name),
+    toolCalls: trace.steps
+      .filter((s) => s.type === 'tool_call')
+      .map((s) => s.name),
   };
 }
 
@@ -100,15 +104,18 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
       'output.value': stringify(trace.output),
     },
     events: trace.error
-      ? [{ name: 'error', timestamp: (trace.endedAt ?? trace.startedAt).toISOString() }]
+      ? [
+          {
+            name: 'error',
+            timestamp: (trace.endedAt ?? trace.startedAt).toISOString(),
+          },
+        ]
       : [],
   };
 
   const baseStartUs = trace.startedAt.getTime() * 1000;
   let cursorMs = 0;
-  const orderedSteps = [...trace.steps].sort(
-    (a, b) => a.sequence - b.sequence,
-  );
+  const orderedSteps = [...trace.steps].sort((a, b) => a.sequence - b.sequence);
 
   const stepSpans: DashboardSpan[] = orderedSteps.map((step) => {
     const operationName =
@@ -128,9 +135,10 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
     cursorMs += normalizedDurationMs;
 
     const customKind =
-      step.type === 'custom' && (step.name === 'datasources' || step.name === 'tools')
+      step.type === 'custom' &&
+      (step.name === 'datasources' || step.name === 'tools')
         ? 'retriever'
-        : STEP_KIND[step.type] ?? 'chain';
+        : (STEP_KIND[step.type] ?? 'chain');
     const attributes: Record<string, string> = {
       'openinference.span.kind': customKind,
       'input.value': stringify(step.input),
@@ -138,14 +146,19 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
     };
     if (step.type === 'llm_call') attributes['llm.model_name'] = step.name;
     if (step.tokenUsage) {
-      attributes['llm.token_count.prompt'] = String(step.tokenUsage.promptTokens);
-      attributes['llm.token_count.completion'] = String(step.tokenUsage.completionTokens);
+      attributes['llm.token_count.prompt'] = String(
+        step.tokenUsage.promptTokens,
+      );
+      attributes['llm.token_count.completion'] = String(
+        step.tokenUsage.completionTokens,
+      );
       attributes['llm.token_count.total'] = String(step.tokenUsage.totalTokens);
     }
     if (step.artifacts && step.artifacts.length > 0) {
       attributes['artifacts'] = JSON.stringify(step.artifacts);
     }
-    for (const [k, v] of Object.entries(step.metadata)) attributes[k] = String(v);
+    for (const [k, v] of Object.entries(step.metadata))
+      attributes[k] = String(v);
 
     return {
       spanId: step.id,
@@ -560,7 +573,10 @@ export function createDashboardRoutes(useCases: DashboardUseCases) {
         .map(toListItem);
       return c.json({ traces: items });
     } catch (e) {
-      return c.json({ error: e instanceof Error ? e.message : 'Internal error' }, 500);
+      return c.json(
+        { error: e instanceof Error ? e.message : 'Internal error' },
+        500,
+      );
     }
   });
 
@@ -574,8 +590,12 @@ export function createDashboardRoutes(useCases: DashboardUseCases) {
       });
       return c.json(toSpanDetail(trace));
     } catch (e) {
-      if (e instanceof TraceNotFoundError) return c.json({ error: 'Trace not found' }, 404);
-      return c.json({ error: e instanceof Error ? e.message : 'Internal error' }, 500);
+      if (e instanceof TraceNotFoundError)
+        return c.json({ error: 'Trace not found' }, 404);
+      return c.json(
+        { error: e instanceof Error ? e.message : 'Internal error' },
+        500,
+      );
     }
   });
 

@@ -1,5 +1,8 @@
 import postgres from 'postgres';
-import type { TraceRepository, ListTracesFilter } from '../../domain/ports/trace-repository.port';
+import type {
+  TraceRepository,
+  ListTracesFilter,
+} from '../../domain/ports/trace-repository.port';
 import type { Trace, TraceId, TraceStep, TokenUsage } from '../../domain/trace';
 
 // ─── Row shapes ───────────────────────────────────────────────────────────────
@@ -201,8 +204,6 @@ export class PostgresTraceRepository implements TraceRepository {
       stepsByTraceId.set(stepRow.trace_id, list);
     }
 
-    return rows.map((row) =>
-      rowToTrace(row, stepsByTraceId.get(row.id) ?? []),
-    );
+    return rows.map((row) => rowToTrace(row, stepsByTraceId.get(row.id) ?? []));
   }
 }

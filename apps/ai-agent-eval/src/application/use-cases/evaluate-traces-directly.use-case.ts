@@ -33,7 +33,7 @@ export type TraceEvalResult = {
   agentOutput: string;
   goldenOutput: string;
   metrics: MetricResult[];
-  score: number;        // average of all metric scores (0–1)
+  score: number; // average of all metric scores (0–1)
   passed: boolean;
   error?: string;
 };
@@ -64,7 +64,10 @@ function extractToolOutput(trace: Trace): string {
 }
 
 /** Chart metrics that validate the output itself and do NOT need a golden output. */
-const CHART_VALIDATION_METRICS: ChartMetricName[] = ['chart_svg_valid', 'chart_data_present'];
+const CHART_VALIDATION_METRICS: ChartMetricName[] = [
+  'chart_svg_valid',
+  'chart_data_present',
+];
 
 /**
  * Run all selected metric categories against the appropriate trace artifacts.
@@ -75,10 +78,13 @@ async function evaluateSingle(
   item: EvaluateTraceItem,
   metrics: EvaluationMetricsConfig,
 ): Promise<{ metrics: MetricResult[]; agentOutput: string }> {
-  const allArtifacts: Artifact[] = trace.steps.flatMap((s) => Array.from(s.artifacts));
-  const artifactSummary = allArtifacts.length > 0
-    ? allArtifacts.map((a) => `${a.type}(${a.mimeType})`).join(', ')
-    : `none — ${trace.steps.length} step(s) with no artifacts`;
+  const allArtifacts: Artifact[] = trace.steps.flatMap((s) =>
+    Array.from(s.artifacts),
+  );
+  const artifactSummary =
+    allArtifacts.length > 0
+      ? allArtifacts.map((a) => `${a.type}(${a.mimeType})`).join(', ')
+      : `none — ${trace.steps.length} step(s) with no artifacts`;
   const collected: MetricResult[] = [];
   // Track the primary artifact content actually used for evaluation (for the output diff)
   let primaryAgentOutput: string | null = null;
@@ -89,29 +95,45 @@ async function evaluateSingle(
     // 2. Fall back to any step output that looks like SQL
     const sqlArtifact =
       allArtifacts.find((a) => a.type === 'sql') ??
-      allArtifacts.find((a) => /text\/(sql|plain)/.test(a.mimeType) && /^\s*(SELECT|INSERT|UPDATE|DELETE|WITH|CREATE)/i.test(a.data));
+      allArtifacts.find(
+        (a) =>
+          /text\/(sql|plain)/.test(a.mimeType) &&
+          /^\s*(SELECT|INSERT|UPDATE|DELETE|WITH|CREATE)/i.test(a.data),
+      );
 
     const sqlFromStepOutput = !sqlArtifact
-      ? trace.steps
+      ? (trace.steps
           .map((s) => {
             const o = stringify(s.output);
-            return /^\s*(SELECT|INSERT|UPDATE|DELETE|WITH|CREATE)/i.test(o) ? o : null;
+            return /^\s*(SELECT|INSERT|UPDATE|DELETE|WITH|CREATE)/i.test(o)
+              ? o
+              : null;
           })
-          .find(Boolean) ?? null
+          .find(Boolean) ?? null)
       : null;
 
     const agentSql = sqlArtifact?.data ?? sqlFromStepOutput;
 
     if (!agentSql) {
       metrics.sql.forEach((m) =>
-        collected.push({ metric: m, category: 'sql', score: 0, passed: false, detail: `no SQL artifact in trace (found: ${artifactSummary})` }),
+        collected.push({
+          metric: m,
+          category: 'sql',
+          score: 0,
+          passed: false,
+          detail: `no SQL artifact in trace (found: ${artifactSummary})`,
+        }),
       );
     } else {
       primaryAgentOutput ??= agentSql;
       const golden = item.goldenSql ?? item.goldenOutput ?? '';
       if (golden) {
         collected.push(
-          ...computeAllMetrics({ goldenOutput: golden, agentOutput: agentSql, config: { sql: metrics.sql, chart: [], tool: [], overall: [] } }),
+          ...computeAllMetrics({
+            goldenOutput: golden,
+            agentOutput: agentSql,
+            config: { sql: metrics.sql, chart: [], tool: [], overall: [] },
+          }),
         );
       }
     }
@@ -128,19 +150,25 @@ async function evaluateSingle(
       allArtifacts.find((a) => /<svg[\s>]/i.test(a.data));
 
     const svgFromStepOutput = !chartArtifact
-      ? trace.steps
+      ? (trace.steps
           .map((s) => {
             const o = stringify(s.output);
             return /<svg[\s>]/i.test(o) ? o : null;
           })
-          .find(Boolean) ?? null
+          .find(Boolean) ?? null)
       : null;
 
     const agentSvg = chartArtifact?.data ?? svgFromStepOutput;
 
     if (!agentSvg) {
       metrics.chart.forEach((m) =>
-        collected.push({ metric: m, category: 'chart', score: 0, passed: false, detail: `no chart/SVG artifact in trace (found: ${artifactSummary})` }),
+        collected.push({
+          metric: m,
+          category: 'chart',
+          score: 0,
+          passed: false,
+          detail: `no chart/SVG artifact in trace (found: ${artifactSummary})`,
+        }),
       );
     } else {
       primaryAgentOutput ??= agentSvg;
@@ -150,7 +178,11 @@ async function evaluateSingle(
       ) as ChartMetricName[];
       if (validationOnly.length > 0) {
         collected.push(
-          ...computeAllMetrics({ goldenOutput: '', agentOutput: agentSvg, config: { sql: [], chart: validationOnly, tool: [], overall: [] } }),
+          ...computeAllMetrics({
+            goldenOutput: '',
+            agentOutput: agentSvg,
+            config: { sql: [], chart: validationOnly, tool: [], overall: [] },
+          }),
         );
       }
 
@@ -161,7 +193,16 @@ async function evaluateSingle(
       const goldenChart = item.goldenChart ?? '';
       if (comparisonMetrics.length > 0 && goldenChart) {
         collected.push(
-          ...computeAllMetrics({ goldenOutput: goldenChart, agentOutput: agentSvg, config: { sql: [], chart: comparisonMetrics, tool: [], overall: [] } }),
+          ...computeAllMetrics({
+            goldenOutput: goldenChart,
+            agentOutput: agentSvg,
+            config: {
+              sql: [],
+              chart: comparisonMetrics,
+              tool: [],
+              overall: [],
+            },
+          }),
         );
       }
     }
@@ -172,7 +213,11 @@ async function evaluateSingle(
     const golden = item.goldenTool ?? '';
     if (golden) {
       collected.push(
-        ...computeAllMetrics({ goldenOutput: golden, agentOutput: extractToolOutput(trace), config: { sql: [], chart: [], tool: metrics.tool, overall: [] } }),
+        ...computeAllMetrics({
+          goldenOutput: golden,
+          agentOutput: extractToolOutput(trace),
+          config: { sql: [], chart: [], tool: metrics.tool, overall: [] },
+        }),
       );
     }
   }
@@ -182,12 +227,19 @@ async function evaluateSingle(
     const golden = item.goldenOutput ?? '';
     if (golden) {
       collected.push(
-        ...computeAllMetrics({ goldenOutput: golden, agentOutput: stringify(trace.output), config: { sql: [], chart: [], tool: [], overall: metrics.overall } }),
+        ...computeAllMetrics({
+          goldenOutput: golden,
+          agentOutput: stringify(trace.output),
+          config: { sql: [], chart: [], tool: [], overall: metrics.overall },
+        }),
       );
     }
   }
 
-  return { metrics: collected, agentOutput: primaryAgentOutput ?? stringify(trace.output) };
+  return {
+    metrics: collected,
+    agentOutput: primaryAgentOutput ?? stringify(trace.output),
+  };
 }
 
 // ─── Use Case ─────────────────────────────────────────────────────────────────
@@ -195,18 +247,28 @@ async function evaluateSingle(
 export class EvaluateTracesDirectlyUseCase {
   constructor(private readonly traceRepository: TraceRepository) {}
 
-  async execute(command: EvaluateTracesDirectlyCommand): Promise<EvaluateTracesDirectlyResult> {
+  async execute(
+    command: EvaluateTracesDirectlyCommand,
+  ): Promise<EvaluateTracesDirectlyResult> {
     const results: TraceEvalResult[] = [];
 
     for (const item of command.items) {
       try {
-        const trace = await this.traceRepository.findById(item.traceId as TraceId, command.apiKey);
+        const trace = await this.traceRepository.findById(
+          item.traceId as TraceId,
+          command.apiKey,
+        );
         if (!trace) {
           results.push({
             traceId: item.traceId,
             inputPreview: '',
             agentOutput: '',
-            goldenOutput: item.goldenOutput ?? item.goldenSql ?? item.goldenChart ?? item.goldenTool ?? '',
+            goldenOutput:
+              item.goldenOutput ??
+              item.goldenSql ??
+              item.goldenChart ??
+              item.goldenTool ??
+              '',
             metrics: [],
             score: 0,
             passed: false,
@@ -215,14 +277,22 @@ export class EvaluateTracesDirectlyUseCase {
           continue;
         }
 
-        const { metrics, agentOutput } = await evaluateSingle(trace, item, command.metrics);
+        const { metrics, agentOutput } = await evaluateSingle(
+          trace,
+          item,
+          command.metrics,
+        );
         const score =
           metrics.length > 0
             ? metrics.reduce((sum, m) => sum + m.score, 0) / metrics.length
             : 0;
 
         const displayGolden =
-          item.goldenSql ?? item.goldenChart ?? item.goldenOutput ?? item.goldenTool ?? '';
+          item.goldenSql ??
+          item.goldenChart ??
+          item.goldenOutput ??
+          item.goldenTool ??
+          '';
 
         results.push({
           traceId: item.traceId,
@@ -250,7 +320,9 @@ export class EvaluateTracesDirectlyUseCase {
     const passed = results.filter((r) => r.passed).length;
     const avgScore =
       results.length > 0
-        ? Math.round((results.reduce((s, r) => s + r.score, 0) / results.length) * 100) / 100
+        ? Math.round(
+            (results.reduce((s, r) => s + r.score, 0) / results.length) * 100,
+          ) / 100
         : 0;
 
     return {
