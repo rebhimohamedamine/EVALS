@@ -13,7 +13,8 @@
     "format:fix": "prettier --write \"**/*.ts\"",
     "test": "vitest run --logHeapUsage --coverage --silent",
     "test:watch": "vitest",
-    "db:migrate": "bun run src/infrastructure/persistence/migrate.ts"
+    "db:migrate": "bun run src/infrastructure/persistence/migrate.ts",
+    "worker:judge": "bun run src/workers/judge-interactions.worker.ts"
   },
   "dependencies": {
     "@hono/zod-validator": "^0.4.2",
