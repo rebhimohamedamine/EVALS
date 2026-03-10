@@ -1,5 +1,5 @@
-import postgres from 'postgres';
-import type { EvaluationRepository } from '../../domain/ports/evaluation-repository.port';
+import postgres from "postgres";
+import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
 import type {
   EvaluationRun,
   EvaluationRunId,
@@ -10,8 +10,8 @@ import type {
   DatasetId,
   MetricResult,
   MetricCategory,
-} from '../../domain/evaluation';
-import { EMPTY_METRICS_CONFIG } from '../../domain/evaluation';
+} from "../../domain/evaluation";
+import { EMPTY_METRICS_CONFIG } from "../../domain/evaluation";
 
 type RunRow = {
   id: string;
@@ -42,22 +42,22 @@ type ResultRow = {
 };
 
 function parseMetricsConfig(raw: unknown): EvaluationMetricsConfig {
-  if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) {
+  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
     return EMPTY_METRICS_CONFIG;
   }
   const r = raw as Record<string, unknown>;
   return {
-    sql: Array.isArray(r['sql'])
-      ? (r['sql'] as EvaluationMetricsConfig['sql'])
+    sql: Array.isArray(r["sql"])
+      ? (r["sql"] as EvaluationMetricsConfig["sql"])
       : [],
-    chart: Array.isArray(r['chart'])
-      ? (r['chart'] as EvaluationMetricsConfig['chart'])
+    chart: Array.isArray(r["chart"])
+      ? (r["chart"] as EvaluationMetricsConfig["chart"])
       : [],
-    tool: Array.isArray(r['tool'])
-      ? (r['tool'] as EvaluationMetricsConfig['tool'])
+    tool: Array.isArray(r["tool"])
+      ? (r["tool"] as EvaluationMetricsConfig["tool"])
       : [],
-    overall: Array.isArray(r['overall'])
-      ? (r['overall'] as EvaluationMetricsConfig['overall'])
+    overall: Array.isArray(r["overall"])
+      ? (r["overall"] as EvaluationMetricsConfig["overall"])
       : [],
   };
 }
@@ -82,11 +82,11 @@ function rowToResult(row: ResultRow): EvaluationResult {
     id: row.id as EvaluationResultId,
     runId: row.run_id as EvaluationRunId,
     exampleId:
-      row.example_id as import('../../domain/evaluation').DatasetExampleId,
+      row.example_id as import("../../domain/evaluation").DatasetExampleId,
     agentOutput: row.agent_output,
     metrics: row.metrics.map(
       (m): MetricResult => ({
-        metric: m.metric as MetricResult['metric'],
+        metric: m.metric as MetricResult["metric"],
         category: m.category as MetricCategory,
         score: m.score,
         passed: m.passed,
@@ -158,7 +158,7 @@ export class PostgresEvaluationRepository implements EvaluationRepository {
     id: EvaluationRunId,
     status: EvaluationRunStatus,
     patch?: Partial<
-      Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>
+      Pick<EvaluationRun, "errorMessage" | "startedAt" | "completedAt">
     >,
   ): Promise<void> {
     await this.sql`

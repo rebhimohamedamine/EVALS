@@ -1,9 +1,9 @@
 import type {
   EvaluationResult,
   EvaluationRunId,
-} from '../../domain/evaluation';
-import type { EvaluationRepository } from '../../domain/ports/evaluation-repository.port';
-import { EvaluationRunNotFoundError } from '../evaluation-errors';
+} from "../../domain/evaluation";
+import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
+import { EvaluationRunNotFoundError } from "../evaluation-errors";
 
 export class ListEvaluationResultsUseCase {
   constructor(private readonly evalRepo: EvaluationRepository) {}

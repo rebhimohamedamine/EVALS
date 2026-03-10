@@ -1,10 +1,10 @@
-import type { EvaluationRepository } from '../../domain/ports/evaluation-repository.port';
+import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
 import type {
   EvaluationRun,
   EvaluationRunId,
   EvaluationResult,
   EvaluationRunStatus,
-} from '../../domain/evaluation';
+} from "../../domain/evaluation";
 
 export class InMemoryEvaluationRepository implements EvaluationRepository {
   private readonly runs = new Map<string, EvaluationRun>();
@@ -41,7 +41,7 @@ export class InMemoryEvaluationRepository implements EvaluationRepository {
     id: EvaluationRunId,
     status: EvaluationRunStatus,
     patch?: Partial<
-      Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>
+      Pick<EvaluationRun, "errorMessage" | "startedAt" | "completedAt">
     >,
   ): Promise<void> {
     const run = this.runs.get(id);

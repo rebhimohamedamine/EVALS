@@ -3,9 +3,9 @@ import {
   type CompleteTraceParams,
   type Trace,
   type TraceId,
-} from '../../domain/trace';
-import type { TraceRepository } from '../../domain/ports/trace-repository.port';
-import { TraceNotFoundError, TraceAccessDeniedError } from '../errors';
+} from "../../domain/trace";
+import type { TraceRepository } from "../../domain/ports/trace-repository.port";
+import { TraceNotFoundError, TraceAccessDeniedError } from "../errors";
 
 export type CompleteTraceCommand = {
   traceId: TraceId;

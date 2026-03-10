@@ -1,16 +1,16 @@
 import {
   computeAllMetrics,
   newEvaluationResultId,
-} from '../../domain/evaluation';
+} from "../../domain/evaluation";
 import type {
   EvaluationRunId,
   EvaluationResult,
-} from '../../domain/evaluation';
-import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
-import type { EvaluationRepository } from '../../domain/ports/evaluation-repository.port';
-import type { AgentExecutorPort } from '../../domain/ports/agent-executor.port';
-import { EvaluationRunNotFoundError } from '../evaluation-errors';
-import { getLogger } from '@qwery/shared/logger';
+} from "../../domain/evaluation";
+import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
+import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
+import type { AgentExecutorPort } from "../../domain/ports/agent-executor.port";
+import { EvaluationRunNotFoundError } from "../evaluation-errors";
+import { getLogger } from "../../lib/logger";
 
 export type ExecuteEvaluationRunResult = {
   runId: EvaluationRunId;
@@ -31,7 +31,7 @@ export class ExecuteEvaluationRunUseCase {
     const run = await this.evalRepo.findRunById(runId);
     if (!run) throw new EvaluationRunNotFoundError(runId);
 
-    await this.evalRepo.updateRunStatus(runId, 'running', {
+    await this.evalRepo.updateRunStatus(runId, "running", {
       startedAt: new Date(),
     });
 
@@ -65,12 +65,12 @@ export class ExecuteEvaluationRunUseCase {
         failed++;
         logger.warn(
           { exampleId: example.id, err },
-          '[eval] Example failed — skipping',
+          "[eval] Example failed — skipping",
         );
       }
     }
 
-    await this.evalRepo.updateRunStatus(runId, 'completed', {
+    await this.evalRepo.updateRunStatus(runId, "completed", {
       completedAt: new Date(),
     });
     return { runId, total: examples.length, completed, failed };

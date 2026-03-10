@@ -1,11 +1,11 @@
 import type {
   TraceRepository,
   ListTracesFilter,
-} from '../../domain/ports/trace-repository.port';
-import type { Trace, TraceId, TraceStep } from '../../domain/trace';
-import { readCollection, writeCollection } from './json-file-store';
+} from "../../domain/ports/trace-repository.port";
+import type { Trace, TraceId, TraceStep } from "../../domain/trace";
+import { readCollection, writeCollection } from "./json-file-store";
 
-const FILE = 'traces.json';
+const FILE = "traces.json";
 
 // ─── Date revival ─────────────────────────────────────────────────────────────
 

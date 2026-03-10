@@ -1,14 +1,14 @@
-import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
+import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 import type {
   Dataset,
   DatasetId,
   DatasetExample,
   DatasetExampleId,
-} from '../../domain/evaluation';
-import { readCollection, writeCollection } from './json-file-store';
+} from "../../domain/evaluation";
+import { readCollection, writeCollection } from "./json-file-store";
 
-const DATASETS_FILE = 'datasets.json';
-const EXAMPLES_FILE = 'examples.json';
+const DATASETS_FILE = "datasets.json";
+const EXAMPLES_FILE = "examples.json";
 
 // ─── Date revival ─────────────────────────────────────────────────────────────
 

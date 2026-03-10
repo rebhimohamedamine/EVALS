@@ -1,10 +1,10 @@
-import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
+import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 import type {
   Dataset,
   DatasetId,
   DatasetExample,
   DatasetExampleId,
-} from '../../domain/evaluation';
+} from "../../domain/evaluation";
 
 export class InMemoryDatasetRepository implements DatasetRepository {
   private readonly datasets = new Map<string, Dataset>();

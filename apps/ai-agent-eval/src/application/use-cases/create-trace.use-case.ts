@@ -2,8 +2,8 @@ import {
   createTrace,
   type CreateTraceParams,
   type Trace,
-} from '../../domain/trace';
-import type { TraceRepository } from '../../domain/ports/trace-repository.port';
+} from "../../domain/trace";
+import type { TraceRepository } from "../../domain/ports/trace-repository.port";
 
 export type CreateTraceCommand = Omit<CreateTraceParams, never>;
 

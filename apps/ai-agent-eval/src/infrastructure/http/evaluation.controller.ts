@@ -1,23 +1,23 @@
-import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
-import { z } from 'zod';
-import type { CreateDatasetUseCase } from '../../application/use-cases/create-dataset.use-case';
-import type { UploadExamplesUseCase } from '../../application/use-cases/upload-examples.use-case';
-import type { ListDatasetsUseCase } from '../../application/use-cases/list-datasets.use-case';
-import type { GetDatasetUseCase } from '../../application/use-cases/get-dataset.use-case';
-import type { StartEvaluationRunUseCase } from '../../application/use-cases/start-evaluation-run.use-case';
-import type { ExecuteEvaluationRunUseCase } from '../../application/use-cases/execute-evaluation-run.use-case';
-import type { GetEvaluationRunUseCase } from '../../application/use-cases/get-evaluation-run.use-case';
-import type { ListEvaluationRunsUseCase } from '../../application/use-cases/list-evaluation-runs.use-case';
-import type { ListEvaluationResultsUseCase } from '../../application/use-cases/list-evaluation-results.use-case';
-import type { DatasetId, EvaluationRunId } from '../../domain/evaluation';
+import { Hono } from "hono";
+import { zValidator } from "@hono/zod-validator";
+import { z } from "zod";
+import type { CreateDatasetUseCase } from "../../application/use-cases/create-dataset.use-case";
+import type { UploadExamplesUseCase } from "../../application/use-cases/upload-examples.use-case";
+import type { ListDatasetsUseCase } from "../../application/use-cases/list-datasets.use-case";
+import type { GetDatasetUseCase } from "../../application/use-cases/get-dataset.use-case";
+import type { StartEvaluationRunUseCase } from "../../application/use-cases/start-evaluation-run.use-case";
+import type { ExecuteEvaluationRunUseCase } from "../../application/use-cases/execute-evaluation-run.use-case";
+import type { GetEvaluationRunUseCase } from "../../application/use-cases/get-evaluation-run.use-case";
+import type { ListEvaluationRunsUseCase } from "../../application/use-cases/list-evaluation-runs.use-case";
+import type { ListEvaluationResultsUseCase } from "../../application/use-cases/list-evaluation-results.use-case";
+import type { DatasetId, EvaluationRunId } from "../../domain/evaluation";
 import {
   DatasetNotFoundError,
   EvaluationRunNotFoundError,
-} from '../../application/evaluation-errors';
-import type { CreateDatasetFromTracesUseCase } from '../../application/use-cases/create-dataset-from-traces.use-case';
-import type { EvaluateTracesDirectlyUseCase } from '../../application/use-cases/evaluate-traces-directly.use-case';
-import { saveTraceEval, loadTraceEval } from '../persistence/trace-eval.store';
+} from "../../application/evaluation-errors";
+import type { CreateDatasetFromTracesUseCase } from "../../application/use-cases/create-dataset-from-traces.use-case";
+import type { EvaluateTracesDirectlyUseCase } from "../../application/use-cases/evaluate-traces-directly.use-case";
+import { saveTraceEval, loadTraceEval } from "../persistence/trace-eval.store";
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -38,29 +38,29 @@ const uploadExamplesSchema = z.object({
 });
 
 const sqlMetricSchema = z.enum([
-  'sql_exact_match',
-  'sql_normalized_match',
-  'sql_syntax_valid',
-  'sql_columns_match',
+  "sql_exact_match",
+  "sql_normalized_match",
+  "sql_syntax_valid",
+  "sql_columns_match",
 ]);
 const chartMetricSchema = z.enum([
-  'chart_svg_valid',
-  'chart_type_match',
-  'chart_svg_similarity',
-  'chart_data_present',
+  "chart_svg_valid",
+  "chart_type_match",
+  "chart_svg_similarity",
+  "chart_data_present",
 ]);
 const toolMetricSchema = z.enum([
-  'tool_called',
-  'tool_args_exact',
-  'tool_args_similarity',
-  'tool_sequence_correct',
+  "tool_called",
+  "tool_args_exact",
+  "tool_args_similarity",
+  "tool_sequence_correct",
 ]);
 const overallMetricSchema = z.enum([
-  'exact_match',
-  'string_similarity',
-  'pass_fail',
-  'json_exact_match',
-  'contains_match',
+  "exact_match",
+  "string_similarity",
+  "pass_fail",
+  "json_exact_match",
+  "contains_match",
 ]);
 
 const fromTracesExampleSchema = z.object({
@@ -89,7 +89,7 @@ const evaluateTracesDirectlySchema = z.object({
       overall: z.array(overallMetricSchema).optional().default([]),
     })
     .optional()
-    .default({ sql: [], chart: [], tool: [], overall: ['string_similarity'] }),
+    .default({ sql: [], chart: [], tool: [], overall: ["string_similarity"] }),
 });
 
 const createDatasetFromTracesSchema = z.object({
@@ -110,14 +110,14 @@ const startRunSchema = z.object({
       overall: z
         .array(overallMetricSchema)
         .optional()
-        .default(['exact_match', 'string_similarity']),
+        .default(["exact_match", "string_similarity"]),
     })
     .optional()
     .default({
       sql: [],
       chart: [],
       tool: [],
-      overall: ['exact_match', 'string_similarity'],
+      overall: ["exact_match", "string_similarity"],
     }),
 });
 
@@ -145,11 +145,11 @@ export function createEvaluationRoutes(useCases: EvalUseCases) {
   // ── Direct trace evaluation ───────────────────────────────────────────────
 
   app.post(
-    '/evaluate-traces',
-    zValidator('json', evaluateTracesDirectlySchema),
+    "/evaluate-traces",
+    zValidator("json", evaluateTracesDirectlySchema),
     async (c) => {
-      const body = c.req.valid('json');
-      const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+      const body = c.req.valid("json");
+      const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
       try {
         const result = await useCases.evaluateTracesDirectly.execute({
           apiKey,
@@ -177,15 +177,15 @@ export function createEvaluationRoutes(useCases: EvalUseCases) {
         return c.json(result);
       } catch (err) {
         return c.json(
-          { error: err instanceof Error ? err.message : 'Internal error' },
+          { error: err instanceof Error ? err.message : "Internal error" },
           500,
         );
       }
     },
   );
 
-  app.get('/traces/:traceId/eval', async (c) => {
-    const traceId = c.req.param('traceId');
+  app.get("/traces/:traceId/eval", async (c) => {
+    const traceId = c.req.param("traceId");
     const saved = await loadTraceEval(traceId);
     if (!saved) return c.json({ result: null });
     return c.json({ result: saved });
@@ -194,11 +194,11 @@ export function createEvaluationRoutes(useCases: EvalUseCases) {
   // ── From-traces dataset ───────────────────────────────────────────────────
 
   app.post(
-    '/datasets/from-traces',
-    zValidator('json', createDatasetFromTracesSchema),
+    "/datasets/from-traces",
+    zValidator("json", createDatasetFromTracesSchema),
     async (c) => {
-      const body = c.req.valid('json');
-      const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+      const body = c.req.valid("json");
+      const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
       try {
         const result = await useCases.createDatasetFromTraces.execute({
           name: body.name,
@@ -214,26 +214,26 @@ export function createEvaluationRoutes(useCases: EvalUseCases) {
         if (err instanceof DatasetNotFoundError)
           return c.json({ error: err.message }, 404);
         return c.json(
-          { error: err instanceof Error ? err.message : 'Internal error' },
+          { error: err instanceof Error ? err.message : "Internal error" },
           500,
         );
       }
     },
   );
 
-  app.post('/datasets', zValidator('json', createDatasetSchema), async (c) => {
-    const body = c.req.valid('json');
+  app.post("/datasets", zValidator("json", createDatasetSchema), async (c) => {
+    const body = c.req.valid("json");
     const dataset = await useCases.createDataset.execute(body);
     return c.json(dataset, 201);
   });
 
-  app.get('/datasets', async (c) => {
+  app.get("/datasets", async (c) => {
     const datasets = await useCases.listDatasets.execute();
     return c.json({ datasets });
   });
 
-  app.get('/datasets/:datasetId', async (c) => {
-    const id = c.req.param('datasetId') as DatasetId;
+  app.get("/datasets/:datasetId", async (c) => {
+    const id = c.req.param("datasetId") as DatasetId;
     try {
       const result = await useCases.getDataset.execute(id);
       return c.json(result);
@@ -245,11 +245,11 @@ export function createEvaluationRoutes(useCases: EvalUseCases) {
   });
 
   app.post(
-    '/datasets/:datasetId/examples',
-    zValidator('json', uploadExamplesSchema),
+    "/datasets/:datasetId/examples",
+    zValidator("json", uploadExamplesSchema),
     async (c) => {
-      const id = c.req.param('datasetId') as DatasetId;
-      const body = c.req.valid('json');
+      const id = c.req.param("datasetId") as DatasetId;
+      const body = c.req.valid("json");
       try {
         const examples = await useCases.uploadExamples.execute({
           datasetId: id,
@@ -266,14 +266,14 @@ export function createEvaluationRoutes(useCases: EvalUseCases) {
 
   // ── Evaluation Runs ───────────────────────────────────────────────────────
 
-  app.get('/runs', async (c) => {
-    const datasetId = c.req.query('datasetId');
+  app.get("/runs", async (c) => {
+    const datasetId = c.req.query("datasetId");
     const runs = await useCases.listEvaluationRuns.execute(datasetId);
     return c.json({ runs });
   });
 
-  app.post('/runs', zValidator('json', startRunSchema), async (c) => {
-    const body = c.req.valid('json');
+  app.post("/runs", zValidator("json", startRunSchema), async (c) => {
+    const body = c.req.valid("json");
     try {
       const run = await useCases.startEvaluationRun.execute({
         datasetId: body.datasetId as DatasetId,
@@ -289,8 +289,8 @@ export function createEvaluationRoutes(useCases: EvalUseCases) {
     }
   });
 
-  app.post('/runs/:runId/execute', async (c) => {
-    const runId = c.req.param('runId') as EvaluationRunId;
+  app.post("/runs/:runId/execute", async (c) => {
+    const runId = c.req.param("runId") as EvaluationRunId;
     try {
       // fire-and-forget so the response returns immediately
       const result = await useCases.executeEvaluationRun.execute(runId);
@@ -302,8 +302,8 @@ export function createEvaluationRoutes(useCases: EvalUseCases) {
     }
   });
 
-  app.get('/runs/:runId', async (c) => {
-    const runId = c.req.param('runId') as EvaluationRunId;
+  app.get("/runs/:runId", async (c) => {
+    const runId = c.req.param("runId") as EvaluationRunId;
     try {
       const run = await useCases.getEvaluationRun.execute(runId);
       return c.json(run);
@@ -316,8 +316,8 @@ export function createEvaluationRoutes(useCases: EvalUseCases) {
 
   // ── Results ───────────────────────────────────────────────────────────────
 
-  app.get('/runs/:runId/results', async (c) => {
-    const runId = c.req.param('runId') as EvaluationRunId;
+  app.get("/runs/:runId/results", async (c) => {
+    const runId = c.req.param("runId") as EvaluationRunId;
     try {
       const results = await useCases.listEvaluationResults.execute(runId);
       return c.json({ results });

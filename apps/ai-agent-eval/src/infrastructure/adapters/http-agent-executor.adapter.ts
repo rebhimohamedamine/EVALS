@@ -1,7 +1,7 @@
 import type {
   AgentExecutorPort,
   AgentResponse,
-} from '../../domain/ports/agent-executor.port';
+} from "../../domain/ports/agent-executor.port";
 
 // ─── HTTP Adapter ─────────────────────────────────────────────────────────────
 // Calls an external agent chat endpoint.
@@ -16,8 +16,8 @@ export class HttpAgentExecutorAdapter implements AgentExecutorPort {
     context: string | null,
   ): Promise<AgentResponse> {
     const res = await fetch(this.agentUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: input, context: context ?? undefined }),
     });
 
@@ -30,7 +30,7 @@ export class HttpAgentExecutorAdapter implements AgentExecutorPort {
       message?: string;
       content?: string;
     };
-    const output = json.output ?? json.message ?? json.content ?? '';
+    const output = json.output ?? json.message ?? json.content ?? "";
     return { output: String(output) };
   }
 }

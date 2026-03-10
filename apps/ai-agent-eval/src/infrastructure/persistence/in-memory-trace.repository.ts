@@ -1,8 +1,8 @@
 import type {
   TraceRepository,
   ListTracesFilter,
-} from '../../domain/ports/trace-repository.port';
-import type { Trace, TraceId } from '../../domain/trace';
+} from "../../domain/ports/trace-repository.port";
+import type { Trace, TraceId } from "../../domain/trace";
 
 /**
  * In-memory repository — used when DATABASE_URL is not set.

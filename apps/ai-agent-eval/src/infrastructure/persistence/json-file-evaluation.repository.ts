@@ -1,14 +1,14 @@
-import type { EvaluationRepository } from '../../domain/ports/evaluation-repository.port';
+import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
 import type {
   EvaluationRun,
   EvaluationRunId,
   EvaluationResult,
   EvaluationRunStatus,
-} from '../../domain/evaluation';
-import { readCollection, writeCollection } from './json-file-store';
+} from "../../domain/evaluation";
+import { readCollection, writeCollection } from "./json-file-store";
 
-const RUNS_FILE = 'evaluation-runs.json';
-const RESULTS_FILE = 'evaluation-results.json';
+const RUNS_FILE = "evaluation-runs.json";
+const RESULTS_FILE = "evaluation-results.json";
 
 // ─── Date revival ─────────────────────────────────────────────────────────────
 
@@ -78,7 +78,7 @@ export class JsonFileEvaluationRepository implements EvaluationRepository {
     id: EvaluationRunId,
     status: EvaluationRunStatus,
     patch?: Partial<
-      Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>
+      Pick<EvaluationRun, "errorMessage" | "startedAt" | "completedAt">
     >,
   ): Promise<void> {
     const all = await this.loadRuns();

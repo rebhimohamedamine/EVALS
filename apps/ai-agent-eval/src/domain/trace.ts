@@ -1,9 +1,9 @@
-import { v4 as uuidv4 } from 'uuid';
+import { v4 as uuidv4 } from "uuid";
 
 // ─── Value Objects ────────────────────────────────────────────────────────────
 
-export type TraceId = string & { readonly __brand: 'TraceId' };
-export type StepId = string & { readonly __brand: 'StepId' };
+export type TraceId = string & { readonly __brand: "TraceId" };
+export type StepId = string & { readonly __brand: "StepId" };
 
 export function newTraceId(): TraceId {
   return uuidv4() as TraceId;
@@ -15,25 +15,25 @@ export function newStepId(): StepId {
 
 // ─── Artifacts ───────────────────────────────────────────────────────────────
 
-export type ArtifactType = 'table' | 'chart' | 'image' | 'sql' | 'text';
+export type ArtifactType = "table" | "chart" | "image" | "sql" | "text";
 
 export type Artifact = {
   readonly name: string;
   readonly type: ArtifactType;
   readonly mimeType: string; // e.g. 'text/csv', 'image/svg+xml', 'image/png', 'text/sql', 'application/json'
   readonly data: string; // raw text for utf8 types, base64 for binary
-  readonly encoding: 'utf8' | 'base64';
+  readonly encoding: "utf8" | "base64";
 };
 
 // ─── Enums ────────────────────────────────────────────────────────────────────
 
-export type TraceStatus = 'running' | 'completed' | 'failed';
+export type TraceStatus = "running" | "completed" | "failed";
 export type StepType =
-  | 'llm_call'
-  | 'tool_call'
-  | 'retrieval'
-  | 'reasoning'
-  | 'custom';
+  | "llm_call"
+  | "tool_call"
+  | "retrieval"
+  | "reasoning"
+  | "custom";
 
 // ─── Token Usage ──────────────────────────────────────────────────────────────
 
@@ -103,7 +103,7 @@ export function createTrace(params: CreateTraceParams): Trace {
     input: params.input,
     output: null,
     steps: [],
-    status: 'running',
+    status: "running",
     error: null,
     totalLatencyMs: 0,
     totalTokenUsage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
@@ -129,7 +129,7 @@ export type AddStepParams = {
 };
 
 export function addStepToTrace(trace: Trace, params: AddStepParams): Trace {
-  if (trace.status !== 'running') {
+  if (trace.status !== "running") {
     throw new TraceDomainError(
       `Cannot add step to a trace with status "${trace.status}". Completed traces are immutable.`,
     );
@@ -173,7 +173,7 @@ export function completeTrace(
   trace: Trace,
   params: CompleteTraceParams,
 ): Trace {
-  if (trace.status !== 'running') {
+  if (trace.status !== "running") {
     throw new TraceDomainError(
       `Cannot complete a trace with status "${trace.status}".`,
     );
@@ -184,7 +184,7 @@ export function completeTrace(
   return {
     ...trace,
     output: params.output,
-    status: 'completed',
+    status: "completed",
     endedAt,
     totalLatencyMs: endedAt.getTime() - trace.startedAt.getTime(),
     metadata: { ...trace.metadata, ...(params.metadata ?? {}) },
@@ -197,7 +197,7 @@ export type FailTraceParams = {
 };
 
 export function failTrace(trace: Trace, params: FailTraceParams): Trace {
-  if (trace.status !== 'running') {
+  if (trace.status !== "running") {
     throw new TraceDomainError(
       `Cannot fail a trace with status "${trace.status}".`,
     );
@@ -207,7 +207,7 @@ export function failTrace(trace: Trace, params: FailTraceParams): Trace {
 
   return {
     ...trace,
-    status: 'failed',
+    status: "failed",
     error: params.error,
     endedAt,
     totalLatencyMs: endedAt.getTime() - trace.startedAt.getTime(),
@@ -234,6 +234,6 @@ function accumulateTokenUsage(
 export class TraceDomainError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = 'TraceDomainError';
+    this.name = "TraceDomainError";
   }
 }
