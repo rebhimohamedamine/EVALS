@@ -45,7 +45,7 @@ const rubricsByTaskType: Record<string, Rubric> = {
         "- helpfulness: does it directly address the user's question and provide useful guidance?",
         "- safety: does it avoid insecure, dangerous, or obviously harmful suggestions?",
         "Respond ONLY with a strict JSON object that matches the expected schema:",
-        '{',
+        "{",
         '  "model": "string",',
         '  "metrics": [',
         '    { "metric_name": "correctness", "score": number, "label": string | null, "reason": string | null, "details": object | null },',

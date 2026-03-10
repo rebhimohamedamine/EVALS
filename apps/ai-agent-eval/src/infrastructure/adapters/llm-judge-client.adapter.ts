@@ -40,6 +40,78 @@ class StubJudgeClient implements LLMJudgeClient {
     };
   }
 }
+//TODO: To be abstracted for multiple models 
+
+class AzureJudgeClient implements LLMJudgeClient {
+  constructor(
+    private readonly resourceName: string,
+    private readonly deployment: string,
+    private readonly apiKey: string,
+    private readonly apiVersion: string,
+  ) {}
+
+  async judge(input: JudgeInput): Promise<JudgeResponse> {
+    const url = `https://${this.resourceName}.openai.azure.com/openai/deployments/${this.deployment}/chat/completions?api-version=${this.apiVersion}`;
+
+    const body = {
+      messages: [
+        { role: "system", content: input.prompt.system },
+        { role: "user", content: input.prompt.user },
+      ],
+      temperature: 0,
+      max_tokens: 512,
+    };
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "api-key": this.apiKey,
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      throw new Error(
+        `Azure judge request failed with status ${res.status}: ${res.statusText}`,
+      );
+    }
+
+    const raw = (await res.json()) as {
+      choices?: Array<{
+        message?: { content?: string | null };
+      }>;
+    };
+
+    const content =
+      raw.choices && raw.choices[0] && raw.choices[0].message?.content;
+    if (typeof content !== "string") {
+      throw new Error("Azure judge response missing assistant content");
+    }
+
+    let json: RemoteJudgeResponse;
+    try {
+      json = JSON.parse(content) as RemoteJudgeResponse;
+    } catch (err) {
+      throw new Error(
+        `Failed to parse Azure judge JSON from message content: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+
+    return {
+      model: json.model,
+      metrics: json.metrics.map((m) => ({
+        metricName: m.metric_name,
+        score: m.score,
+        label: m.label ?? null,
+        reason: m.reason ?? null,
+        details: m.details ?? {},
+      })),
+    };
+  }
+}
 
 class HttpLLMJudgeClient implements LLMJudgeClient {
   constructor(
@@ -106,9 +178,24 @@ export function createLLMJudgeClient(): LLMJudgeClient {
   const baseUrl = process.env["JUDGE_API_URL"];
   const apiKey = process.env["JUDGE_API_KEY"];
 
-  if (!baseUrl) {
-    return new StubJudgeClient();
+  if (baseUrl) {
+    return new HttpLLMJudgeClient(baseUrl, apiKey);
   }
 
-  return new HttpLLMJudgeClient(baseUrl, apiKey);
+  const azureApiKey = process.env["AZURE_API_KEY"];
+  const azureResource = process.env["AZURE_RESOURCE_NAME"];
+  const azureDeployment = process.env["AZURE_OPENAI_DEPLOYMENT"];
+  const azureApiVersion =
+    process.env["AZURE_API_VERSION"] ?? "2024-02-15-preview";
+
+  if (azureApiKey && azureResource && azureDeployment) {
+    return new AzureJudgeClient(
+      azureResource,
+      azureDeployment,
+      azureApiKey,
+      azureApiVersion,
+    );
+  }
+
+  return new StubJudgeClient();
 }

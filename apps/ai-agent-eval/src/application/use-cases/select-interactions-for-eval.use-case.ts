@@ -37,7 +37,7 @@ export class SelectInteractionsForEvalUseCase {
     >`
       SELECT i.id, i.task_type, i.env
       FROM interactions i
-      WHERE i.env = ANY(${this.sql(allowedEnvs)}::text[])
+      WHERE i.env = ANY(${allowedEnvs})
         AND (${params.taskType ?? null}::text IS NULL OR i.task_type = ${
           params.taskType ?? null
         })
