@@ -31,7 +31,7 @@ function traceEvalDir(): string {
 
 function evalFilePath(traceId: string): string {
   // Sanitize traceId so it's safe as a filename
-  const safe = traceId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safe = traceId.replace(/[^a-zA-Z0-9_\-]/g, '_');
   return join(traceEvalDir(), `${safe}.json`);
 }
 
@@ -40,16 +40,10 @@ export async function saveTraceEval(result: SavedTraceEval): Promise<void> {
   if (!existsSync(dir)) {
     await mkdir(dir, { recursive: true });
   }
-  await writeFile(
-    evalFilePath(result.traceId),
-    JSON.stringify({ ...result, savedAt: new Date().toISOString() }, null, 2),
-    'utf8',
-  );
+  await writeFile(evalFilePath(result.traceId), JSON.stringify({ ...result, savedAt: new Date().toISOString() }, null, 2), 'utf8');
 }
 
-export async function loadTraceEval(
-  traceId: string,
-): Promise<SavedTraceEval | null> {
+export async function loadTraceEval(traceId: string): Promise<SavedTraceEval | null> {
   const path = evalFilePath(traceId);
   if (!existsSync(path)) return null;
   try {

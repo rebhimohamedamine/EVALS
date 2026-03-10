@@ -15,8 +15,6 @@ export interface EvaluationRepository {
   updateRunStatus(
     id: EvaluationRunId,
     status: EvaluationRunStatus,
-    patch?: Partial<
-      Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>
-    >,
+    patch?: Partial<Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>>,
   ): Promise<void>;
 }

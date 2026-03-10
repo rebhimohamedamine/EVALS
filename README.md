@@ -1,183 +1,153 @@
-![Guepard](/resources/guepard-cover.png)
+# qwery-eval
 
-<div align="center">
-    <h1>The Boring Qwery Platform - Connect and query anything</h1>
-    <br />  
-    <p align="center">
-    <a href="https://youtu.be/WlOkLnoY2h8?si=hb6-7kLhlOvVL1u6">
-        <img src="https://img.shields.io/badge/Watch-YouTube-%23ffcb51?logo=youtube&logoColor=black" alt="Watch on YouTube" />
-    </a>
-    <a href="https://discord.gg/nCXAsUd3hm">
-        <img src="https://img.shields.io/badge/Join-Community-%23ffcb51?logo=discord&logoColor=black" alt="Join our Community" />
-    </a>
-    <a href="https://github.com/Guepard-Corp/qwery-core/actions/workflows/build_and_test.yml" target="_blank">
-        <img src="https://img.shields.io/github/actions/workflow/status/Guepard-Corp/qwery-core/ci.yml?branch=main" alt="Build">
-    </a>
-    <a href="https://github.com/Guepard-Corp/qwery-core/blob/main/LICENCE" target="_blank">
-        <img src="https://img.shields.io/badge/license-ELv2-blue.svg" alt="License" />
-    </a>
-    <a href="https://nodejs.org/" target="_blank">
-        <img src="https://img.shields.io/badge/node-%3E%3D22.x-brightgreen" alt="Node Version" />
-    </a>
-    <a href="https://github.com/Guepard-Corp/qwery-core/pulls" target="_blank">
-        <img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome" />
-    </a>
-    </p>
-</div>
+A self-contained LLM observability and evaluation system for AI agents.
+Think of it as a lightweight local alternative to LangSmith or Braintrust.
 
-## Important Notice
+## Packages
 
-🚧 This project is under active development and not yet suitable for production use. Expect breaking changes, incomplete features, and evolving APIs.
+| Package | Description |
+|---|---|
+| `apps/ai-agent-eval` | Hono/Bun backend microservice — receives traces, stores data, runs evaluations |
+| `apps/ai-agent-eval-ui` | React/Vite frontend — dashboard, trace explorer, evaluation UI |
+| `packages/tracing-sdk` | TypeScript SDK — import this into your agent to send traces to the backend |
 
-# Qwery Platform - The Vision
+## Architecture
 
-Qwery is the most capable platform for querying and visualizing data without requiring any prior technical knowledge in data engineering. Using natural language in any supported language, Qwery seamlessly integrates with hundreds of datasources, automatically generates optimized queries, and delivers outcomes across multiple targets including result sets, dashboards, data apps, reports, and APIs.
+```
+Your Agent
+  └─ @qwery/tracing-sdk ──► ai-agent-eval (port 4097) ──► Postgres (or JSON files)
+                                                              ▲
+                                                   ai-agent-eval-ui (port 5090)
+```
 
-### Getting Started
+The agent never talks to the backend directly. It uses `tracing-sdk`, which batches and flushes trace data in the background so tracing never blocks or breaks the agent.
 
-1. **Choose your environment**: Download the desktop application or connect to the [Qwery Cloud Platform](https://app.qwery.run)
-2. **Connect your data**: Link to your databases, APIs, or other datasources
-3. **Start querying**: Use natural language to query your datasources instantly
-4. **Work with AI agents**: Press `CMD/CTRL + L` to collaborate with intelligent agents that assist with your data workflows
+## Prerequisites
 
-## 🌟 Features
+- [Bun](https://bun.sh) ≥ 1.x
+- Node.js ≥ 22.x
+- pnpm ≥ 10.x
+- PostgreSQL (optional — falls back to local JSON files without it)
 
-- **Natural Language Querying**: Ask questions in plain language, get SQL automatically
-- **Multi-Database Support**: PostgreSQL, MySQL, MongoDB, DuckDB, ClickHouse, SQL Server, and more
-- **AI-Powered Agents**: Intelligent assistants that help with data workflows (CMD/CTRL + L)
-- **Visual Data Apps**: Build dashboards and data applications without code
-- **Desktop & Cloud**: Run locally or use our cloud platform
-- **Template Library**: Pre-built notebooks, queries, and dashboards
-- **Extensible**: Plugin system for custom datasources and integrations
+## Getting Started
 
-## 🚀 Quick Start
-
-### Prerequisites
-
-- Node.js >= 22.x
-- pnpm >= 10.x
-
-### Installation
+### 1. Install dependencies
 
 ```bash
-# Clone the repository
-git clone https://github.com/Guepard-Corp/qwery-core.git
-cd qwery-core
-
-# Install dependencies
 pnpm install
-
-# Start development server
-pnpm server:dev
-pnpm web:dev
 ```
 
-The web app will be available at `http://localhost:3000`
+### 2. Configure environment
 
-**Using apps/web with apps/server**: To have the web app use the API server (file repositories) instead of in-app API routes, start the server (`pnpm --filter server dev`, port 4096) and set `VITE_API_URL=http://localhost:4096/api` in `apps/web/.env`. Then start the web app (`pnpm --filter web dev`). Flow: Web Browser → SSR/Loader → apps/server Hono.
-
-### Local connectivity fix (hostname pitfall)
-
-On some systems, the `HOSTNAME` environment variable contains your PC name (for example `my-laptop`) instead of a bind address, which can make the server unreachable from other devices.
-
-To force a proper bind address, set `HOSTNAME` explicitly before starting the server.
-
-Example:
+Copy the example env file in the backend:
 
 ```bash
-HOSTNAME=0.0.0.0 pnpm --filter server dev
+cp apps/ai-agent-eval/.env apps/ai-agent-eval/.env.local
 ```
 
-Use `0.0.0.0` when you want the server reachable from your local network.
+Edit `.env.local`:
 
-### Desktop Application
+```env
+PORT=4097
+
+# Optional — remove to use JSON file storage instead
+DATABASE_URL=postgresql://postgres:password@localhost:5432/qwery_eval
+
+# Must match the TRACING_API_KEY used by agents sending traces
+DASHBOARD_API_KEY=local-dev
+```
+
+### 3. Run the database migration (Postgres only)
 
 ```bash
-# Build and run desktop app
-pnpm desktop:dev
+pnpm migrate
 ```
 
-## 🛠️ Development
-
-### Monorepo Structure
-
-This is a Turborepo monorepo with the following structure:
-
-- `apps/web` - Main React Router SaaS application
-- `apps/desktop` - Desktop application (Electron)
-- `packages/features/*` - Feature packages
-- `packages/` - Shared packages and utilities
-- `tooling/` - Build tools and development scripts
-
-### Development Commands
+### 4. Start the backend
 
 ```bash
-# Start all apps in development mode
-pnpm dev
-
-# Start specific app
-pnpm --filter server dev     # Server app
-pnpm --filter web dev        # Web app (port 3000)
-pnpm --filter desktop dev    # Desktop app
-pnpm --filter tui dev        # Terminal app
-
-# Code Quality
-pnpm format:fix              # Auto-fix formatting
-pnpm lint:fix                # Auto-fix linting issues
-pnpm typecheck               # Type checking
-pnpm check                   # Run all quality checks (format, lint, typecheck, build, test)
-
-# Build
-pnpm build                   # Build all packages
-
-# Testing
-pnpm test                    # Run all tests
+pnpm dev:backend
 ```
 
-### Code Quality Standards
+The API is available at `http://localhost:4097`. Health check: `GET /health`.
 
-- **TypeScript**: Strict type checking, avoid `any` types
-- **Linting**: ESLint with strict rules
-- **Formatting**: Prettier with consistent style
-- **Testing**: Vitest for unit tests, Playwright for E2E
+### 5. Start the frontend
 
-Always run `pnpm check` before committing to ensure all quality checks pass.
+In a separate terminal:
 
-## 📚 Documentation
+```bash
+pnpm dev:ui
+```
 
-- [Contributing Guide](CONTRIBUTING.md)
-- [Pull Request Guide](docs/contribution/pull-request-guide.md)
-- [Desktop App Documentation](docs/desktop.md)
-- [RFCs](docs/rfcs/)
+Open `http://localhost:5090` in your browser.
 
-## 🤝 Contributing
+## Using the Tracing SDK
 
-We welcome contributions! Check out our [Contributing Guide](CONTRIBUTING.md) to get started.
+Install the SDK in your agent project:
 
-### Before Submitting
+```bash
+pnpm add @qwery/tracing-sdk
+```
 
-1. Run `pnpm check` to ensure all quality checks pass
-2. Make sure your code follows our [TypeScript guidelines](AGENTS.md#typescript)
-3. Write tests for new features
-4. Update documentation as needed
+Wire it up:
 
-### Resources
+```typescript
+import { TracingSdk } from '@qwery/tracing-sdk';
 
-- Review [good first issues](https://github.com/Guepard-Corp/qwery-core/issues?q=is%3Aopen+is%3Aissue+label%3A%22good%20first%20issue%22)
-- Read our [Code of Conduct](CODE_OF_CONDUCT.md)
-- Check [AGENTS.md](AGENTS.md) for development guidelines
-- Join our [Discord community](https://discord.gg/nCXAsUd3hm)
+const sdk = new TracingSdk({
+  baseUrl: 'http://localhost:4097',
+  apiKey: 'local-dev',          // must match DASHBOARD_API_KEY
+  failSilently: true,           // tracing errors never crash the agent
+  flushIntervalMs: 2000,
+  maxQueueSize: 50,
+});
 
-## 💬 Join Qwery Community
+// Start a trace for each incoming request
+const session = await sdk.startTrace({
+  projectId: 'my-project',
+  agentVersion: '1.0.0',
+  modelName: 'gpt-4o',
+  input: userQuery,
+});
 
-- **Discord**: [Join our Discord](https://discord.gg/nCXAsUd3hm) for discussions and support
-- **GitHub Issues**: Report bugs and request features
-- **YouTube**: [Watch demos and tutorials](https://youtu.be/WlOkLnoY2h8?si=hb6-7kLhlOvVL1u6)
+// Wrap LLM calls to capture token usage and latency
+const llm = tracedLLM(yourLLMFunction, session, { name: 'gpt-4o' });
 
-## 📄 License
+// Wrap tool calls
+const search = tracedTool(yourSearchFn, session, { name: 'search_db' });
 
-This project uses the Elastic License 2.0 (ELv2). See the [LICENSE](LICENCE) file for details.
+// Complete or fail the trace
+await session.complete({ output: finalAnswer });
+```
 
-## 🙏 Thank You
+## Storage
 
-We're grateful to the open source community. See our [Thank You](THANK-YOU.md) page for acknowledgments.
+| Mode | How to enable | Data location |
+|---|---|---|
+| JSON files | Omit `DATABASE_URL` | `apps/ai-agent-eval/data/` |
+| PostgreSQL | Set `DATABASE_URL` | Your Postgres database |
+
+## API Endpoints
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/health` | Health check |
+| `POST` | `/traces` | Create a new trace (requires Bearer auth) |
+| `POST` | `/traces/:id/steps` | Add a step to a trace |
+| `POST` | `/traces/:id/complete` | Mark a trace completed |
+| `GET` | `/dashboard/overview` | Aggregated stats |
+| `GET` | `/dashboard/traces` | List traces |
+| `POST` | `/evaluation/datasets` | Create a dataset |
+| `POST` | `/evaluation/runs` | Start an evaluation run |
+| `GET` | `/evaluation/runs/:id/results` | Get evaluation results |
+
+## Scripts
+
+| Command | Description |
+|---|---|
+| `pnpm dev:backend` | Start the backend in watch mode |
+| `pnpm dev:ui` | Start the frontend dev server |
+| `pnpm migrate` | Apply the Postgres schema |
+| `pnpm typecheck` | Type-check all packages |
+| `pnpm test` | Run all tests |
+| `pnpm lint` | Lint all packages |

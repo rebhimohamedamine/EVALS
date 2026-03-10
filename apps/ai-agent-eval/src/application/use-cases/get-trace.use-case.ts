@@ -13,10 +13,7 @@ export class GetTraceUseCase {
   constructor(private readonly repository: TraceRepository) {}
 
   async execute(command: GetTraceCommand): Promise<GetTraceResult> {
-    const trace = await this.repository.findById(
-      command.traceId,
-      command.apiKey,
-    );
+    const trace = await this.repository.findById(command.traceId, command.apiKey);
     if (!trace) throw new TraceNotFoundError(command.traceId);
     if (trace.apiKey !== command.apiKey)
       throw new TraceAccessDeniedError(command.traceId);

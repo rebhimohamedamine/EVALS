@@ -16,12 +16,8 @@ function reviveRun(raw: EvaluationRun): EvaluationRun {
   return {
     ...raw,
     createdAt: new Date(raw.createdAt as unknown as string),
-    startedAt: raw.startedAt
-      ? new Date(raw.startedAt as unknown as string)
-      : null,
-    completedAt: raw.completedAt
-      ? new Date(raw.completedAt as unknown as string)
-      : null,
+    startedAt: raw.startedAt ? new Date(raw.startedAt as unknown as string) : null,
+    completedAt: raw.completedAt ? new Date(raw.completedAt as unknown as string) : null,
   };
 }
 
@@ -77,9 +73,7 @@ export class JsonFileEvaluationRepository implements EvaluationRepository {
   async updateRunStatus(
     id: EvaluationRunId,
     status: EvaluationRunStatus,
-    patch?: Partial<
-      Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>
-    >,
+    patch?: Partial<Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>>,
   ): Promise<void> {
     const all = await this.loadRuns();
     const idx = all.findIndex((r) => r.id === id);

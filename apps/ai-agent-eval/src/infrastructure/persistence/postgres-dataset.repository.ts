@@ -1,11 +1,6 @@
 import postgres from 'postgres';
 import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
-import type {
-  Dataset,
-  DatasetId,
-  DatasetExample,
-  DatasetExampleId,
-} from '../../domain/evaluation';
+import type { Dataset, DatasetId, DatasetExample, DatasetExampleId } from '../../domain/evaluation';
 
 type DatasetRow = {
   id: string;

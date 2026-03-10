@@ -1,10 +1,5 @@
 import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
-import type {
-  Dataset,
-  DatasetId,
-  DatasetExample,
-  DatasetExampleId,
-} from '../../domain/evaluation';
+import type { Dataset, DatasetId, DatasetExample, DatasetExampleId } from '../../domain/evaluation';
 
 export class InMemoryDatasetRepository implements DatasetRepository {
   private readonly datasets = new Map<string, Dataset>();
@@ -19,9 +14,7 @@ export class InMemoryDatasetRepository implements DatasetRepository {
   }
 
   async listDatasets(): Promise<Dataset[]> {
-    return Array.from(this.datasets.values()).sort((a, b) =>
-      a.createdAt > b.createdAt ? -1 : 1,
-    );
+    return Array.from(this.datasets.values()).sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1));
   }
 
   async saveExamples(examples: DatasetExample[]): Promise<void> {
@@ -29,9 +22,7 @@ export class InMemoryDatasetRepository implements DatasetRepository {
   }
 
   async listExamples(datasetId: DatasetId): Promise<DatasetExample[]> {
-    return Array.from(this.examples.values()).filter(
-      (e) => e.datasetId === datasetId,
-    );
+    return Array.from(this.examples.values()).filter((e) => e.datasetId === datasetId);
   }
 
   async findExampleById(id: DatasetExampleId): Promise<DatasetExample | null> {

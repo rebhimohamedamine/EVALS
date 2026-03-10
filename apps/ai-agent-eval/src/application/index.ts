@@ -18,7 +18,4 @@ export { ListEvaluationRunsUseCase } from './use-cases/list-evaluation-runs.use-
 export { ListEvaluationResultsUseCase } from './use-cases/list-evaluation-results.use-case';
 export { CreateDatasetFromTracesUseCase } from './use-cases/create-dataset-from-traces.use-case';
 export { EvaluateTracesDirectlyUseCase } from './use-cases/evaluate-traces-directly.use-case';
-export {
-  DatasetNotFoundError,
-  EvaluationRunNotFoundError,
-} from './evaluation-errors';
+export { DatasetNotFoundError, EvaluationRunNotFoundError } from './evaluation-errors';

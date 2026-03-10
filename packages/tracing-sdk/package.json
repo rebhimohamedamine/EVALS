@@ -18,18 +18,17 @@
     "test": "vitest run --logHeapUsage --coverage --silent",
     "test:watch": "vitest"
   },
-  "prettier": "@qwery/prettier-config",
   "dependencies": {
-    "uuid": "catalog:"
+    "uuid": "^11.0.3"
   },
   "devDependencies": {
-    "@qwery/eslint-config": "workspace:*",
-    "@qwery/prettier-config": "workspace:*",
-    "@qwery/tsconfig": "workspace:*",
-    "@types/node": "catalog:",
-    "@vitest/coverage-istanbul": "catalog:",
+    "@eslint/js": "^9.0.0",
+    "@typescript-eslint/eslint-plugin": "^8.0.0",
+    "@typescript-eslint/parser": "^8.0.0",
+    "@types/node": "^24.9.2",
+    "@vitest/coverage-istanbul": "^4.0.18",
     "eslint": "^9.39.0",
-    "typescript": "catalog:",
-    "vitest": "catalog:"
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.18"
   }
 }

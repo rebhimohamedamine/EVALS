@@ -20,8 +20,8 @@ export type ArtifactType = 'table' | 'chart' | 'image' | 'sql' | 'text';
 export type Artifact = {
   readonly name: string;
   readonly type: ArtifactType;
-  readonly mimeType: string; // e.g. 'text/csv', 'image/svg+xml', 'image/png', 'text/sql', 'application/json'
-  readonly data: string; // raw text for utf8 types, base64 for binary
+  readonly mimeType: string;   // e.g. 'text/csv', 'image/svg+xml', 'image/png', 'text/sql', 'application/json'
+  readonly data: string;       // raw text for utf8 types, base64 for binary
   readonly encoding: 'utf8' | 'base64';
 };
 

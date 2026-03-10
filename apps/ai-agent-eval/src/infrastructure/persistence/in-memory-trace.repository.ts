@@ -1,7 +1,4 @@
-import type {
-  TraceRepository,
-  ListTracesFilter,
-} from '../../domain/ports/trace-repository.port';
+import type { TraceRepository, ListTracesFilter } from '../../domain/ports/trace-repository.port';
 import type { Trace, TraceId } from '../../domain/trace';
 
 /**

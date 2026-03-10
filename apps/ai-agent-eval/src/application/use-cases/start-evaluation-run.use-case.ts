@@ -1,9 +1,5 @@
 import { createEvaluationRun } from '../../domain/evaluation';
-import type {
-  EvaluationRun,
-  DatasetId,
-  EvaluationMetricsConfig,
-} from '../../domain/evaluation';
+import type { EvaluationRun, DatasetId, EvaluationMetricsConfig } from '../../domain/evaluation';
 import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
 import type { EvaluationRepository } from '../../domain/ports/evaluation-repository.port';
 import { DatasetNotFoundError } from '../evaluation-errors';

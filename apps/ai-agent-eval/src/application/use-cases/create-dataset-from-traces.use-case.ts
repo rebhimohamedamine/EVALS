@@ -34,22 +34,14 @@ export class CreateDatasetFromTracesUseCase {
     private readonly datasetRepository: DatasetRepository,
   ) {}
 
-  async execute(
-    command: CreateDatasetFromTracesCommand,
-  ): Promise<CreateDatasetFromTracesResult> {
-    const dataset = createDataset({
-      name: command.name,
-      description: command.description,
-    });
+  async execute(command: CreateDatasetFromTracesCommand): Promise<CreateDatasetFromTracesResult> {
+    const dataset = createDataset({ name: command.name, description: command.description });
     await this.datasetRepository.saveDataset(dataset);
 
     const examples: DatasetExample[] = [];
 
     for (const ex of command.examples) {
-      const trace = await this.traceRepository.findById(
-        ex.traceId as TraceId,
-        command.apiKey,
-      );
+      const trace = await this.traceRepository.findById(ex.traceId as TraceId, command.apiKey);
       if (!trace) throw new TraceNotFoundError(ex.traceId as TraceId);
 
       const inputStr =
