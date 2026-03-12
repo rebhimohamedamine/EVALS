@@ -1,18 +1,8 @@
 import postgres from "postgres";
-import { Client } from "pg";
 import { getLogger } from "../lib/logger";
 import { SelectInteractionsForEvalUseCase } from "../application/use-cases/select-interactions-for-eval.use-case";
 import { JudgeInteractionUseCase } from "../application/use-cases/judge-interaction.use-case";
 import { createLLMJudgeClient } from "../infrastructure/adapters/llm-judge-client.adapter";
-
-function normalizePgSslMode(connectionString: string) {
-  // pg warns about non-standard sslmode semantics; using verify-full keeps the current
-  // behavior and avoids the warning for common hosted postgres URLs.
-  return connectionString.replace(
-    /([?&])sslmode=(prefer|require|verify-ca)\b/gi,
-    "$1sslmode=verify-full",
-  );
-}
 
 async function sleep(ms: number) {
   await new Promise((resolve) => {
@@ -108,15 +98,8 @@ async function main() {
     }
   };
 
-  const listener = new Client({
-    connectionString: normalizePgSslMode(databaseUrl),
-  });
-
   try {
-    await listener.connect();
-    await listener.query(`LISTEN ${channel}`);
-
-    listener.on("notification", () => {
+    await (sql as unknown as { listen: Function }).listen(channel, () => {
       void runBatch("notify");
     });
 
@@ -129,8 +112,9 @@ async function main() {
     }
   } finally {
     try {
-      listener.removeAllListeners();
-      await listener.end();
+      await (
+        sql as unknown as { listen?: { sql?: { end: Function } } }
+      ).listen?.sql?.end?.({ timeout: 0 });
     } catch {
       /* ignore */
     }

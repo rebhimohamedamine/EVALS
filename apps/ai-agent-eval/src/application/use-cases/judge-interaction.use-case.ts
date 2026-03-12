@@ -37,6 +37,7 @@ export type JudgeMetricInput = {
 
 export type JudgeResponse = {
   model: string;
+  overallConfidence: number | null;
   metrics: JudgeMetricInput[];
 };
 
@@ -132,9 +133,12 @@ export class JudgeInteractionUseCase {
           ${metric.score},
           ${metric.label ?? null},
           ${metric.reason ?? null},
-          ${this.sql.json(
-            (metric.details ?? {}) as unknown as postgres.JSONValue,
-          )}
+          ${this.sql.json({
+            ...(metric.details ?? {}),
+            ...(response.overallConfidence === null
+              ? {}
+              : { overall_confidence: response.overallConfidence }),
+          } as unknown as postgres.JSONValue)}
         )
         ON CONFLICT (interaction_id, metric_name, rubric_id, rubric_version)
         DO NOTHING

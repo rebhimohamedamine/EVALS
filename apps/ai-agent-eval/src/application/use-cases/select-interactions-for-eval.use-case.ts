@@ -10,6 +10,7 @@ export type InteractionForEval = {
 
 type InteractionEvalVersionRow = {
   interaction_id: InteractionId;
+  metric_name: string;
   rubric_id: string;
   rubric_version: string;
 };
@@ -47,7 +48,7 @@ export class SelectInteractionsForEvalUseCase {
         AND (${params.taskType ?? null}::text IS NULL OR i.task_type = ${
           params.taskType ?? null
         })
-      ORDER BY i.created_at DESC
+      ORDER BY i.created_at ASC
       LIMIT ${limit}
     `;
 
@@ -55,7 +56,7 @@ export class SelectInteractionsForEvalUseCase {
     if (candidates.length === 0) return [];
 
     const evalRows = await this.sql<InteractionEvalVersionRow[]>`
-      SELECT interaction_id, rubric_id, rubric_version
+      SELECT interaction_id, metric_name, rubric_id, rubric_version
       FROM interaction_evals
       WHERE interaction_id = ANY(${candidates.map((c) => c.id)})
     `;
@@ -72,11 +73,23 @@ export class SelectInteractionsForEvalUseCase {
       .filter((row) => {
         const rubric = getRubric(row.task_type);
         if (!rubric) return false;
+        const expectedMetricNames = new Set(rubric.metrics.map((m) => m.name));
         const existing = evalsByInteractionId.get(String(row.id)) ?? [];
-        return !existing.some(
-          (e) =>
-            e.rubric_id === rubric.id && e.rubric_version === rubric.version,
+
+        const existingMetricNames = new Set(
+          existing
+            .filter(
+              (e) =>
+                e.rubric_id === rubric.id &&
+                e.rubric_version === rubric.version,
+            )
+            .map((e) => e.metric_name),
         );
+
+        for (const m of expectedMetricNames) {
+          if (!existingMetricNames.has(m)) return true;
+        }
+        return false;
       })
       .map((row) => ({
         id: row.id,

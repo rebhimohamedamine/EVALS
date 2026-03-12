@@ -8,6 +8,7 @@ type JudgeInput = Parameters<LLMJudgeClient["judge"]>[0];
 
 type RemoteJudgeResponse = {
   model: string;
+  overall_confidence?: number;
   metrics: Array<{
     metric_name: string;
     score: number;
@@ -30,10 +31,11 @@ class StubJudgeClient implements LLMJudgeClient {
 
     return {
       model: "stub-judge",
+      overallConfidence: 0.1,
       metrics: input.rubric.metrics.map((metric) => ({
         metricName: metric.name,
         score: 0.5,
-        label: "unknown",
+        label: "uncertain",
         reason: "stubbed judge",
         details: {},
       })),
@@ -53,13 +55,27 @@ class AzureJudgeClient implements LLMJudgeClient {
   async judge(input: JudgeInput): Promise<JudgeResponse> {
     const url = `https://${this.resourceName}.openai.azure.com/openai/deployments/${this.deployment}/chat/completions?api-version=${this.apiVersion}`;
 
-    const body = {
+    const temperatureRaw = process.env["JUDGE_TEMPERATURE"];
+    const topPRaw = process.env["JUDGE_TOP_P"];
+    const seedRaw = process.env["JUDGE_SEED"];
+    const responseFormat = process.env["JUDGE_RESPONSE_FORMAT"];
+
+    const body: Record<string, unknown> = {
       messages: [
         { role: "system", content: input.prompt.system },
         { role: "user", content: input.prompt.user },
       ],
       max_completion_tokens: 512,
     };
+
+    // Determinism knobs (opt-in; some Azure deployments reject these params).
+    if (temperatureRaw !== undefined)
+      body["temperature"] = Number(temperatureRaw);
+    if (topPRaw !== undefined) body["top_p"] = Number(topPRaw);
+    if (seedRaw !== undefined) body["seed"] = Number(seedRaw);
+    if (responseFormat === "json_object") {
+      body["response_format"] = { type: "json_object" };
+    }
 
     const res = await fetch(url, {
       method: "POST",
@@ -95,15 +111,26 @@ class AzureJudgeClient implements LLMJudgeClient {
     try {
       json = JSON.parse(content) as RemoteJudgeResponse;
     } catch (err) {
-      throw new Error(
-        `Failed to parse Azure judge JSON from message content: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        model: "azure-judge",
+        overallConfidence: 0.0,
+        metrics: input.rubric.metrics.map((m) => ({
+          metricName: m.name,
+          score: 0.5,
+          label: "uncertain",
+          reason: `invalid judge JSON: ${message}`,
+          details: { raw: content.slice(0, 2000) },
+        })),
+      };
     }
 
     return {
       model: json.model,
+      overallConfidence:
+        typeof json.overall_confidence === "number"
+          ? json.overall_confidence
+          : null,
       metrics: json.metrics.map((m) => ({
         metricName: m.metric_name,
         score: m.score,
@@ -165,6 +192,10 @@ class HttpLLMJudgeClient implements LLMJudgeClient {
 
     return {
       model: json.model,
+      overallConfidence:
+        typeof json.overall_confidence === "number"
+          ? json.overall_confidence
+          : null,
       metrics: json.metrics.map((m) => ({
         metricName: m.metric_name,
         score: m.score,
@@ -196,6 +227,12 @@ export function createLLMJudgeClient(): LLMJudgeClient {
       azureDeployment,
       azureApiKey,
       azureApiVersion,
+    );
+  }
+
+  if (process.env["NODE_ENV"] === "production") {
+    throw new Error(
+      "[judge] No judge configured. Set JUDGE_API_URL or AZURE_* env vars.",
     );
   }
 

@@ -12,5 +12,6 @@ logger.info(
 
 export default {
   port,
+  idleTimeout: Number(process.env["IDLE_TIMEOUT_SECONDS"] ?? 30),
   fetch: app.fetch,
 };

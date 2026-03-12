@@ -33,6 +33,19 @@ describe("SelectInteractionsForEvalUseCase", () => {
         return [
           {
             interaction_id: interactionId,
+            metric_name: "correctness",
+            rubric_id: "code_help_v1",
+            rubric_version: "1.0.0",
+          },
+          {
+            interaction_id: interactionId,
+            metric_name: "helpfulness",
+            rubric_id: "code_help_v1",
+            rubric_version: "1.0.0",
+          },
+          {
+            interaction_id: interactionId,
+            metric_name: "safety",
             rubric_id: "code_help_v1",
             rubric_version: "1.0.0",
           },
@@ -70,6 +83,7 @@ describe("SelectInteractionsForEvalUseCase", () => {
         return [
           {
             interaction_id: interactionId,
+            metric_name: "correctness",
             rubric_id: "code_help_v1",
             rubric_version: "0.9.0",
           },
