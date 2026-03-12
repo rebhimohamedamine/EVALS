@@ -58,8 +58,7 @@ class AzureJudgeClient implements LLMJudgeClient {
         { role: "system", content: input.prompt.system },
         { role: "user", content: input.prompt.user },
       ],
-      temperature: 0,
-      max_tokens: 512,
+      max_completion_tokens: 512,
     };
 
     const res = await fetch(url, {
@@ -72,8 +71,11 @@ class AzureJudgeClient implements LLMJudgeClient {
     });
 
     if (!res.ok) {
+      const text = await res.text().catch(() => "");
       throw new Error(
-        `Azure judge request failed with status ${res.status}: ${res.statusText}`,
+        `Azure judge request failed with status ${res.status}: ${res.statusText}${
+          text ? ` | body: ${text}` : ""
+        }`,
       );
     }
 
