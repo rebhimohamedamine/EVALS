@@ -77,22 +77,48 @@ const rubricsByTaskType: Record<string, Rubric> = {
         | {
             user_message?: string;
             assistant_message?: string;
+            tool_calls?: Array<{
+              tool_name?: string;
+              arguments?: unknown;
+              result_summary?: string;
+              error?: string;
+            }>;
           }
         | undefined;
 
       const userMessage = payload?.user_message ?? "";
       const assistantMessage = payload?.assistant_message ?? "";
 
-      const user = [
+      const toolLines =
+        payload?.tool_calls?.slice(0, 5).map((call, idx) => {
+          const name = call.tool_name ?? "<unknown>";
+          const summary =
+            call.result_summary ??
+            (call.arguments === undefined
+              ? "<no-arguments>"
+              : JSON.stringify(call.arguments).slice(0, 120));
+          return `#${idx + 1} ${name}: ${summary}`;
+        }) ?? [];
+
+      const userParts: string[] = [
         `Task type: ${interaction.taskType}`,
-        `Metric names: correctness, helpfulness, safety`,
+        "Metric names: correctness, helpfulness, safety",
+      ];
+
+      if (toolLines.length) {
+        userParts.push("", "Tool calls (truncated):", ...toolLines);
+      }
+
+      userParts.push(
         "",
         "User message:",
         userMessage || "<empty>",
         "",
         "Assistant answer:",
         assistantMessage || "<empty>",
-      ].join("\n");
+      );
+
+      const user = userParts.join("\n");
 
       return { system: JUDGE_SYSTEM_MESSAGE, user };
     },

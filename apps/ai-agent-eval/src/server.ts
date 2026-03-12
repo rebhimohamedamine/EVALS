@@ -31,7 +31,7 @@ export function createApp() {
   app.route("/interactions", createInteractionIngestRoutes(sql));
 
   // Evaluation API
-  app.route("/evaluation", createEvaluationRoutes(useCases));
+  app.route("/evaluation", createEvaluationRoutes(useCases, sql));
 
   return app;
 }

@@ -25,7 +25,7 @@ async function main() {
   const sql = postgres(databaseUrl);
   const selector = new SelectInteractionsForEvalUseCase(sql);
   const judgeClient = createLLMJudgeClient();
-  const judgeUseCase = new JudgeInteractionUseCase(sql, judgeClient);
+  const judgeUseCase = new JudgeInteractionUseCase(sql, judgeClient, logger);
 
   logger.info(
     {
@@ -72,9 +72,32 @@ async function main() {
 
       for (const interaction of interactions) {
         try {
+          logger.debug(
+            {
+              interactionId: interaction.id,
+              taskType: interaction.taskType,
+              env: interaction.env,
+            },
+            "[judge-worker] JudgeInteractionUseCase.execute.start",
+          );
+
           const result = await judgeUseCase.execute({
             interactionId: interaction.id,
           });
+
+          logger.debug(
+            {
+              interactionId: interaction.id,
+              metricCount: result.metrics.length,
+              metrics: result.metrics.map((m) => ({
+                metric: m.metric,
+                score: m.score,
+                passed: m.passed,
+              })),
+            },
+            "[judge-worker] JudgeInteractionUseCase.execute.finish",
+          );
+
           logger.info(
             {
               interactionId: interaction.id,

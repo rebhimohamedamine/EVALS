@@ -218,6 +218,65 @@ Responsibilities:
   - Enqueues evaluation jobs:
     - Each job references `interaction_id` and `task_type`.
 
+### 5.3 LLM-as-judge online evals (env + smoke tests)
+
+Required env vars for the `apps/ai-agent-eval` service:
+
+- Core:
+  - `DATABASE_URL`: Postgres URL (same DB used for `interactions` / `interaction_evals`).
+  - `INTERACTION_EVAL_ENVS`: comma-separated envs to evaluate, for example `prod,staging`.
+- Judge backend (pick **one** of):
+  - HTTP judge:
+    - `JUDGE_API_URL`: base URL of external judge API.
+    - `JUDGE_API_KEY`: optional bearer token for that API.
+  - Azure judge:
+    - `AZURE_API_KEY`: Azure OpenAI key.
+    - `AZURE_RESOURCE_NAME`: Azure resource name (for example, `guepard-agent-rs`).
+    - `AZURE_OPENAI_DEPLOYMENT`: deployment name (for example, `gpt-5.2-chat`).
+    - `AZURE_API_VERSION`: API version string that works for that deployment.
+- Optional tuning (Azure only, enable only if your model supports them):
+  - `JUDGE_TEMPERATURE`
+  - `JUDGE_TOP_P`
+  - `JUDGE_SEED`
+  - `JUDGE_RESPONSE_FORMAT` (set to `json_object` to request JSON-formatted answers).
+
+Dev-only reset helper (to clear online eval data before a new test run):
+
+- Script (inside `apps/ai-agent-eval`):
+  - `pnpm db:reset-online-evals`
+- Effect:
+  - Runs `TRUNCATE interaction_evals, interactions RESTART IDENTITY CASCADE;` against `DATABASE_URL`.
+  - **Never** run this in production; it wipes all online interactions + evals.
+
+Smoke test sequence for LLM-as-judge:
+
+1. Ensure `apps/ai-agent-eval/.env` has:
+   - correct `DATABASE_URL` (points to a DB you are happy to wipe for tests),
+   - `INTERACTION_EVAL_ENVS=prod` (or includes the env you will send),
+   - either HTTP judge vars or Azure judge vars wired exactly like your main agent host.
+2. Reset online eval data (optional but recommended for tests):
+   - `pnpm --filter ai-agent-eval db:reset-online-evals`
+3. Start the eval API and judge worker:
+   - `pnpm --filter ai-agent-eval dev`
+   - `pnpm --filter ai-agent-eval worker:judge`
+4. POST a realistic interaction for a rubric-backed `task_type` (for example, `code_help`):
+   - `POST http://localhost:4097/interactions/ingest-interactions` with:
+     - `env: "prod"` (or one of `INTERACTION_EVAL_ENVS`),
+     - payload containing `user_message` and `assistant_message` fields expected by the rubric.
+5. Wait a few seconds for the worker to process.
+6. Verify results:
+   - Query DB: check that `interaction_evals` now has rows for that `interaction_id` and all rubric metrics.
+   - Or use the LLM Judge UI (`/llm-judge`) to confirm scores and reasons are visible.
+
+Troubleshooting Azure judge:
+
+- If the worker logs `Azure judge request failed with status 400`:
+  - Reuse the **same** `AZURE_*` values that work in your main agent host.
+  - Manually run a `curl` against:
+    - `https://${AZURE_RESOURCE_NAME}.openai.azure.com/openai/deployments/${AZURE_OPENAI_DEPLOYMENT}/chat/completions?api-version=${AZURE_API_VERSION}`
+  - Once that returns `200 OK` with a normal completion, copy the exact env combo into `apps/ai-agent-eval/.env`.
+
+
 ### 5.3 Rubrics
 
 Rubrics are defined in this repo (JSON/YAML or code), keyed by `task_type`:

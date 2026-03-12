@@ -14,6 +14,7 @@
     "test": "vitest run --logHeapUsage --coverage --silent",
     "test:watch": "vitest",
     "db:migrate": "bun run src/infrastructure/persistence/migrate.ts",
+    "db:reset-online-evals": "bun run src/scripts/reset-online-evals.ts",
     "worker:judge": "bun run src/workers/judge-interactions.worker.ts"
   },
   "dependencies": {
