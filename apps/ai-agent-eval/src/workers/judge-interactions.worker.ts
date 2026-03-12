@@ -1,8 +1,18 @@
 import postgres from "postgres";
+import { Client } from "pg";
 import { getLogger } from "../lib/logger";
 import { SelectInteractionsForEvalUseCase } from "../application/use-cases/select-interactions-for-eval.use-case";
 import { JudgeInteractionUseCase } from "../application/use-cases/judge-interaction.use-case";
 import { createLLMJudgeClient } from "../infrastructure/adapters/llm-judge-client.adapter";
+
+function normalizePgSslMode(connectionString: string) {
+  // pg warns about non-standard sslmode semantics; using verify-full keeps the current
+  // behavior and avoids the warning for common hosted postgres URLs.
+  return connectionString.replace(
+    /([?&])sslmode=(prefer|require|verify-ca)\b/gi,
+    "$1sslmode=verify-full",
+  );
+}
 
 async function sleep(ms: number) {
   await new Promise((resolve) => {
@@ -37,20 +47,36 @@ async function main() {
   );
 
   const runOnce = loopMode === "once";
+  const channel = "interactions_ingested";
 
-  try {
-    while (true) {
+  let isRunning = false;
+  let pendingWake = false;
+  let hadWorkLastCycle = false;
+
+  const runBatch = async (reason: "notify" | "poll" | "start") => {
+    if (isRunning) {
+      pendingWake = true;
+      return;
+    }
+
+    isRunning = true;
+    try {
       const interactions = await selector.execute({ limit: batchSize });
 
       if (!interactions.length) {
-        logger.info("[judge-worker] No interactions to judge");
-        if (runOnce) break;
-        await sleep(sleepMs);
-        continue;
+        if (hadWorkLastCycle) {
+          logger.info(
+            { reason },
+            "[judge-worker] No interactions to judge (idle)",
+          );
+        }
+        hadWorkLastCycle = false;
+        return;
       }
 
+      hadWorkLastCycle = true;
       logger.info(
-        { count: interactions.length },
+        { count: interactions.length, reason },
         "[judge-worker] Judging interactions",
       );
 
@@ -73,11 +99,41 @@ async function main() {
           );
         }
       }
+    } finally {
+      isRunning = false;
+      if (pendingWake) {
+        pendingWake = false;
+        await runBatch("notify");
+      }
+    }
+  };
 
-      if (runOnce) break;
+  const listener = new Client({
+    connectionString: normalizePgSslMode(databaseUrl),
+  });
+
+  try {
+    await listener.connect();
+    await listener.query(`LISTEN ${channel}`);
+
+    listener.on("notification", () => {
+      void runBatch("notify");
+    });
+
+    await runBatch("start");
+    if (runOnce) return;
+
+    while (true) {
       await sleep(sleepMs);
+      await runBatch("poll");
     }
   } finally {
+    try {
+      listener.removeAllListeners();
+      await listener.end();
+    } catch {
+      /* ignore */
+    }
     await sql.end();
   }
 

@@ -40,7 +40,7 @@ class StubJudgeClient implements LLMJudgeClient {
     };
   }
 }
-//TODO: To be abstracted for multiple models 
+//TODO: To be abstracted for multiple models
 
 class AzureJudgeClient implements LLMJudgeClient {
   constructor(

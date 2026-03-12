@@ -89,6 +89,13 @@ export function createInteractionIngestRoutes(sql: postgres.Sql | undefined) {
             ON CONFLICT (id) DO NOTHING
           `;
           stored += 1;
+          try {
+            // Best-effort: wake up judge workers without polling.
+            // eslint-disable-next-line no-await-in-loop
+            await sql`SELECT pg_notify('interactions_ingested', ${String(id)})`;
+          } catch {
+            /* non-fatal */
+          }
         } catch {
           // For now, skip invalid rows and continue
           // In the future we can add DLQ / logging here.

@@ -8,6 +8,12 @@ export type InteractionForEval = {
   env: InteractionEnv;
 };
 
+type InteractionEvalVersionRow = {
+  interaction_id: InteractionId;
+  rubric_id: string;
+  rubric_version: string;
+};
+
 export type SelectInteractionsForEvalParams = {
   limit: number;
   taskType?: string;
@@ -41,17 +47,37 @@ export class SelectInteractionsForEvalUseCase {
         AND (${params.taskType ?? null}::text IS NULL OR i.task_type = ${
           params.taskType ?? null
         })
-        AND NOT EXISTS (
-          SELECT 1
-          FROM interaction_evals e
-          WHERE e.interaction_id = i.id
-        )
       ORDER BY i.created_at DESC
       LIMIT ${limit}
     `;
 
-    return rows
-      .filter((row) => getRubric(row.task_type) !== null)
+    const candidates = rows.filter((row) => getRubric(row.task_type) !== null);
+    if (candidates.length === 0) return [];
+
+    const evalRows = await this.sql<InteractionEvalVersionRow[]>`
+      SELECT interaction_id, rubric_id, rubric_version
+      FROM interaction_evals
+      WHERE interaction_id = ANY(${candidates.map((c) => c.id)})
+    `;
+
+    const evalsByInteractionId = new Map<string, InteractionEvalVersionRow[]>();
+    for (const r of evalRows) {
+      const key = String(r.interaction_id);
+      const list = evalsByInteractionId.get(key) ?? [];
+      list.push(r);
+      evalsByInteractionId.set(key, list);
+    }
+
+    return candidates
+      .filter((row) => {
+        const rubric = getRubric(row.task_type);
+        if (!rubric) return false;
+        const existing = evalsByInteractionId.get(String(row.id)) ?? [];
+        return !existing.some(
+          (e) =>
+            e.rubric_id === rubric.id && e.rubric_version === rubric.version,
+        );
+      })
       .map((row) => ({
         id: row.id,
         taskType: row.task_type,
