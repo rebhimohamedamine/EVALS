@@ -1,12 +1,12 @@
-import postgres from 'postgres';
-import { PostgresTraceRepository } from './persistence/postgres-trace.repository';
-import { JsonFileTraceRepository } from './persistence/json-file-trace.repository';
-import { PostgresDatasetRepository } from './persistence/postgres-dataset.repository';
-import { JsonFileDatasetRepository } from './persistence/json-file-dataset.repository';
-import { PostgresEvaluationRepository } from './persistence/postgres-evaluation.repository';
-import { JsonFileEvaluationRepository } from './persistence/json-file-evaluation.repository';
-import { getDataDir } from './persistence/json-file-store';
-import { HttpAgentExecutorAdapter } from './adapters/http-agent-executor.adapter';
+import postgres from "postgres";
+import { PostgresTraceRepository } from "./persistence/postgres-trace.repository";
+import { JsonFileTraceRepository } from "./persistence/json-file-trace.repository";
+import { PostgresDatasetRepository } from "./persistence/postgres-dataset.repository";
+import { JsonFileDatasetRepository } from "./persistence/json-file-dataset.repository";
+import { PostgresEvaluationRepository } from "./persistence/postgres-evaluation.repository";
+import { JsonFileEvaluationRepository } from "./persistence/json-file-evaluation.repository";
+import { getDataDir } from "./persistence/json-file-store";
+import { HttpAgentExecutorAdapter } from "./adapters/http-agent-executor.adapter";
 import {
   CreateTraceUseCase,
   AddStepUseCase,
@@ -25,15 +25,15 @@ import {
   ListEvaluationResultsUseCase,
   CreateDatasetFromTracesUseCase,
   EvaluateTracesDirectlyUseCase,
-} from '../application';
+} from "../application";
 
 // ─── Wire once, reuse everywhere ─────────────────────────────────────────────
 
 let container: ReturnType<typeof buildContainer> | undefined;
 
 function buildContainer() {
-  const databaseUrl = process.env['DATABASE_URL'];
-  const agentUrl = process.env['AGENT_URL'] ?? 'http://localhost:3000';
+  const databaseUrl = process.env["DATABASE_URL"];
+  const agentUrl = process.env["AGENT_URL"] ?? "http://localhost:3000";
 
   const sql = databaseUrl ? postgres(databaseUrl) : undefined;
 
@@ -58,6 +58,7 @@ function buildContainer() {
   }
 
   return {
+    sql,
     useCases: {
       // ── Tracing ────────────────────────────────────────────────────────────
       createTrace: new CreateTraceUseCase(traceRepository),

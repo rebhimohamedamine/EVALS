@@ -1,4 +1,11 @@
+<<<<<<< HEAD
 import type { AgentExecutorPort, AgentResponse } from '../../domain/ports/agent-executor.port';
+=======
+import type {
+  AgentExecutorPort,
+  AgentResponse,
+} from "../../domain/ports/agent-executor.port";
+>>>>>>> origin/standalone-evals
 
 // ─── HTTP Adapter ─────────────────────────────────────────────────────────────
 // Calls an external agent chat endpoint.
@@ -10,8 +17,8 @@ export class HttpAgentExecutorAdapter implements AgentExecutorPort {
 
   async executeAgent(input: string, context: string | null): Promise<AgentResponse> {
     const res = await fetch(this.agentUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: input, context: context ?? undefined }),
     });
 
@@ -19,8 +26,17 @@ export class HttpAgentExecutorAdapter implements AgentExecutorPort {
       throw new Error(`Agent HTTP error ${res.status}: ${await res.text()}`);
     }
 
+<<<<<<< HEAD
     const json = (await res.json()) as { output?: string; message?: string; content?: string };
     const output = json.output ?? json.message ?? json.content ?? '';
+=======
+    const json = (await res.json()) as {
+      output?: string;
+      message?: string;
+      content?: string;
+    };
+    const output = json.output ?? json.message ?? json.content ?? "";
+>>>>>>> origin/standalone-evals
     return { output: String(output) };
   }
 }

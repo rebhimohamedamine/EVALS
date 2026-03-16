@@ -1,6 +1,12 @@
 packages:
+<<<<<<< HEAD
   - apps/*
   - packages/*
+=======
+  - apps/ai-agent-eval
+  - apps/ai-agent-eval-ui
+  - tooling/evals
+>>>>>>> origin/standalone-evals
 
 catalog:
   react: ^19.0.0

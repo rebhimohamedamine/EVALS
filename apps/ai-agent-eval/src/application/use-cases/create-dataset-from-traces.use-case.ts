@@ -1,10 +1,10 @@
-import type { TraceRepository } from '../../domain/ports/trace-repository.port';
-import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
-import type { TraceId } from '../../domain/trace';
-import { createDataset, createDatasetExample } from '../../domain/evaluation';
-import type { Dataset, DatasetExample } from '../../domain/evaluation';
-import type { DatasetId } from '../../domain/evaluation';
-import { TraceNotFoundError } from '../errors';
+import type { TraceRepository } from "../../domain/ports/trace-repository.port";
+import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
+import type { TraceId } from "../../domain/trace";
+import { createDataset, createDatasetExample } from "../../domain/evaluation";
+import type { Dataset, DatasetExample } from "../../domain/evaluation";
+import type { DatasetId } from "../../domain/evaluation";
+import { TraceNotFoundError } from "../errors";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -45,14 +45,14 @@ export class CreateDatasetFromTracesUseCase {
       if (!trace) throw new TraceNotFoundError(ex.traceId as TraceId);
 
       const inputStr =
-        typeof trace.input === 'string'
+        typeof trace.input === "string"
           ? trace.input
           : JSON.stringify(trace.input);
 
       const example = createDatasetExample({
         datasetId: dataset.id as DatasetId,
         input: inputStr,
-        context: String(trace.metadata['conversationSlug'] ?? trace.projectId),
+        context: String(trace.metadata["conversationSlug"] ?? trace.projectId),
         goldenOutput: ex.goldenOutput,
         metadata: {
           traceId: ex.traceId,

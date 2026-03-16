@@ -1,5 +1,13 @@
+<<<<<<< HEAD
 import type { TraceRepository, ListTracesFilter } from '../../domain/ports/trace-repository.port';
 import type { Trace, TraceId } from '../../domain/trace';
+=======
+import type {
+  TraceRepository,
+  ListTracesFilter,
+} from "../../domain/ports/trace-repository.port";
+import type { Trace, TraceId } from "../../domain/trace";
+>>>>>>> origin/standalone-evals
 
 /**
  * In-memory repository — used when DATABASE_URL is not set.

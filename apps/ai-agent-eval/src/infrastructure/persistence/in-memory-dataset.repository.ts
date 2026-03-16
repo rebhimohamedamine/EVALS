@@ -1,5 +1,15 @@
+<<<<<<< HEAD
 import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
 import type { Dataset, DatasetId, DatasetExample, DatasetExampleId } from '../../domain/evaluation';
+=======
+import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
+import type {
+  Dataset,
+  DatasetId,
+  DatasetExample,
+  DatasetExampleId,
+} from "../../domain/evaluation";
+>>>>>>> origin/standalone-evals
 
 export class InMemoryDatasetRepository implements DatasetRepository {
   private readonly datasets = new Map<string, Dataset>();

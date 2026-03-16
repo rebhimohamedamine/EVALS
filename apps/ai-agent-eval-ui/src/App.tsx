@@ -7,6 +7,7 @@ import TracesTable from './components/TracesTable';
 import TimelinePanel from './components/TimelinePanel';
 import CreateEvalFlow from './components/CreateEvalFlow';
 import Dashboard from './components/Dashboard';
+import LlmJudgeView from './components/LlmJudgeView';
 
 const LOOKBACK_OPTIONS = ['1h', '3h', '6h', '12h', '24h'];
 const LIMIT_OPTIONS = [20, 50, 100];
@@ -16,8 +17,10 @@ const STATUS_OPTIONS = [
   { value: 'error', label: 'Error' },
 ];
 
+type Page = 'dashboard' | 'tracing' | 'evaluation' | 'llm-judge';
+
 export default function App() {
-  const [activePage, setActivePage] = useState<'dashboard' | 'tracing' | 'evaluation'>('dashboard');
+  const [activePage, setActivePage] = useState<Page>('dashboard');
   const [showEvalFlow, setShowEvalFlow] = useState(false);
   const [lookback, setLookback] = useState('6h');
   const [limit, setLimit] = useState(50);
@@ -238,6 +241,21 @@ export default function App() {
           </span>
           <span className="sidebar-text">Evaluation</span>
         </button>
+        <button
+          className={`sidebar-item${activePage === 'llm-judge' ? ' active' : ''}`}
+          title="LLM Judge"
+          onClick={() => setActivePage('llm-judge')}
+        >
+          <span className="sidebar-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" role="img" aria-label="LLM Judge">
+              <path
+                d="M11 4h2v3h4v2h-1.1l1.8 6H20v2h-5v-2h1.1L14 9H10L7.9 15H9v2H4v-2h1.3l1.8-6H6V7h4V4Z"
+                fill="currentColor"
+              />
+            </svg>
+          </span>
+          <span className="sidebar-text">LLM Judge</span>
+        </button>
       </nav>
       <div className="content">
         {activePage === 'dashboard' ? (
@@ -352,7 +370,7 @@ export default function App() {
               </div>
             </div>
           </div>
-        ) : (
+        ) : activePage === 'tracing' ? (
           <>
         <div className="page-header">
           <div className="page-title">Tracing</div>
@@ -494,6 +512,8 @@ export default function App() {
           </>
         )}
           </>
+        ) : (
+          <LlmJudgeView />
         )}
       </div>
       <div className={`panel${traceDetail ? ' open' : ''}`}>

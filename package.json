@@ -1,5 +1,33 @@
 {
+<<<<<<< HEAD
   "name": "qwery-eval",
+=======
+  "name": "evals-service",
+  "description": "Standalone AI agent evals service",
+  "homepage": "https://qwery.run",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/qwery-run/qwery-core"
+  },
+  "bugs": {
+    "url": "https://github.com/qwery-run/qwery-core/issues"
+  },
+  "keywords": [
+    "ai",
+    "agentic-ai",
+    "database",
+    "sql",
+    "data-engineering",
+    "mysql",
+    "mongodb",
+    "nosql",
+    "clickhouse",
+    "postgresql",
+    "sqlserver",
+    "duckdb"
+  ],
+  "license": "ELv2",
+>>>>>>> origin/standalone-evals
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -13,5 +41,96 @@
   "packageManager": "pnpm@10.18.1",
   "engines": {
     "node": ">=22.x"
+<<<<<<< HEAD
+=======
+  },
+  "author": {
+    "url": "https://guepard.run",
+    "name": "Guepard Inc."
+  },
+  "scripts": {
+    "dev": "pnpm --filter ai-agent-eval dev",
+    "db:migrate": "pnpm --filter ai-agent-eval db:migrate",
+    "format": "pnpm --filter ai-agent-eval format",
+    "format:fix": "pnpm --filter ai-agent-eval format:fix",
+    "lint": "pnpm --filter ai-agent-eval lint",
+    "lint:fix": "pnpm --filter ai-agent-eval lint:fix",
+    "typecheck": "pnpm --filter ai-agent-eval typecheck",
+    "test": "pnpm --filter ai-agent-eval test",
+    "check": "pnpm format:fix && pnpm format && pnpm lint && pnpm typecheck && pnpm test"
+  },
+  "packageManager": "pnpm@10.18.1",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@duckdb/node-api",
+      "@sentry/cli",
+      "@tailwindcss/oxide",
+      "core-js",
+      "core-js-pure",
+      "electron",
+      "esbuild",
+      "msw",
+      "onnxruntime-node",
+      "protobufjs",
+      "sentry",
+      "sharp",
+      "@swc/core",
+      "unrs-resolver"
+    ]
+  },
+  "devDependencies": {
+    "@manypkg/cli": "^0.25.1",
+    "@opentelemetry/api": "^1.9.0",
+    "@trivago/prettier-plugin-sort-imports": "^5.2.2",
+    "@turbo/gen": "^2.6.0",
+    "@types/node": "catalog:",
+    "@types/semver": "^7.5.8",
+    "cross-env": "^10.1.0",
+    "esbuild": "^0.27.1",
+    "playwright": "^1.56.1",
+    "prettier": "^3.6.2",
+    "prettier-plugin-tailwindcss": "^0.7.1",
+    "semver": "^7.7.1",
+    "ts-node": "^10.9.2",
+    "turbo": "^2.6.0",
+    "typescript": "catalog:"
+  },
+  "overrides": {
+    "react-is": "19.0.0",
+    "p-map": "^7.0.4",
+    "@codemirror/state": "^6.4.0",
+    "@codemirror/view": "^6.38.6",
+    "@codemirror/commands": "^6.4.0",
+    "@codemirror/language": "^6.10.0",
+    "@codemirror/lang-text": "^6.0.1"
+  },
+  "workspaces": {
+    "packages": [
+      "apps/*",
+      "packages/**",
+      "tooling/*"
+    ],
+    "catalog": {
+      "@storybook/react": "^8.6.14",
+      "@storybook/react-vite": "^8.6.14",
+      "@tanstack/react-query": "5.90.12",
+      "@tanstack/react-query-devtools": "5.91.1",
+      "@types/node": "24.9.2",
+      "@types/react": "19.2.3",
+      "@types/react-dom": "19.2.3",
+      "@vitest/coverage-istanbul": "^4.0.18",
+      "ai": "6.0.58",
+      "date-fns": "^4.1.0",
+      "msw": "^2.12.4",
+      "react": "19.2.3",
+      "react-dom": "19.2.3",
+      "react-router": "^7.13.0",
+      "typescript": "^5.9.3",
+      "uuid": "^11.0.3",
+      "vite": "^7.1.12",
+      "vitest": "^4.0.18",
+      "zod": "^4.0.0"
+    }
+>>>>>>> origin/standalone-evals
   }
 }

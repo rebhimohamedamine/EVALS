@@ -1,5 +1,5 @@
-import type { Dataset } from '../../domain/evaluation';
-import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
+import type { Dataset } from "../../domain/evaluation";
+import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 
 export class ListDatasetsUseCase {
   constructor(private readonly repository: DatasetRepository) {}

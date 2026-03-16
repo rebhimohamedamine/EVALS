@@ -1,8 +1,8 @@
-import { Hono } from 'hono';
-import type { GetTraceUseCase } from '../../application/use-cases/get-trace.use-case';
-import type { ListTracesUseCase } from '../../application/use-cases/list-traces.use-case';
-import { TraceNotFoundError } from '../../application/errors';
-import type { Trace, StepType, TraceId } from '../../domain/trace';
+import { Hono } from "hono";
+import type { GetTraceUseCase } from "../../application/use-cases/get-trace.use-case";
+import type { ListTracesUseCase } from "../../application/use-cases/list-traces.use-case";
+import { TraceNotFoundError } from "../../application/errors";
+import type { Trace, StepType, TraceId } from "../../domain/trace";
 
 // ─── Types matching the dashboard's expected wire format ─────────────────────
 
@@ -12,7 +12,7 @@ type DashboardSpan = {
   operationName: string;
   startTimeUs: number;
   durationMs: number;
-  status: 'ok' | 'error';
+  status: "ok" | "error";
   attributes: Record<string, string>;
   events: Array<{ name: string; timestamp: string }>;
 };
@@ -26,7 +26,7 @@ type DashboardTraceListItem = {
   model: string;
   spanCount: number;
   durationMs: number;
-  status: 'ok' | 'error';
+  status: "ok" | "error";
   tokens: { total: number };
   toolCalls: string[];
 };
@@ -44,30 +44,37 @@ function parseLookback(lookback: string): number {
   const m = lookback.match(/^(\d+)(m|h|d)$/);
   if (!m) return 6 * 3_600_000;
   const n = Number(m[1]);
-  if (m[2] === 'm') return n * 60_000;
-  if (m[2] === 'h') return n * 3_600_000;
-  if (m[2] === 'd') return n * 86_400_000;
+  if (m[2] === "m") return n * 60_000;
+  if (m[2] === "h") return n * 3_600_000;
+  if (m[2] === "d") return n * 86_400_000;
   return 6 * 3_600_000;
 }
 
 function stringify(v: unknown): string {
-  if (v == null) return '';
-  return typeof v === 'string' ? v : JSON.stringify(v, null, 2);
+  if (v == null) return "";
+  return typeof v === "string" ? v : JSON.stringify(v, null, 2);
 }
 
 const STEP_KIND: Record<StepType, string> = {
-  llm_call: 'llm',
-  tool_call: 'tool',
-  retrieval: 'retriever',
-  reasoning: 'agent',
-  custom: 'agent',
+  llm_call: "llm",
+  tool_call: "tool",
+  retrieval: "retriever",
+  reasoning: "agent",
+  custom: "agent",
 };
 
 // ─── Domain → Dashboard adapters ─────────────────────────────────────────────
 
 function toListItem(trace: Trace): DashboardTraceListItem {
+<<<<<<< HEAD
   const convId = String(trace.metadata['conversationId'] ?? trace.projectId);
   const convSlug = String(trace.metadata['conversationSlug'] ?? trace.projectId);
+=======
+  const convId = String(trace.metadata["conversationId"] ?? trace.projectId);
+  const convSlug = String(
+    trace.metadata["conversationSlug"] ?? trace.projectId,
+  );
+>>>>>>> origin/standalone-evals
   return {
     traceId: trace.id,
     conversationId: convId,
@@ -77,9 +84,15 @@ function toListItem(trace: Trace): DashboardTraceListItem {
     model: trace.modelName,
     spanCount: trace.steps.length + 1,
     durationMs: trace.totalLatencyMs,
-    status: trace.status === 'failed' ? 'error' : 'ok',
+    status: trace.status === "failed" ? "error" : "ok",
     tokens: { total: trace.totalTokenUsage.totalTokens },
+<<<<<<< HEAD
     toolCalls: trace.steps.filter((s) => s.type === 'tool_call').map((s) => s.name),
+=======
+    toolCalls: trace.steps
+      .filter((s) => s.type === "tool_call")
+      .map((s) => s.name),
+>>>>>>> origin/standalone-evals
   };
 }
 
@@ -87,20 +100,29 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
   const rootSpan: DashboardSpan = {
     spanId: trace.id,
     parentSpanId: null,
-    operationName: 'agent.run',
+    operationName: "agent.run",
     startTimeUs: trace.startedAt.getTime() * 1000,
     durationMs: 1,
-    status: trace.status === 'failed' ? 'error' : 'ok',
+    status: trace.status === "failed" ? "error" : "ok",
     attributes: {
-      'openinference.span.kind': 'agent',
-      'agent.id': trace.projectId,
-      'llm.model_name': trace.modelName,
-      'agent.version': trace.agentVersion,
-      'input.value': stringify(trace.input),
-      'output.value': stringify(trace.output),
+      "openinference.span.kind": "agent",
+      "agent.id": trace.projectId,
+      "llm.model_name": trace.modelName,
+      "agent.version": trace.agentVersion,
+      "input.value": stringify(trace.input),
+      "output.value": stringify(trace.output),
     },
     events: trace.error
+<<<<<<< HEAD
       ? [{ name: 'error', timestamp: (trace.endedAt ?? trace.startedAt).toISOString() }]
+=======
+      ? [
+          {
+            name: "error",
+            timestamp: (trace.endedAt ?? trace.startedAt).toISOString(),
+          },
+        ]
+>>>>>>> origin/standalone-evals
       : [],
   };
 
@@ -112,38 +134,55 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
 
   const stepSpans: DashboardSpan[] = orderedSteps.map((step) => {
     const operationName =
-      step.type === 'llm_call'
-        ? 'llm.call'
-        : step.type === 'tool_call'
+      step.type === "llm_call"
+        ? "llm.call"
+        : step.type === "tool_call"
           ? `tool.${step.name}`
-          : step.type === 'retrieval'
+          : step.type === "retrieval"
             ? `retrieval.${step.name}`
             : step.name;
 
     const normalizedDurationMs =
-      step.type === 'custom' && step.name === 'query'
+      step.type === "custom" && step.name === "query"
         ? 1
         : Math.max(1, Math.round(step.latencyMs));
     const startTimeUs = baseStartUs + cursorMs * 1000;
     cursorMs += normalizedDurationMs;
 
     const customKind =
+<<<<<<< HEAD
       step.type === 'custom' && (step.name === 'datasources' || step.name === 'tools')
         ? 'retriever'
         : STEP_KIND[step.type] ?? 'chain';
+=======
+      step.type === "custom" &&
+      (step.name === "datasources" || step.name === "tools")
+        ? "retriever"
+        : (STEP_KIND[step.type] ?? "chain");
+>>>>>>> origin/standalone-evals
     const attributes: Record<string, string> = {
-      'openinference.span.kind': customKind,
-      'input.value': stringify(step.input),
-      'output.value': stringify(step.output),
+      "openinference.span.kind": customKind,
+      "input.value": stringify(step.input),
+      "output.value": stringify(step.output),
     };
-    if (step.type === 'llm_call') attributes['llm.model_name'] = step.name;
+    if (step.type === "llm_call") attributes["llm.model_name"] = step.name;
     if (step.tokenUsage) {
+<<<<<<< HEAD
       attributes['llm.token_count.prompt'] = String(step.tokenUsage.promptTokens);
       attributes['llm.token_count.completion'] = String(step.tokenUsage.completionTokens);
       attributes['llm.token_count.total'] = String(step.tokenUsage.totalTokens);
+=======
+      attributes["llm.token_count.prompt"] = String(
+        step.tokenUsage.promptTokens,
+      );
+      attributes["llm.token_count.completion"] = String(
+        step.tokenUsage.completionTokens,
+      );
+      attributes["llm.token_count.total"] = String(step.tokenUsage.totalTokens);
+>>>>>>> origin/standalone-evals
     }
     if (step.artifacts && step.artifacts.length > 0) {
-      attributes['artifacts'] = JSON.stringify(step.artifacts);
+      attributes["artifacts"] = JSON.stringify(step.artifacts);
     }
     for (const [k, v] of Object.entries(step.metadata)) attributes[k] = String(v);
 
@@ -153,10 +192,10 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
       operationName,
       startTimeUs,
       durationMs: normalizedDurationMs,
-      status: step.error ? 'error' : 'ok',
+      status: step.error ? "error" : "ok",
       attributes,
       events: step.error
-        ? [{ name: 'error', timestamp: step.endedAt.toISOString() }]
+        ? [{ name: "error", timestamp: step.endedAt.toISOString() }]
         : [],
     };
   });
@@ -533,21 +572,21 @@ export function createDashboardRoutes(useCases: DashboardUseCases) {
   const app = new Hono();
 
   // ─── Serve dashboard UI ────────────────────────────────────────────────────
-  app.get('/', (c) => c.html(DASHBOARD_HTML));
+  app.get("/", (c) => c.html(DASHBOARD_HTML));
 
   // ─── Serve dashboard JS (external file — avoids VS Code webview CSP issue) ─
-  app.get('/assets/app.js', (c) => {
-    c.header('Content-Type', 'application/javascript; charset=utf-8');
-    c.header('Cache-Control', 'no-cache');
+  app.get("/assets/app.js", (c) => {
+    c.header("Content-Type", "application/javascript; charset=utf-8");
+    c.header("Cache-Control", "no-cache");
     return c.body(DASHBOARD_JS);
   });
 
   // ─── List traces (dashboard API — no auth, read-only) ─────────────────────
-  app.get('/api/traces', async (c) => {
-    const limit = Math.min(Number(c.req.query('limit') ?? '50'), 500);
-    const lookbackMs = parseLookback(c.req.query('lookback') ?? '6h');
+  app.get("/api/traces", async (c) => {
+    const limit = Math.min(Number(c.req.query("limit") ?? "50"), 500);
+    const lookbackMs = parseLookback(c.req.query("lookback") ?? "6h");
     const since = new Date(Date.now() - lookbackMs);
-    const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+    const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
 
     try {
       const traces = await useCases.listTraces.execute({
@@ -560,22 +599,38 @@ export function createDashboardRoutes(useCases: DashboardUseCases) {
         .map(toListItem);
       return c.json({ traces: items });
     } catch (e) {
+<<<<<<< HEAD
       return c.json({ error: e instanceof Error ? e.message : 'Internal error' }, 500);
+=======
+      return c.json(
+        { error: e instanceof Error ? e.message : "Internal error" },
+        500,
+      );
+>>>>>>> origin/standalone-evals
     }
   });
 
   // ─── Get trace detail (dashboard API — no auth, read-only) ────────────────
-  app.get('/api/traces/:traceId', async (c) => {
-    const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+  app.get("/api/traces/:traceId", async (c) => {
+    const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
     try {
       const trace = await useCases.getTrace.execute({
-        traceId: c.req.param('traceId') as TraceId,
+        traceId: c.req.param("traceId") as TraceId,
         apiKey,
       });
       return c.json(toSpanDetail(trace));
     } catch (e) {
+<<<<<<< HEAD
       if (e instanceof TraceNotFoundError) return c.json({ error: 'Trace not found' }, 404);
       return c.json({ error: e instanceof Error ? e.message : 'Internal error' }, 500);
+=======
+      if (e instanceof TraceNotFoundError)
+        return c.json({ error: "Trace not found" }, 404);
+      return c.json(
+        { error: e instanceof Error ? e.message : "Internal error" },
+        500,
+      );
+>>>>>>> origin/standalone-evals
     }
   });
 

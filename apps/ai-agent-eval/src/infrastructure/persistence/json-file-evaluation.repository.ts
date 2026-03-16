@@ -1,14 +1,14 @@
-import type { EvaluationRepository } from '../../domain/ports/evaluation-repository.port';
+import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
 import type {
   EvaluationRun,
   EvaluationRunId,
   EvaluationResult,
   EvaluationRunStatus,
-} from '../../domain/evaluation';
-import { readCollection, writeCollection } from './json-file-store';
+} from "../../domain/evaluation";
+import { readCollection, writeCollection } from "./json-file-store";
 
-const RUNS_FILE = 'evaluation-runs.json';
-const RESULTS_FILE = 'evaluation-results.json';
+const RUNS_FILE = "evaluation-runs.json";
+const RESULTS_FILE = "evaluation-results.json";
 
 // ─── Date revival ─────────────────────────────────────────────────────────────
 
@@ -73,7 +73,13 @@ export class JsonFileEvaluationRepository implements EvaluationRepository {
   async updateRunStatus(
     id: EvaluationRunId,
     status: EvaluationRunStatus,
+<<<<<<< HEAD
     patch?: Partial<Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>>,
+=======
+    patch?: Partial<
+      Pick<EvaluationRun, "errorMessage" | "startedAt" | "completedAt">
+    >,
+>>>>>>> origin/standalone-evals
   ): Promise<void> {
     const all = await this.loadRuns();
     const idx = all.findIndex((r) => r.id === id);

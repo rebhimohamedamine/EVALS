@@ -1,6 +1,16 @@
+<<<<<<< HEAD
 import type { Dataset, DatasetId, DatasetExample } from '../../domain/evaluation';
 import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
 import { DatasetNotFoundError } from '../evaluation-errors';
+=======
+import type {
+  Dataset,
+  DatasetId,
+  DatasetExample,
+} from "../../domain/evaluation";
+import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
+import { DatasetNotFoundError } from "../evaluation-errors";
+>>>>>>> origin/standalone-evals
 
 export type GetDatasetResult = {
   dataset: Dataset;

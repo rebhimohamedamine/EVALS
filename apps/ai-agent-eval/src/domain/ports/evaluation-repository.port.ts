@@ -3,7 +3,7 @@ import type {
   EvaluationRunId,
   EvaluationResult,
   EvaluationRunStatus,
-} from '../evaluation';
+} from "../evaluation";
 
 export interface EvaluationRepository {
   saveRun(run: EvaluationRun): Promise<void>;
@@ -15,6 +15,12 @@ export interface EvaluationRepository {
   updateRunStatus(
     id: EvaluationRunId,
     status: EvaluationRunStatus,
+<<<<<<< HEAD
     patch?: Partial<Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>>,
+=======
+    patch?: Partial<
+      Pick<EvaluationRun, "errorMessage" | "startedAt" | "completedAt">
+    >,
+>>>>>>> origin/standalone-evals
   ): Promise<void>;
 }

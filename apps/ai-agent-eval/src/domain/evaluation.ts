@@ -1,11 +1,22 @@
-import { v4 as uuidv4 } from 'uuid';
+import { v4 as uuidv4 } from "uuid";
 
 // ─── Branded IDs ─────────────────────────────────────────────────────────────
 
+<<<<<<< HEAD
 export type DatasetId = string & { readonly __brand: 'DatasetId' };
 export type DatasetExampleId = string & { readonly __brand: 'DatasetExampleId' };
 export type EvaluationRunId = string & { readonly __brand: 'EvaluationRunId' };
 export type EvaluationResultId = string & { readonly __brand: 'EvaluationResultId' };
+=======
+export type DatasetId = string & { readonly __brand: "DatasetId" };
+export type DatasetExampleId = string & {
+  readonly __brand: "DatasetExampleId";
+};
+export type EvaluationRunId = string & { readonly __brand: "EvaluationRunId" };
+export type EvaluationResultId = string & {
+  readonly __brand: "EvaluationResultId";
+};
+>>>>>>> origin/standalone-evals
 
 export function newDatasetId(): DatasetId { return uuidv4() as DatasetId; }
 export function newDatasetExampleId(): DatasetExampleId { return uuidv4() as DatasetExampleId; }
@@ -23,16 +34,16 @@ export function newEvaluationResultId(): EvaluationResultId { return uuidv4() as
  * sql_columns_match     — SELECT-list columns match the golden query's columns
  */
 export type SqlMetricName =
-  | 'sql_exact_match'
-  | 'sql_normalized_match'
-  | 'sql_syntax_valid'
-  | 'sql_columns_match';
+  | "sql_exact_match"
+  | "sql_normalized_match"
+  | "sql_syntax_valid"
+  | "sql_columns_match";
 
 export const SQL_METRICS: SqlMetricName[] = [
-  'sql_exact_match',
-  'sql_normalized_match',
-  'sql_syntax_valid',
-  'sql_columns_match',
+  "sql_exact_match",
+  "sql_normalized_match",
+  "sql_syntax_valid",
+  "sql_columns_match",
 ];
 
 /**
@@ -44,16 +55,16 @@ export const SQL_METRICS: SqlMetricName[] = [
  * chart_data_present    — SVG contains data-carrying elements (rect/circle/path/polyline)
  */
 export type ChartMetricName =
-  | 'chart_svg_valid'
-  | 'chart_type_match'
-  | 'chart_svg_similarity'
-  | 'chart_data_present';
+  | "chart_svg_valid"
+  | "chart_type_match"
+  | "chart_svg_similarity"
+  | "chart_data_present";
 
 export const CHART_METRICS: ChartMetricName[] = [
-  'chart_svg_valid',
-  'chart_type_match',
-  'chart_svg_similarity',
-  'chart_data_present',
+  "chart_svg_valid",
+  "chart_type_match",
+  "chart_svg_similarity",
+  "chart_data_present",
 ];
 
 /**
@@ -65,16 +76,16 @@ export const CHART_METRICS: ChartMetricName[] = [
  * tool_sequence_correct — tool call order matches golden sequence (JSON array)
  */
 export type ToolMetricName =
-  | 'tool_called'
-  | 'tool_args_exact'
-  | 'tool_args_similarity'
-  | 'tool_sequence_correct';
+  | "tool_called"
+  | "tool_args_exact"
+  | "tool_args_similarity"
+  | "tool_sequence_correct";
 
 export const TOOL_METRICS: ToolMetricName[] = [
-  'tool_called',
-  'tool_args_exact',
-  'tool_args_similarity',
-  'tool_sequence_correct',
+  "tool_called",
+  "tool_args_exact",
+  "tool_args_similarity",
+  "tool_sequence_correct",
 ];
 
 /**
@@ -87,24 +98,33 @@ export const TOOL_METRICS: ToolMetricName[] = [
  * contains_match        — golden output is contained within agent output
  */
 export type OverallMetricName =
-  | 'exact_match'
-  | 'string_similarity'
-  | 'pass_fail'
-  | 'json_exact_match'
-  | 'contains_match';
+  | "exact_match"
+  | "string_similarity"
+  | "pass_fail"
+  | "json_exact_match"
+  | "contains_match";
 
 export const OVERALL_METRICS: OverallMetricName[] = [
-  'exact_match',
-  'string_similarity',
-  'pass_fail',
-  'json_exact_match',
-  'contains_match',
+  "exact_match",
+  "string_similarity",
+  "pass_fail",
+  "json_exact_match",
+  "contains_match",
 ];
 
 // ─── Unified metric name + category ──────────────────────────────────────────
 
+<<<<<<< HEAD
 export type MetricCategory = 'sql' | 'chart' | 'tool' | 'overall';
 export type MetricName = SqlMetricName | ChartMetricName | ToolMetricName | OverallMetricName;
+=======
+export type MetricCategory = "sql" | "chart" | "tool" | "overall";
+export type MetricName =
+  | SqlMetricName
+  | ChartMetricName
+  | ToolMetricName
+  | OverallMetricName;
+>>>>>>> origin/standalone-evals
 
 /** Config object that declares which metrics to run, grouped by category. */
 export type EvaluationMetricsConfig = {
@@ -121,7 +141,15 @@ export const EMPTY_METRICS_CONFIG: EvaluationMetricsConfig = {
   overall: [],
 };
 
+<<<<<<< HEAD
 export type EvaluationRunStatus = 'pending' | 'running' | 'completed' | 'failed';
+=======
+export type EvaluationRunStatus =
+  | "pending"
+  | "running"
+  | "completed"
+  | "failed";
+>>>>>>> origin/standalone-evals
 
 export const PASS_THRESHOLD = 0.8;
 
@@ -187,7 +215,7 @@ export function createDataset(params: CreateDatasetParams): Dataset {
   return {
     id: newDatasetId(),
     name: params.name,
-    description: params.description ?? '',
+    description: params.description ?? "",
     createdAt: now,
     updatedAt: now,
   };
@@ -232,7 +260,7 @@ export function createEvaluationRun(params: CreateEvaluationRunParams): Evaluati
       tool: params.metrics.tool ?? [],
       overall: params.metrics.overall ?? [],
     },
-    status: 'pending',
+    status: "pending",
     errorMessage: null,
     createdAt: new Date(),
     startedAt: null,
@@ -243,7 +271,7 @@ export function createEvaluationRun(params: CreateEvaluationRunParams): Evaluati
 // ─── Shared helpers ───────────────────────────────────────────────────────────
 
 function normalise(s: string): string {
-  return s.trim().toLowerCase().replace(/\s+/g, ' ');
+  return s.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
 function levenshtein(a: string, b: string): number {
@@ -274,7 +302,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== typeof b) return false;
   if (a === null || b === null) return false;
-  if (typeof a === 'object' && typeof b === 'object') {
+  if (typeof a === "object" && typeof b === "object") {
     const aKeys = Object.keys(a as object).sort();
     const bKeys = Object.keys(b as object).sort();
     if (aKeys.length !== bKeys.length) return false;
@@ -290,23 +318,40 @@ function deepEqual(a: unknown, b: unknown): boolean {
 function normaliseSql(sql: string): string {
   return sql
     .trim()
+<<<<<<< HEAD
     .replace(/--[^\n]*/g, '')        // strip single-line comments
     .replace(/\/\*[\s\S]*?\*\//g, '') // strip block comments
     .trim()
     .replace(/;+\s*$/, '')           // strip trailing semicolons
+=======
+    .replace(/--[^\n]*/g, "") // strip single-line comments
+    .replace(/\/\*[\s\S]*?\*\//g, "") // strip block comments
+    .trim()
+    .replace(/;+\s*$/, "") // strip trailing semicolons
+>>>>>>> origin/standalone-evals
     .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .replace(/\s*,\s*/g, ', ')
-    .replace(/\s*=\s*/g, ' = ')
+    .replace(/\s+/g, " ")
+    .replace(/\s*,\s*/g, ", ")
+    .replace(/\s*=\s*/g, " = ")
     .trim();
 }
 
 function extractSelectColumns(sql: string): string[] {
   const match = /select\s+(.*?)\s+from/i.exec(sql);
   if (!match) return [];
+<<<<<<< HEAD
   return match[1]!
     .split(',')
     .map((c) => c.trim().toLowerCase().replace(/.*\s+as\s+/i, '').trim());
+=======
+  return match[1]!.split(",").map((c) =>
+    c
+      .trim()
+      .toLowerCase()
+      .replace(/.*\s+as\s+/i, "")
+      .trim(),
+  );
+>>>>>>> origin/standalone-evals
 }
 
 function isSqlSyntaxValid(sql: string): boolean {
@@ -325,19 +370,26 @@ export function computeSqlMetrics(
 ): MetricResult[] {
   return metrics.map((metric): MetricResult => {
     switch (metric) {
-      case 'sql_exact_match': {
+      case "sql_exact_match": {
         const score = normalise(goldenSql) === normalise(agentSql) ? 1 : 0;
-        return { metric, category: 'sql', score, passed: score === 1 };
+        return { metric, category: "sql", score, passed: score === 1 };
       }
+<<<<<<< HEAD
       case 'sql_normalized_match': {
         const score = normaliseSql(goldenSql) === normaliseSql(agentSql) ? 1 : 0;
         return { metric, category: 'sql', score, passed: score === 1 };
+=======
+      case "sql_normalized_match": {
+        const score =
+          normaliseSql(goldenSql) === normaliseSql(agentSql) ? 1 : 0;
+        return { metric, category: "sql", score, passed: score === 1 };
+>>>>>>> origin/standalone-evals
       }
-      case 'sql_syntax_valid': {
+      case "sql_syntax_valid": {
         const passed = isSqlSyntaxValid(agentSql);
-        return { metric, category: 'sql', score: passed ? 1 : 0, passed };
+        return { metric, category: "sql", score: passed ? 1 : 0, passed };
       }
-      case 'sql_columns_match': {
+      case "sql_columns_match": {
         const goldenCols = extractSelectColumns(goldenSql).sort();
         const agentCols = extractSelectColumns(agentSql).sort();
         const matched = goldenCols.filter((c, i) => c === agentCols[i]).length;
@@ -345,10 +397,10 @@ export function computeSqlMetrics(
         const score = matched / total;
         return {
           metric,
-          category: 'sql',
+          category: "sql",
           score,
           passed: score >= PASS_THRESHOLD,
-          detail: `golden: [${goldenCols.join(', ')}] | agent: [${agentCols.join(', ')}]`,
+          detail: `golden: [${goldenCols.join(", ")}] | agent: [${agentCols.join(", ")}]`,
         };
       }
     }
@@ -357,7 +409,20 @@ export function computeSqlMetrics(
 
 // ─── Chart metric computation ─────────────────────────────────────────────────
 
+<<<<<<< HEAD
 const CHART_TYPES = ['bar', 'line', 'pie', 'donut', 'scatter', 'area', 'histogram', 'heatmap'];
+=======
+const CHART_TYPES = [
+  "bar",
+  "line",
+  "pie",
+  "donut",
+  "scatter",
+  "area",
+  "histogram",
+  "heatmap",
+];
+>>>>>>> origin/standalone-evals
 
 /**
  * Extract all numeric data values from an SVG.
@@ -451,23 +516,23 @@ export function computeChartMetrics(
 ): MetricResult[] {
   return metrics.map((metric): MetricResult => {
     switch (metric) {
-      case 'chart_svg_valid': {
+      case "chart_svg_valid": {
         const passed = /<svg[\s>]/i.test(agentSvg) && /<\/svg>/i.test(agentSvg);
-        return { metric, category: 'chart', score: passed ? 1 : 0, passed };
+        return { metric, category: "chart", score: passed ? 1 : 0, passed };
       }
-      case 'chart_type_match': {
+      case "chart_type_match": {
         const goldenType = extractChartType(goldenSvg);
         const agentType = extractChartType(agentSvg);
         const passed = goldenType !== null && goldenType === agentType;
         return {
           metric,
-          category: 'chart',
+          category: "chart",
           score: passed ? 1 : 0,
           passed,
-          detail: `golden: ${goldenType ?? 'unknown'} | agent: ${agentType ?? 'unknown'}`,
+          detail: `golden: ${goldenType ?? "unknown"} | agent: ${agentType ?? "unknown"}`,
         };
       }
-      case 'chart_svg_similarity': {
+      case "chart_svg_similarity": {
         // 1. Data values match (50%) — percentages/numbers that encode the actual chart data
         const goldenValues = extractSvgDataValues(goldenSvg);
         const agentValues  = extractSvgDataValues(agentSvg);
@@ -495,27 +560,48 @@ export function computeChartMetrics(
         const extraLabels   = agentLabels.filter((l) => !goldenLabels.includes(l));
 
         const parts = [
-          `values: golden=[${goldenValues.join(', ')}] agent=[${agentValues.join(', ')}] (${(valueScore * 100).toFixed(1)}%)`,
-          `labels: ${(labelScore * 100).toFixed(1)}%${missingLabels.length ? ` | missing: ${missingLabels.join(', ')}` : ''}${extraLabels.length ? ` | extra: ${extraLabels.join(', ')}` : ''}`,
+          `values: golden=[${goldenValues.join(", ")}] agent=[${agentValues.join(", ")}] (${(valueScore * 100).toFixed(1)}%)`,
+          `labels: ${(labelScore * 100).toFixed(1)}%${missingLabels.length ? ` | missing: ${missingLabels.join(", ")}` : ""}${extraLabels.length ? ` | extra: ${extraLabels.join(", ")}` : ""}`,
           `marks: golden=${goldenMarks} agent=${agentMarks}`,
           `combined: ${(score * 100).toFixed(1)}%`,
         ];
 
+<<<<<<< HEAD
         return { metric, category: 'chart', score, passed, detail: parts.join(' | ') };
+=======
+        return {
+          metric,
+          category: "chart",
+          score,
+          passed,
+          detail: parts.join(" | "),
+        };
+>>>>>>> origin/standalone-evals
       }
-      case 'chart_data_present': {
+      case "chart_data_present": {
         // At this point agentSvg is always a real SVG artifact (use-case ensures it).
         // Count elements that carry data: colored fills, meaningful paths, data lines.
         const DATA_TAG_RE = /<(rect|circle|ellipse|path|polyline|polygon)\b([^>]*?)(?:\s*\/?>)/gi;
 
         function fillColor(attrs: string): string {
+<<<<<<< HEAD
           const s = /style\s*=\s*["'][^"']*\bfill\s*:\s*([^;}"'\s]+)/i.exec(attrs)?.[1] ?? '';
           if (s) return s.toLowerCase();
           return (/\bfill\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1] ?? '').toLowerCase();
+=======
+          const s =
+            /style\s*=\s*["'][^"']*\bfill\s*:\s*([^;}"'\s]+)/i.exec(
+              attrs,
+            )?.[1] ?? "";
+          if (s) return s.toLowerCase();
+          return (
+            /\bfill\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1] ?? ""
+          ).toLowerCase();
+>>>>>>> origin/standalone-evals
         }
 
         function hexBrightness(color: string): number | null {
-          const c = color.replace(/\s/g, '');
+          const c = color.replace(/\s/g, "");
           if (/^#[0-9a-f]{3}$/i.test(c))
             return 0.299 * parseInt(c[1]! + c[1]!, 16) + 0.587 * parseInt(c[2]! + c[2]!, 16) + 0.114 * parseInt(c[3]! + c[3]!, 16);
           if (/^#[0-9a-f]{6}/i.test(c))
@@ -525,12 +611,21 @@ export function computeChartMetrics(
           return null;
         }
 
+<<<<<<< HEAD
         const NEAR_WHITE = new Set(['none', 'transparent', 'white', 'whitesmoke']);
+=======
+        const NEAR_WHITE = new Set([
+          "none",
+          "transparent",
+          "white",
+          "whitesmoke",
+        ]);
+>>>>>>> origin/standalone-evals
 
         let dataCount = 0;
         for (const m of agentSvg.matchAll(DATA_TAG_RE)) {
           const tag = m[1]!.toLowerCase();
-          const attrs = m[2] ?? '';
+          const attrs = m[2] ?? "";
           const fill = fillColor(attrs);
 
           if (NEAR_WHITE.has(fill)) continue;
@@ -539,6 +634,7 @@ export function computeChartMetrics(
             if (b !== null && b > 210) continue; // near-white hex/rgb
           } else {
             // No fill — only count if it has a non-grey stroke (data line)
+<<<<<<< HEAD
             const stroke = (/\bstroke\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1] ?? '').toLowerCase();
             if (!stroke || /^(none|#[0-9a-f]{3,6}|gr[ae]y|black|#[0-9a-f]{3})$/.test(stroke) &&
               (hexBrightness(stroke) ?? 0) < 80) continue;
@@ -552,6 +648,36 @@ export function computeChartMetrics(
           if (tag === 'rect') {
             const h = parseFloat(/\bheight\s*=\s*["']?([\d.]+)/.exec(attrs)?.[1] ?? '0');
             const w = parseFloat(/\bwidth\s*=\s*["']?([\d.]+)/.exec(attrs)?.[1] ?? '0');
+=======
+            const stroke = (
+              /\bstroke\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1] ?? ""
+            ).toLowerCase();
+            if (
+              !stroke ||
+              (/^(none|#[0-9a-f]{3,6}|gr[ae]y|black|#[0-9a-f]{3})$/.test(
+                stroke,
+              ) &&
+                (hexBrightness(stroke) ?? 0) < 80)
+            )
+              continue;
+          }
+
+          if (tag === "path" && !/\bd\s*=\s*["'][^"']{10,}["']/.test(attrs))
+            continue;
+          if (tag === "circle") {
+            const r = parseFloat(
+              /\br\s*=\s*["']?([\d.]+)/.exec(attrs)?.[1] ?? "0",
+            );
+            if (r < 2) continue;
+          }
+          if (tag === "rect") {
+            const h = parseFloat(
+              /\bheight\s*=\s*["']?([\d.]+)/.exec(attrs)?.[1] ?? "0",
+            );
+            const w = parseFloat(
+              /\bwidth\s*=\s*["']?([\d.]+)/.exec(attrs)?.[1] ?? "0",
+            );
+>>>>>>> origin/standalone-evals
             if (h < 1 && w < 1) continue; // zero-sized rect carries no data
             if (h < 0.5 || w < 0.5) continue; // collapsed on one axis = invisible bar
           }
@@ -559,7 +685,17 @@ export function computeChartMetrics(
           dataCount++;
         }
 
+<<<<<<< HEAD
         return { metric, category: 'chart', score: dataCount > 0 ? 1 : 0, passed: dataCount > 0, detail: `${dataCount} data element(s) found` };
+=======
+        return {
+          metric,
+          category: "chart",
+          score: dataCount > 0 ? 1 : 0,
+          passed: dataCount > 0,
+          detail: `${dataCount} data element(s) found`,
+        };
+>>>>>>> origin/standalone-evals
       }
     }
   });
@@ -574,19 +710,20 @@ export function computeToolMetrics(
 ): MetricResult[] {
   return metrics.map((metric): MetricResult => {
     switch (metric) {
-      case 'tool_called': {
+      case "tool_called": {
         // golden is the expected tool name; check it appears in agent output
         const toolName = normalise(goldenOutput);
         const passed = normalise(agentOutput).includes(toolName);
-        return { metric, category: 'tool', score: passed ? 1 : 0, passed };
+        return { metric, category: "tool", score: passed ? 1 : 0, passed };
       }
-      case 'tool_args_exact': {
+      case "tool_args_exact": {
         try {
           const goldenParsed = JSON.parse(goldenOutput) as unknown;
           const agentParsed = JSON.parse(agentOutput) as unknown;
           const passed = deepEqual(goldenParsed, agentParsed);
-          return { metric, category: 'tool', score: passed ? 1 : 0, passed };
+          return { metric, category: "tool", score: passed ? 1 : 0, passed };
         } catch {
+<<<<<<< HEAD
           const score = normalise(goldenOutput) === normalise(agentOutput) ? 1 : 0;
           return { metric, category: 'tool', score, passed: score === 1 };
         }
@@ -594,19 +731,57 @@ export function computeToolMetrics(
       case 'tool_args_similarity': {
         const score = stringSimilarity(normalise(goldenOutput), normalise(agentOutput));
         return { metric, category: 'tool', score, passed: score >= PASS_THRESHOLD };
+=======
+          const score =
+            normalise(goldenOutput) === normalise(agentOutput) ? 1 : 0;
+          return { metric, category: "tool", score, passed: score === 1 };
+        }
       }
-      case 'tool_sequence_correct': {
+      case "tool_args_similarity": {
+        const score = stringSimilarity(
+          normalise(goldenOutput),
+          normalise(agentOutput),
+        );
+        return {
+          metric,
+          category: "tool",
+          score,
+          passed: score >= PASS_THRESHOLD,
+        };
+>>>>>>> origin/standalone-evals
+      }
+      case "tool_sequence_correct": {
         try {
           const golden = JSON.parse(goldenOutput) as string[];
           const agent = JSON.parse(agentOutput) as string[];
           if (!Array.isArray(golden) || !Array.isArray(agent)) {
+<<<<<<< HEAD
             return { metric, category: 'tool', score: 0, passed: false, detail: 'not a JSON array' };
+=======
+            return {
+              metric,
+              category: "tool",
+              score: 0,
+              passed: false,
+              detail: "not a JSON array",
+            };
+>>>>>>> origin/standalone-evals
           }
           const matched = golden.filter((v, i) => v === agent[i]).length;
           const score = matched / Math.max(golden.length, 1);
-          return { metric, category: 'tool', score, passed: score === 1 };
+          return { metric, category: "tool", score, passed: score === 1 };
         } catch {
+<<<<<<< HEAD
           return { metric, category: 'tool', score: 0, passed: false, detail: 'invalid JSON' };
+=======
+          return {
+            metric,
+            category: "tool",
+            score: 0,
+            passed: false,
+            detail: "invalid JSON",
+          };
+>>>>>>> origin/standalone-evals
         }
       }
     }
@@ -625,30 +800,55 @@ export function computeOverallMetrics(
 
   return metrics.map((metric): MetricResult => {
     switch (metric) {
-      case 'exact_match': {
+      case "exact_match": {
         const score = golden === actual ? 1 : 0;
-        return { metric, category: 'overall', score, passed: score === 1 };
+        return { metric, category: "overall", score, passed: score === 1 };
       }
-      case 'string_similarity': {
+      case "string_similarity": {
         const score = stringSimilarity(golden, actual);
+<<<<<<< HEAD
         return { metric, category: 'overall', score, passed: score >= PASS_THRESHOLD };
+=======
+        return {
+          metric,
+          category: "overall",
+          score,
+          passed: score >= PASS_THRESHOLD,
+        };
+>>>>>>> origin/standalone-evals
       }
-      case 'pass_fail': {
+      case "pass_fail": {
         const sim = stringSimilarity(golden, actual);
         const passed = sim >= PASS_THRESHOLD;
-        return { metric, category: 'overall', score: passed ? 1 : 0, passed };
+        return { metric, category: "overall", score: passed ? 1 : 0, passed };
       }
-      case 'json_exact_match': {
+      case "json_exact_match": {
         try {
+<<<<<<< HEAD
           const passed = deepEqual(JSON.parse(goldenOutput) as unknown, JSON.parse(agentOutput) as unknown);
           return { metric, category: 'overall', score: passed ? 1 : 0, passed };
         } catch {
           return { metric, category: 'overall', score: 0, passed: false, detail: 'invalid JSON' };
+=======
+          const passed = deepEqual(
+            JSON.parse(goldenOutput) as unknown,
+            JSON.parse(agentOutput) as unknown,
+          );
+          return { metric, category: "overall", score: passed ? 1 : 0, passed };
+        } catch {
+          return {
+            metric,
+            category: "overall",
+            score: 0,
+            passed: false,
+            detail: "invalid JSON",
+          };
+>>>>>>> origin/standalone-evals
         }
       }
-      case 'contains_match': {
+      case "contains_match": {
         const passed = actual.includes(golden);
-        return { metric, category: 'overall', score: passed ? 1 : 0, passed };
+        return { metric, category: "overall", score: passed ? 1 : 0, passed };
       }
     }
   });

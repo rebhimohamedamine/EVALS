@@ -40,15 +40,33 @@ async function main(): Promise<void> {
       process.exit(1);
     }
 
-    const { getUsageFromCatalog } = await import('@qwery/shared/model-cost');
-    type Catalog = import('@qwery/shared/model-cost').ModelsDevCatalog;
+    type Catalog = {
+      [model: string]: {
+        inputUsdPer1M: number;
+        outputUsdPer1M: number;
+      };
+    };
 
     let catalog: Catalog | null = null;
     async function fetchModelsDevCatalog(): Promise<Catalog> {
       if (catalog) return catalog;
       const res = await fetch('https://models.dev/api.json');
       if (!res.ok) throw new Error(`Failed to fetch models catalog: ${res.status}`);
-      catalog = (await res.json()) as Catalog;
+      const raw = (await res.json()) as {
+        models?: Array<{
+          name: string;
+          pricing?: { input?: number; output?: number };
+        }>;
+      };
+      const map: Catalog = {};
+      for (const m of raw.models ?? []) {
+        if (!m.name) continue;
+        map[m.name] = {
+          inputUsdPer1M: (m.pricing?.input ?? 0) * 1_000_000,
+          outputUsdPer1M: (m.pricing?.output ?? 0) * 1_000_000,
+        };
+      }
+      catalog = map;
       return catalog;
     }
 
@@ -67,16 +85,19 @@ async function main(): Promise<void> {
             reasoningTokens?: number;
             cachedInputTokens?: number;
           };
-          const { cost, inputTokenCostUSD, outputTokenCostUSD } =
-            getUsageFromCatalog(modelsCatalog, result.model, {
-              inputTokens: usage.inputTokens ?? 0,
-              outputTokens: usage.outputTokens ?? 0,
-              reasoningTokens: usage.reasoningTokens ?? 0,
-              cachedInputTokens: usage.cachedInputTokens ?? 0,
-            });
+          const pricing = modelsCatalog[result.model];
+          const inputCost =
+            pricing?.inputUsdPer1M && usage.inputTokens
+              ? (pricing.inputUsdPer1M * usage.inputTokens) / 1_000_000
+              : 0;
+          const outputCost =
+            pricing?.outputUsdPer1M && usage.outputTokens
+              ? (pricing.outputUsdPer1M * usage.outputTokens) / 1_000_000
+              : 0;
+          const cost = inputCost + outputCost;
           result.costs = {
-            inputUSD: inputTokenCostUSD,
-            outputUSD: outputTokenCostUSD,
+            inputUSD: inputCost,
+            outputUSD: outputCost,
             totalUSD: cost,
           };
         }

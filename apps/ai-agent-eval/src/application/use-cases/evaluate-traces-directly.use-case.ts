@@ -1,11 +1,11 @@
-import { computeAllMetrics } from '../../domain/evaluation';
+import { computeAllMetrics } from "../../domain/evaluation";
 import type {
   EvaluationMetricsConfig,
   MetricResult,
   ChartMetricName,
-} from '../../domain/evaluation';
-import type { TraceRepository } from '../../domain/ports/trace-repository.port';
-import type { TraceId, Artifact, Trace } from '../../domain/trace';
+} from "../../domain/evaluation";
+import type { TraceRepository } from "../../domain/ports/trace-repository.port";
+import type { TraceId, Artifact, Trace } from "../../domain/trace";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -50,13 +50,13 @@ export type EvaluateTracesDirectlyResult = {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function stringify(v: unknown): string {
-  if (v == null) return '';
-  return typeof v === 'string' ? v : JSON.stringify(v);
+  if (v == null) return "";
+  return typeof v === "string" ? v : JSON.stringify(v);
 }
 
 /** Extract tool-call steps from the trace as JSON for comparison. */
 function extractToolOutput(trace: Trace): string {
-  const toolSteps = trace.steps.filter((s) => s.type === 'tool_call');
+  const toolSteps = trace.steps.filter((s) => s.type === "tool_call");
   if (toolSteps.length === 0) return stringify(trace.output);
   return JSON.stringify(
     toolSteps.map((s) => ({ name: s.name, args: s.input, output: s.output })),
@@ -64,7 +64,14 @@ function extractToolOutput(trace: Trace): string {
 }
 
 /** Chart metrics that validate the output itself and do NOT need a golden output. */
+<<<<<<< HEAD
 const CHART_VALIDATION_METRICS: ChartMetricName[] = ['chart_svg_valid', 'chart_data_present'];
+=======
+const CHART_VALIDATION_METRICS: ChartMetricName[] = [
+  "chart_svg_valid",
+  "chart_data_present",
+];
+>>>>>>> origin/standalone-evals
 
 /**
  * Run all selected metric categories against the appropriate trace artifacts.
@@ -75,10 +82,20 @@ async function evaluateSingle(
   item: EvaluateTraceItem,
   metrics: EvaluationMetricsConfig,
 ): Promise<{ metrics: MetricResult[]; agentOutput: string }> {
+<<<<<<< HEAD
   const allArtifacts: Artifact[] = trace.steps.flatMap((s) => Array.from(s.artifacts));
   const artifactSummary = allArtifacts.length > 0
     ? allArtifacts.map((a) => `${a.type}(${a.mimeType})`).join(', ')
     : `none — ${trace.steps.length} step(s) with no artifacts`;
+=======
+  const allArtifacts: Artifact[] = trace.steps.flatMap((s) =>
+    Array.from(s.artifacts),
+  );
+  const artifactSummary =
+    allArtifacts.length > 0
+      ? allArtifacts.map((a) => `${a.type}(${a.mimeType})`).join(", ")
+      : `none — ${trace.steps.length} step(s) with no artifacts`;
+>>>>>>> origin/standalone-evals
   const collected: MetricResult[] = [];
   // Track the primary artifact content actually used for evaluation (for the output diff)
   let primaryAgentOutput: string | null = null;
@@ -88,8 +105,17 @@ async function evaluateSingle(
     // 1. Prefer a dedicated sql artifact
     // 2. Fall back to any step output that looks like SQL
     const sqlArtifact =
+<<<<<<< HEAD
       allArtifacts.find((a) => a.type === 'sql') ??
       allArtifacts.find((a) => /text\/(sql|plain)/.test(a.mimeType) && /^\s*(SELECT|INSERT|UPDATE|DELETE|WITH|CREATE)/i.test(a.data));
+=======
+      allArtifacts.find((a) => a.type === "sql") ??
+      allArtifacts.find(
+        (a) =>
+          /text\/(sql|plain)/.test(a.mimeType) &&
+          /^\s*(SELECT|INSERT|UPDATE|DELETE|WITH|CREATE)/i.test(a.data),
+      );
+>>>>>>> origin/standalone-evals
 
     const sqlFromStepOutput = !sqlArtifact
       ? trace.steps
@@ -104,11 +130,21 @@ async function evaluateSingle(
 
     if (!agentSql) {
       metrics.sql.forEach((m) =>
+<<<<<<< HEAD
         collected.push({ metric: m, category: 'sql', score: 0, passed: false, detail: `no SQL artifact in trace (found: ${artifactSummary})` }),
+=======
+        collected.push({
+          metric: m,
+          category: "sql",
+          score: 0,
+          passed: false,
+          detail: `no SQL artifact in trace (found: ${artifactSummary})`,
+        }),
+>>>>>>> origin/standalone-evals
       );
     } else {
       primaryAgentOutput ??= agentSql;
-      const golden = item.goldenSql ?? item.goldenOutput ?? '';
+      const golden = item.goldenSql ?? item.goldenOutput ?? "";
       if (golden) {
         collected.push(
           ...computeAllMetrics({ goldenOutput: golden, agentOutput: agentSql, config: { sql: metrics.sql, chart: [], tool: [], overall: [] } }),
@@ -123,8 +159,8 @@ async function evaluateSingle(
     // 2. Fall back to any artifact that contains an SVG string
     // 3. Fall back to any step output that contains SVG
     const chartArtifact =
-      allArtifacts.find((a) => a.type === 'chart') ??
-      allArtifacts.find((a) => a.mimeType === 'image/svg+xml') ??
+      allArtifacts.find((a) => a.type === "chart") ??
+      allArtifacts.find((a) => a.mimeType === "image/svg+xml") ??
       allArtifacts.find((a) => /<svg[\s>]/i.test(a.data));
 
     const svgFromStepOutput = !chartArtifact
@@ -140,7 +176,17 @@ async function evaluateSingle(
 
     if (!agentSvg) {
       metrics.chart.forEach((m) =>
+<<<<<<< HEAD
         collected.push({ metric: m, category: 'chart', score: 0, passed: false, detail: `no chart/SVG artifact in trace (found: ${artifactSummary})` }),
+=======
+        collected.push({
+          metric: m,
+          category: "chart",
+          score: 0,
+          passed: false,
+          detail: `no chart/SVG artifact in trace (found: ${artifactSummary})`,
+        }),
+>>>>>>> origin/standalone-evals
       );
     } else {
       primaryAgentOutput ??= agentSvg;
@@ -150,7 +196,15 @@ async function evaluateSingle(
       ) as ChartMetricName[];
       if (validationOnly.length > 0) {
         collected.push(
+<<<<<<< HEAD
           ...computeAllMetrics({ goldenOutput: '', agentOutput: agentSvg, config: { sql: [], chart: validationOnly, tool: [], overall: [] } }),
+=======
+          ...computeAllMetrics({
+            goldenOutput: "",
+            agentOutput: agentSvg,
+            config: { sql: [], chart: validationOnly, tool: [], overall: [] },
+          }),
+>>>>>>> origin/standalone-evals
         );
       }
 
@@ -158,7 +212,7 @@ async function evaluateSingle(
       const comparisonMetrics = metrics.chart.filter(
         (n) => !(CHART_VALIDATION_METRICS as string[]).includes(n),
       ) as ChartMetricName[];
-      const goldenChart = item.goldenChart ?? '';
+      const goldenChart = item.goldenChart ?? "";
       if (comparisonMetrics.length > 0 && goldenChart) {
         collected.push(
           ...computeAllMetrics({ goldenOutput: goldenChart, agentOutput: agentSvg, config: { sql: [], chart: comparisonMetrics, tool: [], overall: [] } }),
@@ -169,7 +223,7 @@ async function evaluateSingle(
 
   // ── Tool ──────────────────────────────────────────────────────────────────
   if (metrics.tool.length > 0) {
-    const golden = item.goldenTool ?? '';
+    const golden = item.goldenTool ?? "";
     if (golden) {
       collected.push(
         ...computeAllMetrics({ goldenOutput: golden, agentOutput: extractToolOutput(trace), config: { sql: [], chart: [], tool: metrics.tool, overall: [] } }),
@@ -179,7 +233,7 @@ async function evaluateSingle(
 
   // ── Overall ───────────────────────────────────────────────────────────────
   if (metrics.overall.length > 0) {
-    const golden = item.goldenOutput ?? '';
+    const golden = item.goldenOutput ?? "";
     if (golden) {
       collected.push(
         ...computeAllMetrics({ goldenOutput: golden, agentOutput: stringify(trace.output), config: { sql: [], chart: [], tool: [], overall: metrics.overall } }),
@@ -204,13 +258,24 @@ export class EvaluateTracesDirectlyUseCase {
         if (!trace) {
           results.push({
             traceId: item.traceId,
+<<<<<<< HEAD
             inputPreview: '',
             agentOutput: '',
             goldenOutput: item.goldenOutput ?? item.goldenSql ?? item.goldenChart ?? item.goldenTool ?? '',
+=======
+            inputPreview: "",
+            agentOutput: "",
+            goldenOutput:
+              item.goldenOutput ??
+              item.goldenSql ??
+              item.goldenChart ??
+              item.goldenTool ??
+              "",
+>>>>>>> origin/standalone-evals
             metrics: [],
             score: 0,
             passed: false,
-            error: 'Trace not found',
+            error: "Trace not found",
           });
           continue;
         }
@@ -222,7 +287,15 @@ export class EvaluateTracesDirectlyUseCase {
             : 0;
 
         const displayGolden =
+<<<<<<< HEAD
           item.goldenSql ?? item.goldenChart ?? item.goldenOutput ?? item.goldenTool ?? '';
+=======
+          item.goldenSql ??
+          item.goldenChart ??
+          item.goldenOutput ??
+          item.goldenTool ??
+          "";
+>>>>>>> origin/standalone-evals
 
         results.push({
           traceId: item.traceId,
@@ -236,13 +309,13 @@ export class EvaluateTracesDirectlyUseCase {
       } catch (err) {
         results.push({
           traceId: item.traceId,
-          inputPreview: '',
-          agentOutput: '',
-          goldenOutput: '',
+          inputPreview: "",
+          agentOutput: "",
+          goldenOutput: "",
           metrics: [],
           score: 0,
           passed: false,
-          error: err instanceof Error ? err.message : 'Unknown error',
+          error: err instanceof Error ? err.message : "Unknown error",
         });
       }
     }

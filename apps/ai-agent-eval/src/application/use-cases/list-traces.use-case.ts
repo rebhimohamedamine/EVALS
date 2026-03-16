@@ -1,8 +1,8 @@
-import type { Trace } from '../../domain/trace';
+import type { Trace } from "../../domain/trace";
 import type {
   TraceRepository,
   ListTracesFilter,
-} from '../../domain/ports/trace-repository.port';
+} from "../../domain/ports/trace-repository.port";
 
 export type ListTracesCommand = {
   apiKey: string;

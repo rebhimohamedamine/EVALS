@@ -1,6 +1,15 @@
+<<<<<<< HEAD
 import postgres from 'postgres';
 import type { TraceRepository, ListTracesFilter } from '../../domain/ports/trace-repository.port';
 import type { Trace, TraceId, TraceStep, TokenUsage } from '../../domain/trace';
+=======
+import postgres from "postgres";
+import type {
+  TraceRepository,
+  ListTracesFilter,
+} from "../../domain/ports/trace-repository.port";
+import type { Trace, TraceId, TraceStep, TokenUsage } from "../../domain/trace";
+>>>>>>> origin/standalone-evals
 
 // ─── Row shapes ───────────────────────────────────────────────────────────────
 
@@ -55,10 +64,10 @@ function rowToStep(row: StepRow): TraceStep {
       : null;
 
   return {
-    id: row.id as TraceStep['id'],
+    id: row.id as TraceStep["id"],
     traceId: row.trace_id as TraceId,
     sequence: Number(row.sequence),
-    type: row.type as TraceStep['type'],
+    type: row.type as TraceStep["type"],
     name: row.name,
     input: row.input,
     output: row.output,
@@ -81,7 +90,7 @@ function rowToTrace(row: TraceRow, steps: TraceStep[]): Trace {
     input: row.input,
     output: row.output,
     steps,
-    status: row.status as Trace['status'],
+    status: row.status as Trace["status"],
     error: row.error,
     totalLatencyMs: Number(row.total_latency_ms),
     totalTokenUsage: {

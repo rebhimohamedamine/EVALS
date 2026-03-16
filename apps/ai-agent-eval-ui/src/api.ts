@@ -111,3 +111,106 @@ export const evaluateTracesDirectly = (
 
 export const fetchTraceEval = (traceId: string) =>
   evalFetch<{ result: TraceEvalResult | null }>(`/traces/${traceId}/eval`);
+
+// ─── LLM Judge API ─────────────────────────────────────────────────────────────
+
+export type JudgeMetric = {
+  metricName: string;
+  score: number;
+  label: string | null;
+  reason: string | null;
+  details: Record<string, unknown> | null;
+};
+
+export type JudgeInteractionRow = {
+  id: string; // evaluation row id
+  interactionId: string;
+  createdAt: string;
+  taskType: string;
+  env: string;
+  app: string;
+  agentName: string;
+  agentVersion: string;
+  modelName: string;
+  modelVersion: string | null;
+  judgeModel: string;
+  overallScore: number;
+  overallConfidence: number | null;
+};
+
+export type JudgeInteractionDetail = {
+  interactionId: string;
+  createdAt: string;
+  taskType: string;
+  env: string;
+  app: string;
+  agentName: string;
+  agentVersion: string;
+  modelName: string;
+  modelVersion: string | null;
+  rubricId: string;
+  rubricVersion: string;
+  judgeModel: string;
+  systemPrompt: string;
+  userPrompt: string;
+  metrics: JudgeMetric[];
+  overallConfidence: number | null;
+  rawResponse: unknown;
+};
+
+export type JudgeFilters = {
+  taskType?: string;
+  env?: string;
+  app?: string;
+  agent?: string;
+  model?: string;
+  judgeModel?: string;
+  from?: string;
+  to?: string;
+  metricName?: string;
+  metricOp?: 'lt' | 'lte' | 'gt' | 'gte' | 'eq';
+  metricThreshold?: number;
+  sortBy?: 'created_at' | 'overall_score' | 'overall_confidence';
+  sortDir?: 'asc' | 'desc';
+};
+
+function buildJudgeQuery(params: Record<string, string | number | undefined>) {
+  const usp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== '') usp.set(k, String(v));
+  });
+  const qs = usp.toString();
+  return qs ? `?${qs}` : '';
+}
+
+export async function fetchJudgeInteractions(filters: JudgeFilters) {
+  const qs = buildJudgeQuery({
+    task_type: filters.taskType,
+    env: filters.env,
+    app: filters.app,
+    agent: filters.agent,
+    model: filters.model,
+    judge_model: filters.judgeModel,
+    from: filters.from,
+    to: filters.to,
+    metric_name: filters.metricName,
+    metric_op: filters.metricOp,
+    metric_threshold: filters.metricThreshold,
+    sort_by: filters.sortBy,
+    sort_dir: filters.sortDir,
+  });
+  return evalFetch<{ rows: JudgeInteractionRow[] }>(`/llm-judge/interactions${qs}`);
+}
+
+export async function fetchJudgeInteractionDetail(interactionId: string) {
+  return evalFetch<{ detail: JudgeInteractionDetail }>(
+    `/llm-judge/interactions/${encodeURIComponent(interactionId)}`,
+  );
+}
+
+export async function bulkDeleteJudgeEvals(ids: string[]) {
+  return evalFetch<{ deleted: number }>(`/llm-judge/evaluations/bulk-delete`, {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  });
+}

@@ -121,3 +121,71 @@ CREATE TABLE IF NOT EXISTS eval_results (
 );
 
 CREATE INDEX IF NOT EXISTS idx_eval_results_run_id ON eval_results (run_id);
+
+-- ─── Online interactions: raw events ingested from agent hosts ────────────────
+CREATE TABLE IF NOT EXISTS interactions (
+  id           TEXT        PRIMARY KEY,
+
+  -- multi-tenant and app scoping
+  tenant_id    TEXT,
+  app          TEXT        NOT NULL,
+  env          TEXT        NOT NULL,
+
+  -- agent + model identity
+  agent_name   TEXT        NOT NULL,
+  agent_version TEXT       NOT NULL,
+  model_name   TEXT        NOT NULL,
+  model_version TEXT,
+
+  -- task / conversation identifiers
+  task_type    TEXT        NOT NULL,
+  session_id   TEXT,
+  turn_index   INTEGER,
+
+  -- full original event payload as JSONB
+  payload      JSONB       NOT NULL,
+
+  -- timestamps
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_interactions_env_created_at
+  ON interactions (env, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_interactions_task_type_created_at
+  ON interactions (task_type, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_interactions_agent
+  ON interactions (agent_name, agent_version);
+
+CREATE INDEX IF NOT EXISTS idx_interactions_tenant
+  ON interactions (tenant_id);
+
+-- ─── Online interactions: evaluation results per interaction ──────────────────
+CREATE TABLE IF NOT EXISTS interaction_evals (
+  id              TEXT        PRIMARY KEY,
+  interaction_id  TEXT        NOT NULL REFERENCES interactions(id) ON DELETE CASCADE,
+
+  metric_name     TEXT        NOT NULL,
+  rubric_id       TEXT        NOT NULL,
+  rubric_version  TEXT        NOT NULL,
+  judge_model     TEXT,
+
+  score           DOUBLE PRECISION NOT NULL,
+  label           TEXT,
+  reason          TEXT,
+  details         JSONB       NOT NULL DEFAULT '{}',
+
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+  UNIQUE (interaction_id, metric_name, rubric_id, rubric_version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_interaction_evals_interaction
+  ON interaction_evals (interaction_id);
+
+CREATE INDEX IF NOT EXISTS idx_interaction_evals_metric
+  ON interaction_evals (metric_name);
+
+CREATE INDEX IF NOT EXISTS idx_interaction_evals_created_at
+  ON interaction_evals (created_at DESC);
