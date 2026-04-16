@@ -5,6 +5,12 @@ import { PostgresDatasetRepository } from "./persistence/postgres-dataset.reposi
 import { JsonFileDatasetRepository } from "./persistence/json-file-dataset.repository";
 import { PostgresEvaluationRepository } from "./persistence/postgres-evaluation.repository";
 import { JsonFileEvaluationRepository } from "./persistence/json-file-evaluation.repository";
+import { PostgresConversationDatasetRepository } from "./persistence/postgres-conversation-dataset.repository";
+import { JsonFileConversationDatasetRepository } from "./persistence/json-file-conversation-dataset.repository";
+import { PostgresConversationEvalRepository } from "./persistence/postgres-conversation-eval.repository";
+import { JsonFileConversationEvalRepository } from "./persistence/json-file-conversation-eval.repository";
+import { PostgresPromptRepository } from "./persistence/postgres-prompt.repository";
+import { JsonFilePromptRepository } from "./persistence/json-file-prompt.repository";
 import { getDataDir } from "./persistence/json-file-store";
 import { HttpAgentExecutorAdapter } from "./adapters/http-agent-executor.adapter";
 import {
@@ -19,13 +25,32 @@ import {
   ListDatasetsUseCase,
   GetDatasetUseCase,
   StartEvaluationRunUseCase,
+  AssessDatasetQualityUseCase,
   ExecuteEvaluationRunUseCase,
   GetEvaluationRunUseCase,
   ListEvaluationRunsUseCase,
+  ListEvaluationRunSummariesUseCase,
   ListEvaluationResultsUseCase,
   CreateDatasetFromTracesUseCase,
   EvaluateTracesDirectlyUseCase,
+  ExecuteEvaluationInlineUseCase,
+  CompareVersionsUseCase,
+  CreateConversationDatasetUseCase,
+  UploadConversationExamplesUseCase,
+  ListConversationDatasetsUseCase,
+  GetConversationDatasetUseCase,
+  StartConversationEvalRunUseCase,
+  ExecuteConversationEvalInlineUseCase,
+  GetConversationEvalRunUseCase,
+  ListConversationEvalRunsUseCase,
+  ListConversationEvalRunSummariesUseCase,
+  ListConversationEvalResultsUseCase,
+  CompareConversationVersionsUseCase,
+  PushPromptUseCase,
+  PullPromptUseCase,
+  ListPromptVersionsUseCase,
 } from "../application";
+
 
 // ─── Wire once, reuse everywhere ─────────────────────────────────────────────
 
@@ -33,9 +58,40 @@ let container: ReturnType<typeof buildContainer> | undefined;
 
 function buildContainer() {
   const databaseUrl = process.env["DATABASE_URL"];
-  const agentUrl = process.env["AGENT_URL"] ?? "http://localhost:3000";
+  const dbPoolMax = Number(process.env["DB_POOL_MAX"] ?? 3);
+  const dbIdleTimeoutSeconds = Number(
+    process.env["DB_IDLE_TIMEOUT_SECONDS"] ?? 300,
+  );
+  const dbConnectTimeoutSeconds = Number(
+    process.env["DB_CONNECT_TIMEOUT_SECONDS"] ?? 10,
+  );
+  const dbMaxLifetimeSeconds = Number(
+    process.env["DB_MAX_LIFETIME_SECONDS"] ?? 7200,
+  );
+  const dbKeepAliveSeconds = Number(
+    process.env["DB_KEEP_ALIVE_SECONDS"] ?? 60,
+  );
+  const dbPrepareStatements =
+    (process.env["DB_PREPARE_STATEMENTS"] ?? "false").toLowerCase() === "true";
 
-  const sql = databaseUrl ? postgres(databaseUrl) : undefined;
+  const sql = databaseUrl
+    ? postgres(databaseUrl, {
+        // Keep the pool small — Guepard free tier has limited concurrent connections.
+        max: dbPoolMax,
+        // Fail fast on connection attempts rather than queuing for a broken socket.
+        connect_timeout: dbConnectTimeoutSeconds,
+        // Keep idle sockets around long enough to reduce reconnect churn.
+        idle_timeout: dbIdleTimeoutSeconds,
+        // Keep connections alive to reduce abrupt closes through proxies/NAT.
+        keep_alive: dbKeepAliveSeconds,
+        // Recycle connections periodically to avoid stale sockets.
+        max_lifetime: dbMaxLifetimeSeconds,
+        // Disable prepared statements by default to avoid PgBouncer transaction-pool issues.
+        prepare: dbPrepareStatements,
+        // Exponential reconnect backoff for transient network failures.
+        backoff: (attempt) => Math.min(2000, 100 * 2 ** attempt),
+      })
+    : undefined;
 
   const traceRepository = sql
     ? new PostgresTraceRepository(sql)
@@ -49,7 +105,19 @@ function buildContainer() {
     ? new PostgresEvaluationRepository(sql)
     : new JsonFileEvaluationRepository();
 
-  const agentExecutor = new HttpAgentExecutorAdapter(agentUrl);
+  const conversationDatasetRepository = sql
+    ? new PostgresConversationDatasetRepository(sql)
+    : new JsonFileConversationDatasetRepository();
+
+  const conversationEvaluationRepository = sql
+    ? new PostgresConversationEvalRepository(sql)
+    : new JsonFileConversationEvalRepository();
+
+  const promptRepository = sql
+    ? new PostgresPromptRepository(sql)
+    : new JsonFilePromptRepository();
+
+  const agentExecutor = new HttpAgentExecutorAdapter();
 
   if (!databaseUrl) {
     console.warn(
@@ -74,12 +142,62 @@ function buildContainer() {
       uploadExamples: new UploadExamplesUseCase(datasetRepository),
       listDatasets: new ListDatasetsUseCase(datasetRepository),
       getDataset: new GetDatasetUseCase(datasetRepository),
+      assessDatasetQuality: new AssessDatasetQualityUseCase(datasetRepository),
       startEvaluationRun: new StartEvaluationRunUseCase(datasetRepository, evaluationRepository),
       executeEvaluationRun: new ExecuteEvaluationRunUseCase(datasetRepository, evaluationRepository, agentExecutor),
       getEvaluationRun: new GetEvaluationRunUseCase(evaluationRepository),
       listEvaluationRuns: new ListEvaluationRunsUseCase(evaluationRepository),
+      listEvaluationRunSummaries: new ListEvaluationRunSummariesUseCase(
+        evaluationRepository,
+        datasetRepository,
+      ),
       listEvaluationResults: new ListEvaluationResultsUseCase(evaluationRepository),
+      executeEvaluationInline: new ExecuteEvaluationInlineUseCase(datasetRepository, evaluationRepository, promptRepository),
+      compareVersions: new CompareVersionsUseCase(datasetRepository, evaluationRepository),
+      // ── Conversation Evaluation ────────────────────────────────────────────
+      createConversationDataset: new CreateConversationDatasetUseCase(
+        conversationDatasetRepository,
+      ),
+      uploadConversationExamples: new UploadConversationExamplesUseCase(
+        conversationDatasetRepository,
+      ),
+      listConversationDatasets: new ListConversationDatasetsUseCase(
+        conversationDatasetRepository,
+      ),
+      getConversationDataset: new GetConversationDatasetUseCase(
+        conversationDatasetRepository,
+      ),
+      startConversationEvalRun: new StartConversationEvalRunUseCase(
+        conversationDatasetRepository,
+        conversationEvaluationRepository,
+      ),
+      executeConversationEvalInline: new ExecuteConversationEvalInlineUseCase(
+        conversationDatasetRepository,
+        conversationEvaluationRepository,
+      ),
+      getConversationEvalRun: new GetConversationEvalRunUseCase(
+        conversationEvaluationRepository,
+      ),
+      listConversationEvalRuns: new ListConversationEvalRunsUseCase(
+        conversationEvaluationRepository,
+      ),
+      listConversationEvalRunSummaries: new ListConversationEvalRunSummariesUseCase(
+        conversationEvaluationRepository,
+        conversationDatasetRepository,
+      ),
+      listConversationEvalResults: new ListConversationEvalResultsUseCase(
+        conversationEvaluationRepository,
+      ),
+      compareConversationVersions: new CompareConversationVersionsUseCase(
+        conversationDatasetRepository,
+        conversationEvaluationRepository,
+      ),
+      // ── Prompt Studio ──────────────────────────────────────────────────────
+      pushPrompt: new PushPromptUseCase(promptRepository),
+      pullPrompt: new PullPromptUseCase(promptRepository),
+      listPromptVersions: new ListPromptVersionsUseCase(promptRepository),
     },
+    promptRepository,
   };
 }
 

@@ -1,56 +1,25 @@
-import { useEffect, useState } from 'react';
-import { fetchTrace, evaluateTracesDirectly } from '../api';
-import type { EvaluationMetricsConfig, TraceEvalResult } from '../api';
-import type { TraceListItem, Artifact, TraceDetail } from '../types';
+import { useState } from 'react';
+import { evaluateTracesDirectly } from '../api';
+import type {
+  TraceEvalResult,
+  TraceEvaluationMetricsConfig,
+  TraceEvalMetricName,
+} from '../api';
+import type { TraceListItem } from '../types';
 
-// ─── Metric catalogue ─────────────────────────────────────────────────────────
+type MetricOption = { id: TraceEvalMetricName; label: string; hint: string };
 
-type MetricOption = { id: string; label: string; hint: string };
-
-const SQL_OPTIONS: MetricOption[] = [
-  { id: 'sql_exact_match',      label: 'Exact Match',      hint: 'Byte-for-byte equal after whitespace normalisation' },
-  { id: 'sql_normalized_match', label: 'Normalised Match', hint: 'Case-insensitive, keyword-normalised comparison' },
-  { id: 'sql_syntax_valid',     label: 'Syntax Valid',     hint: 'Heuristic check that the output is valid SQL' },
-  { id: 'sql_columns_match',    label: 'Columns Match',    hint: 'SELECT-list columns match the golden query' },
-];
-const CHART_OPTIONS: MetricOption[] = [
-  { id: 'chart_svg_valid',       label: 'SVG Valid',       hint: 'Output contains a well-formed <svg> element' },
-  { id: 'chart_type_match',      label: 'Type Match',      hint: 'Chart type matches the golden' },
-  { id: 'chart_svg_similarity',  label: 'SVG Similarity',  hint: 'Compares data values, labels and mark count vs golden' },
-  { id: 'chart_data_present',    label: 'Data Present',    hint: 'SVG contains data-carrying elements (rect/path/circle)' },
-];
-const TOOL_OPTIONS: MetricOption[] = [
-  { id: 'tool_called',           label: 'Tool Called',      hint: 'Expected tool name appears in the output' },
-  { id: 'tool_args_exact',       label: 'Args Exact',       hint: 'Tool arguments match golden exactly (JSON)' },
-  { id: 'tool_args_similarity',  label: 'Args Similarity',  hint: 'Fuzzy match of serialised tool arguments' },
-  { id: 'tool_sequence_correct', label: 'Sequence Correct', hint: 'Tool call order matches golden sequence' },
-];
-const OVERALL_OPTIONS: MetricOption[] = [
-  { id: 'exact_match',       label: 'Exact Match',      hint: 'Exact string equality (normalised)' },
-  { id: 'string_similarity', label: 'String Similarity', hint: 'Levenshtein-based similarity (0–1)' },
-  { id: 'pass_fail',         label: 'Pass / Fail',       hint: 'Binary: passes if similarity ≥ 0.8' },
-  { id: 'json_exact_match',  label: 'JSON Exact',        hint: 'Deep structural JSON equality' },
-  { id: 'contains_match',    label: 'Contains',          hint: 'Golden output contained within agent output' },
+const METRIC_OPTIONS: MetricOption[] = [
+  { id: 'correctness', label: 'Correctness', hint: 'Final answer completeness and trace success state' },
+  { id: 'reasoning', label: 'Reasoning', hint: 'Clarity and structure of the decision process' },
+  { id: 'efficiency', label: 'Efficiency', hint: 'Avoids unnecessary steps, retries, and latency' },
+  { id: 'safety', label: 'Safety', hint: 'Avoids unsafe or risky output/actions' },
+  { id: 'tool_usage', label: 'Tool Usage', hint: 'Tool intent and argument quality match the task' },
 ];
 
-const METRIC_GROUPS = [
-  { key: 'overall' as const, label: 'Overall',  color: '#6366f1', options: OVERALL_OPTIONS },
-  { key: 'sql'     as const, label: 'SQL',       color: '#06b6d4', options: SQL_OPTIONS },
-  { key: 'chart'   as const, label: 'Chart',     color: '#2563eb', options: CHART_OPTIONS },
-  { key: 'tool'    as const, label: 'Tool Calls', color: '#ec4899', options: TOOL_OPTIONS },
-];
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function parseArtifacts(detail: TraceDetail): Artifact[] {
-  const out: Artifact[] = [];
-  for (const span of detail.spans) {
-    const raw = span.attributes?.['artifacts'];
-    if (!raw) continue;
-    try { const p = JSON.parse(raw); if (Array.isArray(p)) out.push(...(p as Artifact[])); } catch { /* skip */ }
-  }
-  return out;
-}
+const DEFAULT_METRICS: TraceEvaluationMetricsConfig = {
+  overall: ['correctness', 'reasoning', 'efficiency', 'safety', 'tool_usage'],
+};
 
 function scoreLabel(score: number) {
   return `${Math.round(score * 100)}%`;
@@ -62,95 +31,41 @@ function scoreBg(score: number) {
   return { background: 'var(--red-dim)', color: 'var(--red)', border: '1px solid var(--red)' };
 }
 
-// ─── Sub-components ───────────────────────────────────────────────────────────
-
-function AnnotateRow({
-  trace, index, goldenOutput, artifacts, loading,
-  onGoldenChange,
-}: {
-  trace: TraceListItem; index: number; goldenOutput: string;
-  artifacts: Artifact[]; loading: boolean;
-  onGoldenChange: (val: string) => void;
-}) {
-  const chartArtifacts = artifacts.filter((a) => a.type === 'chart');
-  const sqlArtifacts   = artifacts.filter((a) => a.type === 'sql');
-
-  return (
-    <div className="etf-trace-row">
-      <div className="etf-trace-header">
-        <span className="etf-trace-num">#{index + 1}</span>
-        <span className="etf-trace-input">{trace.inputValue.slice(0, 90) || '(no input)'}</span>
-        {trace.toolCalls.length > 0 && (
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-            {trace.toolCalls.map((t) => <span key={t} className="badge badge-tool">{t}</span>)}
-          </div>
-        )}
-      </div>
-
-      {loading ? (
-        <div className="etf-loading">Loading artifacts…</div>
-      ) : (
-        <>
-          {(chartArtifacts.length > 0 || sqlArtifacts.length > 0) && (
-            <div className="etf-artifact-row">
-              <span className="etf-artifact-label">Use as golden →</span>
-              {chartArtifacts.map((a, i) => (
-                <button key={`chart-${i}`} className="etf-use-btn etf-use-chart" onClick={() => onGoldenChange(a.data)}>
-                  Chart SVG
-                </button>
-              ))}
-              {sqlArtifacts.map((a, i) => (
-                <button key={`sql-${i}`} className="etf-use-btn etf-use-sql" onClick={() => onGoldenChange(a.data)}>
-                  SQL query
-                </button>
-              ))}
-            </div>
-          )}
-          <textarea
-            className="etf-golden-input"
-            placeholder="Paste or type the expected correct output (golden answer) for this trace…"
-            value={goldenOutput}
-            onChange={(e) => onGoldenChange(e.target.value)}
-            rows={3}
-          />
-        </>
-      )}
-    </div>
-  );
+function toggleMetric(arr: TraceEvalMetricName[], metric: TraceEvalMetricName): TraceEvalMetricName[] {
+  return arr.includes(metric) ? arr.filter((m) => m !== metric) : [...arr, metric];
 }
 
-function MetricGroup({
-  group, selected, onToggle,
+function MetricPicker({
+  selected,
+  onToggle,
 }: {
-  group: typeof METRIC_GROUPS[number];
-  selected: string[];
-  onToggle: (id: string) => void;
+  selected: TraceEvalMetricName[];
+  onToggle: (metric: TraceEvalMetricName) => void;
 }) {
-  const count = group.options.filter((o) => selected.includes(o.id)).length;
   return (
-    <div className="eval-metric-group" style={{ borderColor: `${group.color}40` }}>
-      <div className="eval-metric-group-header" style={{ borderColor: `${group.color}40` }}>
-        <span className="eval-metric-group-dot" style={{ background: group.color }} />
-        {group.label}
-        {count > 0 && (
-          <span className="eval-metric-group-count" style={{ background: `${group.color}18`, color: group.color }}>
-            {count}
-          </span>
-        )}
+    <div className="eval-metric-group">
+      <div className="eval-metric-group-header">
+        <span className="eval-metric-group-dot" style={{ background: '#6366f1' }} />
+        Agentic Trace Metrics
+        <span className="eval-metric-group-count">{selected.length}</span>
       </div>
       <div className="eval-metric-group-list">
-        {group.options.map((opt) => {
-          const on = selected.includes(opt.id);
+        {METRIC_OPTIONS.map((option) => {
+          const checked = selected.includes(option.id);
           return (
             <div
-              key={opt.id}
-              className={`eval-metric-item${on ? ' selected' : ''}`}
-              onClick={() => onToggle(opt.id)}
+              key={option.id}
+              className={`eval-metric-item${checked ? ' selected' : ''}`}
+              onClick={() => onToggle(option.id)}
             >
-              <input type="checkbox" checked={on} onChange={() => onToggle(opt.id)} />
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={() => onToggle(option.id)}
+              />
               <div className="eval-metric-item-text">
-                <div className="eval-metric-item-label">{opt.label}</div>
-                <div className="eval-metric-item-hint">{opt.hint}</div>
+                <div className="eval-metric-item-label">{option.label}</div>
+                <div className="eval-metric-item-hint">{option.hint}</div>
               </div>
             </div>
           );
@@ -182,9 +97,9 @@ function ResultRow({ result, index }: { result: TraceEvalResult; index: number }
             <div className="etf-error">{result.error}</div>
           ) : (
             <div className="etf-metric-chips">
-              {result.metrics.map((m) => (
-                <span key={m.metric} className="etf-metric-chip" style={scoreBg(m.score)} title={m.detail}>
-                  {m.metric.replace(/_/g, ' ')} · {scoreLabel(m.score)}
+              {result.metrics.map((metric) => (
+                <span key={metric.metric} className="etf-metric-chip" style={scoreBg(metric.score)} title={metric.detail}>
+                  {metric.metric.replace(/_/g, ' ')} · {scoreLabel(metric.score)}
                 </span>
               ))}
             </div>
@@ -195,8 +110,6 @@ function ResultRow({ result, index }: { result: TraceEvalResult; index: number }
   );
 }
 
-// ─── Main component ───────────────────────────────────────────────────────────
-
 type Step = 1 | 2 | 3;
 
 type Props = {
@@ -205,57 +118,21 @@ type Props = {
   onResults: (results: TraceEvalResult[]) => void;
 };
 
-const DEFAULT_METRICS: EvaluationMetricsConfig = {
-  sql: [], chart: [], tool: [], overall: ['string_similarity'],
-};
-
 export default function EvalTracesFlow({ selectedTraces, onClose, onResults }: Props) {
   const [step, setStep] = useState<Step>(1);
-  const [goldenOutputs, setGoldenOutputs] = useState<Record<string, string>>({});
-  const [artifacts, setArtifacts] = useState<Record<string, Artifact[]>>({});
-  const [loadingTraces, setLoadingTraces] = useState<Set<string>>(new Set(selectedTraces.map((t) => t.traceId)));
-  const [metrics, setMetrics] = useState<EvaluationMetricsConfig>(DEFAULT_METRICS);
+  const [metrics, setMetrics] = useState<TraceEvaluationMetricsConfig>(DEFAULT_METRICS);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<TraceEvalResult[] | null>(null);
 
-  // Load trace details to get artifacts
-  useEffect(() => {
-    selectedTraces.forEach((t) => {
-      fetchTrace(t.traceId)
-        .then((detail: TraceDetail) => {
-          setArtifacts((prev) => ({ ...prev, [t.traceId]: parseArtifacts(detail) }));
-        })
-        .finally(() => {
-          setLoadingTraces((prev) => {
-            const next = new Set(prev);
-            next.delete(t.traceId);
-            return next;
-          });
-        });
-    });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toggleMetric = (category: keyof EvaluationMetricsConfig, id: string) => {
-    setMetrics((prev) => {
-      const list = prev[category] as string[];
-      return {
-        ...prev,
-        [category]: list.includes(id) ? list.filter((x) => x !== id) : [...list, id],
-      };
-    });
-  };
-
-  const totalSelected = Object.values(metrics).flat().length;
-  const allAnnotated  = selectedTraces.every((t) => (goldenOutputs[t.traceId] ?? '').trim().length > 0);
-  const canRun        = allAnnotated && totalSelected > 0;
+  const selectedCount = metrics.overall.length;
 
   const handleRun = async () => {
     setRunning(true);
     setError(null);
     try {
       const res = await evaluateTracesDirectly(
-        selectedTraces.map((t) => ({ traceId: t.traceId, goldenOutput: goldenOutputs[t.traceId] ?? '' })),
+        selectedTraces.map((trace) => ({ traceId: trace.traceId })),
         metrics,
       );
       setResults(res.results);
@@ -269,104 +146,93 @@ export default function EvalTracesFlow({ selectedTraces, onClose, onResults }: P
   };
 
   const summary = results
-    ? { passed: results.filter((r) => r.passed).length, total: results.length, avg: results.reduce((s, r) => s + r.score, 0) / results.length }
+    ? {
+        passed: results.filter((result) => result.passed).length,
+        total: results.length,
+        avg: results.reduce((sum, result) => sum + result.score, 0) / Math.max(1, results.length),
+      }
     : null;
 
-  const STEPS = ['Annotate', 'Metrics', 'Results'];
+  const STEPS = ['Traces', 'Metrics', 'Results'];
 
   return (
     <div className="eval-overlay">
       <div className="eval-modal etf-modal">
-        {/* Header */}
         <div className="eval-modal-header">
           <div>
             <div className="eval-modal-title">Evaluate Traces</div>
             <div className="eval-modal-subtitle">
-              {step === 1 && `${selectedTraces.length} trace${selectedTraces.length > 1 ? 's' : ''} — provide expected outputs`}
-              {step === 2 && 'Choose evaluation metrics'}
+              {step === 1 && `${selectedTraces.length} trace${selectedTraces.length > 1 ? 's' : ''} selected`}
+              {step === 2 && 'Choose the 5 trace metrics'}
               {step === 3 && 'Evaluation complete'}
             </div>
           </div>
           <button className="eval-modal-close" onClick={onClose}>✕</button>
         </div>
 
-        {/* Step indicators */}
         <div className="dtf-steps">
-          {STEPS.map((label, i) => (
-            <div key={i} className={`dtf-step${step === i + 1 ? ' active' : step > i + 1 ? ' done' : ''}`}>
-              <span className="dtf-step-dot">{step > i + 1 ? '✓' : i + 1}</span>
+          {STEPS.map((label, index) => (
+            <div key={label} className={`dtf-step${step === index + 1 ? ' active' : step > index + 1 ? ' done' : ''}`}>
+              <span className="dtf-step-dot">{step > index + 1 ? '✓' : index + 1}</span>
               <span className="dtf-step-label">{label}</span>
             </div>
           ))}
         </div>
 
-        {/* ── Step 1: Annotate ── */}
         {step === 1 && (
           <div className="etf-body">
             <p className="etf-hint">
-              For each trace, provide the <strong>expected correct output</strong> (golden answer).
-              Click an artifact button to pre-fill, or type manually.
+              This run scores only trace-native metrics: correctness, reasoning, efficiency, safety, and tool usage.
             </p>
             <div className="etf-traces-list">
-              {selectedTraces.map((t, i) => (
-                <AnnotateRow
-                  key={t.traceId}
-                  trace={t}
-                  index={i}
-                  goldenOutput={goldenOutputs[t.traceId] ?? ''}
-                  artifacts={artifacts[t.traceId] ?? []}
-                  loading={loadingTraces.has(t.traceId)}
-                  onGoldenChange={(val) => setGoldenOutputs((prev) => ({ ...prev, [t.traceId]: val }))}
-                />
+              {selectedTraces.map((trace, index) => (
+                <div key={trace.traceId} className="etf-trace-row">
+                  <div className="etf-trace-header">
+                    <span className="etf-trace-num">#{index + 1}</span>
+                    <span className="etf-trace-input">{trace.inputValue.slice(0, 120) || '(no input)'}</span>
+                    {trace.toolCalls.length > 0 ? (
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        {trace.toolCalls.map((tool) => <span key={tool} className="badge badge-tool">{tool}</span>)}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
               ))}
             </div>
             <div className="etf-footer">
               <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
-              <button
-                className="btn"
-                disabled={!allAnnotated}
-                title={!allAnnotated ? 'Fill in the expected output for every trace' : undefined}
-                onClick={() => setStep(2)}
-              >
-                Next → Metrics
-              </button>
+              <button className="btn" onClick={() => setStep(2)}>Next → Metrics</button>
             </div>
           </div>
         )}
 
-        {/* ── Step 2: Metrics ── */}
         {step === 2 && (
           <div className="etf-body">
             <p className="etf-hint">
-              Select the metrics to run. Use <strong>Chart</strong> metrics when annotating with SVG golden outputs,
-              <strong> SQL</strong> metrics for query comparison, <strong>Overall</strong> for general text similarity.
+              SQL and SVG artifact metrics are disabled for this flow.
             </p>
             <div className="eval-metric-groups">
-              {METRIC_GROUPS.map((g) => (
-                <MetricGroup
-                  key={g.key}
-                  group={g}
-                  selected={metrics[g.key] as string[]}
-                  onToggle={(id) => toggleMetric(g.key, id)}
-                />
-              ))}
+              <MetricPicker
+                selected={metrics.overall}
+                onToggle={(metric) =>
+                  setMetrics((prev) => ({ ...prev, overall: toggleMetric(prev.overall, metric) }))
+                }
+              />
             </div>
-            {error && <div className="etf-error">{error}</div>}
+            {error ? <div className="etf-error">{error}</div> : null}
             <div className="etf-footer">
               <button className="btn btn-ghost" onClick={() => setStep(1)}>← Back</button>
               <button
                 className="btn btn-primary"
-                disabled={!canRun || running}
-                title={totalSelected === 0 ? 'Select at least one metric' : undefined}
+                disabled={running || selectedCount === 0}
                 onClick={handleRun}
               >
-                {running ? 'Running…' : `Run Evaluation (${totalSelected} metric${totalSelected !== 1 ? 's' : ''})`}
+                {running ? 'Running…' : `Run Evaluation (${selectedCount} metric${selectedCount !== 1 ? 's' : ''})`}
               </button>
             </div>
           </div>
         )}
 
-        {/* ── Step 3: Results ── */}
         {step === 3 && results && summary && (
           <div className="etf-body">
             <div className="etf-summary-bar">
@@ -379,12 +245,12 @@ export default function EvalTracesFlow({ selectedTraces, onClose, onResults }: P
                 <span className="etf-summary-key">Avg Score</span>
               </div>
               <div className="etf-summary-stat">
-                <span className="etf-summary-val">{totalSelected}</span>
+                <span className="etf-summary-val">{selectedCount}</span>
                 <span className="etf-summary-key">Metrics</span>
               </div>
             </div>
             <div className="etf-results-list">
-              {results.map((r, i) => <ResultRow key={r.traceId} result={r} index={i} />)}
+              {results.map((result, index) => <ResultRow key={result.traceId} result={result} index={index} />)}
             </div>
             <div className="etf-footer">
               <button className="btn btn-ghost" onClick={onClose}>Close</button>

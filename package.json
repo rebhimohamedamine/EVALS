@@ -1,8 +1,7 @@
 {
-<<<<<<< HEAD
   "name": "qwery-eval",
-=======
-  "name": "evals-service",
+  "version": "0.1.0",
+  "private": true,
   "description": "Standalone AI agent evals service",
   "homepage": "https://qwery.run",
   "repository": {
@@ -27,13 +26,10 @@
     "duckdb"
   ],
   "license": "ELv2",
->>>>>>> origin/standalone-evals
-  "version": "0.1.0",
-  "private": true,
   "scripts": {
-    "dev:backend": "pnpm --filter @qwery/ai-agent-eval dev",
+    "dev:backend": "pnpm --filter ai-agent-eval dev",
     "dev:ui": "pnpm --filter ai-agent-eval-ui dev",
-    "migrate": "pnpm --filter @qwery/ai-agent-eval db:migrate",
+    "migrate": "pnpm --filter ai-agent-eval db:migrate",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
     "test": "pnpm -r test"
@@ -41,25 +37,11 @@
   "packageManager": "pnpm@10.18.1",
   "engines": {
     "node": ">=22.x"
-<<<<<<< HEAD
-=======
   },
   "author": {
     "url": "https://guepard.run",
     "name": "Guepard Inc."
   },
-  "scripts": {
-    "dev": "pnpm --filter ai-agent-eval dev",
-    "db:migrate": "pnpm --filter ai-agent-eval db:migrate",
-    "format": "pnpm --filter ai-agent-eval format",
-    "format:fix": "pnpm --filter ai-agent-eval format:fix",
-    "lint": "pnpm --filter ai-agent-eval lint",
-    "lint:fix": "pnpm --filter ai-agent-eval lint:fix",
-    "typecheck": "pnpm --filter ai-agent-eval typecheck",
-    "test": "pnpm --filter ai-agent-eval test",
-    "check": "pnpm format:fix && pnpm format && pnpm lint && pnpm typecheck && pnpm test"
-  },
-  "packageManager": "pnpm@10.18.1",
   "pnpm": {
     "onlyBuiltDependencies": [
       "@duckdb/node-api",
@@ -131,6 +113,5 @@
       "vitest": "^4.0.18",
       "zod": "^4.0.0"
     }
->>>>>>> origin/standalone-evals
   }
 }

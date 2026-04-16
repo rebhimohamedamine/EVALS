@@ -4,7 +4,7 @@ import type { DatasetRepository } from "../../domain/ports/dataset-repository.po
 export class ListDatasetsUseCase {
   constructor(private readonly repository: DatasetRepository) {}
 
-  async execute(): Promise<Dataset[]> {
-    return this.repository.listDatasets();
+  async execute(projectId?: string): Promise<Dataset[]> {
+    return this.repository.listDatasets(projectId);
   }
 }

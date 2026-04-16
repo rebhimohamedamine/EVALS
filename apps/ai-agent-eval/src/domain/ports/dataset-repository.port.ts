@@ -8,7 +8,7 @@ import type {
 export interface DatasetRepository {
   saveDataset(dataset: Dataset): Promise<void>;
   findDatasetById(id: DatasetId): Promise<Dataset | null>;
-  listDatasets(): Promise<Dataset[]>;
+  listDatasets(projectId?: string): Promise<Dataset[]>;
   saveExamples(examples: DatasetExample[]): Promise<void>;
   listExamples(datasetId: DatasetId): Promise<DatasetExample[]>;
   findExampleById(id: DatasetExampleId): Promise<DatasetExample | null>;

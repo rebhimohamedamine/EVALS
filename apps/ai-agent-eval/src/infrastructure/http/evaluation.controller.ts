@@ -1,22 +1,3 @@
-<<<<<<< HEAD
-import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
-import { z } from 'zod';
-import type { CreateDatasetUseCase } from '../../application/use-cases/create-dataset.use-case';
-import type { UploadExamplesUseCase } from '../../application/use-cases/upload-examples.use-case';
-import type { ListDatasetsUseCase } from '../../application/use-cases/list-datasets.use-case';
-import type { GetDatasetUseCase } from '../../application/use-cases/get-dataset.use-case';
-import type { StartEvaluationRunUseCase } from '../../application/use-cases/start-evaluation-run.use-case';
-import type { ExecuteEvaluationRunUseCase } from '../../application/use-cases/execute-evaluation-run.use-case';
-import type { GetEvaluationRunUseCase } from '../../application/use-cases/get-evaluation-run.use-case';
-import type { ListEvaluationRunsUseCase } from '../../application/use-cases/list-evaluation-runs.use-case';
-import type { ListEvaluationResultsUseCase } from '../../application/use-cases/list-evaluation-results.use-case';
-import type { DatasetId, EvaluationRunId } from '../../domain/evaluation';
-import { DatasetNotFoundError, EvaluationRunNotFoundError } from '../../application/evaluation-errors';
-import type { CreateDatasetFromTracesUseCase } from '../../application/use-cases/create-dataset-from-traces.use-case';
-import type { EvaluateTracesDirectlyUseCase } from '../../application/use-cases/evaluate-traces-directly.use-case';
-import { saveTraceEval, loadTraceEval } from '../persistence/trace-eval.store';
-=======
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
@@ -26,46 +7,99 @@ import type { UploadExamplesUseCase } from "../../application/use-cases/upload-e
 import type { ListDatasetsUseCase } from "../../application/use-cases/list-datasets.use-case";
 import type { GetDatasetUseCase } from "../../application/use-cases/get-dataset.use-case";
 import type { StartEvaluationRunUseCase } from "../../application/use-cases/start-evaluation-run.use-case";
+import type { AssessDatasetQualityUseCase } from "../../application/use-cases/assess-dataset-quality.use-case";
 import type { ExecuteEvaluationRunUseCase } from "../../application/use-cases/execute-evaluation-run.use-case";
 import type { GetEvaluationRunUseCase } from "../../application/use-cases/get-evaluation-run.use-case";
 import type { ListEvaluationRunsUseCase } from "../../application/use-cases/list-evaluation-runs.use-case";
+import type { ListEvaluationRunSummariesUseCase } from "../../application/use-cases/list-evaluation-run-summaries.use-case";
 import type { ListEvaluationResultsUseCase } from "../../application/use-cases/list-evaluation-results.use-case";
-import type { DatasetId, EvaluationRunId } from "../../domain/evaluation";
+import type { DatasetId, EvaluationRunId, MetricResult } from "../../domain/evaluation";
+import type {
+  ConversationDatasetId,
+  ConversationEvalRunId,
+} from "../../domain/conversation-eval";
 import {
   DatasetNotFoundError,
   EvaluationRunNotFoundError,
+  DatasetQualityGateError,
+  EvaluationPreflightFailedError,
+  ConversationDatasetNotFoundError,
+  ConversationEvalRunNotFoundError,
 } from "../../application/evaluation-errors";
+import { computeAllMetrics, PASS_THRESHOLD, newEvaluationResultId } from "../../domain/evaluation";
 import type { CreateDatasetFromTracesUseCase } from "../../application/use-cases/create-dataset-from-traces.use-case";
 import type { EvaluateTracesDirectlyUseCase } from "../../application/use-cases/evaluate-traces-directly.use-case";
+import type { ExecuteEvaluationInlineUseCase } from "../../application/use-cases/execute-evaluation-inline.use-case";
+import type { CompareVersionsUseCase } from "../../application/use-cases/compare-versions.use-case";
+import type { CreateConversationDatasetUseCase } from "../../application/use-cases/create-conversation-dataset.use-case";
+import type { UploadConversationExamplesUseCase } from "../../application/use-cases/upload-conversation-examples.use-case";
+import type { ListConversationDatasetsUseCase } from "../../application/use-cases/list-conversation-datasets.use-case";
+import type { GetConversationDatasetUseCase } from "../../application/use-cases/get-conversation-dataset.use-case";
+import type { StartConversationEvalRunUseCase } from "../../application/use-cases/start-conversation-eval-run.use-case";
+import type { ExecuteConversationEvalInlineUseCase } from "../../application/use-cases/execute-conversation-eval-inline.use-case";
+import type { GetConversationEvalRunUseCase } from "../../application/use-cases/get-conversation-eval-run.use-case";
+import type { ListConversationEvalRunsUseCase } from "../../application/use-cases/list-conversation-eval-runs.use-case";
+import type { ListConversationEvalRunSummariesUseCase } from "../../application/use-cases/list-conversation-eval-run-summaries.use-case";
+import type { ListConversationEvalResultsUseCase } from "../../application/use-cases/list-conversation-eval-results.use-case";
+import type { CompareConversationVersionsUseCase } from "../../application/use-cases/compare-conversation-versions.use-case";
+
 import { saveTraceEval, loadTraceEval } from "../persistence/trace-eval.store";
+import { readCollection, writeCollection } from "../persistence/json-file-store";
+import {
+  DatabaseConnectivityError,
+  isTransientDbError,
+} from "../persistence/db-retry";
 import { getRubric } from "../../rubrics";
 import type { InteractionEnv, InteractionId } from "../../domain/interaction";
->>>>>>> origin/standalone-evals
+import {
+  deleteLocalInteractionEvalGroups,
+  getLocalInteraction,
+  getLocalInteractionEvals,
+  listLocalInteractionEvals,
+  listLocalInteractions,
+} from "../persistence/json-file-interaction.store";
+import type {
+  LocalInteractionEvalRow,
+  LocalInteractionRow,
+} from "../persistence/json-file-interaction.store";
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
 const createDatasetSchema = z.object({
+  projectId: z.string().min(1).optional(),
   name: z.string().min(1),
   description: z.string().optional(),
 });
 
-const exampleSchema = z.object({
-  input: z.string().min(1),
-  context: z.string().optional(),
-  goldenOutput: z.string().min(1),
-  metadata: z.record(z.string(), z.string()).optional(),
-});
+const expectedToolSchema = z.union([
+  z.string(),
+  z.object({
+    name: z.string().min(1),
+    arguments: z.unknown().optional(),
+    required: z.boolean().optional(),
+  }),
+]);
+
+const exampleSchema = z
+  .object({
+    input: z.string().min(1),
+    context: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+    groundTruth: z.string().min(1).optional(),
+    goldenOutput: z.string().min(1).optional(),
+    generatedOutput: z.string().optional(),
+    helpers: z.record(z.string(), z.unknown()).optional(),
+    expectedTools: z.array(expectedToolSchema).optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
+  })
+  .refine(
+    (value) => typeof (value.groundTruth ?? value.goldenOutput) === "string",
+    { message: "Each example requires groundTruth or goldenOutput" },
+  );
 
 const uploadExamplesSchema = z.object({
   examples: z.array(exampleSchema).min(1),
 });
 
-<<<<<<< HEAD
-const sqlMetricSchema = z.enum(['sql_exact_match', 'sql_normalized_match', 'sql_syntax_valid', 'sql_columns_match']);
-const chartMetricSchema = z.enum(['chart_svg_valid', 'chart_type_match', 'chart_svg_similarity', 'chart_data_present']);
-const toolMetricSchema = z.enum(['tool_called', 'tool_args_exact', 'tool_args_similarity', 'tool_sequence_correct']);
-const overallMetricSchema = z.enum(['exact_match', 'string_similarity', 'pass_fail', 'json_exact_match', 'contains_match']);
-=======
 const sqlMetricSchema = z.enum([
   "sql_exact_match",
   "sql_normalized_match",
@@ -90,8 +124,20 @@ const overallMetricSchema = z.enum([
   "pass_fail",
   "json_exact_match",
   "contains_match",
+  "task_completion",
+  "argument_correctness",
+  "tool_correctness",
+  "step_efficiency",
+  "plan_adherence",
+  "plan_quality",
 ]);
->>>>>>> origin/standalone-evals
+const traceOverallMetricSchema = z.enum([
+  "correctness",
+  "reasoning",
+  "efficiency",
+  "safety",
+  "tool_usage",
+]);
 
 const fromTracesExampleSchema = z.object({
   traceId: z.string().min(1),
@@ -100,25 +146,41 @@ const fromTracesExampleSchema = z.object({
 });
 
 const evaluateTracesDirectlySchema = z.object({
-  items: z.array(z.object({
-    traceId: z.string().min(1),
-    goldenOutput: z.string().optional(),
-    goldenSql:    z.string().optional(),
-    goldenChart:  z.string().optional(),
-    goldenTool:   z.string().optional(),
-  })).min(1),
+  items: z
+    .array(
+      z.object({
+        traceId: z.string().min(1),
+        goldenOutput: z.string().optional(),
+      }),
+    )
+    .min(1),
   metrics: z
     .object({
-      sql:     z.array(sqlMetricSchema).optional().default([]),
-      chart:   z.array(chartMetricSchema).optional().default([]),
-      tool:    z.array(toolMetricSchema).optional().default([]),
-      overall: z.array(overallMetricSchema).optional().default([]),
+      overall: z
+        .array(traceOverallMetricSchema)
+        .optional()
+        .default([
+          "correctness",
+          "reasoning",
+          "efficiency",
+          "safety",
+          "tool_usage",
+        ]),
     })
     .optional()
-    .default({ sql: [], chart: [], tool: [], overall: ["string_similarity"] }),
+    .default({
+      overall: [
+        "correctness",
+        "reasoning",
+        "efficiency",
+        "safety",
+        "tool_usage",
+      ],
+    }),
 });
 
 const createDatasetFromTracesSchema = z.object({
+  projectId: z.string().min(1).optional(),
   name: z.string().min(1),
   description: z.string().optional(),
   examples: z.array(fromTracesExampleSchema).min(1),
@@ -127,18 +189,9 @@ const createDatasetFromTracesSchema = z.object({
 const startRunSchema = z.object({
   datasetId: z.string().min(1),
   agentVersion: z.string().min(1),
-  agentUrl: z.string().url(),
+  agentUrl: z.string().min(1),
   metrics: z
     .object({
-<<<<<<< HEAD
-      sql:     z.array(sqlMetricSchema).optional().default([]),
-      chart:   z.array(chartMetricSchema).optional().default([]),
-      tool:    z.array(toolMetricSchema).optional().default([]),
-      overall: z.array(overallMetricSchema).optional().default(['exact_match', 'string_similarity']),
-    })
-    .optional()
-    .default({ sql: [], chart: [], tool: [], overall: ['exact_match', 'string_similarity'] }),
-=======
       sql: z.array(sqlMetricSchema).optional().default([]),
       chart: z.array(chartMetricSchema).optional().default([]),
       tool: z.array(toolMetricSchema).optional().default([]),
@@ -154,8 +207,170 @@ const startRunSchema = z.object({
       tool: [],
       overall: ["exact_match", "string_similarity"],
     }),
->>>>>>> origin/standalone-evals
 });
+
+const assessDatasetQualitySchema = z.object({
+  metrics: z
+    .object({
+      sql: z.array(sqlMetricSchema).optional().default([]),
+      chart: z.array(chartMetricSchema).optional().default([]),
+      tool: z.array(toolMetricSchema).optional().default([]),
+      overall: z
+        .array(overallMetricSchema)
+        .optional()
+        .default([
+          "task_completion",
+          "tool_correctness",
+          "step_efficiency",
+          "string_similarity",
+        ]),
+    })
+    .optional()
+    .default({
+      sql: [],
+      chart: [],
+      tool: [],
+      overall: [
+        "task_completion",
+        "tool_correctness",
+        "step_efficiency",
+        "string_similarity",
+      ],
+    }),
+});
+
+const conversationMetricSchema = z.enum([
+  "context_retention",
+  "conversation_coherence",
+  "task_completion",
+  "turn_consistency",
+  "no_contradictions",
+  "length_efficiency",
+]);
+
+const conversationTurnSchema = z.object({
+  userMessage: z.string().min(1),
+  goldenResponse: z.string().nullable().optional().default(null),
+});
+
+const createConversationDatasetSchema = z.object({
+  projectId: z.string().min(1).optional(),
+  name: z.string().min(1),
+  description: z.string().optional(),
+});
+
+const uploadConversationExamplesSchema = z.object({
+  examples: z
+    .array(
+      z.object({
+        turns: z.array(conversationTurnSchema).min(1),
+        metadata: z.record(z.string(), z.string()).optional(),
+      }),
+    )
+    .min(1),
+});
+
+const startConversationRunSchema = z.object({
+  datasetId: z.string().min(1),
+  agentVersion: z.string().min(1),
+  perTurnMetrics: z
+    .object({
+      sql: z.array(sqlMetricSchema).optional().default([]),
+      chart: z.array(chartMetricSchema).optional().default([]),
+      tool: z.array(toolMetricSchema).optional().default([]),
+      overall: z.array(overallMetricSchema).optional().default([]),
+    })
+    .optional()
+    .default({ sql: [], chart: [], tool: [], overall: [] }),
+  conversationMetrics: z.array(conversationMetricSchema).optional().default([]),
+});
+
+const executeConversationInlineSchema = z.object({
+  outputs: z
+    .array(
+      z.object({
+        exampleId: z.string().min(1),
+        turns: z
+          .array(
+            z.object({
+              agentResponse: z.string(),
+              durationMs: z.number().nonnegative().optional(),
+              customMetrics: z
+                .array(
+                  z.object({
+                    name: z.string().min(1),
+                    score: z.number().min(0).max(1),
+                    passed: z.boolean(),
+                    detail: z.string().optional(),
+                  }),
+                )
+                .optional()
+                .default([]),
+            }),
+          )
+          .min(1),
+      }),
+    )
+    .min(1),
+});
+
+const benchmarkMetaSchema = z.object({
+  benchmarkId: z.literal("bird"),
+  split: z.string().min(1),
+  tasks: z.array(z.string().min(1)),
+  difficulty: z.array(z.enum(["simple", "moderate", "challenging"])),
+  exampleCount: z.number().int().nonnegative(),
+});
+
+const patchBenchmarkMetaSchema = z.object({
+  benchmark_meta: benchmarkMetaSchema,
+});
+
+type BenchmarkMetaPayload = z.infer<typeof benchmarkMetaSchema>;
+
+const localBenchmarkMetaByRunId = new Map<string, BenchmarkMetaPayload>();
+const LOCAL_BENCHMARK_META_FILE = "benchmark-meta.json";
+
+type LocalBenchmarkMetaRow = {
+  runId: string;
+  benchmarkMeta: BenchmarkMetaPayload;
+};
+
+async function loadLocalBenchmarkMeta(runId: string) {
+  const cached = localBenchmarkMetaByRunId.get(runId);
+  if (cached) return cached;
+  const rows = await readCollection<LocalBenchmarkMetaRow>(
+    LOCAL_BENCHMARK_META_FILE,
+  );
+  for (const row of rows) {
+    localBenchmarkMetaByRunId.set(row.runId, row.benchmarkMeta);
+  }
+  return localBenchmarkMetaByRunId.get(runId) ?? null;
+}
+
+async function listLocalBenchmarkMeta() {
+  const rows = await readCollection<LocalBenchmarkMetaRow>(
+    LOCAL_BENCHMARK_META_FILE,
+  );
+  for (const row of rows) {
+    localBenchmarkMetaByRunId.set(row.runId, row.benchmarkMeta);
+  }
+  return new Map(localBenchmarkMetaByRunId);
+}
+
+async function saveLocalBenchmarkMeta(
+  runId: string,
+  benchmarkMeta: BenchmarkMetaPayload,
+) {
+  localBenchmarkMetaByRunId.set(runId, benchmarkMeta);
+  const rows = Array.from(localBenchmarkMetaByRunId.entries()).map(
+    ([id, meta]) => ({
+      runId: id,
+      benchmarkMeta: meta,
+    }),
+  );
+  await writeCollection(LOCAL_BENCHMARK_META_FILE, rows);
+}
 
 // ─── Controller factory ───────────────────────────────────────────────────────
 
@@ -166,17 +381,267 @@ type EvalUseCases = {
   uploadExamples: UploadExamplesUseCase;
   listDatasets: ListDatasetsUseCase;
   getDataset: GetDatasetUseCase;
+  assessDatasetQuality: AssessDatasetQualityUseCase;
   startEvaluationRun: StartEvaluationRunUseCase;
   executeEvaluationRun: ExecuteEvaluationRunUseCase;
+  executeEvaluationInline: ExecuteEvaluationInlineUseCase;
   getEvaluationRun: GetEvaluationRunUseCase;
   listEvaluationRuns: ListEvaluationRunsUseCase;
+  listEvaluationRunSummaries: ListEvaluationRunSummariesUseCase;
   listEvaluationResults: ListEvaluationResultsUseCase;
+  compareVersions: CompareVersionsUseCase;
+  // Optional until container wiring phase is completed
+  createConversationDataset?: CreateConversationDatasetUseCase;
+  uploadConversationExamples?: UploadConversationExamplesUseCase;
+  listConversationDatasets?: ListConversationDatasetsUseCase;
+  getConversationDataset?: GetConversationDatasetUseCase;
+  startConversationEvalRun?: StartConversationEvalRunUseCase;
+  executeConversationEvalInline?: ExecuteConversationEvalInlineUseCase;
+  getConversationEvalRun?: GetConversationEvalRunUseCase;
+  listConversationEvalRuns?: ListConversationEvalRunsUseCase;
+  listConversationEvalRunSummaries?: ListConversationEvalRunSummariesUseCase;
+  listConversationEvalResults?: ListConversationEvalResultsUseCase;
+  compareConversationVersions?: CompareConversationVersionsUseCase;
 };
+
 
 function parseNumber(value: string | undefined): number | undefined {
   if (!value) return undefined;
   const n = Number(value);
   return Number.isFinite(n) ? n : undefined;
+}
+
+function localOverallConfidence(rows: LocalInteractionEvalRow[]): number | null {
+  let overallConfidence: number | null = null;
+  for (const row of rows) {
+    const conf =
+      typeof row.details?.["overall_confidence"] === "number"
+        ? row.details["overall_confidence"]
+        : null;
+    if (conf !== null) {
+      overallConfidence =
+        overallConfidence === null ? conf : Math.max(overallConfidence, conf);
+    }
+  }
+  return overallConfidence;
+}
+
+function localMetricThresholdMatches(
+  rows: LocalInteractionEvalRow[],
+  threshold: number | undefined,
+  op: "lt" | "lte" | "gt" | "gte" | "eq" | undefined,
+): boolean {
+  if (threshold === undefined || op === undefined) return true;
+  return rows.some((row) =>
+    op === "lt"
+      ? row.score < threshold
+      : op === "lte"
+        ? row.score <= threshold
+        : op === "gt"
+          ? row.score > threshold
+          : op === "gte"
+            ? row.score >= threshold
+            : row.score === threshold,
+  );
+}
+
+async function listLocalJudgeRows(qp: Record<string, string>) {
+  const interactions = await listLocalInteractions();
+  const evals = await listLocalInteractionEvals();
+  const interactionById = new Map(
+    interactions.map((row) => [String(row.id), row]),
+  );
+  const evalsByInteraction = new Map<string, LocalInteractionEvalRow[]>();
+
+  for (const row of evals) {
+    const key = String(row.interaction_id);
+    const list = evalsByInteraction.get(key) ?? [];
+    list.push(row);
+    evalsByInteraction.set(key, list);
+  }
+
+  const metricThreshold = parseNumber(qp["metric_threshold"]);
+  const metricOp = qp["metric_op"] as
+    | "lt"
+    | "lte"
+    | "gt"
+    | "gte"
+    | "eq"
+    | undefined;
+  const from = qp["from"] ? new Date(qp["from"]).getTime() : null;
+  const to = qp["to"] ? new Date(qp["to"]).getTime() : null;
+
+  const rows = Array.from(evalsByInteraction.entries())
+    .map(([interactionId, interactionEvals]) => {
+      const interaction = interactionById.get(interactionId);
+      if (!interaction) return null;
+      return { interaction, interactionEvals };
+    })
+    .filter(
+      (
+        item,
+      ): item is {
+        interaction: LocalInteractionRow;
+        interactionEvals: LocalInteractionEvalRow[];
+      } => item !== null,
+    )
+    .filter(({ interaction, interactionEvals }) => {
+      const latestEvalMs = Math.max(
+        ...interactionEvals.map((row) => new Date(row.created_at).getTime()),
+      );
+      return (
+        (!qp["task_type"] || interaction.task_type === qp["task_type"]) &&
+        (!qp["env"] || interaction.env === qp["env"]) &&
+        (!qp["app"] || interaction.app === qp["app"]) &&
+        (!qp["agent"] || interaction.agent_name === qp["agent"]) &&
+        (!qp["model"] || interaction.model_name === qp["model"]) &&
+        (!qp["judge_model"] ||
+          interactionEvals.some((row) => row.judge_model === qp["judge_model"])) &&
+        (!qp["metric_name"] ||
+          interactionEvals.some((row) =>
+            String(row.metric_name)
+              .toLowerCase()
+              .includes(qp["metric_name"]!.toLowerCase()),
+          )) &&
+        localMetricThresholdMatches(interactionEvals, metricThreshold, metricOp) &&
+        (from === null || latestEvalMs >= from) &&
+        (to === null || latestEvalMs <= to)
+      );
+    })
+    .map(({ interaction, interactionEvals }) => {
+      const overallScore =
+        interactionEvals.reduce((sum, row) => sum + row.score, 0) /
+        Math.max(1, interactionEvals.length);
+      const createdAt = interactionEvals
+        .map((row) => row.created_at)
+        .sort()
+        .at(-1)!;
+      return {
+        id: String(interactionEvals[0]?.id ?? ""),
+        interactionId: String(interaction.id),
+        createdAt,
+        taskType: interaction.task_type,
+        env: interaction.env,
+        app: interaction.app,
+        agentName: interaction.agent_name,
+        agentVersion: interaction.agent_version,
+        modelName: interaction.model_name,
+        modelVersion: interaction.model_version,
+        judgeModel: interactionEvals.find((row) => row.judge_model)?.judge_model ?? "",
+        overallScore,
+        overallConfidence: localOverallConfidence(interactionEvals),
+      };
+    });
+
+  const sortBy =
+    (qp["sort_by"] as
+      | "created_at"
+      | "overall_score"
+      | "overall_confidence"
+      | undefined) ?? "created_at";
+  const sortDir = (qp["sort_dir"] as "asc" | "desc" | undefined) ?? "desc";
+  rows.sort((a, b) => {
+    const left =
+      sortBy === "overall_score"
+        ? a.overallScore
+        : sortBy === "overall_confidence"
+          ? (a.overallConfidence ?? -1)
+          : new Date(a.createdAt).getTime();
+    const right =
+      sortBy === "overall_score"
+        ? b.overallScore
+        : sortBy === "overall_confidence"
+          ? (b.overallConfidence ?? -1)
+          : new Date(b.createdAt).getTime();
+    return sortDir === "asc" ? left - right : right - left;
+  });
+
+  return rows.slice(0, 500);
+}
+
+function hasConversationEvalUseCases(
+  useCases: EvalUseCases,
+): useCases is EvalUseCases & {
+  createConversationDataset: CreateConversationDatasetUseCase;
+  uploadConversationExamples: UploadConversationExamplesUseCase;
+  listConversationDatasets: ListConversationDatasetsUseCase;
+  getConversationDataset: GetConversationDatasetUseCase;
+  startConversationEvalRun: StartConversationEvalRunUseCase;
+  executeConversationEvalInline: ExecuteConversationEvalInlineUseCase;
+  getConversationEvalRun: GetConversationEvalRunUseCase;
+  listConversationEvalRuns: ListConversationEvalRunsUseCase;
+  listConversationEvalRunSummaries: ListConversationEvalRunSummariesUseCase;
+  listConversationEvalResults: ListConversationEvalResultsUseCase;
+  compareConversationVersions: CompareConversationVersionsUseCase;
+} {
+  return Boolean(
+    useCases.createConversationDataset &&
+      useCases.uploadConversationExamples &&
+      useCases.listConversationDatasets &&
+      useCases.getConversationDataset &&
+      useCases.startConversationEvalRun &&
+      useCases.executeConversationEvalInline &&
+      useCases.getConversationEvalRun &&
+      useCases.listConversationEvalRuns &&
+      useCases.listConversationEvalRunSummaries &&
+      useCases.listConversationEvalResults &&
+      useCases.compareConversationVersions,
+  );
+}
+
+function conversationEvalUnavailable() {
+  return {
+    error:
+      "Conversation evaluation routes are not wired yet. Complete container wiring phase first.",
+  };
+}
+
+function formatUnknownError(err: unknown): string {
+  if (err instanceof Error) {
+    if (err.message && err.message.trim().length > 0) return err.message;
+    const nestedErrors = (err as Error & { errors?: unknown[] }).errors;
+    if (Array.isArray(nestedErrors) && nestedErrors.length > 0) {
+      const nested = nestedErrors
+        .map((e) => {
+          if (e instanceof Error) return e.message || e.name || "Error";
+          try {
+            return JSON.stringify(e);
+          } catch {
+            return String(e);
+          }
+        })
+        .filter((s) => s && s !== "{}")
+        .join(" | ");
+      if (nested) return `${err.name}: ${nested}`;
+    }
+    if (err.name && err.name.trim().length > 0) return err.name;
+  }
+  try {
+    const serialized = JSON.stringify(err);
+    if (serialized && serialized !== "{}") return serialized;
+  } catch {
+    // ignore
+  }
+  return "Internal error";
+}
+
+function toHttpError(
+  err: unknown,
+  defaultMessage = "Internal error",
+): { status: 500 | 503; error: string } {
+  if (err instanceof DatabaseConnectivityError || isTransientDbError(err)) {
+    return {
+      status: 503,
+      error:
+        err instanceof Error && err.message
+          ? err.message
+          : "Database temporarily unavailable. Please retry.",
+    };
+  }
+  return {
+    status: 500,
+    error: err instanceof Error ? err.message || defaultMessage : defaultMessage,
+  };
 }
 
 export function createEvaluationRoutes(
@@ -189,38 +654,6 @@ export function createEvaluationRoutes(
 
   // ── Direct trace evaluation ───────────────────────────────────────────────
 
-<<<<<<< HEAD
-  app.post('/evaluate-traces', zValidator('json', evaluateTracesDirectlySchema), async (c) => {
-    const body = c.req.valid('json');
-    const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
-    try {
-      const result = await useCases.evaluateTracesDirectly.execute({
-        apiKey,
-        items: body.items,
-        metrics: body.metrics,
-      });
-      // Persist each result for later retrieval
-      await Promise.all(
-        result.results.map((r) =>
-          saveTraceEval({
-            traceId: r.traceId,
-            savedAt: new Date().toISOString(),
-            metrics: r.metrics,
-            score: r.score,
-            passed: r.passed,
-            agentOutput: r.agentOutput,
-            goldenOutput: r.goldenOutput,
-            inputPreview: r.inputPreview,
-            error: r.error,
-          }).catch(() => { /* non-fatal */ }),
-        ),
-      );
-      return c.json(result);
-    } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : 'Internal error' }, 500);
-    }
-  });
-=======
   app.post(
     "/evaluate-traces",
     zValidator("json", evaluateTracesDirectlySchema),
@@ -260,7 +693,6 @@ export function createEvaluationRoutes(
       }
     },
   );
->>>>>>> origin/standalone-evals
 
   app.get("/traces/:traceId/eval", async (c) => {
     const traceId = c.req.param("traceId");
@@ -275,10 +707,8 @@ export function createEvaluationRoutes(
 
   llmJudge.get("/interactions", async (c) => {
     if (!sql) {
-      return c.json(
-        { error: "DATABASE_URL is not configured for evals service" },
-        500,
-      );
+      const rows = await listLocalJudgeRows(c.req.query());
+      return c.json({ rows });
     }
 
     const qp = c.req.query();
@@ -294,8 +724,8 @@ export function createEvaluationRoutes(
     const metricOp =
       (qp["metric_op"] as "lt" | "lte" | "gt" | "gte" | "eq" | undefined) ??
       undefined;
-
-    const rows = await sql<
+    try {
+      const rows = await sql<
       {
         interaction_id: string;
         eval_id: string;
@@ -334,44 +764,36 @@ export function createEvaluationRoutes(
         )                                        AS overall_confidence
       FROM interaction_evals e
       JOIN interactions i ON i.id = e.interaction_id
-      WHERE (${qp["task_type"] ?? null}::text IS NULL OR i.task_type = ${
-        qp["task_type"] ?? null
+      WHERE (${qp["task_type"] ?? null}::text IS NULL OR i.task_type = ${qp["task_type"] ?? null
       })
         AND (${qp["env"] ?? null}::text IS NULL OR i.env = ${qp["env"] ?? null})
         AND (${qp["app"] ?? null}::text IS NULL OR i.app = ${qp["app"] ?? null})
-        AND (${qp["agent"] ?? null}::text IS NULL OR i.agent_name = ${
-          qp["agent"] ?? null
-        })
-        AND (${qp["model"] ?? null}::text IS NULL OR i.model_name = ${
-          qp["model"] ?? null
-        })
-        AND (${
-          qp["judge_model"] ?? null
-        }::text IS NULL OR e.judge_model = ${qp["judge_model"] ?? null})
-        AND (${qp["metric_name"] ?? null}::text IS NULL OR e.metric_name ILIKE ${
-          qp["metric_name"]
-            ? `%${qp["metric_name"]}%`
-            : (null as unknown as string)
-        })
-        AND (${metricThreshold ?? null}::double precision IS NULL OR ${
-          metricOp === "lt"
-            ? sql`e.score < ${metricThreshold}`
-            : metricOp === "lte"
-              ? sql`e.score <= ${metricThreshold}`
-              : metricOp === "gt"
-                ? sql`e.score > ${metricThreshold}`
-                : metricOp === "gte"
-                  ? sql`e.score >= ${metricThreshold}`
-                  : metricOp === "eq"
-                    ? sql`e.score = ${metricThreshold}`
-                    : sql`TRUE`
-        })
-        AND (${qp["from"] ?? null}::timestamptz IS NULL OR e.created_at >= ${
-          qp["from"] ?? null
-        }::timestamptz)
-        AND (${qp["to"] ?? null}::timestamptz IS NULL OR e.created_at <= ${
-          qp["to"] ?? null
-        }::timestamptz)
+        AND (${qp["agent"] ?? null}::text IS NULL OR i.agent_name = ${qp["agent"] ?? null
+      })
+        AND (${qp["model"] ?? null}::text IS NULL OR i.model_name = ${qp["model"] ?? null
+      })
+        AND (${qp["judge_model"] ?? null
+      }::text IS NULL OR e.judge_model = ${qp["judge_model"] ?? null})
+        AND (${qp["metric_name"] ?? null}::text IS NULL OR e.metric_name ILIKE ${qp["metric_name"]
+        ? `%${qp["metric_name"]}%`
+        : (null as unknown as string)
+      })
+        AND (${metricThreshold ?? null}::double precision IS NULL OR ${metricOp === "lt"
+        ? sql`e.score < ${metricThreshold}`
+        : metricOp === "lte"
+          ? sql`e.score <= ${metricThreshold}`
+          : metricOp === "gt"
+            ? sql`e.score > ${metricThreshold}`
+            : metricOp === "gte"
+              ? sql`e.score >= ${metricThreshold}`
+              : metricOp === "eq"
+                ? sql`e.score = ${metricThreshold}`
+                : sql`TRUE`
+      })
+        AND (${qp["from"] ?? null}::timestamptz IS NULL OR e.created_at >= ${qp["from"] ?? null
+      }::timestamptz)
+        AND (${qp["to"] ?? null}::timestamptz IS NULL OR e.created_at <= ${qp["to"] ?? null
+      }::timestamptz)
       GROUP BY
         e.interaction_id,
         i.task_type,
@@ -381,46 +803,106 @@ export function createEvaluationRoutes(
         i.agent_version,
         i.model_name,
         i.model_version
-      ORDER BY ${
-        sortBy === "overall_score"
-          ? sql`overall_score`
-          : sortBy === "overall_confidence"
-            ? sql`overall_confidence`
-            : sql`created_at`
+      ORDER BY ${sortBy === "overall_score"
+        ? sql`overall_score`
+        : sortBy === "overall_confidence"
+          ? sql`overall_confidence`
+          : sql`created_at`
       } ${sql.unsafe(sortDir === "asc" ? "ASC" : "DESC")}
       LIMIT 500
     `;
 
-    return c.json({
-      rows: rows.map((row) => ({
-        id: row.eval_id,
-        interactionId: row.interaction_id,
-        createdAt: row.created_at.toISOString(),
-        taskType: row.task_type,
-        env: row.env,
-        app: row.app,
-        agentName: row.agent_name,
-        agentVersion: row.agent_version,
-        modelName: row.model_name,
-        modelVersion: row.model_version,
-        judgeModel: row.judge_model ?? "",
-        overallScore: row.overall_score,
-        overallConfidence: row.overall_confidence,
-      })),
-    });
+      return c.json({
+        rows: rows.map((row) => ({
+          id: row.eval_id,
+          interactionId: row.interaction_id,
+          createdAt: row.created_at.toISOString(),
+          taskType: row.task_type,
+          env: row.env,
+          app: row.app,
+          agentName: row.agent_name,
+          agentVersion: row.agent_version,
+          modelName: row.model_name,
+          modelVersion: row.model_version,
+          judgeModel: row.judge_model ?? "",
+          overallScore: row.overall_score,
+          overallConfidence: row.overall_confidence,
+        })),
+      });
+    } catch (err) {
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
   });
 
   llmJudge.get("/interactions/:interactionId", async (c) => {
     if (!sql) {
-      return c.json(
-        { error: "DATABASE_URL is not configured for evals service" },
-        500,
-      );
+      const interactionId = c.req.param("interactionId");
+      const interaction = await getLocalInteraction(interactionId);
+      const rows = await getLocalInteractionEvals(interactionId);
+
+      if (!interaction || !rows.length) {
+        return c.json({ detail: null }, 404);
+      }
+
+      const rubric = getRubric(interaction.task_type);
+      let systemPrompt = "";
+      let userPrompt = "";
+
+      if (rubric) {
+        const prompt = rubric.buildPrompt({
+          id: interaction.id,
+          timestamp: new Date(interaction.created_at),
+          tenantId: interaction.tenant_id,
+          app: interaction.app,
+          env: interaction.env,
+          agentName: interaction.agent_name,
+          agentVersion: interaction.agent_version,
+          modelName: interaction.model_name,
+          modelVersion: interaction.model_version,
+          sessionId: interaction.session_id,
+          turnIndex: interaction.turn_index,
+          taskType: interaction.task_type,
+          payload: interaction.payload,
+        });
+        systemPrompt = prompt.system;
+        userPrompt = prompt.user;
+      }
+
+      const metrics = rows.map((row) => ({
+        metricName: row.metric_name,
+        score: row.score,
+        label: row.label,
+        reason: row.reason,
+        details: row.details ?? {},
+      }));
+
+      return c.json({
+        detail: {
+          interactionId: String(interaction.id),
+          createdAt: rows[0]!.created_at,
+          taskType: interaction.task_type,
+          env: interaction.env,
+          app: interaction.app,
+          agentName: interaction.agent_name,
+          agentVersion: interaction.agent_version,
+          modelName: interaction.model_name,
+          modelVersion: interaction.model_version,
+          rubricId: rubric?.id ?? rows[0]!.rubric_id,
+          rubricVersion: rubric?.version ?? rows[0]!.rubric_version,
+          judgeModel: rows[0]!.judge_model ?? "",
+          systemPrompt,
+          userPrompt,
+          metrics,
+          overallConfidence: localOverallConfidence(rows),
+          rawResponse: null,
+        },
+      });
     }
 
     const interactionId = c.req.param("interactionId");
-
-    const rows = await sql<
+    try {
+      const rows = await sql<
       {
         interaction_id: string;
         task_type: string;
@@ -467,78 +949,82 @@ export function createEvaluationRoutes(
       ORDER BY e.metric_name ASC
     `;
 
-    if (!rows.length) {
-      return c.json({ detail: null }, 404);
-    }
-
-    const first = rows[0];
-    const rubric = getRubric(first.task_type);
-
-    let systemPrompt = "";
-    let userPrompt = "";
-
-    if (rubric) {
-      const prompt = rubric.buildPrompt({
-        id: first.interaction_id as InteractionId,
-        timestamp: first.created_at,
-        tenantId: null,
-        app: first.app,
-        env: first.env as InteractionEnv,
-        agentName: first.agent_name,
-        agentVersion: first.agent_version,
-        modelName: first.model_name,
-        modelVersion: first.model_version,
-        sessionId: null,
-        turnIndex: null,
-        taskType: first.task_type,
-        payload: first.payload,
-      });
-      systemPrompt = prompt.system;
-      userPrompt = prompt.user;
-    }
-
-    let overallConfidence: number | null = null;
-    const metrics = rows.map((row) => {
-      const details = row.details ?? {};
-      const conf =
-        typeof (details as { overall_confidence?: unknown })
-          .overall_confidence === "number"
-          ? (details as { overall_confidence: number }).overall_confidence
-          : null;
-      if (conf !== null) {
-        overallConfidence =
-          overallConfidence === null ? conf : Math.max(overallConfidence, conf);
+      if (!rows.length) {
+        return c.json({ detail: null }, 404);
       }
-      return {
-        metricName: row.metric_name,
-        score: row.score,
-        label: row.label,
-        reason: row.reason,
-        details,
-      };
-    });
 
-    return c.json({
-      detail: {
-        interactionId: first.interaction_id,
-        createdAt: first.created_at.toISOString(),
-        taskType: first.task_type,
-        env: first.env,
-        app: first.app,
-        agentName: first.agent_name,
-        agentVersion: first.agent_version,
-        modelName: first.model_name,
-        modelVersion: first.model_version,
-        rubricId: rubric?.id ?? first.rubric_id,
-        rubricVersion: rubric?.version ?? first.rubric_version,
-        judgeModel: first.judge_model ?? "",
-        systemPrompt,
-        userPrompt,
-        metrics,
-        overallConfidence,
-        rawResponse: null,
-      },
-    });
+      const first = rows[0];
+      const rubric = getRubric(first.task_type);
+
+      let systemPrompt = "";
+      let userPrompt = "";
+
+      if (rubric) {
+        const prompt = rubric.buildPrompt({
+          id: first.interaction_id as InteractionId,
+          timestamp: first.created_at,
+          tenantId: null,
+          app: first.app,
+          env: first.env as InteractionEnv,
+          agentName: first.agent_name,
+          agentVersion: first.agent_version,
+          modelName: first.model_name,
+          modelVersion: first.model_version,
+          sessionId: null,
+          turnIndex: null,
+          taskType: first.task_type,
+          payload: first.payload,
+        });
+        systemPrompt = prompt.system;
+        userPrompt = prompt.user;
+      }
+
+      let overallConfidence: number | null = null;
+      const metrics = rows.map((row) => {
+        const details = row.details ?? {};
+        const conf =
+          typeof (details as { overall_confidence?: unknown })
+            .overall_confidence === "number"
+            ? (details as { overall_confidence: number }).overall_confidence
+            : null;
+        if (conf !== null) {
+          overallConfidence =
+            overallConfidence === null ? conf : Math.max(overallConfidence, conf);
+        }
+        return {
+          metricName: row.metric_name,
+          score: row.score,
+          label: row.label,
+          reason: row.reason,
+          details,
+        };
+      });
+
+      return c.json({
+        detail: {
+          interactionId: first.interaction_id,
+          createdAt: first.created_at.toISOString(),
+          taskType: first.task_type,
+          env: first.env,
+          app: first.app,
+          agentName: first.agent_name,
+          agentVersion: first.agent_version,
+          modelName: first.model_name,
+          modelVersion: first.model_version,
+          rubricId: rubric?.id ?? first.rubric_id,
+          rubricVersion: rubric?.version ?? first.rubric_version,
+          judgeModel: first.judge_model ?? "",
+          systemPrompt,
+          userPrompt,
+          metrics,
+          overallConfidence,
+          rawResponse: null,
+        },
+      });
+    } catch (err) {
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
   });
 
   llmJudge.post(
@@ -551,52 +1037,276 @@ export function createEvaluationRoutes(
     ),
     async (c) => {
       if (!sql) {
-        return c.json(
-          { error: "DATABASE_URL is not configured for evals service" },
-          500,
-        );
+        const body = c.req.valid("json");
+        const deleted = await deleteLocalInteractionEvalGroups(body.ids);
+        return c.json({ deleted });
       }
       const body = c.req.valid("json");
       const ids = body.ids;
-      const result = await sql<[{ deleted: number }]>`
-        WITH targets AS (
-          SELECT DISTINCT interaction_id
-          FROM interaction_evals
-          WHERE id = ANY(${ids})
-        ),
-        deleted AS (
-          DELETE FROM interaction_evals
-          WHERE interaction_id IN (SELECT interaction_id FROM targets)
-          RETURNING 1
-        )
-        SELECT COUNT(*)::int AS deleted FROM deleted
-      `;
-      return c.json({ deleted: result[0]?.deleted ?? 0 });
+      try {
+        const result = await sql<[{ deleted: number }]>`
+          WITH targets AS (
+            SELECT DISTINCT interaction_id
+            FROM interaction_evals
+            WHERE id = ANY(${ids})
+          ),
+          deleted AS (
+            DELETE FROM interaction_evals
+            WHERE interaction_id IN (SELECT interaction_id FROM targets)
+            RETURNING 1
+          )
+          SELECT COUNT(*)::int AS deleted FROM deleted
+        `;
+        return c.json({ deleted: result[0]?.deleted ?? 0 });
+      } catch (err) {
+        const mapped = toHttpError(err);
+        return c.json({ error: mapped.error }, mapped.status);
+      }
     },
   );
 
   app.route("/llm-judge", llmJudge);
 
-  // ── From-traces dataset ───────────────────────────────────────────────────
+  // ── Conversation evaluation routes ─────────────────────────────────────────
 
-<<<<<<< HEAD
-  app.post('/datasets/from-traces', zValidator('json', createDatasetFromTracesSchema), async (c) => {
-    const body = c.req.valid('json');
-    const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+  const conversations = new Hono();
+
+  conversations.post(
+    "/datasets",
+    zValidator("json", createConversationDatasetSchema),
+    async (c) => {
+      if (!hasConversationEvalUseCases(useCases)) {
+        return c.json(conversationEvalUnavailable(), 501);
+      }
+      const body = c.req.valid("json");
+      try {
+        const dataset = await useCases.createConversationDataset.execute({
+          projectId: body.projectId,
+          name: body.name,
+          description: body.description,
+        });
+        return c.json(dataset, 201);
+      } catch (err) {
+        const mapped = toHttpError(err, formatUnknownError(err));
+        return c.json({ error: mapped.error }, mapped.status);
+      }
+    },
+  );
+
+  conversations.get("/datasets", async (c) => {
+    if (!hasConversationEvalUseCases(useCases)) {
+      return c.json(conversationEvalUnavailable(), 501);
+    }
     try {
-      const result = await useCases.createDatasetFromTraces.execute({
-        name: body.name,
-        description: body.description,
-        apiKey,
-        examples: body.examples,
-      });
-      return c.json({ dataset: result.dataset, exampleCount: result.examples.length }, 201);
+      const projectId = c.req.query("projectId");
+      const datasets = await useCases.listConversationDatasets.execute(projectId);
+      return c.json({ datasets });
     } catch (err) {
-      if (err instanceof DatasetNotFoundError) return c.json({ error: err.message }, 404);
-      return c.json({ error: err instanceof Error ? err.message : 'Internal error' }, 500);
+      const mapped = toHttpError(err, formatUnknownError(err));
+      return c.json({ error: mapped.error }, mapped.status);
     }
   });
-=======
+
+  conversations.get("/datasets/:datasetId", async (c) => {
+    if (!hasConversationEvalUseCases(useCases)) {
+      return c.json(conversationEvalUnavailable(), 501);
+    }
+    const id = c.req.param("datasetId") as ConversationDatasetId;
+    try {
+      const result = await useCases.getConversationDataset.execute(id);
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof ConversationDatasetNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
+
+  conversations.post(
+    "/datasets/:datasetId/examples",
+    zValidator("json", uploadConversationExamplesSchema),
+    async (c) => {
+      if (!hasConversationEvalUseCases(useCases)) {
+        return c.json(conversationEvalUnavailable(), 501);
+      }
+      const id = c.req.param("datasetId") as ConversationDatasetId;
+      const body = c.req.valid("json");
+      try {
+        const examples = await useCases.uploadConversationExamples.execute({
+          datasetId: id,
+          examples: body.examples,
+        });
+        return c.json({ count: examples.length, examples }, 201);
+      } catch (err) {
+        if (err instanceof ConversationDatasetNotFoundError) {
+          return c.json({ error: err.message }, 404);
+        }
+        const mapped = toHttpError(err);
+        return c.json({ error: mapped.error }, mapped.status);
+      }
+    },
+  );
+
+  conversations.get("/runs", async (c) => {
+    if (!hasConversationEvalUseCases(useCases)) {
+      return c.json(conversationEvalUnavailable(), 501);
+    }
+    const datasetId = c.req.query("datasetId");
+    try {
+      const runs = await useCases.listConversationEvalRuns.execute(datasetId);
+      return c.json({ runs });
+    } catch (err) {
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
+
+  conversations.get("/runs/summaries", async (c) => {
+    if (!hasConversationEvalUseCases(useCases)) {
+      return c.json(conversationEvalUnavailable(), 501);
+    }
+    const datasetId = c.req.query("datasetId");
+    const projectId = c.req.query("projectId");
+    const limit = parseNumber(c.req.query("limit")) ?? 6;
+    try {
+      const summaries = await useCases.listConversationEvalRunSummaries.execute({
+        datasetId,
+        projectId,
+        limit,
+      });
+      return c.json({ summaries });
+    } catch (err) {
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
+
+  conversations.post(
+    "/runs",
+    zValidator("json", startConversationRunSchema),
+    async (c) => {
+      if (!hasConversationEvalUseCases(useCases)) {
+        return c.json(conversationEvalUnavailable(), 501);
+      }
+      const body = c.req.valid("json");
+      try {
+        const run = await useCases.startConversationEvalRun.execute({
+          datasetId: body.datasetId as ConversationDatasetId,
+          agentVersion: body.agentVersion,
+          perTurnMetrics: body.perTurnMetrics,
+          conversationMetrics: body.conversationMetrics,
+        });
+        return c.json(run, 201);
+      } catch (err) {
+        if (err instanceof ConversationDatasetNotFoundError) {
+          return c.json({ error: err.message }, 404);
+        }
+        const mapped = toHttpError(err);
+        return c.json({ error: mapped.error }, mapped.status);
+      }
+    },
+  );
+
+  conversations.post(
+    "/runs/:runId/execute-inline",
+    zValidator("json", executeConversationInlineSchema),
+    async (c) => {
+      if (!hasConversationEvalUseCases(useCases)) {
+        return c.json(conversationEvalUnavailable(), 501);
+      }
+      const runId = c.req.param("runId") as ConversationEvalRunId;
+      const body = c.req.valid("json");
+      try {
+        const result = await useCases.executeConversationEvalInline.execute({
+          runId,
+          outputs: body.outputs,
+        });
+        return c.json(result);
+      } catch (err) {
+        if (err instanceof ConversationEvalRunNotFoundError) {
+          return c.json({ error: err.message }, 404);
+        }
+        const mapped = toHttpError(err);
+        return c.json({ error: mapped.error }, mapped.status);
+      }
+    },
+  );
+
+  conversations.get("/runs/compare", async (c) => {
+    if (!hasConversationEvalUseCases(useCases)) {
+      return c.json(conversationEvalUnavailable(), 501);
+    }
+    const datasetName = c.req.query("datasetName");
+    const versionA = c.req.query("versionA");
+    const versionB = c.req.query("versionB");
+    if (!datasetName || !versionA || !versionB) {
+      return c.json(
+        {
+          error:
+            "datasetName, versionA, and versionB query params are required",
+        },
+        400,
+      );
+    }
+    try {
+      const result = await useCases.compareConversationVersions.execute({
+        datasetName,
+        versionA,
+        versionB,
+      });
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof ConversationDatasetNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      if (err instanceof ConversationEvalRunNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
+
+  conversations.get("/runs/:runId", async (c) => {
+    if (!hasConversationEvalUseCases(useCases)) {
+      return c.json(conversationEvalUnavailable(), 501);
+    }
+    const runId = c.req.param("runId") as ConversationEvalRunId;
+    try {
+      const run = await useCases.getConversationEvalRun.execute(runId);
+      return c.json(run);
+    } catch (err) {
+      if (err instanceof ConversationEvalRunNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
+
+  conversations.get("/runs/:runId/results", async (c) => {
+    if (!hasConversationEvalUseCases(useCases)) {
+      return c.json(conversationEvalUnavailable(), 501);
+    }
+    const runId = c.req.param("runId") as ConversationEvalRunId;
+    try {
+      const results = await useCases.listConversationEvalResults.execute(runId);
+      return c.json({ results });
+    } catch (err) {
+      if (err instanceof ConversationEvalRunNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
+
+  app.route("/conversations", conversations);
+
+  // ── From-traces dataset ───────────────────────────────────────────────────
+
   app.post(
     "/datasets/from-traces",
     zValidator("json", createDatasetFromTracesSchema),
@@ -605,6 +1315,7 @@ export function createEvaluationRoutes(
       const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
       try {
         const result = await useCases.createDatasetFromTraces.execute({
+          projectId: body.projectId,
           name: body.name,
           description: body.description,
           apiKey,
@@ -624,16 +1335,27 @@ export function createEvaluationRoutes(
       }
     },
   );
->>>>>>> origin/standalone-evals
 
   app.post("/datasets", zValidator("json", createDatasetSchema), async (c) => {
     const body = c.req.valid("json");
-    const dataset = await useCases.createDataset.execute(body);
-    return c.json(dataset, 201);
+    try {
+      const dataset = await useCases.createDataset.execute({
+        projectId: body.projectId,
+        name: body.name,
+        description: body.description,
+      });
+      return c.json(dataset, 201);
+    } catch (err: any) {
+      if (err.message && err.message.includes("already exists")) {
+        return c.json({ error: err.message }, 409);
+      }
+      return c.json({ error: err instanceof Error ? err.message : "Internal error" }, 500);
+    }
   });
 
   app.get("/datasets", async (c) => {
-    const datasets = await useCases.listDatasets.execute();
+    const projectId = c.req.query("projectId");
+    const datasets = await useCases.listDatasets.execute(projectId);
     return c.json({ datasets });
   });
 
@@ -643,24 +1365,12 @@ export function createEvaluationRoutes(
       const result = await useCases.getDataset.execute(id);
       return c.json(result);
     } catch (err) {
-      if (err instanceof DatasetNotFoundError) return c.json({ error: err.message }, 404);
+      if (err instanceof DatasetNotFoundError)
+        return c.json({ error: err.message }, 404);
       throw err;
     }
   });
 
-<<<<<<< HEAD
-  app.post('/datasets/:datasetId/examples', zValidator('json', uploadExamplesSchema), async (c) => {
-    const id = c.req.param('datasetId') as DatasetId;
-    const body = c.req.valid('json');
-    try {
-      const examples = await useCases.uploadExamples.execute({ datasetId: id, examples: body.examples });
-      return c.json({ count: examples.length, examples }, 201);
-    } catch (err) {
-      if (err instanceof DatasetNotFoundError) return c.json({ error: err.message }, 404);
-      throw err;
-    }
-  });
-=======
   app.post(
     "/datasets/:datasetId/examples",
     zValidator("json", uploadExamplesSchema),
@@ -670,7 +1380,15 @@ export function createEvaluationRoutes(
       try {
         const examples = await useCases.uploadExamples.execute({
           datasetId: id,
-          examples: body.examples,
+          examples: body.examples.map((example) => ({
+            input: example.input,
+            context: example.context,
+            groundTruth: example.groundTruth ?? example.goldenOutput!,
+            generatedOutput: example.generatedOutput,
+            helpers: example.helpers,
+            expectedTools: example.expectedTools,
+            metadata: example.metadata,
+          })),
         });
         return c.json({ count: examples.length, examples }, 201);
       } catch (err) {
@@ -680,7 +1398,29 @@ export function createEvaluationRoutes(
       }
     },
   );
->>>>>>> origin/standalone-evals
+
+  app.post(
+    "/datasets/:datasetId/quality",
+    zValidator("json", assessDatasetQualitySchema),
+    async (c) => {
+      const datasetId = c.req.param("datasetId") as DatasetId;
+      const body = c.req.valid("json");
+      try {
+        const report = await useCases.assessDatasetQuality.execute({
+          datasetId,
+          metrics: body.metrics,
+        });
+        return c.json(report);
+      } catch (err) {
+        if (err instanceof DatasetNotFoundError)
+          return c.json({ error: err.message }, 404);
+        return c.json(
+          { error: err instanceof Error ? err.message : "Internal error" },
+          500,
+        );
+      }
+    },
+  );
 
   // ── Evaluation Runs ───────────────────────────────────────────────────────
 
@@ -688,6 +1428,133 @@ export function createEvaluationRoutes(
     const datasetId = c.req.query("datasetId");
     const runs = await useCases.listEvaluationRuns.execute(datasetId);
     return c.json({ runs });
+  });
+
+  app.get("/benchmarks/runs", async (c) => {
+    const projectId = c.req.query("projectId");
+    const benchmarkId = c.req.query("benchmarkId");
+    const datasetName = c.req.query("datasetName");
+
+    try {
+      if (!sql) {
+        const localBenchmarkMeta = await listLocalBenchmarkMeta();
+        const runs = await useCases.listEvaluationRuns.execute();
+        const benchmarkRuns = await Promise.all(
+          runs
+            .filter((run) => {
+              const meta = localBenchmarkMeta.get(run.id);
+              if (!meta) return false;
+              if (benchmarkId && meta.benchmarkId !== benchmarkId) return false;
+              return true;
+            })
+            .map(async (run) => {
+              const { dataset } = await useCases.getDataset.execute(run.datasetId);
+              const meta = localBenchmarkMeta.get(run.id) ?? null;
+              return {
+                id: run.id,
+                datasetId: run.datasetId,
+                datasetName: dataset.name,
+                projectId: dataset.projectId ?? "default",
+                agentVersion: run.agentVersion,
+                status: run.status,
+                createdAt: run.createdAt.toISOString(),
+                startedAt: run.startedAt?.toISOString() ?? null,
+                completedAt: run.completedAt?.toISOString() ?? null,
+                benchmarkMeta: meta,
+              };
+            }),
+        );
+
+        return c.json({
+          runs: benchmarkRuns
+            .filter((run) => !projectId || run.projectId === projectId)
+            .filter((run) => !datasetName || run.datasetName === datasetName)
+            .sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1)),
+        });
+      }
+
+      const rows = await sql<{
+        id: string;
+        dataset_id: string;
+        dataset_name: string;
+        project_id: string | null;
+        agent_version: string;
+        status: string;
+        created_at: Date;
+        started_at: Date | null;
+        completed_at: Date | null;
+        benchmark_meta: Record<string, unknown> | null;
+      }[]>`
+        SELECT
+          r.id,
+          r.dataset_id,
+          d.name AS dataset_name,
+          COALESCE(d.project_id, 'default') AS project_id,
+          r.agent_version,
+          r.status,
+          r.created_at,
+          r.started_at,
+          r.completed_at,
+          r.benchmark_meta
+        FROM eval_runs r
+        JOIN eval_datasets d ON d.id = r.dataset_id
+        WHERE r.benchmark_meta IS NOT NULL
+          AND (${projectId ?? null}::text IS NULL OR d.project_id = ${projectId ?? null})
+          AND (${datasetName ?? null}::text IS NULL OR d.name = ${datasetName ?? null})
+          AND (${benchmarkId ?? null}::text IS NULL OR r.benchmark_meta->>'benchmarkId' = ${benchmarkId ?? null})
+        ORDER BY r.created_at DESC
+      `;
+
+      return c.json({
+        runs: rows.map((row) => ({
+          id: row.id,
+          datasetId: row.dataset_id,
+          datasetName: row.dataset_name,
+          projectId: row.project_id ?? "default",
+          agentVersion: row.agent_version,
+          status: row.status,
+          createdAt: row.created_at.toISOString(),
+          startedAt: row.started_at?.toISOString() ?? null,
+          completedAt: row.completed_at?.toISOString() ?? null,
+          benchmarkMeta: row.benchmark_meta,
+        })),
+      });
+    } catch (err) {
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
+
+  app.get("/runs/summaries", async (c) => {
+    const datasetId = c.req.query("datasetId");
+    const projectId = c.req.query("projectId");
+    const limit = parseNumber(c.req.query("limit")) ?? 6;
+    const summaries = await useCases.listEvaluationRunSummaries.execute({
+      datasetId,
+      projectId,
+      limit,
+    });
+    return c.json({ summaries });
+  });
+
+  app.post("/runs/preflight", zValidator("json", startRunSchema), async (c) => {
+    const body = c.req.valid("json");
+    try {
+      const report = await useCases.assessDatasetQuality.execute({
+        datasetId: body.datasetId as DatasetId,
+        metrics: body.metrics,
+      });
+      return c.json(report);
+    } catch (err) {
+      if (err instanceof DatasetNotFoundError)
+        return c.json({ error: err.message }, 404);
+      if (err instanceof DatasetQualityGateError)
+        return c.json({ error: err.message, report: err.report }, 422);
+      return c.json(
+        { error: err instanceof Error ? err.message : "Internal error" },
+        500,
+      );
+    }
   });
 
   app.post("/runs", zValidator("json", startRunSchema), async (c) => {
@@ -701,7 +1568,10 @@ export function createEvaluationRoutes(
       });
       return c.json(run, 201);
     } catch (err) {
-      if (err instanceof DatasetNotFoundError) return c.json({ error: err.message }, 404);
+      if (err instanceof DatasetNotFoundError)
+        return c.json({ error: err.message }, 404);
+      if (err instanceof DatasetQualityGateError)
+        return c.json({ error: err.message, report: err.report }, 422);
       throw err;
     }
   });
@@ -713,8 +1583,87 @@ export function createEvaluationRoutes(
       const result = await useCases.executeEvaluationRun.execute(runId);
       return c.json(result);
     } catch (err) {
-      if (err instanceof EvaluationRunNotFoundError) return c.json({ error: err.message }, 404);
+      if (err instanceof EvaluationRunNotFoundError)
+        return c.json({ error: err.message }, 404);
+      if (err instanceof EvaluationPreflightFailedError)
+        return c.json({ error: err.message }, 422);
       throw err;
+    }
+  });
+
+  // ── Inline execution (evalSuite SDK runner) ───────────────────────────────
+  // Accepts pre-computed outputs from evalSuite: scores built-in metrics server-side,
+  // merges client-side custom metric scores, persists results, marks run completed.
+
+  const executeInlineSchema = z.object({
+    outputs: z
+      .array(
+        z.object({
+          exampleId: z.string().min(1),
+          generatedOutput: z.string().optional(),
+          agentOutput: z.string().optional(),
+          actualTools: z.array(expectedToolSchema).optional(),
+          metadata: z.record(z.string(), z.unknown()).optional(),
+          customMetrics: z
+            .array(
+              z.object({
+                name: z.string().min(1),
+                score: z.number().min(0).max(1),
+                passed: z.boolean(),
+                detail: z.string().optional(),
+              }),
+            )
+            .optional()
+            .default([]),
+        }),
+      )
+      .min(1),
+  });
+
+  app.post(
+    "/runs/:runId/execute-inline",
+    zValidator("json", executeInlineSchema),
+    async (c) => {
+      const runId = c.req.param("runId") as EvaluationRunId;
+      const body = c.req.valid("json");
+      try {
+        const result = await useCases.executeEvaluationInline.execute({
+          runId,
+          outputs: body.outputs.map((output) => ({
+            exampleId: output.exampleId,
+            generatedOutput: output.generatedOutput ?? output.agentOutput ?? "",
+            actualTools: output.actualTools,
+            customMetrics: output.customMetrics,
+          })),
+        });
+        return c.json(result);
+      } catch (err) {
+        if (err instanceof EvaluationRunNotFoundError)
+          return c.json({ error: err.message }, 404);
+        return c.json(
+          { error: err instanceof Error ? err.message : "Internal error" },
+          500,
+        );
+      }
+    },
+  );
+
+  // ── Version comparison ────────────────────────────────────────────────────
+
+  app.get("/runs/compare", async (c) => {
+    const datasetName = c.req.query("datasetName");
+    const versionA = c.req.query("versionA");
+    const versionB = c.req.query("versionB");
+    if (!datasetName || !versionA || !versionB) {
+      return c.json({ error: "datasetName, versionA, and versionB query params are required" }, 400);
+    }
+    try {
+      const result = await useCases.compareVersions.execute({ datasetName, versionA, versionB });
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof DatasetNotFoundError) return c.json({ error: err.message }, 404);
+      if (err instanceof EvaluationRunNotFoundError) return c.json({ error: err.message }, 404);
+      return c.json({ error: err instanceof Error ? err.message : "Internal error" }, 500);
     }
   });
 
@@ -724,8 +1673,69 @@ export function createEvaluationRoutes(
       const run = await useCases.getEvaluationRun.execute(runId);
       return c.json(run);
     } catch (err) {
-      if (err instanceof EvaluationRunNotFoundError) return c.json({ error: err.message }, 404);
+      if (err instanceof EvaluationRunNotFoundError)
+        return c.json({ error: err.message }, 404);
       throw err;
+    }
+  });
+
+  app.patch(
+    "/runs/:runId/benchmark-meta",
+    zValidator("json", patchBenchmarkMetaSchema),
+    async (c) => {
+      const runId = c.req.param("runId") as EvaluationRunId;
+      const body = c.req.valid("json");
+      try {
+        if (!sql) {
+          await useCases.getEvaluationRun.execute(runId);
+          await saveLocalBenchmarkMeta(runId, body.benchmark_meta);
+          return c.json({ ok: true });
+        }
+
+        const rows = await sql<{ id: string }[]>`
+          UPDATE eval_runs
+          SET benchmark_meta = ${sql.json(body.benchmark_meta)}
+          WHERE id = ${runId}
+          RETURNING id
+        `;
+
+        if (!rows.length) {
+          return c.json({ error: "Evaluation run not found" }, 404);
+        }
+
+        return c.json({ ok: true });
+      } catch (err) {
+        const mapped = toHttpError(err);
+        return c.json({ error: mapped.error }, mapped.status);
+      }
+    },
+  );
+
+  app.get("/runs/:runId/benchmark-meta", async (c) => {
+    const runId = c.req.param("runId") as EvaluationRunId;
+    try {
+      if (!sql) {
+        await useCases.getEvaluationRun.execute(runId);
+        return c.json({
+          benchmarkMeta: await loadLocalBenchmarkMeta(runId),
+        });
+      }
+
+      const rows = await sql<{ benchmark_meta: Record<string, unknown> | null }[]>`
+        SELECT benchmark_meta
+        FROM eval_runs
+        WHERE id = ${runId}
+        LIMIT 1
+      `;
+
+      if (!rows.length) {
+        return c.json({ error: "Evaluation run not found" }, 404);
+      }
+
+      return c.json({ benchmarkMeta: rows[0]?.benchmark_meta ?? null });
+    } catch (err) {
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
     }
   });
 
@@ -737,7 +1747,8 @@ export function createEvaluationRoutes(
       const results = await useCases.listEvaluationResults.execute(runId);
       return c.json({ results });
     } catch (err) {
-      if (err instanceof EvaluationRunNotFoundError) return c.json({ error: err.message }, 404);
+      if (err instanceof EvaluationRunNotFoundError)
+        return c.json({ error: err.message }, 404);
       throw err;
     }
   });

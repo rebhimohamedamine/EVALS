@@ -20,15 +20,9 @@ export type ArtifactType = "table" | "chart" | "image" | "sql" | "text";
 export type Artifact = {
   readonly name: string;
   readonly type: ArtifactType;
-<<<<<<< HEAD
-  readonly mimeType: string;   // e.g. 'text/csv', 'image/svg+xml', 'image/png', 'text/sql', 'application/json'
-  readonly data: string;       // raw text for utf8 types, base64 for binary
-  readonly encoding: 'utf8' | 'base64';
-=======
   readonly mimeType: string; // e.g. 'text/csv', 'image/svg+xml', 'image/png', 'text/sql', 'application/json'
   readonly data: string; // raw text for utf8 types, base64 for binary
   readonly encoding: "utf8" | "base64";
->>>>>>> origin/standalone-evals
 };
 
 // ─── Enums ────────────────────────────────────────────────────────────────────
@@ -73,6 +67,7 @@ export type TraceStep = {
 export type Trace = {
   readonly id: TraceId;
   readonly projectId: string;
+  readonly conversationId: string;
   readonly agentVersion: string;
   readonly modelName: string;
   readonly input: unknown;
@@ -93,6 +88,7 @@ export type Trace = {
 
 export type CreateTraceParams = {
   projectId: string;
+  conversationId?: string;
   agentVersion: string;
   modelName: string;
   input: unknown;
@@ -101,9 +97,19 @@ export type CreateTraceParams = {
 };
 
 export function createTrace(params: CreateTraceParams): Trace {
+  const metadata = params.metadata ?? {};
+  const inferredConversationId =
+    params.conversationId ??
+    (typeof metadata["conversationId"] === "string"
+      ? metadata["conversationId"]
+      : typeof metadata["conversationSlug"] === "string"
+        ? metadata["conversationSlug"]
+        : params.projectId);
+
   return {
     id: newTraceId(),
     projectId: params.projectId,
+    conversationId: inferredConversationId,
     agentVersion: params.agentVersion,
     modelName: params.modelName,
     input: params.input,
@@ -113,7 +119,7 @@ export function createTrace(params: CreateTraceParams): Trace {
     error: null,
     totalLatencyMs: 0,
     totalTokenUsage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
-    metadata: params.metadata ?? {},
+    metadata,
     startedAt: new Date(),
     endedAt: null,
     apiKey: params.apiKey,

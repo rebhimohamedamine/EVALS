@@ -1,8 +1,13 @@
 import { Hono } from "hono";
+import postgres from "postgres";
 import type { GetTraceUseCase } from "../../application/use-cases/get-trace.use-case";
 import type { ListTracesUseCase } from "../../application/use-cases/list-traces.use-case";
 import { TraceNotFoundError } from "../../application/errors";
 import type { Trace, StepType, TraceId } from "../../domain/trace";
+import {
+  DatabaseConnectivityError,
+  isTransientDbError,
+} from "../persistence/db-retry";
 
 // ─── Types matching the dashboard's expected wire format ─────────────────────
 
@@ -38,21 +43,49 @@ type DashboardTraceDetail = {
   spans: DashboardSpan[];
 };
 
+type DashboardProjectItem = {
+  projectId: string;
+  name: string;
+  traceCount: number;
+  lastActive: string | null;
+};
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function parseLookback(lookback: string): number {
+function parseLookback(lookback: string): number | null {
+  if (lookback === 'all') return null;
+
   const m = lookback.match(/^(\d+)(m|h|d)$/);
-  if (!m) return 6 * 3_600_000;
+  if (!m) return 14 * 86_400_000;
   const n = Number(m[1]);
-  if (m[2] === "m") return n * 60_000;
-  if (m[2] === "h") return n * 3_600_000;
-  if (m[2] === "d") return n * 86_400_000;
-  return 6 * 3_600_000;
+  if (m[2] === 'm') return n * 60_000;
+  if (m[2] === 'h') return n * 3_600_000;
+  if (m[2] === 'd') return n * 86_400_000;
+  return 14 * 86_400_000;
 }
 
 function stringify(v: unknown): string {
   if (v == null) return "";
   return typeof v === "string" ? v : JSON.stringify(v, null, 2);
+}
+
+function formatProjectName(projectId: string): string {
+  const cleaned = projectId.trim();
+  if (!cleaned) return "Untitled Project";
+  return cleaned
+    .split(/[-_]/g)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function normalizeProjectId(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
 const STEP_KIND: Record<StepType, string> = {
@@ -66,15 +99,14 @@ const STEP_KIND: Record<StepType, string> = {
 // ─── Domain → Dashboard adapters ─────────────────────────────────────────────
 
 function toListItem(trace: Trace): DashboardTraceListItem {
-<<<<<<< HEAD
-  const convId = String(trace.metadata['conversationId'] ?? trace.projectId);
-  const convSlug = String(trace.metadata['conversationSlug'] ?? trace.projectId);
-=======
-  const convId = String(trace.metadata["conversationId"] ?? trace.projectId);
-  const convSlug = String(
-    trace.metadata["conversationSlug"] ?? trace.projectId,
+  const convId = String(
+    trace.conversationId ??
+      trace.metadata["conversationId"] ??
+      trace.metadata["conversationSlug"] ??
+      trace.id,
   );
->>>>>>> origin/standalone-evals
+  const convSlug = String(trace.metadata["conversationSlug"] ?? convId);
+  const hasStepError = trace.steps.some((s) => s.error !== null);
   return {
     traceId: trace.id,
     conversationId: convId,
@@ -84,15 +116,9 @@ function toListItem(trace: Trace): DashboardTraceListItem {
     model: trace.modelName,
     spanCount: trace.steps.length + 1,
     durationMs: trace.totalLatencyMs,
-    status: trace.status === "failed" ? "error" : "ok",
+    status: trace.status === "failed" || hasStepError ? "error" : "ok",
     tokens: { total: trace.totalTokenUsage.totalTokens },
-<<<<<<< HEAD
     toolCalls: trace.steps.filter((s) => s.type === 'tool_call').map((s) => s.name),
-=======
-    toolCalls: trace.steps
-      .filter((s) => s.type === "tool_call")
-      .map((s) => s.name),
->>>>>>> origin/standalone-evals
   };
 }
 
@@ -113,16 +139,7 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
       "output.value": stringify(trace.output),
     },
     events: trace.error
-<<<<<<< HEAD
       ? [{ name: 'error', timestamp: (trace.endedAt ?? trace.startedAt).toISOString() }]
-=======
-      ? [
-          {
-            name: "error",
-            timestamp: (trace.endedAt ?? trace.startedAt).toISOString(),
-          },
-        ]
->>>>>>> origin/standalone-evals
       : [],
   };
 
@@ -150,16 +167,9 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
     cursorMs += normalizedDurationMs;
 
     const customKind =
-<<<<<<< HEAD
       step.type === 'custom' && (step.name === 'datasources' || step.name === 'tools')
         ? 'retriever'
         : STEP_KIND[step.type] ?? 'chain';
-=======
-      step.type === "custom" &&
-      (step.name === "datasources" || step.name === "tools")
-        ? "retriever"
-        : (STEP_KIND[step.type] ?? "chain");
->>>>>>> origin/standalone-evals
     const attributes: Record<string, string> = {
       "openinference.span.kind": customKind,
       "input.value": stringify(step.input),
@@ -167,19 +177,9 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
     };
     if (step.type === "llm_call") attributes["llm.model_name"] = step.name;
     if (step.tokenUsage) {
-<<<<<<< HEAD
       attributes['llm.token_count.prompt'] = String(step.tokenUsage.promptTokens);
       attributes['llm.token_count.completion'] = String(step.tokenUsage.completionTokens);
       attributes['llm.token_count.total'] = String(step.tokenUsage.totalTokens);
-=======
-      attributes["llm.token_count.prompt"] = String(
-        step.tokenUsage.promptTokens,
-      );
-      attributes["llm.token_count.completion"] = String(
-        step.tokenUsage.completionTokens,
-      );
-      attributes["llm.token_count.total"] = String(step.tokenUsage.totalTokens);
->>>>>>> origin/standalone-evals
     }
     if (step.artifacts && step.artifacts.length > 0) {
       attributes["artifacts"] = JSON.stringify(step.artifacts);
@@ -208,6 +208,37 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
   };
 }
 
+function toProjectItems(traces: Trace[]): DashboardProjectItem[] {
+  const byProject = new Map<string, { traceCount: number; lastActiveMs: number | null }>();
+
+  for (const trace of traces) {
+    const projectId = trace.projectId?.trim() || "unknown";
+    const activeMs = trace.startedAt.getTime();
+    const existing = byProject.get(projectId);
+    if (!existing) {
+      byProject.set(projectId, { traceCount: 1, lastActiveMs: activeMs });
+      continue;
+    }
+    existing.traceCount += 1;
+    if (existing.lastActiveMs == null || activeMs > existing.lastActiveMs) {
+      existing.lastActiveMs = activeMs;
+    }
+  }
+
+  return Array.from(byProject.entries())
+    .map(([projectId, data]) => ({
+      projectId,
+      name: formatProjectName(projectId),
+      traceCount: data.traceCount,
+      lastActive: data.lastActiveMs == null ? null : new Date(data.lastActiveMs).toISOString(),
+    }))
+    .sort((a, b) => {
+      const aMs = a.lastActive ? Date.parse(a.lastActive) : 0;
+      const bMs = b.lastActive ? Date.parse(b.lastActive) : 0;
+      return bMs - aMs;
+    });
+}
+
 // ─── Dashboard HTML ───────────────────────────────────────────────────────────
 
 /* eslint-disable max-len */
@@ -220,31 +251,31 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 :root{
-  --bg:#ffffff;--bg-card:#f8f8f8;--bg-elevated:#f0f0f0;--bg-hover:#ebebeb;--bg-active:#e0e0e0;
-  --border:#d4d4d4;--border-hover:#b0b0b0;--border-focus:#111111;
-  --text:#111111;--text-secondary:#444444;--text-muted:#888888;
-  --accent:#111111;--accent-light:#333333;--accent-dim:rgba(0,0,0,.06);--accent-glow:rgba(0,0,0,.15);
-  --green:#1a7a4a;--green-dim:rgba(26,122,74,.08);
-  --red:#c0392b;--red-dim:rgba(192,57,43,.08);
-  --amber:#7a5c00;--amber-dim:rgba(122,92,0,.08);
-  --blue:#1a4a7a;--blue-dim:rgba(26,74,122,.08);
-  --purple:#4a1a7a;--purple-dim:rgba(74,26,122,.08);
-  --pink:#7a1a4a;--pink-dim:rgba(122,26,74,.08);
-  --cyan:#1a6a7a;--cyan-dim:rgba(26,106,122,.08);
+  --bg:#f4f7fb;--bg-card:#ffffff;--bg-elevated:#eef3f9;--bg-hover:#e7edf6;--bg-active:#dde7f4;
+  --border:#ced9e8;--border-hover:#afc1d8;--border-focus:#2563eb;
+  --text:#0f172a;--text-secondary:#334155;--text-muted:#64748b;
+  --accent:#1d4ed8;--accent-light:#1e40af;--accent-dim:rgba(29,78,216,.08);--accent-glow:rgba(29,78,216,.18);
+  --green:#15803d;--green-dim:rgba(21,128,61,.1);
+  --red:#b91c1c;--red-dim:rgba(185,28,28,.1);
+  --amber:#a16207;--amber-dim:rgba(161,98,7,.1);
+  --blue:#1d4ed8;--blue-dim:rgba(29,78,216,.1);
+  --purple:#6d28d9;--purple-dim:rgba(109,40,217,.1);
+  --pink:#be185d;--pink-dim:rgba(190,24,93,.1);
+  --cyan:#0e7490;--cyan-dim:rgba(14,116,144,.1);
   --mono:'JetBrains Mono','SF Mono',monospace;--sans:'Inter',system-ui,-apple-system,sans-serif;
-  --radius:10px;--radius-sm:6px;--shadow:0 2px 8px rgba(0,0,0,.08),0 0 1px rgba(0,0,0,.12);
+  --radius:10px;--radius-sm:6px;--shadow:0 8px 24px rgba(15,23,42,.08),0 1px 2px rgba(15,23,42,.05);
 }
 html{font-size:14px}
 body{font-family:var(--sans);background:var(--bg);color:var(--text);display:flex;min-height:100vh;-webkit-font-smoothing:antialiased;line-height:1.5}
 a{color:var(--accent-light);text-decoration:none;transition:color .15s}
-a:hover{color:#a5b4fc}
+a:hover{color:#2563eb}
 ::selection{background:var(--accent);color:#fff}
 ::-webkit-scrollbar{width:6px;height:6px}
 ::-webkit-scrollbar-track{background:transparent}
 ::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
 ::-webkit-scrollbar-thumb:hover{background:var(--border-hover)}
 .sidebar{width:56px;background:var(--bg-card);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;padding:14px 0;position:fixed;top:0;left:0;height:100vh;z-index:100}
-.sidebar-logo{width:32px;height:32px;border-radius:8px;background:#111111;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:#fff;margin-bottom:20px;letter-spacing:-.3px}
+.sidebar-logo{width:32px;height:32px;border-radius:8px;background:linear-gradient(135deg,#1d4ed8,#14b8a6);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:#fff;margin-bottom:20px;letter-spacing:-.3px}
 .sidebar-nav{display:flex;flex-direction:column;gap:4px}
 .nav-btn{width:38px;height:38px;border-radius:8px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--text-muted);position:relative;border:none;background:none;transition:all .15s}
 .nav-btn:hover{background:var(--bg-hover);color:var(--text-secondary)}
@@ -257,6 +288,23 @@ a:hover{color:#a5b4fc}
 .sidebar-footer select{padding:3px 1px;text-align:center}
 .sidebar-footer button{height:28px;font-size:12px}
 .sidebar-footer select:hover,.sidebar-footer button:hover{border-color:var(--border-hover);color:var(--text)}
+body[data-theme='legacy']{
+  --bg:#ffffff;--bg-card:#f8f8f8;--bg-elevated:#f0f0f0;--bg-hover:#ebebeb;--bg-active:#e0e0e0;
+  --border:#d4d4d4;--border-hover:#b0b0b0;--border-focus:#111111;
+  --text:#111111;--text-secondary:#444444;--text-muted:#888888;
+  --accent:#111111;--accent-light:#333333;--accent-dim:rgba(0,0,0,.06);--accent-glow:rgba(0,0,0,.15);
+  --green:#1a7a4a;--green-dim:rgba(26,122,74,.08);
+  --red:#c0392b;--red-dim:rgba(192,57,43,.08);
+  --amber:#7a5c00;--amber-dim:rgba(122,92,0,.08);
+  --blue:#1a4a7a;--blue-dim:rgba(26,74,122,.08);
+  --purple:#4a1a7a;--purple-dim:rgba(74,26,122,.08);
+  --pink:#7a1a4a;--pink-dim:rgba(122,26,74,.08);
+  --cyan:#1a6a7a;--cyan-dim:rgba(26,106,122,.08);
+  --shadow:0 2px 8px rgba(0,0,0,.08),0 0 1px rgba(0,0,0,.12);
+}
+body[data-theme='legacy'] .sidebar-logo{background:#111111}
+body[data-theme='legacy'] .live-badge::before{background:var(--green)}
+body[data-theme='legacy'] a:hover{color:#a5b4fc}
 .content{margin-left:56px;flex:1;padding:20px 24px;min-height:100vh}
 .page-header{margin-bottom:20px}
 .page-title-row{display:flex;align-items:center;gap:10px;margin-bottom:2px}
@@ -364,9 +412,10 @@ a:hover{color:#a5b4fc}
     <button class="nav-btn active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span class="tooltip">Tracing</span></button>
   </div>
   <div class="sidebar-footer">
-    <select id="lb" title="Lookback"><option value="1h">1h</option><option value="3h">3h</option><option value="6h" selected>6h</option><option value="12h">12h</option><option value="24h">24h</option></select>
+    <select id="lb" title="Lookback"><option value="1h">1h</option><option value="6h">6h</option><option value="24h">24h</option><option value="7d">7d</option><option value="14d" selected>14d</option><option value="30d">30d</option><option value="all">all</option></select>
     <select id="lm" title="Limit"><option value="20">20</option><option value="50" selected>50</option><option value="100">100</option></select>
     <button onclick="load()" title="Refresh">&#8635;</button>
+    <button id="theme-toggle" onclick="toggleTheme()" title="Switch to Current Style">NOW</button>
   </div>
 </nav>
 <div class="content">
@@ -422,6 +471,22 @@ function jsonNode(v){
   return span('json-null','null');
 }
 function span(cls,text){const s=document.createElement('span');s.className=cls;s.textContent=text;return s}
+function applyTheme(theme){
+  const normalized=theme==='legacy'?'legacy':'blend';
+  document.body.setAttribute('data-theme',normalized);
+  const btn=document.getElementById('theme-toggle');
+  if(btn){
+    if(normalized==='legacy'){btn.textContent='NOW';btn.title='Switch to Current Style'}
+    else{btn.textContent='OLD';btn.title='Switch to Pre-merge Style'}
+  }
+}
+function toggleTheme(){
+  const current=document.body.getAttribute('data-theme')==='legacy'?'legacy':'blend';
+  applyTheme(current==='legacy'?'blend':'legacy');
+}
+function initTheme(){
+  applyTheme('legacy');
+}
 function setJsonMode(id,mode){const j=document.getElementById(id+'-json'),r=document.getElementById(id+'-raw');if(!j||!r)return;j.style.display=mode==='json'?'block':'none';r.style.display=mode==='raw'?'block':'none';}
 function bindIoButtons(){document.querySelectorAll('.io-toggle[data-io]').forEach(btn=>{btn.addEventListener('click',()=>{const io=btn.getAttribute('data-io'),mode=btn.getAttribute('data-mode');if(!io||!mode)return;setJsonMode(io,mode)})})}
 function renderJsonBlock(id,text){const j=document.getElementById(id+'-json'),btn=document.getElementById(id+'-btn-json');if(!j||!btn)return;const parsed=tryJson(text);if(parsed===null){btn.disabled=true;j.style.display='none';return;}j.innerHTML='';j.appendChild(jsonNode(parsed));}
@@ -557,6 +622,7 @@ function showLoadError(msg){const el=document.getElementById('loading');if(!el)r
 window.addEventListener('error',e=>showLoadError(e.message||'Dashboard error'));
 window.addEventListener('unhandledrejection',e=>showLoadError(e.reason?.message||'Unhandled error'));
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel()});
+initTheme();
 try{load()}catch(e){showLoadError(e.message||'Failed to load')}
 `;
 /* eslint-enable max-len */
@@ -568,7 +634,130 @@ type DashboardUseCases = {
   getTrace: GetTraceUseCase;
 };
 
-export function createDashboardRoutes(useCases: DashboardUseCases) {
+type DashboardProjectRow = {
+  id: string;
+  name: string;
+  created_at: Date;
+  updated_at: Date;
+};
+
+type DashboardProjectStatsRow = {
+  project_id: string;
+  trace_count: string | number;
+  last_active: Date | null;
+};
+
+type CacheEntry<T> = {
+  expiresAt: number;
+  value: T;
+};
+
+const DASHBOARD_CACHE_TTL_MS = Math.max(
+  0,
+  Number(process.env['DASHBOARD_CACHE_TTL_MS'] ?? '60000'),
+);
+
+const listCache = new Map<string, CacheEntry<{ traces: DashboardTraceListItem[] }>>();
+const projectCache = new Map<string, CacheEntry<{ projects: DashboardProjectItem[] }>>();
+const detailCache = new Map<string, CacheEntry<DashboardTraceDetail>>();
+const ensuredProjectTables = new WeakSet<postgres.Sql>();
+
+function getFromCache<T>(cache: Map<string, CacheEntry<T>>, key: string): T | null {
+  if (DASHBOARD_CACHE_TTL_MS === 0) return null;
+
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    cache.delete(key);
+    return null;
+  }
+
+  return entry.value;
+}
+
+function setCache<T>(cache: Map<string, CacheEntry<T>>, key: string, value: T): void {
+  if (DASHBOARD_CACHE_TTL_MS === 0) return;
+
+  cache.set(key, {
+    value,
+    expiresAt: Date.now() + DASHBOARD_CACHE_TTL_MS,
+  });
+}
+
+function dashboardErrorResponse(c: any, err: unknown) {
+  if (err instanceof DatabaseConnectivityError || isTransientDbError(err)) {
+    return c.json(
+      {
+        error:
+          err instanceof Error && err.message
+            ? err.message
+            : "Database temporarily unavailable. Please retry.",
+        retryable: true,
+      },
+      503,
+    );
+  }
+  return c.json({ error: err instanceof Error ? err.message : "Internal error" }, 500);
+}
+
+async function ensureEvalProjectsTable(sql: postgres.Sql): Promise<void> {
+  if (ensuredProjectTables.has(sql)) return;
+  await sql`
+    CREATE TABLE IF NOT EXISTS eval_projects (
+      api_key      TEXT        NOT NULL,
+      id           TEXT        NOT NULL,
+      name         TEXT        NOT NULL,
+      description  TEXT        NOT NULL DEFAULT '',
+      created_at   TIMESTAMPTZ NOT NULL,
+      updated_at   TIMESTAMPTZ NOT NULL,
+      PRIMARY KEY (api_key, id)
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_eval_projects_api_key_updated_at
+    ON eval_projects (api_key, updated_at DESC)
+  `;
+  ensuredProjectTables.add(sql);
+}
+
+function mergeProjectsFromRows(
+  storedProjects: DashboardProjectRow[],
+  traceStats: DashboardProjectStatsRow[],
+): DashboardProjectItem[] {
+  const statsByProject = new Map<
+    string,
+    { traceCount: number; lastActive: string | null }
+  >();
+  for (const stat of traceStats) {
+    const projectId = stat.project_id?.trim() || "unknown";
+    statsByProject.set(projectId, {
+      traceCount: Number(stat.trace_count ?? 0),
+      lastActive: stat.last_active ? stat.last_active.toISOString() : null,
+    });
+  }
+
+  return storedProjects
+    .map((project) => {
+      const stats = statsByProject.get(project.id);
+      return {
+        projectId: project.id,
+        name: project.name?.trim() || formatProjectName(project.id),
+        traceCount: stats?.traceCount ?? 0,
+        lastActive: stats?.lastActive ?? null,
+      };
+    })
+    .sort((a, b) => {
+      const aMs = a.lastActive ? Date.parse(a.lastActive) : 0;
+      const bMs = b.lastActive ? Date.parse(b.lastActive) : 0;
+      if (aMs !== bMs) return bMs - aMs;
+      return a.name.localeCompare(b.name);
+    });
+}
+
+export function createDashboardRoutes(
+  useCases: DashboardUseCases,
+  sql?: postgres.Sql,
+) {
   const app = new Hono();
 
   // ─── Serve dashboard UI ────────────────────────────────────────────────────
@@ -581,56 +770,223 @@ export function createDashboardRoutes(useCases: DashboardUseCases) {
     return c.body(DASHBOARD_JS);
   });
 
+  // In-flight deduplication: if two requests arrive for the same cache key before
+  // the DB query completes, the second one waits for the first promise instead of
+  // firing a second concurrent query (which the cloud DB sometimes rejects).
+  const inFlightList = new Map<string, Promise<{ traces: DashboardTraceListItem[] }>>();
+
   // ─── List traces (dashboard API — no auth, read-only) ─────────────────────
-  app.get("/api/traces", async (c) => {
-    const limit = Math.min(Number(c.req.query("limit") ?? "50"), 500);
-    const lookbackMs = parseLookback(c.req.query("lookback") ?? "6h");
-    const since = new Date(Date.now() - lookbackMs);
-    const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
+  app.get('/api/traces', async (c) => {
+    const limit = Math.min(Number(c.req.query('limit') ?? '50'), 500);
+    const lookback = c.req.query('lookback') ?? '14d';
+    const projectId = (c.req.query('projectId') ?? '').trim() || undefined;
+    const lookbackMs = parseLookback(lookback);
+    const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+    const listCacheKey = `${apiKey}::${lookback}::${limit}::${projectId ?? 'all-projects'}`;
+
+    const cached = getFromCache(listCache, listCacheKey);
+    if (cached) {
+      return c.json(cached);
+    }
+
+    // Deduplicate: reuse an existing in-flight promise for the same key.
+    let pending = inFlightList.get(listCacheKey);
+    if (!pending) {
+      pending = (async () => {
+        const traces = await useCases.listTraces.execute({
+          apiKey,
+          filter:
+            lookbackMs == null
+              ? { limit, projectId }
+              : { limit, since: new Date(Date.now() - lookbackMs), projectId },
+        });
+        const items = traces.map(toListItem);
+        const payload = { traces: items };
+        setCache(listCache, listCacheKey, payload);
+        return payload;
+      })();
+
+      inFlightList.set(listCacheKey, pending);
+      // Clean up the in-flight entry when done (success or error).
+      pending.finally(() => inFlightList.delete(listCacheKey));
+    }
 
     try {
+      const payload = await pending;
+      return c.json(payload);
+    } catch (e) {
+      return dashboardErrorResponse(c, e);
+    }
+  });
+
+  // ─── List projects for project selector ───────────────────────────────────
+  app.get('/api/projects', async (c) => {
+    const limit = Math.min(Number(c.req.query('limit') ?? '2000'), 5000);
+    const lookback = c.req.query('lookback') ?? 'all';
+    const lookbackMs = parseLookback(lookback);
+    const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+    const cacheKey = `${apiKey}::projects::${lookback}::${limit}`;
+    const cached = getFromCache(projectCache, cacheKey);
+    if (cached) {
+      return c.json(cached);
+    }
+
+    try {
+      if (sql) {
+        await ensureEvalProjectsTable(sql);
+        const since = lookbackMs == null ? null : new Date(Date.now() - lookbackMs);
+        const storedProjects = await sql<DashboardProjectRow[]>`
+          SELECT id, name, created_at, updated_at
+          FROM eval_projects
+          WHERE api_key = ${apiKey}
+          ORDER BY updated_at DESC
+          LIMIT ${limit}
+        `;
+        const traceStats = await sql<DashboardProjectStatsRow[]>`
+          SELECT
+            project_id,
+            COUNT(*)::text AS trace_count,
+            MAX(started_at) AS last_active
+          FROM traces
+          WHERE api_key = ${apiKey}
+          ${since ? sql`AND started_at >= ${since}` : sql``}
+          GROUP BY project_id
+          ORDER BY MAX(started_at) DESC
+          LIMIT ${limit}
+        `;
+
+        const payload = { projects: mergeProjectsFromRows(storedProjects, traceStats) };
+        setCache(projectCache, cacheKey, payload);
+        return c.json(payload);
+      }
+
       const traces = await useCases.listTraces.execute({
         apiKey,
-        filter: { limit: Math.max(limit, 500) },
+        filter:
+          lookbackMs == null
+            ? { limit }
+            : { limit, since: new Date(Date.now() - lookbackMs) },
       });
-      const items = traces
-        .filter((t) => t.startedAt >= since)
-        .slice(0, limit)
-        .map(toListItem);
-      return c.json({ traces: items });
+      const payload = { projects: toProjectItems(traces) };
+      setCache(projectCache, cacheKey, payload);
+      return c.json(payload);
     } catch (e) {
-<<<<<<< HEAD
-      return c.json({ error: e instanceof Error ? e.message : 'Internal error' }, 500);
-=======
+      return dashboardErrorResponse(c, e);
+    }
+  });
+
+  // ─── Delete project from selector list (does not delete traces) ───────────
+  app.delete('/api/projects/:projectId', async (c) => {
+    if (!sql) {
       return c.json(
-        { error: e instanceof Error ? e.message : "Internal error" },
-        500,
+        {
+          error:
+            'Project persistence requires PostgreSQL (DATABASE_URL). JSON mode is read-only for projects.',
+        },
+        503,
       );
->>>>>>> origin/standalone-evals
+    }
+
+    try {
+      await ensureEvalProjectsTable(sql);
+      const projectId = normalizeProjectId(c.req.param('projectId') ?? '');
+      if (!projectId) {
+        return c.json({ error: 'projectId is required' }, 400);
+      }
+      const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+      const deletedRows = await sql`
+        DELETE FROM eval_projects
+        WHERE api_key = ${apiKey}
+          AND id = ${projectId}
+      `;
+      projectCache.clear();
+      return c.json({ ok: true, projectId, deleted: deletedRows.count > 0 });
+    } catch (e) {
+      return dashboardErrorResponse(c, e);
+    }
+  });
+
+  // ─── Create/update project in DB ──────────────────────────────────────────
+  app.post('/api/projects', async (c) => {
+    if (!sql) {
+      return c.json(
+        {
+          error:
+            'Project persistence requires PostgreSQL (DATABASE_URL). JSON mode is read-only for projects.',
+        },
+        503,
+      );
+    }
+
+    try {
+      await ensureEvalProjectsTable(sql);
+      const body = await c.req.json().catch(() => ({})) as {
+        projectId?: unknown;
+        name?: unknown;
+        description?: unknown;
+      };
+      const projectIdInput = typeof body.projectId === 'string' ? body.projectId : '';
+      const nameInput = typeof body.name === 'string' ? body.name : '';
+      const descriptionInput = typeof body.description === 'string' ? body.description : '';
+
+      const projectId = normalizeProjectId(projectIdInput || nameInput);
+      if (!projectId) {
+        return c.json({ error: 'projectId or name is required' }, 400);
+      }
+
+      const now = new Date();
+      const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+      const name = nameInput.trim() || formatProjectName(projectId);
+      const description = descriptionInput.trim();
+
+      const [saved] = await sql<{
+        id: string;
+        name: string;
+        updated_at: Date;
+      }[]>`
+        INSERT INTO eval_projects (api_key, id, name, description, created_at, updated_at)
+        VALUES (${apiKey}, ${projectId}, ${name}, ${description}, ${now}, ${now})
+        ON CONFLICT (api_key, id)
+        DO UPDATE
+          SET name = EXCLUDED.name,
+              description = EXCLUDED.description,
+              updated_at = EXCLUDED.updated_at
+        RETURNING id, name, updated_at
+      `;
+
+      projectCache.clear();
+      return c.json({
+        projectId: saved?.id ?? projectId,
+        name: saved?.name ?? name,
+        updatedAt: (saved?.updated_at ?? now).toISOString(),
+      });
+    } catch (e) {
+      return dashboardErrorResponse(c, e);
     }
   });
 
   // ─── Get trace detail (dashboard API — no auth, read-only) ────────────────
-  app.get("/api/traces/:traceId", async (c) => {
-    const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
+  app.get('/api/traces/:traceId', async (c) => {
+    const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+    const traceId = c.req.param('traceId') as TraceId;
+    const detailCacheKey = `${apiKey}::${traceId}`;
+
+    const cached = getFromCache(detailCache, detailCacheKey);
+    if (cached) {
+      return c.json(cached);
+    }
+
     try {
       const trace = await useCases.getTrace.execute({
-        traceId: c.req.param("traceId") as TraceId,
+        traceId,
         apiKey,
       });
-      return c.json(toSpanDetail(trace));
+      const payload = toSpanDetail(trace);
+      setCache(detailCache, detailCacheKey, payload);
+      return c.json(payload);
     } catch (e) {
-<<<<<<< HEAD
       if (e instanceof TraceNotFoundError) return c.json({ error: 'Trace not found' }, 404);
-      return c.json({ error: e instanceof Error ? e.message : 'Internal error' }, 500);
-=======
-      if (e instanceof TraceNotFoundError)
-        return c.json({ error: "Trace not found" }, 404);
-      return c.json(
-        { error: e instanceof Error ? e.message : "Internal error" },
-        500,
-      );
->>>>>>> origin/standalone-evals
+      return dashboardErrorResponse(c, e);
     }
   });
 

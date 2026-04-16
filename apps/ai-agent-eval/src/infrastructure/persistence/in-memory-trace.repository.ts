@@ -1,13 +1,8 @@
-<<<<<<< HEAD
-import type { TraceRepository, ListTracesFilter } from '../../domain/ports/trace-repository.port';
-import type { Trace, TraceId } from '../../domain/trace';
-=======
 import type {
   TraceRepository,
   ListTracesFilter,
 } from "../../domain/ports/trace-repository.port";
 import type { Trace, TraceId } from "../../domain/trace";
->>>>>>> origin/standalone-evals
 
 /**
  * In-memory repository — used when DATABASE_URL is not set.
@@ -31,6 +26,9 @@ export class InMemoryTraceRepository implements TraceRepository {
 
     if (filter?.projectId) {
       results = results.filter((t) => t.projectId === filter.projectId);
+    }
+    if (filter?.conversationId) {
+      results = results.filter((t) => t.conversationId === filter.conversationId);
     }
     if (filter?.status) {
       results = results.filter((t) => t.status === filter.status);

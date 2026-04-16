@@ -12,6 +12,7 @@ import type {
   MetricCategory,
 } from "../../domain/evaluation";
 import { EMPTY_METRICS_CONFIG } from "../../domain/evaluation";
+import { withDbRetry } from "./db-retry";
 
 type RunRow = {
   id: string;
@@ -31,9 +32,31 @@ type ResultRow = {
   run_id: string;
   example_id: string;
   agent_output: string;
-  metrics: Array<{ metric: string; category: string; score: number; passed: boolean; detail?: string }>;
+  metrics: Array<{
+    metric: string;
+    category: string;
+    score: number;
+    passed: boolean;
+    detail?: string;
+  }>;
   created_at: Date;
 };
+
+function parseMetricResult(raw: unknown): MetricResult | null {
+  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r["metric"] !== "string") return null;
+  if (typeof r["category"] !== "string") return null;
+  if (typeof r["score"] !== "number") return null;
+  if (typeof r["passed"] !== "boolean") return null;
+  return {
+    metric: r["metric"] as MetricResult["metric"],
+    category: r["category"] as MetricCategory,
+    score: r["score"],
+    passed: r["passed"],
+    ...(typeof r["detail"] === "string" ? { detail: r["detail"] } : {}),
+  };
+}
 
 function parseMetricsConfig(raw: unknown): EvaluationMetricsConfig {
   if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
@@ -41,12 +64,6 @@ function parseMetricsConfig(raw: unknown): EvaluationMetricsConfig {
   }
   const r = raw as Record<string, unknown>;
   return {
-<<<<<<< HEAD
-    sql:     Array.isArray(r['sql'])     ? (r['sql'] as EvaluationMetricsConfig['sql'])     : [],
-    chart:   Array.isArray(r['chart'])   ? (r['chart'] as EvaluationMetricsConfig['chart'])   : [],
-    tool:    Array.isArray(r['tool'])    ? (r['tool'] as EvaluationMetricsConfig['tool'])    : [],
-    overall: Array.isArray(r['overall']) ? (r['overall'] as EvaluationMetricsConfig['overall']) : [],
-=======
     sql: Array.isArray(r["sql"])
       ? (r["sql"] as EvaluationMetricsConfig["sql"])
       : [],
@@ -59,7 +76,6 @@ function parseMetricsConfig(raw: unknown): EvaluationMetricsConfig {
     overall: Array.isArray(r["overall"])
       ? (r["overall"] as EvaluationMetricsConfig["overall"])
       : [],
->>>>>>> origin/standalone-evals
   };
 }
 
@@ -82,30 +98,12 @@ function rowToResult(row: ResultRow): EvaluationResult {
   return {
     id: row.id as EvaluationResultId,
     runId: row.run_id as EvaluationRunId,
-<<<<<<< HEAD
-    exampleId: row.example_id as import('../../domain/evaluation').DatasetExampleId,
-    agentOutput: row.agent_output,
-    metrics: row.metrics.map((m): MetricResult => ({
-      metric: m.metric as MetricResult['metric'],
-      category: m.category as MetricCategory,
-      score: m.score,
-      passed: m.passed,
-      ...(m.detail != null ? { detail: m.detail } : {}),
-    })),
-=======
     exampleId:
       row.example_id as import("../../domain/evaluation").DatasetExampleId,
     agentOutput: row.agent_output,
-    metrics: row.metrics.map(
-      (m): MetricResult => ({
-        metric: m.metric as MetricResult["metric"],
-        category: m.category as MetricCategory,
-        score: m.score,
-        passed: m.passed,
-        ...(m.detail != null ? { detail: m.detail } : {}),
-      }),
-    ),
->>>>>>> origin/standalone-evals
+    metrics: (Array.isArray(row.metrics) ? row.metrics : [])
+      .map(parseMetricResult)
+      .filter((m): m is MetricResult => m !== null),
     createdAt: row.created_at,
   };
 }
@@ -114,71 +112,87 @@ export class PostgresEvaluationRepository implements EvaluationRepository {
   constructor(private readonly sql: postgres.Sql) {}
 
   async saveRun(run: EvaluationRun): Promise<void> {
-    await this.sql`
-      INSERT INTO eval_runs (id, dataset_id, agent_version, agent_url, metrics, status,
-        error_message, created_at, started_at, completed_at)
-      VALUES (${run.id}, ${run.datasetId}, ${run.agentVersion}, ${run.agentUrl},
-        ${JSON.stringify(run.metrics)}, ${run.status}, ${run.errorMessage ?? null},
-        ${run.createdAt}, ${run.startedAt ?? null}, ${run.completedAt ?? null})
-    `;
+    await withDbRetry("saving eval run", async () => {
+      await this.sql`
+        INSERT INTO eval_runs (id, dataset_id, agent_version, agent_url, metrics, status,
+          error_message, created_at, started_at, completed_at)
+        VALUES (${run.id}, ${run.datasetId}, ${run.agentVersion}, ${run.agentUrl},
+          ${this.sql.json(run.metrics)}, ${run.status}, ${run.errorMessage ?? null},
+          ${run.createdAt}, ${run.startedAt ?? null}, ${run.completedAt ?? null})
+      `;
+    });
   }
 
   async updateRun(run: EvaluationRun): Promise<void> {
-    await this.sql`
-      UPDATE eval_runs SET
-        status = ${run.status},
-        error_message = ${run.errorMessage ?? null},
-        started_at = ${run.startedAt ?? null},
-        completed_at = ${run.completedAt ?? null}
-      WHERE id = ${run.id}
-    `;
+    await withDbRetry("updating eval run", async () => {
+      await this.sql`
+        UPDATE eval_runs SET
+          status = ${run.status},
+          error_message = ${run.errorMessage ?? null},
+          started_at = ${run.startedAt ?? null},
+          completed_at = ${run.completedAt ?? null}
+        WHERE id = ${run.id}
+      `;
+    });
   }
 
   async findRunById(id: EvaluationRunId): Promise<EvaluationRun | null> {
-    const rows = await this.sql<RunRow[]>`SELECT * FROM eval_runs WHERE id = ${id}`;
-    return rows[0] ? rowToRun(rows[0]) : null;
+    return withDbRetry("loading eval run", async () => {
+      const rows = await this.sql<
+        RunRow[]
+      >`SELECT * FROM eval_runs WHERE id = ${id}`;
+      return rows[0] ? rowToRun(rows[0]) : null;
+    });
   }
 
   async listRuns(datasetId?: string): Promise<EvaluationRun[]> {
-    const rows = datasetId
-      ? await this.sql<RunRow[]>`SELECT * FROM eval_runs WHERE dataset_id = ${datasetId} ORDER BY created_at DESC`
-      : await this.sql<RunRow[]>`SELECT * FROM eval_runs ORDER BY created_at DESC`;
-    return rows.map(rowToRun);
+    return withDbRetry("listing eval runs", async () => {
+      const rows = datasetId
+        ? await this.sql<
+            RunRow[]
+          >`SELECT * FROM eval_runs WHERE dataset_id = ${datasetId} ORDER BY created_at DESC`
+        : await this.sql<
+            RunRow[]
+          >`SELECT * FROM eval_runs ORDER BY created_at DESC`;
+      return rows.map(rowToRun);
+    });
   }
 
   async saveResult(result: EvaluationResult): Promise<void> {
-    await this.sql`
-      INSERT INTO eval_results (id, run_id, example_id, agent_output, metrics, created_at)
-      VALUES (${result.id}, ${result.runId}, ${result.exampleId}, ${result.agentOutput},
-        ${JSON.stringify(result.metrics)}, ${result.createdAt})
-    `;
+    await withDbRetry("saving eval result", async () => {
+      await this.sql`
+        INSERT INTO eval_results (id, run_id, example_id, agent_output, metrics, created_at)
+        VALUES (${result.id}, ${result.runId}, ${result.exampleId}, ${result.agentOutput},
+          ${this.sql.json(result.metrics)}, ${result.createdAt})
+      `;
+    });
   }
 
   async listResults(runId: EvaluationRunId): Promise<EvaluationResult[]> {
-    const rows = await this.sql<ResultRow[]>`
-      SELECT * FROM eval_results WHERE run_id = ${runId} ORDER BY created_at ASC
-    `;
-    return rows.map(rowToResult);
+    return withDbRetry("listing eval results", async () => {
+      const rows = await this.sql<ResultRow[]>`
+        SELECT * FROM eval_results WHERE run_id = ${runId} ORDER BY created_at ASC
+      `;
+      return rows.map(rowToResult);
+    });
   }
 
   async updateRunStatus(
     id: EvaluationRunId,
     status: EvaluationRunStatus,
-<<<<<<< HEAD
-    patch?: Partial<Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>>,
-=======
     patch?: Partial<
       Pick<EvaluationRun, "errorMessage" | "startedAt" | "completedAt">
     >,
->>>>>>> origin/standalone-evals
   ): Promise<void> {
-    await this.sql`
-      UPDATE eval_runs SET
-        status = ${status},
-        error_message = ${patch?.errorMessage ?? null},
-        started_at = ${patch?.startedAt ?? null},
-        completed_at = ${patch?.completedAt ?? null}
-      WHERE id = ${id}
-    `;
+    await withDbRetry("updating eval run status", async () => {
+      await this.sql`
+        UPDATE eval_runs SET
+          status = ${status},
+          error_message = ${patch?.errorMessage ?? null},
+          started_at = ${patch?.startedAt ?? null},
+          completed_at = ${patch?.completedAt ?? null}
+        WHERE id = ${id}
+      `;
+    });
   }
 }

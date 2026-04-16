@@ -1,3 +1,37 @@
+// ─── Eval ─────────────────────────────────────────────────────────────────────
+export { EvalClient, EvalClientError } from './eval/eval-client';
+export { evalSuite } from './eval/eval-runner';
+export { evalConversation } from './eval/conversation-runner';
+export type {
+  EvalCase,
+  EvalSuiteOptions,
+  EvalSuiteResult,
+  EvalCaseResult,
+  MetricScore,
+  CustomMetric,
+  BuiltInMetricsConfig,
+  SqlMetricName,
+  ChartMetricName,
+  ToolMetricName,
+  OverallMetricName,
+  InlineOutput,
+  InlineExecuteResponse,
+  ConversationMessage,
+  ConversationTurnSpec,
+  ConversationMetricName,
+  ConversationMetricsConfig,
+  ConversationCustomTurnMetric,
+  ConversationCustomMetric,
+  ConversationEvalCase,
+  ConversationEvalSuiteOptions,
+  ConversationTurnResult,
+  ConversationCaseResult,
+  ConversationEvalSuiteResult,
+  ConversationInlineOutput,
+  ConversationInlineExecuteResponse,
+  ConversationVersionComparisonResult,
+} from './eval/types';
+
 // ─── Core ─────────────────────────────────────────────────────────────────────
 export { TracingSdk } from './core/tracing-sdk';
 export { TraceSession } from './core/trace-session';

@@ -5,20 +5,153 @@ import { createTracingRoutes } from "./infrastructure/http/tracing.controller";
 import { createDashboardRoutes } from "./infrastructure/http/dashboard.controller";
 import { createEvaluationRoutes } from "./infrastructure/http/evaluation.controller";
 import { createInteractionIngestRoutes } from "./infrastructure/http/interaction-ingest.controller";
+import { createPromptStudioRoutes } from "./infrastructure/http/prompt-studio.controller";
 import { getContainer } from "./infrastructure/container";
+import {
+  DatabaseConnectivityError,
+  isTransientDbError,
+} from "./infrastructure/persistence/db-retry";
+
+function formatHealthError(err: unknown): string {
+  if (err instanceof Error) {
+    if (err.message && err.message.trim().length > 0) return err.message;
+    const nestedErrors = (err as Error & { errors?: unknown[] }).errors;
+    if (Array.isArray(nestedErrors) && nestedErrors.length > 0) {
+      const nested = nestedErrors
+        .map((e) => {
+          if (e instanceof Error) return e.message || e.name || "Error";
+          try {
+            return JSON.stringify(e);
+          } catch {
+            return String(e);
+          }
+        })
+        .filter((s) => s && s !== "{}")
+        .join(" | ");
+      if (nested) return `${err.name}: ${nested}`;
+    }
+    return err.name || "Error";
+  }
+  try {
+    const s = JSON.stringify(err);
+    if (s && s !== "{}") return s;
+  } catch {
+    // ignore
+  }
+  return "Unknown error";
+}
 
 export function createApp() {
   const app = new Hono();
 
   app.use("*", logger());
   app.use("*", cors());
+  app.onError((err, c) => {
+    if (err instanceof DatabaseConnectivityError || isTransientDbError(err)) {
+      return c.json(
+        {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Database temporarily unavailable. Please retry.",
+        },
+        503,
+      );
+    }
+    return c.json(
+      { error: err instanceof Error ? err.message : "Internal error" },
+      500,
+    );
+  });
 
   app.get("/health", (c) => c.json({ status: "ok", service: "ai-agent-eval" }));
 
   const { useCases, sql } = getContainer();
 
+  app.get("/health/db", async (c) => {
+    if (!sql) {
+      return c.json({
+        status: "degraded",
+        service: "ai-agent-eval",
+        storageMode: "json-file",
+        database: {
+          configured: false,
+          reachable: false,
+          message: "DATABASE_URL is not set",
+        },
+      });
+    }
+
+    try {
+      await sql`SELECT 1`;
+      const [tables] = await sql<
+        {
+          eval_datasets: string | null;
+          conversation_datasets: string | null;
+          eval_projects: string | null;
+          eval_dataset_project_scope: boolean;
+          conversation_dataset_project_scope: boolean;
+        }[]
+      >`
+        SELECT
+          to_regclass('public.eval_datasets')         AS eval_datasets,
+          to_regclass('public.conversation_datasets') AS conversation_datasets,
+          to_regclass('public.eval_projects')         AS eval_projects,
+          EXISTS (
+            SELECT 1
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'eval_datasets'
+              AND column_name = 'project_id'
+          ) AS eval_dataset_project_scope,
+          EXISTS (
+            SELECT 1
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'conversation_datasets'
+              AND column_name = 'project_id'
+          ) AS conversation_dataset_project_scope
+      `;
+
+      return c.json({
+        status: "ok",
+        service: "ai-agent-eval",
+        storageMode: "postgres",
+        database: {
+          configured: true,
+          reachable: true,
+          tables: {
+            evalDatasets: Boolean(tables?.eval_datasets),
+            conversationDatasets: Boolean(tables?.conversation_datasets),
+            evalProjects: Boolean(tables?.eval_projects),
+          },
+          features: {
+            evalDatasetProjectScope: Boolean(tables?.eval_dataset_project_scope),
+            conversationDatasetProjectScope: Boolean(
+              tables?.conversation_dataset_project_scope,
+            ),
+          },
+        },
+      });
+    } catch (err) {
+      return c.json(
+        {
+          status: "error",
+          service: "ai-agent-eval",
+          storageMode: "postgres",
+          database: {
+            configured: true,
+            reachable: false,
+            error: formatHealthError(err),
+          },
+        },
+        503,
+      );
+    }
+  });
+
   // Dashboard — explicit paths, no ambiguity
-  const dashboard = createDashboardRoutes(useCases);
+  const dashboard = createDashboardRoutes(useCases, sql);
   app.route("/dashboard", dashboard);
 
   // Redirect root to dashboard
@@ -32,6 +165,9 @@ export function createApp() {
 
   // Evaluation API
   app.route("/evaluation", createEvaluationRoutes(useCases, sql));
+
+  // Prompt Studio API
+  app.route("/prompt-studio", createPromptStudioRoutes(useCases));
 
   return app;
 }

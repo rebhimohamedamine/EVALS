@@ -1,6 +1,7 @@
 -- ─── Traces table ─────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS traces (
   id                  TEXT        PRIMARY KEY,
+  conversation_id     TEXT        NOT NULL,
   project_id          TEXT        NOT NULL,
   agent_version       TEXT        NOT NULL,
   model_name          TEXT        NOT NULL,
@@ -32,8 +33,23 @@ CREATE TABLE IF NOT EXISTS traces (
 
 CREATE INDEX IF NOT EXISTS idx_traces_api_key         ON traces (api_key);
 CREATE INDEX IF NOT EXISTS idx_traces_project_id      ON traces (project_id);
+CREATE INDEX IF NOT EXISTS idx_traces_conversation_id ON traces (conversation_id);
 CREATE INDEX IF NOT EXISTS idx_traces_status          ON traces (status);
 CREATE INDEX IF NOT EXISTS idx_traces_started_at      ON traces (started_at DESC);
+
+-- ─── Dashboard Projects (user-selected trace scopes) ────────────────────────
+CREATE TABLE IF NOT EXISTS eval_projects (
+  api_key      TEXT        NOT NULL,
+  id           TEXT        NOT NULL,
+  name         TEXT        NOT NULL,
+  description  TEXT        NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL,
+  updated_at   TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (api_key, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_eval_projects_api_key_updated_at
+  ON eval_projects (api_key, updated_at DESC);
 
 -- ─── Steps table ───────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS trace_steps (
@@ -72,11 +88,14 @@ ALTER TABLE trace_steps ADD COLUMN IF NOT EXISTS artifacts JSONB NOT NULL DEFAUL
 -- ─── Evaluation: Datasets ─────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS eval_datasets (
   id           TEXT        PRIMARY KEY,
+  project_id   TEXT        NOT NULL DEFAULT 'default',
   name         TEXT        NOT NULL,
   description  TEXT        NOT NULL DEFAULT '',
   created_at   TIMESTAMPTZ NOT NULL,
   updated_at   TIMESTAMPTZ NOT NULL
 );
+ALTER TABLE eval_datasets ADD COLUMN IF NOT EXISTS project_id TEXT NOT NULL DEFAULT 'default';
+CREATE INDEX IF NOT EXISTS idx_eval_datasets_project_id ON eval_datasets (project_id);
 
 -- ─── Evaluation: Dataset Examples ────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS eval_dataset_examples (
@@ -189,3 +208,112 @@ CREATE INDEX IF NOT EXISTS idx_interaction_evals_metric
 
 CREATE INDEX IF NOT EXISTS idx_interaction_evals_created_at
   ON interaction_evals (created_at DESC);
+
+-- ─── Conversation Evaluation: Datasets ───────────────────────────────────────
+CREATE TABLE IF NOT EXISTS conversation_datasets (
+  id           TEXT        PRIMARY KEY,
+  project_id   TEXT        NOT NULL DEFAULT 'default',
+  name         TEXT        NOT NULL UNIQUE,
+  description  TEXT        NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL,
+  updated_at   TIMESTAMPTZ NOT NULL
+);
+ALTER TABLE conversation_datasets ADD COLUMN IF NOT EXISTS project_id TEXT NOT NULL DEFAULT 'default';
+CREATE INDEX IF NOT EXISTS idx_conversation_datasets_project_id ON conversation_datasets (project_id);
+
+-- ─── Conversation Evaluation: Dataset Examples ───────────────────────────────
+CREATE TABLE IF NOT EXISTS conversation_examples (
+  id          TEXT        PRIMARY KEY,
+  dataset_id  TEXT        NOT NULL REFERENCES conversation_datasets(id) ON DELETE CASCADE,
+  -- [{ userMessage: string, goldenResponse: string | null }]
+  turns       JSONB       NOT NULL DEFAULT '[]',
+  metadata    JSONB       NOT NULL DEFAULT '{}',
+  created_at  TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_conversation_examples_dataset_id
+  ON conversation_examples (dataset_id);
+
+-- ─── Conversation Evaluation: Runs ───────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS conversation_eval_runs (
+  id                   TEXT        PRIMARY KEY,
+  dataset_id           TEXT        NOT NULL REFERENCES conversation_datasets(id),
+  agent_version        TEXT        NOT NULL,
+  -- per-turn metrics (same shape as eval_runs.metrics)
+  per_turn_metrics     JSONB       NOT NULL DEFAULT '{"sql":[],"chart":[],"tool":[],"overall":[]}',
+  -- conversation-level metric names
+  conversation_metrics JSONB       NOT NULL DEFAULT '[]',
+  status               TEXT        NOT NULL CHECK (status IN ('pending','running','completed','failed')) DEFAULT 'pending',
+  error_message        TEXT,
+  created_at           TIMESTAMPTZ NOT NULL,
+  started_at           TIMESTAMPTZ,
+  completed_at         TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_conversation_runs_dataset_id
+  ON conversation_eval_runs (dataset_id);
+
+CREATE INDEX IF NOT EXISTS idx_conversation_runs_status
+  ON conversation_eval_runs (status);
+
+-- ─── Conversation Evaluation: Results ────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS conversation_eval_results (
+  id                    TEXT        PRIMARY KEY,
+  run_id                TEXT        NOT NULL REFERENCES conversation_eval_runs(id) ON DELETE CASCADE,
+  example_id            TEXT        NOT NULL REFERENCES conversation_examples(id),
+  -- full turn-by-turn transcript and per-turn scores
+  turns                 JSONB       NOT NULL DEFAULT '[]',
+  -- conversation-level metric scores
+  conversation_metrics  JSONB       NOT NULL DEFAULT '[]',
+  overall_score         DOUBLE PRECISION NOT NULL DEFAULT 0,
+  passed                BOOLEAN     NOT NULL DEFAULT FALSE,
+  error                 TEXT,
+  created_at            TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_conversation_results_run_id
+  ON conversation_eval_results (run_id);
+
+CREATE INDEX IF NOT EXISTS idx_conversation_results_example_id
+  ON conversation_eval_results (example_id);
+
+-- ─── Prompt Studio: Prompt Definitions ───────────────────────────────────────
+CREATE TABLE IF NOT EXISTS prompts (
+  id          TEXT        PRIMARY KEY,         -- stable identifier, e.g. "detect_intent"
+  alias       TEXT        NOT NULL,
+  description TEXT        NOT NULL DEFAULT '',
+  variables   JSONB       NOT NULL DEFAULT '[]',
+  created_at  TIMESTAMPTZ NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL
+);
+
+-- ─── Prompt Studio: Version Snapshots (append-only) ──────────────────────────
+CREATE TABLE IF NOT EXISTS prompt_versions (
+  id           TEXT        PRIMARY KEY,
+  prompt_id    TEXT        NOT NULL REFERENCES prompts(id) ON DELETE CASCADE,
+  version      INTEGER     NOT NULL,
+  template     TEXT        NOT NULL,            -- full rendered template text
+  hash         TEXT        NOT NULL,            -- SHA-256(template)
+  label        TEXT,                            -- e.g. "production", "experiment-v2"
+  author       TEXT,
+  committed_at TIMESTAMPTZ NOT NULL,
+  UNIQUE (prompt_id, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_prompt_versions_prompt_id
+  ON prompt_versions (prompt_id);
+
+CREATE INDEX IF NOT EXISTS idx_prompt_versions_label
+  ON prompt_versions (prompt_id, label)
+  WHERE label IS NOT NULL;
+
+-- ─── Prompt Studio: Eval Run Attribution ─────────────────────────────────────
+CREATE TABLE IF NOT EXISTS eval_run_prompts (
+  eval_run_id       TEXT        NOT NULL,       -- references eval_runs.id or conversation_eval_runs.id
+  prompt_id         TEXT        NOT NULL REFERENCES prompts(id),
+  prompt_version_id TEXT        NOT NULL REFERENCES prompt_versions(id),
+  PRIMARY KEY (eval_run_id, prompt_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_eval_run_prompts_run_id
+  ON eval_run_prompts (eval_run_id);

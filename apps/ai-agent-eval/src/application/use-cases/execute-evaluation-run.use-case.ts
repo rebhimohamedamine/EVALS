@@ -1,11 +1,3 @@
-<<<<<<< HEAD
-import { computeAllMetrics, newEvaluationResultId } from '../../domain/evaluation';
-import type { EvaluationRunId, EvaluationResult } from '../../domain/evaluation';
-import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
-import type { EvaluationRepository } from '../../domain/ports/evaluation-repository.port';
-import type { AgentExecutorPort } from '../../domain/ports/agent-executor.port';
-import { EvaluationRunNotFoundError } from '../evaluation-errors';
-=======
 import {
   computeAllMetrics,
   newEvaluationResultId,
@@ -17,9 +9,21 @@ import type {
 import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
 import type { AgentExecutorPort } from "../../domain/ports/agent-executor.port";
-import { EvaluationRunNotFoundError } from "../evaluation-errors";
+import {
+  EvaluationPreflightFailedError,
+  EvaluationRunNotFoundError,
+} from "../evaluation-errors";
 import { getLogger } from "../../lib/logger";
->>>>>>> origin/standalone-evals
+
+function contextToString(context: string | Record<string, unknown> | null): string | null {
+  if (context === null) return null;
+  if (typeof context === "string") return context;
+  try {
+    return JSON.stringify(context);
+  } catch {
+    return String(context);
+  }
+}
 
 export type ExecuteEvaluationRunResult = {
   runId: EvaluationRunId;
@@ -36,31 +40,72 @@ export class ExecuteEvaluationRunUseCase {
   ) {}
 
   async execute(runId: EvaluationRunId): Promise<ExecuteEvaluationRunResult> {
+    const logger = await getLogger();
     const run = await this.evalRepo.findRunById(runId);
     if (!run) throw new EvaluationRunNotFoundError(runId);
 
-<<<<<<< HEAD
-    await this.evalRepo.updateRunStatus(runId, 'running', { startedAt: new Date() });
-=======
     await this.evalRepo.updateRunStatus(runId, "running", {
       startedAt: new Date(),
     });
->>>>>>> origin/standalone-evals
 
     const examples = await this.datasetRepo.listExamples(run.datasetId);
     let completed = 0;
     let failed = 0;
+    let firstResponseOutput: string | null = null;
 
-    for (const example of examples) {
+    if (examples.length === 0) {
+      await this.evalRepo.updateRunStatus(runId, "failed", {
+        completedAt: new Date(),
+        errorMessage: "Dataset has no examples to execute.",
+      });
+      throw new EvaluationPreflightFailedError(
+        "Dataset has no examples to execute.",
+      );
+    }
+
+    const firstExample = examples[0]!;
+    try {
+      const preflight = await this.agentExecutor.executeAgent(
+        firstExample.input,
+        contextToString(firstExample.context),
+        run.agentUrl,
+      );
+      firstResponseOutput = preflight.output;
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Unknown preflight error";
+      await this.evalRepo.updateRunStatus(runId, "failed", {
+        completedAt: new Date(),
+        errorMessage: `Preflight failed: ${msg}`,
+      });
+      throw new EvaluationPreflightFailedError(
+        `Agent preflight failed before run execution. ${msg}`,
+      );
+    }
+
+    for (const [index, example] of examples.entries()) {
       try {
-        const response = await this.agentExecutor.executeAgent(example.input, example.context);
-        const metrics = computeAllMetrics({ goldenOutput: example.goldenOutput, agentOutput: response.output, config: run.metrics });
+        const responseOutput =
+          index === 0 && firstResponseOutput !== null
+            ? firstResponseOutput
+            : (
+                await this.agentExecutor.executeAgent(
+                  example.input,
+                  contextToString(example.context),
+                  run.agentUrl,
+                )
+              ).output;
+        const metrics = computeAllMetrics({
+          goldenOutput: example.groundTruth,
+          agentOutput: responseOutput,
+          config: run.metrics,
+        });
 
         const result: EvaluationResult = {
           id: newEvaluationResultId(),
           runId,
           exampleId: example.id,
-          agentOutput: response.output,
+          agentOutput: responseOutput,
           metrics,
           createdAt: new Date(),
         };
@@ -68,13 +113,6 @@ export class ExecuteEvaluationRunUseCase {
         completed++;
       } catch (err) {
         failed++;
-<<<<<<< HEAD
-        console.warn('[eval] Example failed — skipping', { exampleId: example.id, err });
-      }
-    }
-
-    await this.evalRepo.updateRunStatus(runId, 'completed', { completedAt: new Date() });
-=======
         logger.warn(
           { exampleId: example.id, err },
           "[eval] Example failed — skipping",
@@ -82,10 +120,13 @@ export class ExecuteEvaluationRunUseCase {
       }
     }
 
-    await this.evalRepo.updateRunStatus(runId, "completed", {
+    const fullyFailed = completed === 0 && failed > 0;
+    await this.evalRepo.updateRunStatus(runId, fullyFailed ? "failed" : "completed", {
       completedAt: new Date(),
+      ...(fullyFailed
+        ? { errorMessage: "All examples failed during execution." }
+        : {}),
     });
->>>>>>> origin/standalone-evals
     return { runId, total: examples.length, completed, failed };
   }
 }

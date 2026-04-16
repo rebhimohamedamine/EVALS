@@ -2,18 +2,26 @@
   "compilerOptions": {
     "target": "ES2020",
     "skipLibCheck": true,
-    "lib": ["ES2023"],
+    "lib": [
+      "ES2023"
+    ],
     "module": "esnext",
     "moduleResolution": "bundler",
     "allowJs": false,
     "checkJs": false,
     "baseUrl": ".",
     "noEmit": true,
-    "types": ["bun"],
+    "types": [
+      "bun"
+    ],
     "tsBuildInfoFile": "node_modules/.cache/tsbuildinfo.json",
     "resolveJsonModule": true,
     "esModuleInterop": true
   },
-  "include": ["src/**/*.ts"],
-  "exclude": ["node_modules"]
+  "include": [
+    "src/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
 }

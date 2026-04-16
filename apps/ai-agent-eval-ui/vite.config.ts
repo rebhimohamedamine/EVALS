@@ -16,10 +16,16 @@ export default defineConfig({
       '/dashboard/api': {
         target: 'http://localhost:4097',
         changeOrigin: true,
+        // Long-running DB queries can take 90+ s before the composite index is created.
+        // Without this, Vite kills the connection and the client sees a fake 500.
+        proxyTimeout: 120_000,
+        timeout: 120_000,
       },
       '/evaluation': {
         target: 'http://localhost:4097',
         changeOrigin: true,
+        proxyTimeout: 120_000,
+        timeout: 120_000,
       },
     },
   },

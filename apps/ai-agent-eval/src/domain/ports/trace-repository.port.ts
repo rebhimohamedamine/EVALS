@@ -4,7 +4,9 @@ import type { Trace, TraceId } from "../trace";
 
 export type ListTracesFilter = {
   projectId?: string;
-  status?: "running" | "completed" | "failed";
+  conversationId?: string;
+  status?: 'running' | 'completed' | 'failed';
+  since?: Date;
   limit?: number;
   offset?: number;
 };

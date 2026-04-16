@@ -3,6 +3,7 @@ import type postgres from "postgres";
 import { z } from "zod";
 import { zValidator } from "@hono/zod-validator";
 import { newInteractionId } from "../../domain/interaction";
+import { saveLocalInteractionEvents } from "../persistence/json-file-interaction.store";
 
 const interactionEventSchema = z
   .object({
@@ -36,11 +37,11 @@ export function createInteractionIngestRoutes(sql: postgres.Sql | undefined) {
     app.post(
       "/ingest-interactions",
       zValidator("json", ingestBodySchema),
-      (c) =>
-        c.json(
-          { error: "DATABASE_URL is not configured for evals service" },
-          500,
-        ),
+      async (c) => {
+        const body = c.req.valid("json");
+        const stored = await saveLocalInteractionEvents(body.events);
+        return c.json({ stored, total: body.events.length, storage: "local-json" });
+      },
     );
     return app;
   }

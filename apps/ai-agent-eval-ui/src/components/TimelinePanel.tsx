@@ -330,93 +330,27 @@ function EvalResultPanel({ result }: { result: TraceEvalResult }) {
 
 // ─── Trace Eval Tab (form + results) ─────────────────────────────────────────
 
-const SQL_METRIC_NAMES   = ['sql_exact_match', 'sql_normalized_match', 'sql_syntax_valid', 'sql_columns_match'] as const;
-const CHART_METRIC_NAMES = ['chart_svg_valid', 'chart_data_present', 'chart_type_match', 'chart_svg_similarity'] as const;
-const TOOL_METRIC_NAMES  = ['tool_called', 'tool_args_exact', 'tool_args_similarity', 'tool_sequence_correct'] as const;
-const OVERALL_METRIC_NAMES = ['exact_match', 'string_similarity', 'pass_fail', 'json_exact_match', 'contains_match'] as const;
-
-/** Metrics that validate without needing a golden output. */
-const NO_GOLDEN_NEEDED = new Set(['chart_svg_valid', 'chart_data_present', 'sql_syntax_valid']);
+const TRACE_METRIC_NAMES = [
+  'correctness',
+  'reasoning',
+  'efficiency',
+  'safety',
+  'tool_usage',
+] as const;
 
 type EvalFormData = {
-  goldenSql: string;
-  goldenChart: string;
-  goldenTool: string;
   goldenOutput: string;
-  sqlMetrics: string[];
-  chartMetrics: string[];
-  toolMetrics: string[];
-  overallMetrics: string[];
+  metrics: string[];
 };
 
 function toggle(arr: string[], val: string): string[] {
   return arr.includes(val) ? arr.filter((x) => x !== val) : [...arr, val];
 }
 
-type MetricGroupProps = {
-  label: string;
-  color: string;
-  metrics: readonly string[];
-  selected: string[];
-  onChange: (next: string[]) => void;
-  goldenLabel: string;
-  goldenValue: string;
-  onGoldenChange: (v: string) => void;
-  placeholder?: string;
-  goldenNote?: string;
-};
-
-function MetricGroup({ label, color, metrics, selected, onChange, goldenLabel, goldenValue, onGoldenChange, placeholder, goldenNote }: MetricGroupProps) {
-  const needsGolden = selected.some((m) => !NO_GOLDEN_NEEDED.has(m));
-  return (
-    <div style={{ marginBottom: 16, borderRadius: 8, border: '1px solid var(--border)', overflow: 'hidden' }}>
-      <div style={{ padding: '8px 12px', background: `${color}12`, borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, display: 'inline-block', flexShrink: 0 }} />
-        <span style={{ fontWeight: 700, fontSize: 12, color, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{label}</span>
-      </div>
-      <div style={{ padding: 12 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', marginBottom: needsGolden ? 10 : 0 }}>
-          {metrics.map((m) => (
-            <label key={m} style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', fontSize: 12 }}>
-              <input
-                type="checkbox"
-                checked={selected.includes(m)}
-                onChange={() => onChange(toggle(selected, m))}
-                style={{ accentColor: color }}
-              />
-              <span style={{ color: selected.includes(m) ? 'var(--text)' : 'var(--text-secondary)' }}>
-                {m.replace(/_/g, ' ')}
-              </span>
-            </label>
-          ))}
-        </div>
-        {needsGolden && (
-          <div>
-            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>
-              {goldenLabel}{goldenNote ? <span style={{ marginLeft: 6, opacity: 0.6 }}>{goldenNote}</span> : null}
-            </div>
-            <textarea
-              value={goldenValue}
-              onChange={(e) => onGoldenChange(e.target.value)}
-              placeholder={placeholder}
-              rows={3}
-              style={{
-                width: '100%', boxSizing: 'border-box', resize: 'vertical', padding: '6px 8px',
-                background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6,
-                color: 'var(--text)', fontFamily: 'var(--mono)', fontSize: 12, outline: 'none',
-              }}
-            />
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function TraceEvalTab({ traceId }: { traceId: string }) {
   const [form, setForm] = useState<EvalFormData>({
-    goldenSql: '', goldenChart: '', goldenTool: '', goldenOutput: '',
-    sqlMetrics: [], chartMetrics: ['chart_svg_valid', 'chart_data_present'], toolMetrics: [], overallMetrics: ['string_similarity'],
+    goldenOutput: '',
+    metrics: [...TRACE_METRIC_NAMES],
   });
   const [running, setRunning] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -439,12 +373,18 @@ function TraceEvalTab({ traceId }: { traceId: string }) {
           setShowForm(true);
         }
       })
-      .catch(() => { if (mounted) setShowForm(true); })
-      .finally(() => { if (mounted) setLoading(false); });
-    return () => { mounted = false; };
+      .catch(() => {
+        if (mounted) setShowForm(true);
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
   }, [traceId]);
 
-  const anyMetric = form.sqlMetrics.length + form.chartMetrics.length + form.toolMetrics.length + form.overallMetrics.length > 0;
+  const anyMetric = form.metrics.length > 0;
 
   async function runEval() {
     setRunning(true);
@@ -453,16 +393,12 @@ function TraceEvalTab({ traceId }: { traceId: string }) {
     try {
       const item: TraceEvalItem = {
         traceId,
-        goldenSql:    form.goldenSql    || undefined,
-        goldenChart:  form.goldenChart  || undefined,
-        goldenTool:   form.goldenTool   || undefined,
         goldenOutput: form.goldenOutput || undefined,
       };
       const response = await evaluateTracesDirectly([item], {
-        sql:     form.sqlMetrics,
-        chart:   form.chartMetrics,
-        tool:    form.toolMetrics,
-        overall: form.overallMetrics,
+        overall: form.metrics as Array<
+          'correctness' | 'reasoning' | 'efficiency' | 'safety' | 'tool_usage'
+        >,
       });
       const r = response.results[0] ?? null;
       if (r?.error) setEvalError(r.error);
@@ -495,7 +431,11 @@ function TraceEvalTab({ traceId }: { traceId: string }) {
           <button
             className="btn btn-ghost"
             style={{ fontSize: 11, padding: '3px 10px', marginLeft: 'auto' }}
-            onClick={() => { setShowForm(true); setResult(null); setEvalError(null); }}
+            onClick={() => {
+              setShowForm(true);
+              setResult(null);
+              setEvalError(null);
+            }}
           >
             Re-run
           </button>
@@ -507,48 +447,62 @@ function TraceEvalTab({ traceId }: { traceId: string }) {
 
   return (
     <div className="panel-tab-content active" style={{ padding: '12px 8px' }}>
-      <MetricGroup
-        label="SQL" color="#06b6d4"
-        metrics={SQL_METRIC_NAMES} selected={form.sqlMetrics}
-        onChange={(m) => setForm((f) => ({ ...f, sqlMetrics: m }))}
-        goldenLabel="Expected SQL"
-        goldenValue={form.goldenSql}
-        onGoldenChange={(v) => setForm((f) => ({ ...f, goldenSql: v }))}
-        placeholder="SELECT id, name FROM users WHERE ..."
-      />
-      <MetricGroup
-        label="Chart / SVG" color="#2563eb"
-        metrics={CHART_METRIC_NAMES} selected={form.chartMetrics}
-        onChange={(m) => setForm((f) => ({ ...f, chartMetrics: m }))}
-        goldenLabel="Expected SVG or chart config"
-        goldenValue={form.goldenChart}
-        onGoldenChange={(v) => setForm((f) => ({ ...f, goldenChart: v }))}
-        placeholder="<svg ...>...</svg>"
-        goldenNote="(not needed for svg_valid / data_present)"
-      />
-      <MetricGroup
-        label="Tool Calls" color="#ec4899"
-        metrics={TOOL_METRIC_NAMES} selected={form.toolMetrics}
-        onChange={(m) => setForm((f) => ({ ...f, toolMetrics: m }))}
-        goldenLabel="Expected tool calls (JSON)"
-        goldenValue={form.goldenTool}
-        onGoldenChange={(v) => setForm((f) => ({ ...f, goldenTool: v }))}
-        placeholder={`[{"name": "search", "args": {"query": "..."}}]`}
-      />
-      <MetricGroup
-        label="Overall" color="#6366f1"
-        metrics={OVERALL_METRIC_NAMES} selected={form.overallMetrics}
-        onChange={(m) => setForm((f) => ({ ...f, overallMetrics: m }))}
-        goldenLabel="Expected output"
-        goldenValue={form.goldenOutput}
-        onGoldenChange={(v) => setForm((f) => ({ ...f, goldenOutput: v }))}
-        placeholder="Expected agent response text..."
-      />
-      {evalError && (
+      <div style={{ marginBottom: 16, borderRadius: 8, border: '1px solid var(--border)', overflow: 'hidden' }}>
+        <div style={{ padding: '8px 12px', background: '#6366f112', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#6366f1', display: 'inline-block', flexShrink: 0 }} />
+          <span style={{ fontWeight: 700, fontSize: 12, color: '#6366f1', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+            Trace Metrics
+          </span>
+        </div>
+        <div style={{ padding: 12 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', marginBottom: 10 }}>
+            {TRACE_METRIC_NAMES.map((metric) => (
+              <label key={metric} style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={form.metrics.includes(metric)}
+                  onChange={() =>
+                    setForm((prev) => ({ ...prev, metrics: toggle(prev.metrics, metric) }))
+                  }
+                  style={{ accentColor: '#6366f1' }}
+                />
+                <span style={{ color: form.metrics.includes(metric) ? 'var(--text)' : 'var(--text-secondary)' }}>
+                  {metric.replace(/_/g, ' ')}
+                </span>
+              </label>
+            ))}
+          </div>
+          <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>
+            Optional expected output (for diff view only)
+          </div>
+          <textarea
+            value={form.goldenOutput}
+            onChange={(e) => setForm((prev) => ({ ...prev, goldenOutput: e.target.value }))}
+            placeholder="Expected output (optional)"
+            rows={3}
+            style={{
+              width: '100%',
+              boxSizing: 'border-box',
+              resize: 'vertical',
+              padding: '6px 8px',
+              background: 'var(--bg-elevated)',
+              border: '1px solid var(--border)',
+              borderRadius: 6,
+              color: 'var(--text)',
+              fontFamily: 'var(--mono)',
+              fontSize: 12,
+              outline: 'none',
+            }}
+          />
+        </div>
+      </div>
+
+      {evalError ? (
         <div style={{ margin: '0 0 12px', padding: '8px 12px', background: 'var(--red-dim)', color: 'var(--red)', borderRadius: 6, fontSize: 12, border: '1px solid var(--red)' }}>
           {evalError}
         </div>
-      )}
+      ) : null}
+
       <button
         className="btn"
         style={{ width: '100%', padding: '10px 0', fontWeight: 700 }}
@@ -557,11 +511,14 @@ function TraceEvalTab({ traceId }: { traceId: string }) {
       >
         {running ? 'Running…' : 'Run Evaluation'}
       </button>
-      {!anyMetric && (
+      {!anyMetric ? (
         <div style={{ fontSize: 11, color: 'var(--text-secondary)', textAlign: 'center', marginTop: 6 }}>
           Select at least one metric to run
         </div>
-      )}
+      ) : null}
+      <div style={{ marginTop: 8, fontSize: 11, color: 'var(--text-secondary)', textAlign: 'center' }}>
+        SQL/SVG evaluation is disabled in this trace flow.
+      </div>
     </div>
   );
 }

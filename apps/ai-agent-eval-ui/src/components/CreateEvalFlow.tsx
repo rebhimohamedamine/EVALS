@@ -1,14 +1,19 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   createDataset,
+  listDatasets,
   uploadExamples,
   startEvalRun,
+  preflightEvalRun,
   executeEvalRun,
+  getEvalRun,
   getEvalResults,
   type EvaluationMetricsConfig,
+  type EvalDataset,
   type EvalMetricResult,
   type EvalResult,
   type EvalRun,
+  type DatasetQualityIssue,
 } from '../api';
 
 type Step = 'dataset' | 'examples' | 'run' | 'results';
@@ -26,6 +31,7 @@ type State = {
   datasetId: string;
   run: EvalRun | null;
   results: EvalResult[];
+  executionSummary: { total: number; completed: number; failed: number } | null;
   busy: boolean;
   error: string | null;
 };
@@ -56,6 +62,12 @@ const TOOL_METRIC_OPTIONS: MetricOption[] = [
 ];
 
 const OVERALL_METRIC_OPTIONS: MetricOption[] = [
+  { id: 'task_completion',   label: 'Task Completion',   hint: 'Checks whether response fulfills the requested task intent' },
+  { id: 'tool_correctness',  label: 'Tool Correctness',  hint: 'Checks if expected tool intent appears (schema/query/chart)' },
+  { id: 'argument_correctness', label: 'Argument Correctness', hint: 'Compares structured argument-like content for semantic agreement' },
+  { id: 'step_efficiency',   label: 'Step Efficiency',   hint: 'Penalizes unnecessarily long or over-stepped responses' },
+  { id: 'plan_adherence',    label: 'Plan Adherence',    hint: 'Checks whether response follows expected step ordering' },
+  { id: 'plan_quality',      label: 'Plan Quality',      hint: 'Scores clarity and structure of the proposed execution plan' },
   { id: 'exact_match',      label: 'Exact Match',      hint: 'Exact string equality (normalised)' },
   { id: 'string_similarity',label: 'String Similarity', hint: 'Levenshtein-based similarity score (0–1)' },
   { id: 'pass_fail',        label: 'Pass / Fail',      hint: 'Binary: passes if similarity ≥ 0.8' },
@@ -67,8 +79,80 @@ const DEFAULT_METRICS: EvaluationMetricsConfig = {
   sql:     [],
   chart:   [],
   tool:    [],
-  overall: ['exact_match', 'string_similarity'],
+  overall: ['task_completion', 'tool_correctness', 'step_efficiency', 'string_similarity'],
 };
+
+type MetricPresetId = 'balanced' | 'agentic' | 'sql' | 'chart' | 'tool' | 'custom';
+
+const METRIC_PRESETS: Array<{
+  id: Exclude<MetricPresetId, 'custom'>;
+  label: string;
+  hint: string;
+  metrics: EvaluationMetricsConfig;
+}> = [
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    hint: 'General-purpose quality checks',
+    metrics: {
+      sql: [],
+      chart: [],
+      tool: [],
+      overall: ['task_completion', 'tool_correctness', 'step_efficiency', 'string_similarity'],
+    },
+  },
+  {
+    id: 'agentic',
+    label: 'Agentic',
+    hint: 'Execution-flow metrics (task, tools, arguments, steps, plan)',
+    metrics: {
+      sql: [],
+      chart: [],
+      tool: [],
+      overall: [
+        'task_completion',
+        'argument_correctness',
+        'tool_correctness',
+        'step_efficiency',
+        'plan_adherence',
+        'plan_quality',
+      ],
+    },
+  },
+  {
+    id: 'sql',
+    label: 'SQL Generation',
+    hint: 'Strong checks for NL to SQL tasks',
+    metrics: {
+      sql: ['sql_normalized_match', 'sql_syntax_valid', 'sql_columns_match'],
+      chart: [],
+      tool: [],
+      overall: ['task_completion', 'tool_correctness', 'argument_correctness', 'step_efficiency'],
+    },
+  },
+  {
+    id: 'chart',
+    label: 'Chart Generation',
+    hint: 'Quality checks for chart rendering and fit',
+    metrics: {
+      sql: [],
+      chart: ['chart_svg_valid', 'chart_type_match', 'chart_svg_similarity', 'chart_data_present'],
+      tool: [],
+      overall: ['task_completion', 'tool_correctness', 'step_efficiency', 'contains_match'],
+    },
+  },
+  {
+    id: 'tool',
+    label: 'Tool Flow',
+    hint: 'Checks tool usage and argument quality',
+    metrics: {
+      sql: [],
+      chart: [],
+      tool: ['tool_called', 'tool_args_similarity', 'tool_sequence_correct'],
+      overall: ['task_completion', 'tool_correctness', 'argument_correctness', 'plan_adherence', 'step_efficiency'],
+    },
+  },
+];
 
 const DEFAULT_ROW = (): ExampleRow => ({
   input: { prompt: '', datasources: '' },
@@ -76,6 +160,7 @@ const DEFAULT_ROW = (): ExampleRow => ({
 });
 
 function scoreColor(metric: string, score: number, passed?: boolean) {
+  if (typeof passed === 'boolean') return passed ? '#059669' : '#c0392b';
   if (metric === 'pass_fail' || metric.endsWith('_valid') || metric.endsWith('_called') || metric.endsWith('_correct')) {
     return passed ? '#059669' : '#c0392b';
   }
@@ -101,15 +186,31 @@ function CategoryBadge({ category }: { category: string }) {
   );
 }
 
-export default function CreateEvalFlow({ onClose }: { onClose: () => void }) {
+export default function CreateEvalFlow({
+  onClose,
+  preselectedDatasetId,
+  projectId,
+}: {
+  onClose: () => void;
+  preselectedDatasetId?: string;
+  projectId?: string;
+}) {
+  const [datasetMode, setDatasetMode] = useState<'new' | 'existing'>(preselectedDatasetId ? 'existing' : 'new');
+  const [availableDatasets, setAvailableDatasets] = useState<EvalDataset[]>([]);
+  const [datasetsLoading, setDatasetsLoading] = useState(false);
+  const [selectedDatasetId, setSelectedDatasetId] = useState(preselectedDatasetId ?? '');
+
   const [datasetName, setDatasetName] = useState('');
   const [datasetDesc, setDatasetDesc] = useState('');
   const [rows, setRows] = useState<ExampleRow[]>([DEFAULT_ROW()]);
   const [agentUrl, setAgentUrl] = useState('http://localhost:3000');
   const [agentVersion, setAgentVersion] = useState('1.0.0');
   const [metricsConfig, setMetricsConfig] = useState<EvaluationMetricsConfig>(DEFAULT_METRICS);
+  const [selectedPreset, setSelectedPreset] = useState<MetricPresetId>('balanced');
+  const [preflightIssues, setPreflightIssues] = useState<DatasetQualityIssue[]>([]);
 
   const toggleMetric = (category: keyof EvaluationMetricsConfig, id: string) => {
+    setSelectedPreset('custom');
     setMetricsConfig((prev) => ({
       ...prev,
       [category]: prev[category].includes(id)
@@ -118,27 +219,61 @@ export default function CreateEvalFlow({ onClose }: { onClose: () => void }) {
     }));
   };
 
+  const applyPreset = (presetId: Exclude<MetricPresetId, 'custom'>) => {
+    const preset = METRIC_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setSelectedPreset(presetId);
+    setMetricsConfig(preset.metrics);
+    setPreflightIssues([]);
+  };
+
   const totalSelected = Object.values(metricsConfig).reduce((s, arr) => s + arr.length, 0);
 
   const [state, setState] = useState<State>({
-    step: 'dataset',
-    datasetId: '',
+    step: preselectedDatasetId ? 'run' : 'dataset',
+    datasetId: preselectedDatasetId ?? '',
     run: null,
     results: [],
+    executionSummary: null,
     busy: false,
     error: null,
   });
+
+
+  useEffect(() => {
+    if (datasetMode !== 'existing') return;
+    setDatasetsLoading(true);
+    listDatasets(projectId)
+      .then(({ datasets }) => {
+        setAvailableDatasets(datasets);
+        setSelectedDatasetId((prev) => prev || datasets[0]?.id || '');
+      })
+      .catch((err: Error) => {
+        setError(err.message || 'Failed to load datasets.');
+      })
+      .finally(() => {
+        setDatasetsLoading(false);
+      });
+  }, [datasetMode, projectId]);
 
   const setError = (error: string | null) => setState((s) => ({ ...s, error }));
   const setBusy = (busy: boolean) => setState((s) => ({ ...s, busy }));
 
   // ── Step 1 ──────────────────────────────────────────────────────────────────
   async function handleCreateDataset() {
+    if (datasetMode === 'existing') {
+      if (!selectedDatasetId) {
+        return setError('Select an existing dataset to continue.');
+      }
+      setState((s) => ({ ...s, datasetId: selectedDatasetId, step: 'run', error: null }));
+      return;
+    }
+
     if (!datasetName.trim()) return setError('Dataset name is required.');
     setBusy(true);
     setError(null);
     try {
-      const dataset = await createDataset(datasetName.trim(), datasetDesc.trim());
+      const dataset = await createDataset(datasetName.trim(), datasetDesc.trim(), projectId);
       setState((s) => ({ ...s, datasetId: dataset.id, step: 'examples', busy: false }));
     } catch (err) {
       setState((s) => ({ ...s, busy: false, error: (err as Error).message }));
@@ -192,14 +327,34 @@ export default function CreateEvalFlow({ onClose }: { onClose: () => void }) {
 
   async function handleRun() {
     if (!agentUrl.trim()) return setError('Agent URL is required.');
+    if (!state.datasetId) return setError('Dataset is required before running evaluation.');
     if (totalSelected === 0) return setError('Select at least one metric.');
     setBusy(true);
     setError(null);
+    setPreflightIssues([]);
     try {
+      const report = await preflightEvalRun(
+        state.datasetId,
+        agentUrl.trim(),
+        agentVersion.trim() || '1.0.0',
+        metricsConfig,
+      );
+      setPreflightIssues(report.issues);
+      const blocking = report.issues.filter((issue) => issue.severity === 'error');
+      if (blocking.length > 0) {
+        setState((s) => ({
+          ...s,
+          busy: false,
+          error: blocking.map((issue) => issue.message).join(' '),
+        }));
+        return;
+      }
+
       const run = await startEvalRun(state.datasetId, agentUrl.trim(), agentVersion.trim() || '1.0.0', metricsConfig);
-      const completed = await executeEvalRun(run.id);
+      const executionSummary = await executeEvalRun(run.id);
+      const completedRun = await getEvalRun(run.id);
       const { results } = await getEvalResults(run.id);
-      setState((s) => ({ ...s, run: completed, results, step: 'results', busy: false }));
+      setState((s) => ({ ...s, run: completedRun, results, executionSummary, step: 'results', busy: false }));
     } catch (err) {
       setState((s) => ({ ...s, busy: false, error: (err as Error).message }));
     }
@@ -246,6 +401,57 @@ export default function CreateEvalFlow({ onClose }: { onClose: () => void }) {
           {state.step === 'dataset' && (
             <div className="eval-form">
               <div className="eval-field">
+                <label>Dataset source</label>
+                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="radio"
+                      name="dataset-mode"
+                      checked={datasetMode === 'new'}
+                      onChange={() => {
+                        setDatasetMode('new');
+                        setError(null);
+                      }}
+                    />
+                    Create new dataset
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="radio"
+                      name="dataset-mode"
+                      checked={datasetMode === 'existing'}
+                      onChange={() => {
+                        setDatasetMode('existing');
+                        setError(null);
+                      }}
+                    />
+                    Use existing dataset
+                  </label>
+                </div>
+              </div>
+
+              {datasetMode === 'existing' ? (
+                <div className="eval-field">
+                  <label>Dataset *</label>
+                  <select
+                    value={selectedDatasetId}
+                    onChange={(e) => setSelectedDatasetId(e.target.value)}
+                    disabled={datasetsLoading}
+                  >
+                    {availableDatasets.length === 0 && (
+                      <option value="">{datasetsLoading ? 'Loading datasets…' : 'No datasets found'}</option>
+                    )}
+                    {availableDatasets.map((dataset) => (
+                      <option key={dataset.id} value={dataset.id}>
+                        {dataset.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="eval-hint-inline">Pick a previously created custom dataset and run it directly.</span>
+                </div>
+              ) : (
+                <>
+              <div className="eval-field">
                 <label>Dataset name *</label>
                 <input value={datasetName} onChange={(e) => setDatasetName(e.target.value)} placeholder="e.g. customer-support-v1" autoFocus />
               </div>
@@ -253,9 +459,11 @@ export default function CreateEvalFlow({ onClose }: { onClose: () => void }) {
                 <label>Description</label>
                 <textarea value={datasetDesc} onChange={(e) => setDatasetDesc(e.target.value)} placeholder="What is this dataset for?" rows={3} />
               </div>
+                </>
+              )}
               <div className="eval-flow-actions">
                 <button className="btn" disabled={state.busy} onClick={handleCreateDataset}>
-                  {state.busy ? 'Creating…' : 'Create Dataset →'}
+                  {state.busy ? 'Creating…' : datasetMode === 'new' ? 'Create Dataset →' : 'Use Dataset →'}
                 </button>
               </div>
             </div>
@@ -281,6 +489,7 @@ export default function CreateEvalFlow({ onClose }: { onClose: () => void }) {
                 ))}
               </div>
               <div className="eval-flow-actions">
+                <button className="btn btn-ghost" onClick={() => setState((s) => ({ ...s, step: 'dataset' }))}>← Back</button>
                 <button className="btn btn-ghost" onClick={addRow}>+ Add example</button>
                 <button className="btn" disabled={state.busy} onClick={handleUploadExamples}>
                   {state.busy ? 'Uploading…' : 'Upload Examples →'}
@@ -303,6 +512,28 @@ export default function CreateEvalFlow({ onClose }: { onClose: () => void }) {
               </div>
               <div className="eval-field">
                 <label>Metrics <span className="eval-metric-total">({totalSelected} selected)</span></label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                  {METRIC_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`btn btn-ghost${selectedPreset === preset.id ? ' active' : ''}`}
+                      style={{
+                        fontSize: 11,
+                        padding: '4px 10px',
+                        borderColor: selectedPreset === preset.id ? 'var(--border-hover)' : undefined,
+                        color: selectedPreset === preset.id ? 'var(--text)' : 'var(--text-secondary)',
+                      }}
+                      title={preset.hint}
+                      onClick={() => applyPreset(preset.id)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  {selectedPreset === 'custom' ? (
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Custom</span>
+                  ) : null}
+                </div>
                 <div className="eval-metric-groups">
                   <MetricGroup title="SQL"     color={CATEGORY_COLORS['sql']!}     options={SQL_METRIC_OPTIONS}     selected={metricsConfig.sql}     onChange={(id) => toggleMetric('sql', id)} />
                   <MetricGroup title="Chart"   color={CATEGORY_COLORS['chart']!}   options={CHART_METRIC_OPTIONS}   selected={metricsConfig.chart}   onChange={(id) => toggleMetric('chart', id)} />
@@ -310,7 +541,37 @@ export default function CreateEvalFlow({ onClose }: { onClose: () => void }) {
                   <MetricGroup title="Overall" color={CATEGORY_COLORS['overall']!} options={OVERALL_METRIC_OPTIONS} selected={metricsConfig.overall} onChange={(id) => toggleMetric('overall', id)} />
                 </div>
               </div>
+              {preflightIssues.length > 0 && (
+                <div
+                  style={{
+                    border: '1px solid var(--border)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '10px 12px',
+                    background: 'var(--bg-card)',
+                    display: 'grid',
+                    gap: 6,
+                  }}
+                >
+                  {preflightIssues.map((issue, idx) => (
+                    <div
+                      key={`${issue.code}-${idx}`}
+                      style={{
+                        fontSize: 12,
+                        color: issue.severity === 'error' ? 'var(--red)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {issue.severity === 'error' ? 'Error' : 'Warning'}: {issue.message}
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="eval-flow-actions">
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => setState((s) => ({ ...s, step: datasetMode === 'new' ? 'examples' : 'dataset' }))}
+                >
+                  ← Back
+                </button>
                 <button className="btn" disabled={state.busy} onClick={handleRun}>
                   {state.busy ? 'Running evaluation…' : '▶ Run Evaluation'}
                 </button>
@@ -326,6 +587,12 @@ export default function CreateEvalFlow({ onClose }: { onClose: () => void }) {
                 <span className="eval-run-agent">{state.run.agentUrl}</span>
                 <span className="eval-run-agent" style={{ marginLeft: 'auto' }}>{state.results.length} examples scored</span>
               </div>
+              {state.executionSummary && (
+                <div className="eval-hint" style={{ marginBottom: 12 }}>
+                  Completed {state.executionSummary.completed}/{state.executionSummary.total}
+                  {state.executionSummary.failed > 0 ? ` · Failed ${state.executionSummary.failed}` : ''}
+                </div>
+              )}
               <div className="eval-results-table-wrap">
                 <table className="eval-results-table">
                   <thead>
@@ -366,9 +633,13 @@ export default function CreateEvalFlow({ onClose }: { onClose: () => void }) {
               <div className="eval-flow-actions">
                 <button className="btn btn-ghost" onClick={() => {
                   setDatasetName(''); setDatasetDesc(''); setRows([DEFAULT_ROW()]);
+                  setDatasetMode('new');
+                  setSelectedDatasetId('');
                   setAgentUrl('http://localhost:3000'); setAgentVersion('1.0.0');
                   setMetricsConfig(DEFAULT_METRICS);
-                  setState({ step: 'dataset', datasetId: '', run: null, results: [], busy: false, error: null });
+                  setSelectedPreset('balanced');
+                  setPreflightIssues([]);
+                  setState({ step: 'dataset', datasetId: '', run: null, results: [], executionSummary: null, busy: false, error: null });
                 }}>New Evaluation</button>
                 <button className="btn" onClick={onClose}>Close</button>
               </div>

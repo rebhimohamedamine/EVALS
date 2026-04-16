@@ -15,6 +15,7 @@ export type TraceExampleCommand = {
 };
 
 export type CreateDatasetFromTracesCommand = {
+  projectId?: string;
   name: string;
   description?: string;
   apiKey: string;
@@ -35,7 +36,11 @@ export class CreateDatasetFromTracesUseCase {
   ) {}
 
   async execute(command: CreateDatasetFromTracesCommand): Promise<CreateDatasetFromTracesResult> {
-    const dataset = createDataset({ name: command.name, description: command.description });
+    const dataset = createDataset({
+      projectId: command.projectId,
+      name: command.name,
+      description: command.description,
+    });
     await this.datasetRepository.saveDataset(dataset);
 
     const examples: DatasetExample[] = [];
@@ -52,7 +57,11 @@ export class CreateDatasetFromTracesUseCase {
       const example = createDatasetExample({
         datasetId: dataset.id as DatasetId,
         input: inputStr,
-        context: String(trace.metadata["conversationSlug"] ?? trace.projectId),
+        context: String(
+          trace.metadata["conversationSlug"] ??
+            trace.metadata["conversationId"] ??
+            trace.conversationId,
+        ),
         goldenOutput: ex.goldenOutput,
         metadata: {
           traceId: ex.traceId,

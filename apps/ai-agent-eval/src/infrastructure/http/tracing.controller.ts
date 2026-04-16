@@ -30,6 +30,7 @@ const tokenUsageSchema = z
 
 const createTraceSchema = z.object({
   projectId: z.string().min(1),
+  conversationId: z.string().min(1).optional(),
   agentVersion: z.string().min(1),
   modelName: z.string().min(1),
   input: z.unknown(),
@@ -72,6 +73,7 @@ const failTraceSchema = z.object({
 
 const listQuerySchema = z.object({
   projectId: z.string().optional(),
+  conversationId: z.string().optional(),
   status: z.enum(["running", "completed", "failed"]).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   offset: z.coerce.number().int().min(0).optional(),
@@ -105,12 +107,8 @@ function handleError(error: unknown): Response {
   if (error instanceof TraceDomainError) {
     return Response.json({ error: error.message }, { status: 422 });
   }
-<<<<<<< HEAD
-  const message = error instanceof Error ? error.message : 'Internal server error';
-=======
   const message =
     error instanceof Error ? error.message : "Internal server error";
->>>>>>> origin/standalone-evals
   return Response.json({ error: message }, { status: 500 });
 }
 
@@ -159,13 +157,9 @@ export function createTracingRoutes(useCases: TracingUseCases) {
     try {
       const apiKey = c.get("apiKey");
       const trace = await useCases.getTrace.execute({
-<<<<<<< HEAD
-        traceId: c.req.param('id') as ReturnType<typeof import('../../domain/trace').newTraceId>,
-=======
         traceId: c.req.param("id") as ReturnType<
           typeof import("../../domain/trace").newTraceId
         >,
->>>>>>> origin/standalone-evals
         apiKey,
       });
       return c.json(trace);
@@ -180,13 +174,9 @@ export function createTracingRoutes(useCases: TracingUseCases) {
       const body = c.req.valid("json");
       const apiKey = c.get("apiKey");
       const trace = await useCases.addStep.execute({
-<<<<<<< HEAD
-        traceId: c.req.param('id') as ReturnType<typeof import('../../domain/trace').newTraceId>,
-=======
         traceId: c.req.param("id") as ReturnType<
           typeof import("../../domain/trace").newTraceId
         >,
->>>>>>> origin/standalone-evals
         apiKey,
         ...body,
       });
@@ -197,22 +187,6 @@ export function createTracingRoutes(useCases: TracingUseCases) {
   });
 
   // ─── POST /traces/:id/complete ──────────────────────────────────────────────
-<<<<<<< HEAD
-  app.post('/:id/complete', zValidator('json', completeTraceSchema), async (c) => {
-    try {
-      const body = c.req.valid('json');
-      const apiKey = c.get('apiKey');
-      const trace = await useCases.completeTrace.execute({
-        traceId: c.req.param('id') as ReturnType<typeof import('../../domain/trace').newTraceId>,
-        apiKey,
-        ...body,
-      });
-      return c.json(trace);
-    } catch (e) {
-      return handleError(e);
-    }
-  });
-=======
   app.post(
     "/:id/complete",
     zValidator("json", completeTraceSchema),
@@ -233,7 +207,6 @@ export function createTracingRoutes(useCases: TracingUseCases) {
       }
     },
   );
->>>>>>> origin/standalone-evals
 
   // ─── POST /traces/:id/fail ──────────────────────────────────────────────────
   app.post("/:id/fail", zValidator("json", failTraceSchema), async (c) => {
@@ -241,13 +214,9 @@ export function createTracingRoutes(useCases: TracingUseCases) {
       const body = c.req.valid("json");
       const apiKey = c.get("apiKey");
       const trace = await useCases.failTrace.execute({
-<<<<<<< HEAD
-        traceId: c.req.param('id') as ReturnType<typeof import('../../domain/trace').newTraceId>,
-=======
         traceId: c.req.param("id") as ReturnType<
           typeof import("../../domain/trace").newTraceId
         >,
->>>>>>> origin/standalone-evals
         apiKey,
         ...body,
       });

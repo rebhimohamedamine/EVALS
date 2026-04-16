@@ -7,5 +7,9 @@ export type AgentResponse = {
 };
 
 export interface AgentExecutorPort {
-  executeAgent(input: string, context: string | null): Promise<AgentResponse>;
+  executeAgent(
+    input: string,
+    context: string | null,
+    agentUrl: string,
+  ): Promise<AgentResponse>;
 }

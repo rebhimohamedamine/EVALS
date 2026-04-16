@@ -23,7 +23,9 @@ export class InMemoryEvaluationRepository implements EvaluationRepository {
   }
 
   async listRuns(datasetId?: string): Promise<EvaluationRun[]> {
-    const all = Array.from(this.runs.values()).sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1));
+    const all = Array.from(this.runs.values()).sort((a, b) =>
+      a.createdAt > b.createdAt ? -1 : 1,
+    );
     return datasetId ? all.filter((r) => r.datasetId === datasetId) : all;
   }
 
@@ -38,13 +40,9 @@ export class InMemoryEvaluationRepository implements EvaluationRepository {
   async updateRunStatus(
     id: EvaluationRunId,
     status: EvaluationRunStatus,
-<<<<<<< HEAD
-    patch?: Partial<Pick<EvaluationRun, 'errorMessage' | 'startedAt' | 'completedAt'>>,
-=======
     patch?: Partial<
       Pick<EvaluationRun, "errorMessage" | "startedAt" | "completedAt">
     >,
->>>>>>> origin/standalone-evals
   ): Promise<void> {
     const run = this.runs.get(id);
     if (!run) return;

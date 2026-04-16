@@ -207,6 +207,126 @@ class HttpLLMJudgeClient implements LLMJudgeClient {
   }
 }
 
+class OpenAICompatibleJudgeClient implements LLMJudgeClient {
+  constructor(
+    private readonly baseUrl: string,
+    private readonly model: string,
+    private readonly apiKey: string | undefined,
+  ) {}
+
+  async judge(input: JudgeInput): Promise<JudgeResponse> {
+    const temperatureRaw = process.env["JUDGE_TEMPERATURE"];
+    const topPRaw = process.env["JUDGE_TOP_P"];
+    const seedRaw = process.env["JUDGE_SEED"];
+    const responseFormat = process.env["JUDGE_RESPONSE_FORMAT"];
+
+    const body: Record<string, unknown> = {
+      model: this.model,
+      messages: [
+        { role: "system", content: input.prompt.system },
+        { role: "user", content: input.prompt.user },
+      ],
+      max_tokens: Number(process.env["JUDGE_MAX_TOKENS"] ?? "512"),
+      stream: false,
+    };
+
+    if (temperatureRaw !== undefined)
+      body["temperature"] = Number(temperatureRaw);
+    if (topPRaw !== undefined) body["top_p"] = Number(topPRaw);
+    if (seedRaw !== undefined) body["seed"] = Number(seedRaw);
+    if (responseFormat === "json_object") {
+      body["response_format"] = { type: "json_object" };
+    }
+
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (this.apiKey) {
+      headers["Authorization"] = `Bearer ${this.apiKey}`;
+    }
+
+    const res = await fetch(`${this.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(
+        `OpenAI-compatible judge request failed with status ${res.status}: ${
+          res.statusText
+        }${text ? ` | body: ${text}` : ""}`,
+      );
+    }
+
+    const raw = (await res.json()) as {
+      choices?: Array<{
+        message?: { content?: string | null };
+      }>;
+    };
+
+    const content =
+      raw.choices && raw.choices[0] && raw.choices[0].message?.content;
+    if (typeof content !== "string") {
+      throw new Error("OpenAI-compatible judge response missing assistant content");
+    }
+
+    let json: RemoteJudgeResponse;
+    try {
+      json = JSON.parse(stripMarkdownJson(content)) as RemoteJudgeResponse;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        model: this.model,
+        overallConfidence: 0.0,
+        metrics: input.rubric.metrics.map((m) => ({
+          metricName: m.name,
+          score: 0.5,
+          label: "uncertain",
+          reason: `invalid judge JSON: ${message}`,
+          details: { raw: content.slice(0, 2000) },
+        })),
+      };
+    }
+
+    return {
+      model: json.model || this.model,
+      overallConfidence:
+        typeof json.overall_confidence === "number"
+          ? json.overall_confidence
+          : null,
+      metrics: json.metrics.map((m) => ({
+        metricName: m.metric_name,
+        score: m.score,
+        label: m.label ?? null,
+        reason: m.reason ?? null,
+        details: m.details ?? {},
+      })),
+    };
+  }
+}
+
+function stripMarkdownJson(text: string): string {
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return fenced ? fenced[1]!.trim() : trimmed;
+}
+
+function parseProviderModel(value: string | undefined): {
+  provider: string | null;
+  model: string | null;
+} {
+  const raw = value?.trim();
+  if (!raw) return { provider: null, model: null };
+  const slash = raw.indexOf("/");
+  if (slash === -1) return { provider: null, model: raw };
+  return {
+    provider: raw.slice(0, slash),
+    model: raw.slice(slash + 1),
+  };
+}
+
 export function createLLMJudgeClient(): LLMJudgeClient {
   const baseUrl = process.env["JUDGE_API_URL"];
   const apiKey = process.env["JUDGE_API_KEY"];
@@ -230,9 +350,33 @@ export function createLLMJudgeClient(): LLMJudgeClient {
     );
   }
 
+  const judgeModel =
+    process.env["JUDGE_MODEL"] ??
+    process.env["DEFAULT_MODEL"] ??
+    process.env["EVAL_MODEL"];
+  const parsedJudgeModel = parseProviderModel(judgeModel);
+  const provider = parsedJudgeModel.provider ?? process.env["AGENT_PROVIDER"];
+  const model = parsedJudgeModel.model ?? judgeModel;
+
+  if ((provider === "ollama" || provider === "ollama-cloud") && model) {
+    const ollamaBaseUrl =
+      process.env["JUDGE_BASE_URL"] ??
+      process.env["OLLAMA_BASE_URL"] ??
+      (provider === "ollama-cloud"
+        ? "https://ollama.com/v1"
+        : "http://localhost:11434/v1");
+    const ollamaApiKey =
+      process.env["JUDGE_API_KEY"] ?? process.env["OLLAMA_API_KEY"];
+    return new OpenAICompatibleJudgeClient(
+      ollamaBaseUrl.replace(/\/$/, ""),
+      model,
+      ollamaApiKey,
+    );
+  }
+
   if (process.env["NODE_ENV"] === "production") {
     throw new Error(
-      "[judge] No judge configured. Set JUDGE_API_URL or AZURE_* env vars.",
+      "[judge] No judge configured. Set JUDGE_API_URL, AZURE_* env vars, or JUDGE_MODEL/DEFAULT_MODEL with Ollama env vars.",
     );
   }
 

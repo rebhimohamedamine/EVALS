@@ -1,15 +1,9 @@
-<<<<<<< HEAD
-import type { TraceRepository, ListTracesFilter } from '../../domain/ports/trace-repository.port';
-import type { Trace, TraceId, TraceStep } from '../../domain/trace';
-import { readCollection, writeCollection } from './json-file-store';
-=======
 import type {
   TraceRepository,
   ListTracesFilter,
 } from "../../domain/ports/trace-repository.port";
 import type { Trace, TraceId, TraceStep } from "../../domain/trace";
 import { readCollection, writeCollection } from "./json-file-store";
->>>>>>> origin/standalone-evals
 
 const FILE = "traces.json";
 
@@ -57,6 +51,9 @@ export class JsonFileTraceRepository implements TraceRepository {
 
     if (filter?.projectId) {
       results = results.filter((t) => t.projectId === filter.projectId);
+    }
+    if (filter?.conversationId) {
+      results = results.filter((t) => t.conversationId === filter.conversationId);
     }
     if (filter?.status) {
       results = results.filter((t) => t.status === filter.status);

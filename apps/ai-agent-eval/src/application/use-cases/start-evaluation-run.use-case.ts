@@ -1,10 +1,3 @@
-<<<<<<< HEAD
-import { createEvaluationRun } from '../../domain/evaluation';
-import type { EvaluationRun, DatasetId, EvaluationMetricsConfig } from '../../domain/evaluation';
-import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
-import type { EvaluationRepository } from '../../domain/ports/evaluation-repository.port';
-import { DatasetNotFoundError } from '../evaluation-errors';
-=======
 import { createEvaluationRun } from "../../domain/evaluation";
 import type {
   EvaluationRun,
@@ -13,8 +6,11 @@ import type {
 } from "../../domain/evaluation";
 import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
-import { DatasetNotFoundError } from "../evaluation-errors";
->>>>>>> origin/standalone-evals
+import {
+  DatasetNotFoundError,
+  DatasetQualityGateError,
+} from "../evaluation-errors";
+import { assessDatasetQuality } from "../eval-dataset-quality";
 
 export type StartEvaluationRunCommand = {
   datasetId: DatasetId;
@@ -32,6 +28,9 @@ export class StartEvaluationRunUseCase {
   async execute(command: StartEvaluationRunCommand): Promise<EvaluationRun> {
     const dataset = await this.datasetRepo.findDatasetById(command.datasetId);
     if (!dataset) throw new DatasetNotFoundError(command.datasetId);
+    const examples = await this.datasetRepo.listExamples(command.datasetId);
+    const qualityReport = assessDatasetQuality(examples, command.metrics);
+    if (!qualityReport.ok) throw new DatasetQualityGateError(qualityReport);
 
     const run = createEvaluationRun({
       datasetId: command.datasetId,

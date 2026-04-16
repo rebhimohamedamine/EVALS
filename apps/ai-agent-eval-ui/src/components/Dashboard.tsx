@@ -18,6 +18,19 @@ function fmtK(v: number): string {
   return v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v);
 }
 
+function parseLookbackToMs(lookback: string): number | null {
+  if (lookback === 'all') return null;
+
+  const m = lookback.match(/^(\d+)(m|h|d)$/);
+  if (!m) return 24 * 60 * 60 * 1000;
+
+  const n = Number(m[1]);
+  if (m[2] === 'm') return n * 60 * 1000;
+  if (m[2] === 'h') return n * 60 * 60 * 1000;
+  if (m[2] === 'd') return n * 24 * 60 * 60 * 1000;
+  return 24 * 60 * 60 * 1000;
+}
+
 // ─── Static bucket definitions ────────────────────────────────────────────────
 
 const LATENCY_BUCKETS = [
@@ -186,20 +199,32 @@ export default function Dashboard({ traces, loading, lookback }: Props) {
   );
 
   const volumeOverTime = useMemo(() => {
-    const lookbackHours = parseInt(lookback, 10);
-    const bucketMinutes =
-      lookbackHours <= 1 ? 5 : lookbackHours <= 3 ? 15 : lookbackHours <= 6 ? 30 : lookbackHours <= 12 ? 60 : 120;
-    const numBuckets = Math.round((lookbackHours * 60) / bucketMinutes);
     const now = Date.now();
-    const startMs = now - lookbackHours * 3600 * 1000;
+    const lookbackMs = parseLookbackToMs(lookback);
+
+    const traceTimes = traces
+      .map((t) => new Date(t.startTime).getTime())
+      .filter((t) => Number.isFinite(t));
+
+    const startMs =
+      lookbackMs == null
+        ? (traceTimes.length > 0 ? Math.min(...traceTimes) : now - 24 * 60 * 60 * 1000)
+        : now - lookbackMs;
+
+    const totalRangeMs = Math.max(60 * 1000, now - startMs);
+    const desiredBuckets = 30;
+    const bucketSizeMs = Math.max(60 * 1000, Math.ceil(totalRangeMs / desiredBuckets));
+    const numBuckets = Math.max(1, Math.ceil(totalRangeMs / bucketSizeMs));
+
     const buckets = Array.from({ length: numBuckets }, (_, i) => ({
-      label: new Date(startMs + i * bucketMinutes * 60 * 1000).toLocaleTimeString([], {
+      label: new Date(startMs + i * bucketSizeMs).toLocaleTimeString([], {
         hour: '2-digit', minute: '2-digit', hour12: false,
       }),
       count: 0, errors: 0,
     }));
+
     traces.forEach((t) => {
-      const idx = Math.floor((new Date(t.startTime).getTime() - startMs) / (bucketMinutes * 60 * 1000));
+      const idx = Math.floor((new Date(t.startTime).getTime() - startMs) / bucketSizeMs);
       if (idx >= 0 && idx < numBuckets) {
         buckets[idx]!.count++;
         if (t.status === 'error') buckets[idx]!.errors++;

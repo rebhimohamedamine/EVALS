@@ -1,8 +1,3 @@
-<<<<<<< HEAD
-import type { DatasetRepository } from '../../domain/ports/dataset-repository.port';
-import type { Dataset, DatasetId, DatasetExample, DatasetExampleId } from '../../domain/evaluation';
-import { readCollection, writeCollection } from './json-file-store';
-=======
 import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 import type {
   Dataset,
@@ -11,7 +6,6 @@ import type {
   DatasetExampleId,
 } from "../../domain/evaluation";
 import { readCollection, writeCollection } from "./json-file-store";
->>>>>>> origin/standalone-evals
 
 const DATASETS_FILE = "datasets.json";
 const EXAMPLES_FILE = "examples.json";
@@ -21,6 +15,7 @@ const EXAMPLES_FILE = "examples.json";
 function reviveDataset(raw: Dataset): Dataset {
   return {
     ...raw,
+    projectId: (raw as Dataset & { projectId?: string }).projectId ?? "default",
     createdAt: new Date(raw.createdAt as unknown as string),
     updatedAt: new Date(raw.updatedAt as unknown as string),
   };
@@ -52,9 +47,11 @@ export class JsonFileDatasetRepository implements DatasetRepository {
     return all.find((d) => d.id === id) ?? null;
   }
 
-  async listDatasets(): Promise<Dataset[]> {
+  async listDatasets(projectId?: string): Promise<Dataset[]> {
     const all = await this.loadDatasets();
-    return all.sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1));
+    const ordered = all.sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1));
+    if (!projectId) return ordered;
+    return ordered.filter((d) => d.projectId === projectId);
   }
 
   async saveExamples(examples: DatasetExample[]): Promise<void> {
