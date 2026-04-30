@@ -8,11 +8,18 @@ import type {
 } from "../../domain/evaluation";
 import { withDbRetry } from "./db-retry";
 
+function toJsonValue(value: unknown): postgres.JSONValue {
+  return JSON.parse(JSON.stringify(value ?? null));
+}
+
 type DatasetRow = {
   id: string;
   project_id?: string | null;
   name: string;
   description: string;
+  source_type?: string | null;
+  source_metadata?: Record<string, unknown> | null;
+  current_version_id?: string | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -20,10 +27,12 @@ type DatasetRow = {
 type ExampleRow = {
   id: string;
   dataset_id: string;
+  version_id?: string | null;
   input: string;
+  output?: unknown | null;
   context: string | null;
   golden_output: string;
-  metadata: Record<string, string>;
+  metadata: Record<string, unknown>;
   created_at: Date;
 };
 
@@ -33,6 +42,12 @@ function rowToDataset(row: DatasetRow): Dataset {
     projectId: row.project_id?.trim() || "default",
     name: row.name,
     description: row.description,
+    sourceType:
+      row.source_type === "synthetic" || row.source_type === "benchmark"
+        ? row.source_type
+        : "manual",
+    sourceMetadata: row.source_metadata ?? {},
+    currentVersionId: row.current_version_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -42,7 +57,9 @@ function rowToExample(row: ExampleRow): DatasetExample {
   return {
     id: row.id as DatasetExampleId,
     datasetId: row.dataset_id as DatasetId,
+    versionId: row.version_id ?? null,
     input: row.input,
+    output: row.output ?? null,
     context: row.context,
     goldenOutput: row.golden_output,
     metadata: row.metadata ?? {},
@@ -52,6 +69,8 @@ function rowToExample(row: ExampleRow): DatasetExample {
 
 export class PostgresDatasetRepository implements DatasetRepository {
   private supportsProjectId: boolean | null = null;
+  private supportsDatasetSourceColumns: boolean | null = null;
+  private supportsExampleVersionColumns: boolean | null = null;
 
   constructor(private readonly sql: postgres.Sql) {}
 
@@ -74,9 +93,56 @@ export class PostgresDatasetRepository implements DatasetRepository {
     return this.supportsProjectId;
   }
 
+  private async hasDatasetSourceColumns(): Promise<boolean> {
+    if (this.supportsDatasetSourceColumns !== null) return this.supportsDatasetSourceColumns;
+    try {
+      const rows = await this.sql<{ count: number }[]>`
+        SELECT COUNT(*)::int AS count
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'eval_datasets'
+          AND column_name IN ('source_type', 'source_metadata', 'current_version_id')
+      `;
+      this.supportsDatasetSourceColumns = (rows[0]?.count ?? 0) === 3;
+    } catch {
+      this.supportsDatasetSourceColumns = false;
+    }
+    return this.supportsDatasetSourceColumns;
+  }
+
+  private async hasExampleVersionColumns(): Promise<boolean> {
+    if (this.supportsExampleVersionColumns !== null) return this.supportsExampleVersionColumns;
+    try {
+      const rows = await this.sql<{ count: number }[]>`
+        SELECT COUNT(*)::int AS count
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'eval_dataset_examples'
+          AND column_name IN ('version_id', 'output')
+      `;
+      this.supportsExampleVersionColumns = (rows[0]?.count ?? 0) === 2;
+    } catch {
+      this.supportsExampleVersionColumns = false;
+    }
+    return this.supportsExampleVersionColumns;
+  }
+
   async saveDataset(dataset: Dataset): Promise<void> {
     await withDbRetry("saving dataset", async () => {
-      if (await this.hasProjectIdColumn()) {
+      if ((await this.hasProjectIdColumn()) && (await this.hasDatasetSourceColumns())) {
+        await this.sql`
+          INSERT INTO eval_datasets (id, project_id, name, description, source_type, source_metadata, current_version_id, created_at, updated_at)
+          VALUES (${dataset.id}, ${dataset.projectId}, ${dataset.name}, ${dataset.description}, ${dataset.sourceType}, ${this.sql.json(toJsonValue(dataset.sourceMetadata ?? {}))}, ${dataset.currentVersionId}, ${dataset.createdAt}, ${dataset.updatedAt})
+          ON CONFLICT (id) DO UPDATE SET
+            project_id = EXCLUDED.project_id,
+            name = EXCLUDED.name,
+            description = EXCLUDED.description,
+            source_type = EXCLUDED.source_type,
+            source_metadata = EXCLUDED.source_metadata,
+            current_version_id = EXCLUDED.current_version_id,
+            updated_at = EXCLUDED.updated_at
+        `;
+      } else if (await this.hasProjectIdColumn()) {
         await this.sql`
           INSERT INTO eval_datasets (id, project_id, name, description, created_at, updated_at)
           VALUES (${dataset.id}, ${dataset.projectId}, ${dataset.name}, ${dataset.description}, ${dataset.createdAt}, ${dataset.updatedAt})
@@ -131,11 +197,25 @@ export class PostgresDatasetRepository implements DatasetRepository {
     if (examples.length === 0) return;
     await withDbRetry("saving dataset examples", async () => {
       for (const ex of examples) {
-        await this.sql`
-          INSERT INTO eval_dataset_examples (id, dataset_id, input, context, golden_output, metadata, created_at)
-          VALUES (${ex.id}, ${ex.datasetId}, ${ex.input}, ${ex.context ?? null}, ${ex.goldenOutput}, ${this.sql.json(ex.metadata ?? {})}, ${ex.createdAt})
-          ON CONFLICT (id) DO NOTHING
-        `;
+        if (await this.hasExampleVersionColumns()) {
+          await this.sql`
+            INSERT INTO eval_dataset_examples (id, dataset_id, version_id, input, output, context, golden_output, metadata, created_at)
+            VALUES (${ex.id}, ${ex.datasetId}, ${ex.versionId}, ${ex.input}, ${this.sql.json(toJsonValue(ex.output ?? null))}, ${ex.context ?? null}, ${ex.goldenOutput}, ${this.sql.json(toJsonValue(ex.metadata ?? {}))}, ${ex.createdAt})
+            ON CONFLICT (id) DO UPDATE SET
+              version_id = EXCLUDED.version_id,
+              input = EXCLUDED.input,
+              output = EXCLUDED.output,
+              context = EXCLUDED.context,
+              golden_output = EXCLUDED.golden_output,
+              metadata = EXCLUDED.metadata
+          `;
+        } else {
+          await this.sql`
+            INSERT INTO eval_dataset_examples (id, dataset_id, input, context, golden_output, metadata, created_at)
+            VALUES (${ex.id}, ${ex.datasetId}, ${ex.input}, ${ex.context ?? null}, ${ex.goldenOutput}, ${this.sql.json(toJsonValue(ex.metadata ?? {}))}, ${ex.createdAt})
+            ON CONFLICT (id) DO NOTHING
+          `;
+        }
       }
     });
   }

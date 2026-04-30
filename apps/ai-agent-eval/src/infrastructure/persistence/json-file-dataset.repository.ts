@@ -16,6 +16,9 @@ function reviveDataset(raw: Dataset): Dataset {
   return {
     ...raw,
     projectId: (raw as Dataset & { projectId?: string }).projectId ?? "default",
+    sourceType: (raw as Dataset & { sourceType?: Dataset["sourceType"] }).sourceType ?? "manual",
+    sourceMetadata: (raw as Dataset & { sourceMetadata?: Record<string, unknown> }).sourceMetadata ?? {},
+    currentVersionId: (raw as Dataset & { currentVersionId?: string | null }).currentVersionId ?? null,
     createdAt: new Date(raw.createdAt as unknown as string),
     updatedAt: new Date(raw.updatedAt as unknown as string),
   };
@@ -24,6 +27,8 @@ function reviveDataset(raw: Dataset): Dataset {
 function reviveExample(raw: DatasetExample): DatasetExample {
   return {
     ...raw,
+    versionId: (raw as DatasetExample & { versionId?: string | null }).versionId ?? null,
+    output: (raw as DatasetExample & { output?: unknown | null }).output ?? null,
     createdAt: new Date(raw.createdAt as unknown as string),
   };
 }

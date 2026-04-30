@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -23,7 +23,21 @@ export async function readCollection<T>(filename: string): Promise<T[]> {
   const filePath = join(dir, filename);
   if (!existsSync(filePath)) return [];
   const raw = await readFile(filePath, "utf8");
-  return JSON.parse(raw) as T[];
+  try {
+    return JSON.parse(raw) as T[];
+  } catch (err) {
+    // Local dev hardening: if the process was interrupted mid-write, the JSON can
+    // be truncated. Preserve the corrupt file for debugging and continue with
+    // an empty collection so the server can recover.
+    const suffix = new Date().toISOString().replace(/[:.]/g, "-");
+    const corruptPath = `${filePath}.corrupt.${suffix}`;
+    try {
+      await rename(filePath, corruptPath);
+    } catch {
+      // If rename fails (e.g. file locked), fall through and treat as empty.
+    }
+    return [];
+  }
 }
 
 export async function writeCollection<T>(filename: string, items: T[]): Promise<void> {

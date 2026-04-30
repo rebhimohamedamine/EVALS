@@ -91,24 +91,36 @@ CREATE TABLE IF NOT EXISTS eval_datasets (
   project_id   TEXT        NOT NULL DEFAULT 'default',
   name         TEXT        NOT NULL,
   description  TEXT        NOT NULL DEFAULT '',
+  source_type  TEXT        NOT NULL DEFAULT 'manual' CHECK (source_type IN ('manual','synthetic','benchmark')),
+  source_metadata JSONB    NOT NULL DEFAULT '{}',
+  current_version_id TEXT,
   created_at   TIMESTAMPTZ NOT NULL,
   updated_at   TIMESTAMPTZ NOT NULL
 );
 ALTER TABLE eval_datasets ADD COLUMN IF NOT EXISTS project_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE eval_datasets ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'manual';
+ALTER TABLE eval_datasets ADD COLUMN IF NOT EXISTS source_metadata JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE eval_datasets ADD COLUMN IF NOT EXISTS current_version_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_eval_datasets_project_id ON eval_datasets (project_id);
+CREATE INDEX IF NOT EXISTS idx_eval_datasets_source_type ON eval_datasets (source_type);
 
 -- ─── Evaluation: Dataset Examples ────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS eval_dataset_examples (
   id            TEXT        PRIMARY KEY,
   dataset_id    TEXT        NOT NULL REFERENCES eval_datasets(id) ON DELETE CASCADE,
+  version_id    TEXT,
   input         TEXT        NOT NULL,
+  output        JSONB,
   context       TEXT,
   golden_output TEXT        NOT NULL,
   metadata      JSONB       NOT NULL DEFAULT '{}',
   created_at    TIMESTAMPTZ NOT NULL
 );
+ALTER TABLE eval_dataset_examples ADD COLUMN IF NOT EXISTS version_id TEXT;
+ALTER TABLE eval_dataset_examples ADD COLUMN IF NOT EXISTS output JSONB;
 
 CREATE INDEX IF NOT EXISTS idx_eval_examples_dataset_id ON eval_dataset_examples (dataset_id);
+CREATE INDEX IF NOT EXISTS idx_eval_examples_version_id ON eval_dataset_examples (version_id);
 
 -- ─── Evaluation: Runs ─────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS eval_runs (
