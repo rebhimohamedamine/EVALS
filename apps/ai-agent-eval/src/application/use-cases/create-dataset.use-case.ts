@@ -1,11 +1,14 @@
 import { createDataset } from "../../domain/evaluation";
-import type { Dataset } from "../../domain/evaluation";
+import type { Dataset, DatasetSourceType } from "../../domain/evaluation";
 import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 
 export type CreateDatasetCommand = {
   projectId?: string;
   name: string;
   description?: string;
+  sourceType?: DatasetSourceType;
+  sourceMetadata?: Record<string, unknown>;
+  currentVersionId?: string | null;
 };
 
 export class CreateDatasetUseCase {

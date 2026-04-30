@@ -6,10 +6,12 @@ import { DatasetNotFoundError } from "../evaluation-errors";
 export type UploadExamplesCommand = {
   datasetId: DatasetId;
   examples: Array<{
+    versionId?: string | null;
     input: string;
+    output?: unknown | null;
     context?: string;
     goldenOutput: string;
-    metadata?: Record<string, string>;
+    metadata?: Record<string, unknown>;
   }>;
 };
 
@@ -20,18 +22,22 @@ export class UploadExamplesUseCase {
     const dataset = await this.repository.findDatasetById(command.datasetId);
     if (!dataset) throw new DatasetNotFoundError(command.datasetId);
 
-    // Fetch existing examples so we can reuse stable IDs for the same inputs.
-    // This is critical for the compare view: it joins results by exampleId,
-    // so two runs must produce the same exampleId for the same input.
+    const rowKey = (example: { input: string; versionId?: string | null }) =>
+      `${example.versionId ?? "legacy"}\u0000${example.input}`;
+
+    // Fetch existing examples so retries for the same version reuse stable IDs.
+    // A different version id must create a new row so version history is preserved.
     const existing = await this.repository.listExamples(command.datasetId);
-    const byInput = new Map<string, DatasetExample>(existing.map((e) => [e.input, e]));
+    const byVersionAndInput = new Map<string, DatasetExample>(existing.map((e) => [rowKey(e), e]));
 
     const examples: DatasetExample[] = command.examples.map((raw) => {
-      const existingExample = byInput.get(raw.input);
+      const existingExample = byVersionAndInput.get(rowKey(raw));
       if (existingExample) {
         // Reuse stable ID; update goldenOutput / metadata in case they changed
         return {
           ...existingExample,
+          versionId: raw.versionId ?? existingExample.versionId,
+          output: raw.output ?? existingExample.output,
           goldenOutput: raw.goldenOutput,
           context: raw.context ?? existingExample.context,
           metadata: raw.metadata ?? existingExample.metadata,
@@ -39,7 +45,9 @@ export class UploadExamplesUseCase {
       }
       return createDatasetExample({
         datasetId: command.datasetId,
+        versionId: raw.versionId,
         input: raw.input,
+        output: raw.output,
         context: raw.context,
         goldenOutput: raw.goldenOutput,
         metadata: raw.metadata,

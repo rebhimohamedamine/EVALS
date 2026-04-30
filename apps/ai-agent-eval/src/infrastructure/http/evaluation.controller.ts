@@ -69,6 +69,9 @@ const createDatasetSchema = z.object({
   projectId: z.string().min(1).optional(),
   name: z.string().min(1),
   description: z.string().optional(),
+  sourceType: z.enum(["manual", "synthetic", "benchmark"]).optional(),
+  sourceMetadata: z.record(z.string(), z.unknown()).optional(),
+  currentVersionId: z.string().min(1).nullable().optional(),
 });
 
 const expectedToolSchema = z.union([
@@ -83,6 +86,8 @@ const expectedToolSchema = z.union([
 const exampleSchema = z
   .object({
     input: z.string().min(1),
+    versionId: z.string().min(1).nullable().optional(),
+    output: z.unknown().optional(),
     context: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
     groundTruth: z.string().min(1).optional(),
     goldenOutput: z.string().min(1).optional(),
@@ -1242,6 +1247,67 @@ export function createEvaluationRoutes(
 
   const conversations = new Hono();
 
+  conversations.delete("/datasets", async (c) => {
+    const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
+    const providedKey = c.req.header("x-dashboard-api-key") ?? "";
+    if (providedKey !== apiKey) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+
+    const projectId = c.req.query("projectId");
+
+    if (!sql) {
+      await writeCollection("conversation-datasets.json", []);
+      await writeCollection("conversation-examples.json", []);
+      await writeCollection("conversation-eval-runs.json", []);
+      await writeCollection("conversation-eval-results.json", []);
+      return c.json({
+        deleted: {
+          datasets: "all",
+          projectId: projectId ?? null,
+          mode: "json-file",
+        },
+      });
+    }
+
+    try {
+      const result = await sql<
+        [{ deletedDatasets: number; deletedRuns: number }]
+      >`
+        WITH target_datasets AS (
+          SELECT id
+          FROM conversation_datasets
+          WHERE (${projectId}::text IS NULL OR project_id = ${projectId})
+        ),
+        deleted_runs AS (
+          DELETE FROM conversation_eval_runs
+          WHERE dataset_id IN (SELECT id FROM target_datasets)
+          RETURNING 1
+        ),
+        deleted_datasets AS (
+          DELETE FROM conversation_datasets
+          WHERE id IN (SELECT id FROM target_datasets)
+          RETURNING 1
+        )
+        SELECT
+          (SELECT COUNT(*)::int FROM deleted_datasets) AS "deletedDatasets",
+          (SELECT COUNT(*)::int FROM deleted_runs) AS "deletedRuns"
+      `;
+
+      return c.json({
+        deleted: {
+          datasets: result[0]?.deletedDatasets ?? 0,
+          runs: result[0]?.deletedRuns ?? 0,
+          projectId: projectId ?? null,
+          mode: "postgres",
+        },
+      });
+    } catch (err) {
+      const mapped = toHttpError(err, formatUnknownError(err));
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
+
   conversations.post(
     "/datasets",
     zValidator("json", createConversationDatasetSchema),
@@ -1536,6 +1602,9 @@ export function createEvaluationRoutes(
         projectId: body.projectId,
         name: body.name,
         description: body.description,
+        sourceType: body.sourceType,
+        sourceMetadata: body.sourceMetadata,
+        currentVersionId: body.currentVersionId,
       });
       return c.json(dataset, 201);
     } catch (err: any) {
@@ -1564,6 +1633,70 @@ export function createEvaluationRoutes(
     }
   });
 
+  app.delete("/datasets", async (c) => {
+    const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
+    const providedKey = c.req.header("x-dashboard-api-key") ?? "";
+    if (providedKey !== apiKey) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+
+    const projectId = c.req.query("projectId");
+
+    // Local dev (JSON file store): clear dataset+example+run+result files.
+    if (!sql) {
+      await writeCollection("datasets.json", []);
+      await writeCollection("examples.json", []);
+      await writeCollection("evaluation-runs.json", []);
+      await writeCollection("evaluation-results.json", []);
+      return c.json({
+        deleted: {
+          datasets: "all",
+          projectId: projectId ?? null,
+          mode: "json-file",
+        },
+      });
+    }
+
+    try {
+      // Order matters because of FK constraints:
+      // - delete runs first (results cascade via run_id)
+      // - delete datasets (examples cascade via dataset_id)
+      const result = await sql<
+        [{ deletedDatasets: number; deletedRuns: number }]
+      >`
+        WITH target_datasets AS (
+          SELECT id
+          FROM eval_datasets
+          WHERE (${projectId}::text IS NULL OR project_id = ${projectId})
+        ),
+        deleted_runs AS (
+          DELETE FROM eval_runs
+          WHERE dataset_id IN (SELECT id FROM target_datasets)
+          RETURNING 1
+        ),
+        deleted_datasets AS (
+          DELETE FROM eval_datasets
+          WHERE id IN (SELECT id FROM target_datasets)
+          RETURNING 1
+        )
+        SELECT
+          (SELECT COUNT(*)::int FROM deleted_datasets) AS "deletedDatasets",
+          (SELECT COUNT(*)::int FROM deleted_runs) AS "deletedRuns"
+      `;
+
+      return c.json({
+        deleted: {
+          datasets: result[0]?.deletedDatasets ?? 0,
+          runs: result[0]?.deletedRuns ?? 0,
+          projectId: projectId ?? null,
+          mode: "postgres",
+        },
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : "Internal error" }, 500);
+    }
+  });
+
   app.post(
     "/datasets/:datasetId/examples",
     zValidator("json", uploadExamplesSchema),
@@ -1574,7 +1707,9 @@ export function createEvaluationRoutes(
         const examples = await useCases.uploadExamples.execute({
           datasetId: id,
           examples: body.examples.map((example) => ({
+            versionId: example.versionId,
             input: example.input,
+            output: example.output,
             context:
               typeof example.context === "string"
                 ? example.context
@@ -1582,14 +1717,7 @@ export function createEvaluationRoutes(
                   ? JSON.stringify(example.context)
                   : undefined,
             goldenOutput: example.groundTruth ?? example.goldenOutput!,
-            metadata: example.metadata
-              ? Object.fromEntries(
-                  Object.entries(example.metadata).map(([key, value]) => [
-                    key,
-                    typeof value === "string" ? value : JSON.stringify(value),
-                  ]),
-                )
-              : undefined,
+            metadata: example.metadata,
           })),
         });
         return c.json({ count: examples.length, examples }, 201);

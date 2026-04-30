@@ -310,6 +310,8 @@ export type EvaluationRunStatus =
 
 export const PASS_THRESHOLD = 0.8;
 
+export type DatasetSourceType = "manual" | "synthetic" | "benchmark";
+
 // ─── Domain Entities ──────────────────────────────────────────────────────────
 
 export type Dataset = {
@@ -317,6 +319,9 @@ export type Dataset = {
   readonly projectId: string;
   readonly name: string;
   readonly description: string;
+  readonly sourceType: DatasetSourceType;
+  readonly sourceMetadata: Record<string, unknown>;
+  readonly currentVersionId: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 };
@@ -324,10 +329,12 @@ export type Dataset = {
 export type DatasetExample = {
   readonly id: DatasetExampleId;
   readonly datasetId: DatasetId;
+  readonly versionId: string | null;
   readonly input: string;
+  readonly output: unknown | null;
   readonly context: string | null;
   readonly goldenOutput: string;
-  readonly metadata: Record<string, string>;
+  readonly metadata: Record<string, unknown>;
   readonly createdAt: Date;
 };
 
@@ -373,6 +380,9 @@ export type CreateDatasetParams = {
   projectId?: string;
   name: string;
   description?: string;
+  sourceType?: DatasetSourceType;
+  sourceMetadata?: Record<string, unknown>;
+  currentVersionId?: string | null;
 };
 
 export function createDataset(params: CreateDatasetParams): Dataset {
@@ -382,6 +392,9 @@ export function createDataset(params: CreateDatasetParams): Dataset {
     projectId: params.projectId?.trim() || "default",
     name: params.name,
     description: params.description ?? "",
+    sourceType: params.sourceType ?? "manual",
+    sourceMetadata: params.sourceMetadata ?? {},
+    currentVersionId: params.currentVersionId ?? null,
     createdAt: now,
     updatedAt: now,
   };
@@ -389,10 +402,12 @@ export function createDataset(params: CreateDatasetParams): Dataset {
 
 export type CreateDatasetExampleParams = {
   datasetId: DatasetId;
+  versionId?: string | null;
   input: string;
+  output?: unknown | null;
   context?: string;
   goldenOutput: string;
-  metadata?: Record<string, string>;
+  metadata?: Record<string, unknown>;
 };
 
 export function createDatasetExample(
@@ -401,7 +416,9 @@ export function createDatasetExample(
   return {
     id: newDatasetExampleId(),
     datasetId: params.datasetId,
+    versionId: params.versionId ?? null,
     input: params.input,
+    output: params.output ?? null,
     context: params.context ?? null,
     goldenOutput: params.goldenOutput,
     metadata: params.metadata ?? {},
