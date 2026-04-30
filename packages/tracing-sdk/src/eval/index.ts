@@ -8,6 +8,11 @@ export { generateSyntheticDataset } from './synthetic';
 export {
   EvalDataset,
   ConversationEvalDataset,
+  createDataset,
+  getDataset,
+  getDatasetContent,
+  addRowsToDataset,
+  listDatasetVersions,
 } from './eval-dataset';
 export type {
   EvalCase,
@@ -34,6 +39,15 @@ export type {
   EvalTraceEvidence,
   EvalSessionEvidence,
   EvalEvidenceResolver,
+  DatasetSourceType,
+  DatasetVersion,
+  SingleTurnDatasetRow,
+  CreateDatasetParams,
+  GetDatasetParams,
+  GetDatasetContentParams,
+  AddRowsToDatasetParams,
+  EvalDatasetRow,
+  EvalExampleRow,
   ConversationMessage,
   ConversationTurnSpec,
   ConversationMetricName,
@@ -48,9 +62,11 @@ export type {
   ConversationInlineOutput,
   ConversationInlineExecuteResponse,
   ConversationVersionComparisonResult,
+  BenchmarkRunMeta,
 } from './types';
 export type {
   Golden,
+  DatasetRow,
   ConversationGolden,
   EvalDatasetOptions,
   ConversationEvalDatasetOptions,

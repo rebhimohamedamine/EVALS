@@ -1,9 +1,16 @@
 import type {
+  BenchmarkRunMeta,
   BuiltInMetricsConfig,
+  AddRowsToDatasetParams,
+  CreateDatasetParams,
+  DatasetVersion,
   EvalContext,
+  DatasetSourceType,
   EvalHelpers,
   ExpectedToolCall,
   FreeformMetadata,
+  GetDatasetContentParams,
+  GetDatasetParams,
   ConversationEvalDatasetRow,
   ConversationEvalExampleRow,
   ConversationEvalRunRow,
@@ -17,6 +24,7 @@ import type {
   InlineExecuteResponse,
   InlineOutput,
   SessionMetricName,
+  SingleTurnDatasetRow,
 } from './types';
 
 function resolveGroundTruth(input: { groundTruth: string }): string {
@@ -25,6 +33,103 @@ function resolveGroundTruth(input: { groundTruth: string }): string {
     throw new Error('[EvalClient] Missing groundTruth for dataset example');
   }
   return value;
+}
+
+const DATASET_VERSION_KEY = '__datasetVersion';
+const DATASET_VERSION_ID_KEY = '__datasetVersionId';
+const DATASET_VERSION_LABEL_KEY = '__datasetVersionLabel';
+const DATASET_ROW_OUTPUT_KEY = '__datasetRowOutput';
+
+function asMetadata(value: unknown): FreeformMetadata {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as FreeformMetadata)
+    : {};
+}
+
+function toVersionNumber(value: unknown): number | undefined {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function readRowVersion(row: EvalExampleRow): number {
+  return toVersionNumber(row.metadata?.[DATASET_VERSION_KEY]) ?? 1;
+}
+
+function readRowVersionId(row: EvalExampleRow): string {
+  const value = row.metadata?.[DATASET_VERSION_ID_KEY];
+  return typeof value === 'string' && value.length > 0
+    ? value
+    : `${row.datasetId}:v${readRowVersion(row)}`;
+}
+
+function readRowVersionLabel(row: EvalExampleRow): string | undefined {
+  const value = row.metadata?.[DATASET_VERSION_LABEL_KEY];
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function toSingleTurnDatasetRow(row: EvalExampleRow): SingleTurnDatasetRow {
+  const metadata = asMetadata(row.metadata);
+  return {
+    id: row.id,
+    datasetId: row.datasetId,
+    versionId: readRowVersionId(row),
+    input: row.input,
+    output: row.output ?? metadata[DATASET_ROW_OUTPUT_KEY],
+    groundTruth: row.groundTruth ?? row.goldenOutput,
+    metadata,
+    createdAt: row.createdAt,
+  };
+}
+
+function makeVersion(params: {
+  datasetId: string;
+  version: number;
+  rows: EvalExampleRow[];
+}): DatasetVersion {
+  const first = params.rows[0];
+  return {
+    id: first ? readRowVersionId(first) : `${params.datasetId}:v${params.version}`,
+    datasetId: params.datasetId,
+    version: params.version,
+    label: first ? readRowVersionLabel(first) : undefined,
+    rowCount: params.rows.length,
+    metadata: {},
+    createdAt: first?.createdAt ?? new Date().toISOString(),
+  };
+}
+
+function normalizeDatasetRows(
+  rows: SingleTurnDatasetRow[],
+  version: DatasetVersion,
+): Array<{
+  versionId: string;
+  input: string;
+  output?: unknown;
+  groundTruth: string;
+  context?: EvalContext;
+  helpers?: EvalHelpers;
+  expectedTools?: ExpectedToolCall[];
+  metadata?: FreeformMetadata;
+}> {
+  return rows.map((row) => {
+    const groundTruth = row.groundTruth?.trim();
+    if (!groundTruth) {
+      throw new Error('[EvalClient] Missing groundTruth for dataset row');
+    }
+    return {
+      versionId: version.id,
+      input: row.input,
+      output: row.output,
+      groundTruth,
+      metadata: {
+        ...(row.metadata ?? {}),
+        [DATASET_VERSION_KEY]: version.version,
+        [DATASET_VERSION_ID_KEY]: version.id,
+        ...(version.label ? { [DATASET_VERSION_LABEL_KEY]: version.label } : {}),
+        ...(row.output !== undefined ? { [DATASET_ROW_OUTPUT_KEY]: row.output } : {}),
+      },
+    };
+  });
 }
 
 // ─── Error ────────────────────────────────────────────────────────────────────
@@ -65,6 +170,8 @@ export class EvalClient {
     name: string,
     description = '',
     projectId?: string,
+    sourceType?: DatasetSourceType,
+    sourceMetadata?: FreeformMetadata,
   ): Promise<string> {
     const qp = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
     const { datasets } = await this.get<{ datasets: EvalDatasetRow[] }>(
@@ -77,8 +184,36 @@ export class EvalClient {
       name,
       description,
       ...(projectId ? { projectId } : {}),
+      ...(sourceType ? { sourceType } : {}),
+      ...(sourceMetadata ? { sourceMetadata } : {}),
     });
     return created.id;
+  }
+
+  async createDataset(params: CreateDatasetParams): Promise<EvalDatasetRow> {
+    const datasetId = await this.findOrCreateDataset(
+      params.name,
+      params.description ?? '',
+      params.projectId,
+      params.sourceType ?? 'manual',
+      params.sourceMetadata,
+    );
+    const dataset = await this.getDataset({ id: datasetId });
+
+    if (params.rows?.length) {
+      await this.addRowsToDataset({
+        datasetId,
+        rows: params.rows,
+        versionLabel: params.versionLabel ?? 'v1',
+        versionMetadata: params.versionMetadata,
+      });
+    }
+
+    return {
+      ...dataset,
+      sourceType: dataset.sourceType ?? params.sourceType ?? 'manual',
+      sourceMetadata: dataset.sourceMetadata ?? params.sourceMetadata ?? {},
+    };
   }
 
   async listDatasets(projectId?: string): Promise<EvalDatasetRow[]> {
@@ -89,8 +224,77 @@ export class EvalClient {
     return datasets;
   }
 
-  async getDataset(datasetId: string): Promise<{ dataset: EvalDatasetRow; examples: EvalExampleRow[] }> {
-    return this.get(`/evaluation/datasets/${datasetId}`);
+  async getDataset(datasetId: string): Promise<{ dataset: EvalDatasetRow; examples: EvalExampleRow[] }>;
+  async getDataset(params: GetDatasetParams): Promise<EvalDatasetRow>;
+  async getDataset(
+    input: string | GetDatasetParams,
+  ): Promise<{ dataset: EvalDatasetRow; examples: EvalExampleRow[] } | EvalDatasetRow> {
+    if (typeof input === 'string') {
+      return this.get(`/evaluation/datasets/${input}`);
+    }
+
+    if ('id' in input && input.id) {
+      const { dataset } = await this.get<{ dataset: EvalDatasetRow; examples: EvalExampleRow[] }>(
+        `/evaluation/datasets/${input.id}`,
+      );
+      return dataset;
+    }
+
+    const datasets = await this.listDatasets(input.projectId);
+    const dataset = datasets.find((candidate) => candidate.name === input.name);
+    if (!dataset) {
+      throw new EvalClientError(
+        404,
+        `Dataset "${input.name}" was not found`,
+        `${this.base}/evaluation/datasets`,
+      );
+    }
+    return dataset;
+  }
+
+  async getDatasetContent(
+    params: GetDatasetContentParams,
+  ): Promise<{ dataset: EvalDatasetRow; version: DatasetVersion; rows: SingleTurnDatasetRow[] }> {
+    const { dataset, examples } = await this.getDataset(params.datasetId);
+    const versions = this.versionsFromExamples(params.datasetId, examples);
+    const selected =
+      (params.versionId && versions.find((version) => version.id === params.versionId)) ||
+      (params.versionLabel && versions.find((version) => version.label === params.versionLabel)) ||
+      (params.version && versions.find((version) => version.version === params.version)) ||
+      versions.at(-1) ||
+      makeVersion({ datasetId: params.datasetId, version: 1, rows: [] });
+
+    const rows = examples
+      .filter((example) => readRowVersionId(example) === selected.id)
+      .map(toSingleTurnDatasetRow);
+
+    return { dataset, version: selected, rows };
+  }
+
+  async listDatasetVersions(datasetId: string): Promise<DatasetVersion[]> {
+    const { examples } = await this.getDataset(datasetId);
+    return this.versionsFromExamples(datasetId, examples);
+  }
+
+  async addRowsToDataset(params: AddRowsToDatasetParams): Promise<DatasetVersion> {
+    const versions = await this.listDatasetVersions(params.datasetId);
+    const nextVersionNumber = (versions.at(-1)?.version ?? 0) + 1;
+    const version: DatasetVersion = {
+      id: `${params.datasetId}:v${nextVersionNumber}`,
+      datasetId: params.datasetId,
+      version: nextVersionNumber,
+      label: params.versionLabel,
+      rowCount: params.rows.length,
+      metadata: params.versionMetadata ?? {},
+      createdAt: new Date().toISOString(),
+    };
+
+    await this.uploadExamples(
+      params.datasetId,
+      normalizeDatasetRows(params.rows, version),
+    );
+
+    return version;
   }
 
   // ── Examples ──────────────────────────────────────────────────────────────
@@ -102,7 +306,9 @@ export class EvalClient {
   async uploadExamples(
     datasetId: string,
     examples: Array<{
+      versionId?: string;
       input: string;
+      output?: unknown;
       groundTruth: string;
       context?: EvalContext;
       helpers?: EvalHelpers;
@@ -113,8 +319,11 @@ export class EvalClient {
     const normalized = examples.map((example) => {
       const groundTruth = resolveGroundTruth(example);
       return {
+        versionId: example.versionId,
         input: example.input,
+        output: example.output,
         groundTruth,
+        goldenOutput: groundTruth,
         context: example.context,
         helpers: example.helpers,
         expectedTools: example.expectedTools,
@@ -127,6 +336,25 @@ export class EvalClient {
       { examples: normalized },
     );
     return rows.map((e) => e.id);
+  }
+
+  private versionsFromExamples(
+    datasetId: string,
+    examples: EvalExampleRow[],
+  ): DatasetVersion[] {
+    const byVersion = new Map<number, EvalExampleRow[]>();
+    for (const example of examples) {
+      const version = readRowVersion(example);
+      byVersion.set(version, [...(byVersion.get(version) ?? []), example]);
+    }
+
+    if (byVersion.size === 0) {
+      return [makeVersion({ datasetId, version: 1, rows: [] })];
+    }
+
+    return Array.from(byVersion.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([version, rows]) => makeVersion({ datasetId, version, rows }));
   }
 
   // ── Runs ──────────────────────────────────────────────────────────────────
@@ -155,6 +383,32 @@ export class EvalClient {
     return run.id;
   }
 
+  async startBenchmarkRun(params: {
+    datasetId: string;
+    agentVersion: string;
+    /** agentUrl is required by the schema but unused for inline runs — use a placeholder. */
+    agentUrl?: string;
+    metrics: BuiltInMetricsConfig;
+    benchmarkMeta: BenchmarkRunMeta;
+  }): Promise<string> {
+    const run = await this.post<EvalRunRow>('/evaluation/benchmarks/runs', {
+      datasetId: params.datasetId,
+      agentVersion: params.agentVersion,
+      agentUrl: params.agentUrl ?? 'inline://',
+      metrics: {
+        sql: params.metrics.sql ?? [],
+        chart: params.metrics.chart ?? [],
+        tool: params.metrics.tool ?? [],
+        overall: params.metrics.overall ?? [],
+        span: params.metrics.span ?? [],
+        trace: params.metrics.trace ?? [],
+        session: params.metrics.session ?? [],
+      },
+      benchmarkMeta: params.benchmarkMeta,
+    });
+    return run.id;
+  }
+
   async listRunsForDataset(datasetId: string): Promise<EvalRunRow[]> {
     const { runs } = await this.get<{ runs: EvalRunRow[] }>(`/evaluation/runs?datasetId=${datasetId}`);
     return runs;
@@ -167,7 +421,7 @@ export class EvalClient {
    */
   async patchBenchmarkMeta(
     runId: string,
-    benchmarkMeta: Record<string, unknown>,
+    benchmarkMeta: BenchmarkRunMeta,
   ): Promise<boolean> {
     try {
       await this.patch(`/evaluation/runs/${runId}/benchmark-meta`, {
@@ -180,9 +434,9 @@ export class EvalClient {
     }
   }
 
-  async getBenchmarkMeta(runId: string): Promise<Record<string, unknown> | null> {
+  async getBenchmarkMeta(runId: string): Promise<BenchmarkRunMeta | null> {
     const { benchmarkMeta } = await this.get<{
-      benchmarkMeta: Record<string, unknown> | null;
+      benchmarkMeta: BenchmarkRunMeta | null;
     }>(`/evaluation/runs/${runId}/benchmark-meta`);
     return benchmarkMeta;
   }
@@ -260,25 +514,18 @@ export class EvalClient {
   ): Promise<string[]> {
     const normalized = examples.map((example) => {
       const turns = example.turns.map((turn) => ({
-        input: turn.input.trim(),
-        groundTruth: turn.groundTruth ?? null,
-        context: turn.context,
-        helpers: turn.helpers,
-        expectedTools: turn.expectedTools,
-        metadata: turn.metadata,
+        userMessage: turn.input.trim(),
+        goldenResponse: turn.groundTruth ?? null,
       }));
 
       for (const turn of turns) {
-        if (!turn.input) {
+        if (!turn.userMessage) {
           throw new Error('[EvalClient] Conversation turn is missing input');
         }
       }
 
       return {
         turns,
-        context: example.context,
-        helpers: example.helpers,
-        expectedTools: example.expectedTools,
         metadata: example.metadata,
       };
     });
@@ -332,7 +579,7 @@ export class EvalClient {
     const normalized = outputs.map((output) => ({
       exampleId: output.exampleId,
       turns: output.turns.map((turn) => ({
-        generatedOutput: turn.generatedOutput,
+        agentResponse: turn.generatedOutput,
         durationMs: turn.durationMs,
         customMetrics: turn.customMetrics ?? [],
         trace: turn.trace,
@@ -367,6 +614,7 @@ export class EvalClient {
     const normalized = outputs.map((output) => ({
       exampleId: output.exampleId,
       generatedOutput: output.generatedOutput,
+      agentOutput: output.generatedOutput,
       actualTools: output.actualTools,
       metadata: output.metadata,
       customMetrics: output.customMetrics ?? [],

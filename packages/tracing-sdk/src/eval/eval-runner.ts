@@ -4,9 +4,9 @@ import type {
   EvalCaseResult,
   EvalSuiteOptions,
   EvalSuiteResult,
+  EvalEvidenceResolver,
   InlineOutput,
   MetricScore,
-  EvalEvidenceResolver,
 } from './types';
 import { extractSqlFromText } from './sql-extract';
 
@@ -37,6 +37,7 @@ const _rawOutputChars = Number(process.env['EVAL_OUTPUT_CHARS'] ?? 300);
 const MAX_OUTPUT_CHARS =
   Number.isFinite(_rawOutputChars) && _rawOutputChars >= 0 ? _rawOutputChars : 300;
 const UNLIMITED = MAX_OUTPUT_CHARS === 0;
+const SHOW_SQL_DEBUG = process.env['EVAL_DEBUG_SQL'] === '1';
 
 function printOutput(label: string, text: string): void {
   const t = text.trimEnd();
@@ -69,8 +70,27 @@ function printCaseResult(result: EvalCaseResult): void {
     printOutput('Output:', result.generatedOutput);
   }
 
+  if (
+    SHOW_SQL_DEBUG &&
+    result.rawOutput &&
+    result.rawOutput.trim() &&
+    result.rawOutput !== result.generatedOutput
+  ) {
+    printOutput('Raw Output:', result.rawOutput);
+  }
+
   if (result.extractedOutput && result.extractedOutput !== result.generatedOutput) {
-    printOutput('Extracted SQL:', result.extractedOutput);
+    printOutput('Generated SQL:', result.extractedOutput);
+  }
+
+  if (typeof result.sqlExecutionTimeMs === 'number') {
+    console.log(`    ${dim('SQL exec ms:')} ${result.sqlExecutionTimeMs.toFixed(2)}`);
+  }
+
+  if (result.tokenUsage) {
+    console.log(
+      `    ${dim('Tokens:')} in=${result.tokenUsage.inputTokens} out=${result.tokenUsage.outputTokens} total=${result.tokenUsage.totalTokens}`,
+    );
   }
 
   // Golden output (only shown on failure, for comparison)
@@ -89,14 +109,235 @@ function printCaseResult(result: EvalCaseResult): void {
   }
 }
 
+type StructuredAgentOutput = {
+  answer?: string;
+  generatedSql?: string;
+  sql?: string;
+  query?: string;
+  sqlExecutionTimeMs?: number;
+  toolCalls?: Array<{
+    tool?: string;
+    name?: string;
+    arguments?: unknown;
+    query?: string;
+  }>;
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+    costInCredits?: number;
+    model?: string;
+  };
+};
+
+function buildCustomMetricOutput(
+  structuredOutput: StructuredAgentOutput | null,
+  rawOutput: string,
+): string {
+  if (!structuredOutput) return rawOutput;
+
+  const chunks = [
+    typeof structuredOutput.answer === 'string' ? structuredOutput.answer.trim() : '',
+    typeof structuredOutput.generatedSql === 'string'
+      ? structuredOutput.generatedSql.trim()
+      : '',
+  ].filter(Boolean);
+
+  return chunks.length > 0 ? chunks.join('\n\n') : rawOutput;
+}
+
+function normalizeActualTools(
+  toolCalls: StructuredAgentOutput['toolCalls'] | undefined,
+): EvalCaseResult['actualTools'] | undefined {
+  if (!toolCalls || toolCalls.length === 0) return undefined;
+
+  const normalized = toolCalls.flatMap((toolCall) => {
+    const name =
+      typeof toolCall.tool === 'string'
+        ? toolCall.tool
+        : typeof toolCall.name === 'string'
+          ? toolCall.name
+          : '';
+
+    if (!name) return [];
+
+    const argumentsPayload =
+      toolCall.arguments !== undefined
+        ? toolCall.arguments
+        : typeof toolCall.query === 'string' && toolCall.query.trim().length > 0
+          ? { query: toolCall.query }
+          : undefined;
+
+    return [
+      argumentsPayload !== undefined
+        ? { name, arguments: argumentsPayload }
+        : name,
+    ];
+  });
+
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function normalizeTokenUsage(
+  usage: StructuredAgentOutput['usage'] | undefined,
+): EvalCaseResult['tokenUsage'] | undefined {
+  if (!usage) return undefined;
+
+  const inputTokens =
+    typeof usage.inputTokens === 'number' && Number.isFinite(usage.inputTokens)
+      ? usage.inputTokens
+      : 0;
+  const outputTokens =
+    typeof usage.outputTokens === 'number' && Number.isFinite(usage.outputTokens)
+      ? usage.outputTokens
+      : 0;
+  const totalTokens =
+    typeof usage.totalTokens === 'number' && Number.isFinite(usage.totalTokens)
+      ? usage.totalTokens
+      : inputTokens + outputTokens;
+
+  const hasAnyTokens = inputTokens > 0 || outputTokens > 0 || totalTokens > 0;
+  if (!hasAnyTokens) return undefined;
+
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    ...(typeof usage.costInCredits === 'number' && Number.isFinite(usage.costInCredits)
+      ? { costInCredits: usage.costInCredits }
+      : {}),
+  };
+}
+
+function parseStructuredAgentOutput(output: string): StructuredAgentOutput | null {
+  const trimmed = output.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    const answer =
+      typeof parsed['answer'] === 'string'
+        ? parsed['answer']
+        : typeof parsed['output'] === 'string'
+          ? parsed['output']
+          : typeof parsed['text'] === 'string'
+            ? parsed['text']
+            : undefined;
+
+    const generatedSql =
+      typeof parsed['generatedSql'] === 'string'
+        ? parsed['generatedSql']
+        : typeof parsed['sql'] === 'string'
+          ? parsed['sql']
+          : typeof parsed['query'] === 'string'
+            ? parsed['query']
+            : undefined;
+
+    const sqlExecutionTimeMs =
+      typeof parsed['sqlExecutionTimeMs'] === 'number' &&
+      Number.isFinite(parsed['sqlExecutionTimeMs'])
+        ? parsed['sqlExecutionTimeMs']
+        : undefined;
+
+    const usageRaw =
+      parsed['usage'] && typeof parsed['usage'] === 'object'
+        ? (parsed['usage'] as Record<string, unknown>)
+        : null;
+
+    const usage = usageRaw
+      ? {
+          ...(typeof usageRaw['inputTokens'] === 'number'
+            ? { inputTokens: usageRaw['inputTokens'] }
+            : {}),
+          ...(typeof usageRaw['outputTokens'] === 'number'
+            ? { outputTokens: usageRaw['outputTokens'] }
+            : {}),
+          ...(typeof usageRaw['totalTokens'] === 'number'
+            ? { totalTokens: usageRaw['totalTokens'] }
+            : {}),
+          ...(typeof usageRaw['costInCredits'] === 'number'
+            ? { costInCredits: usageRaw['costInCredits'] }
+            : {}),
+          ...(typeof usageRaw['model'] === 'string'
+            ? { model: usageRaw['model'] }
+            : {}),
+          }
+      : undefined;
+
+    const toolCallsRaw = Array.isArray(parsed['toolCalls'])
+      ? parsed['toolCalls']
+      : null;
+    const toolCalls = toolCallsRaw
+      ? toolCallsRaw.flatMap((toolCall) => {
+          if (!toolCall || typeof toolCall !== 'object') return [];
+          const item = toolCall as Record<string, unknown>;
+
+          return [
+            {
+              ...(typeof item['tool'] === 'string' ? { tool: item['tool'] } : {}),
+              ...(typeof item['name'] === 'string' ? { name: item['name'] } : {}),
+              ...(item['arguments'] !== undefined
+                ? { arguments: item['arguments'] }
+                : {}),
+              ...(typeof item['query'] === 'string' ? { query: item['query'] } : {}),
+            },
+          ];
+        })
+      : undefined;
+
+    if (
+      !answer &&
+      !generatedSql &&
+      !usage &&
+      typeof sqlExecutionTimeMs !== 'number' &&
+      (!toolCalls || toolCalls.length === 0)
+    ) {
+      return null;
+    }
+    return {
+      answer,
+      generatedSql,
+      sql: generatedSql,
+      query: generatedSql,
+      ...(typeof sqlExecutionTimeMs === 'number' ? { sqlExecutionTimeMs } : {}),
+      ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
+      ...(usage ? { usage } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
 
 function printSummary(result: EvalSuiteResult): void {
-  const { total, passed, failed, avgScore } = result.summary;
+  const { total, passed, failed, avgScore, tokenUsage, sqlExecution } = result.summary;
   const icon = failed === 0 ? green('✓') : red('✗');
   console.log('');
   console.log(
     `  ${icon} ${bold('Summary')}  ${green(String(passed))}/${total} passed · avg score ${avgScore >= 0.8 ? green(avgScore.toFixed(3)) : yellow(avgScore.toFixed(3))}`,
   );
+  if (tokenUsage) {
+    const tokenCost =
+      typeof tokenUsage.costInCredits === 'number'
+        ? ` · cost=${tokenUsage.costInCredits.toFixed(6)}`
+        : '';
+    console.log(
+      dim(
+        `  Tokens → in=${tokenUsage.inputTokens}, out=${tokenUsage.outputTokens}, total=${tokenUsage.totalTokens}${tokenCost}`,
+      ),
+    );
+  }
+  if (sqlExecution) {
+    console.log(
+      dim(
+        `  SQL timing → total=${sqlExecution.totalMs.toFixed(2)}ms, avg=${sqlExecution.averageMs.toFixed(2)}ms, cases=${sqlExecution.casesWithSqlTiming}`,
+      ),
+    );
+  }
   console.log(dim(`  Results → ${result.runId ? `run ${result.runId}` : 'n/a'}`));
   console.log('');
 }
@@ -201,6 +442,7 @@ export async function evalSuite(
       process.env['EVAL_DATASOURCE_ID']?.trim() || undefined,
     caseConcurrency,
     agentVersion = process.env['AGENT_VERSION'] ?? '1.0.0',
+    benchmarkMeta,
     metrics = { overall: ['string_similarity'] },
     cases,
   } = options;
@@ -239,7 +481,14 @@ export async function evalSuite(
   );
 
   // 3 — Start an evaluation run
-  const runId = await client.startRun({ datasetId, agentVersion, metrics });
+  const runId = benchmarkMeta
+    ? await client.startBenchmarkRun({
+        datasetId,
+        agentVersion,
+        metrics,
+        benchmarkMeta,
+      })
+    : await client.startRun({ datasetId, agentVersion, metrics });
   console.log(dim(`  Run ${runId} started`));
   console.log('');
 
@@ -270,11 +519,24 @@ export async function evalSuite(
       }
 
       const customScores: InlineOutput['customMetrics'] = [];
+      const structuredOutput = parseStructuredAgentOutput(agentResult.output);
+      const customMetricOutput = buildCustomMetricOutput(
+        structuredOutput,
+        agentResult.output,
+      );
       for (const cm of c.customMetrics ?? []) {
         try {
-          const raw = await cm.fn(agentResult.output, groundTruth);
-          const score = Math.max(0, Math.min(1, raw));
-          customScores.push({ name: cm.name, score, passed: score >= 0.8 });
+          const raw = await cm.fn(customMetricOutput, groundTruth);
+          const scoreValue =
+            typeof raw === 'number' ? raw : (raw?.score ?? 0);
+          const score = Math.max(0, Math.min(1, scoreValue));
+          const detail = typeof raw === 'number' ? undefined : raw?.detail;
+          customScores.push({
+            name: cm.name,
+            score,
+            passed: score >= 0.8,
+            ...(detail ? { detail } : {}),
+          });
         } catch {
           customScores.push({ name: cm.name, score: 0, passed: false, detail: 'metric fn threw' });
         }
@@ -283,14 +545,20 @@ export async function evalSuite(
       // Extract SQL from the agent output when the suite is SQL-oriented:
       // either the dataset name signals SQL/benchmark, or the golden output itself is SQL.
       const isSqlCase = isSqlLikeCase(datasetName, c.input, groundTruth);
-      const finalOutputForBackend = isSqlCase ? extractSqlFromText(agentResult.output) : agentResult.output;
+      const answerForDisplay = structuredOutput?.answer ?? agentResult.output;
+      const sqlSource = structuredOutput?.generatedSql ?? agentResult.output;
+      const finalOutputForBackend = isSqlCase
+        ? extractSqlFromText(sqlSource)
+        : answerForDisplay;
       const trace = await resolveEvidence(c.trace, agentResult.output, c.input);
       const session = await resolveEvidence(c.session, agentResult.output, c.input);
+      const actualTools = normalizeActualTools(structuredOutput?.toolCalls);
 
       return {
         exampleId,
         generatedOutput: finalOutputForBackend,
         customMetrics: customScores,
+        ...(actualTools ? { actualTools } : {}),
         ...(trace ? { trace } : {}),
         ...(session ? { session } : {}),
       };
@@ -329,41 +597,116 @@ export async function evalSuite(
       score: m.score,
       passed: m.passed,
       ...(m.detail !== undefined ? { detail: m.detail } : {}),
+      ...(m.level !== undefined ? { level: m.level } : {}),
+      ...(m.component !== undefined ? { component: m.component } : {}),
+      ...(m.kind !== undefined ? { kind: m.kind } : {}),
+      ...(m.value !== undefined ? { value: m.value } : {}),
+      ...(m.unit !== undefined ? { unit: m.unit } : {}),
+      ...(m.labels !== undefined ? { labels: m.labels } : {}),
     }));
-    const score = serverResult?.score ?? 0;
-    const passed = serverResult?.passed ?? false;
+    const compositeMetric = metrics.find((metric) => metric.name === 'bird_final_composite_score');
+    const score = compositeMetric?.score ?? serverResult?.score ?? 0;
+    const passed = compositeMetric ? compositeMetric.score >= 0.8 : (serverResult?.passed ?? false);
     const serverGeneratedOutput = serverResult?.generatedOutput ?? '';
     const serverGroundTruth = serverResult?.groundTruth ?? groundTruth;
 
     const isSqlCase = isSqlLikeCase(datasetName, c.input, groundTruth);
-    const extractedSql = isSqlCase ? extractSqlFromText(agentResult.output) : undefined;
-    const generatedOutput = serverGeneratedOutput || agentResult.output;
+    const structuredOutput = parseStructuredAgentOutput(agentResult.output);
+    const answerForDisplay = structuredOutput?.answer ?? agentResult.output;
+    const sqlSource = structuredOutput?.generatedSql ?? agentResult.output;
+    const extractedSql = isSqlCase ? extractSqlFromText(sqlSource) : undefined;
+    const generatedOutput = answerForDisplay;
+    const tokenUsage = normalizeTokenUsage(structuredOutput?.usage);
+    const actualTools =
+      serverResult?.actualTools ?? normalizeActualTools(structuredOutput?.toolCalls);
 
     const result: EvalCaseResult = {
       id: c.id,
       input: c.input,
       generatedOutput,
-      extractedOutput: extractedSql !== agentResult.output ? extractedSql : undefined,
+      rawOutput: agentResult.output,
+      extractedOutput:
+        isSqlCase && extractedSql && extractedSql !== generatedOutput
+          ? extractedSql
+          : (isSqlCase && serverGeneratedOutput && serverGeneratedOutput !== generatedOutput
+              ? serverGeneratedOutput
+              : undefined),
       groundTruth: serverGroundTruth,
-      ...(serverResult?.actualTools ? { actualTools: serverResult.actualTools } : {}),
+      ...(actualTools ? { actualTools } : {}),
       metrics,
       score,
       passed,
       durationMs: agentResult.durationMs,
+      ...(tokenUsage ? { tokenUsage } : {}),
+      ...(typeof structuredOutput?.sqlExecutionTimeMs === 'number' && Number.isFinite(structuredOutput.sqlExecutionTimeMs)
+        ? { sqlExecutionTimeMs: structuredOutput.sqlExecutionTimeMs }
+        : {}),
     };
     printCaseResult(result);
     return result;
   });
+
+  const tokenUsageTotals = caseResults.reduce(
+    (acc, current) => {
+      const usage = current.tokenUsage;
+      if (!usage) return acc;
+      return {
+        inputTokens: acc.inputTokens + usage.inputTokens,
+        outputTokens: acc.outputTokens + usage.outputTokens,
+        totalTokens: acc.totalTokens + usage.totalTokens,
+        costInCredits:
+          acc.costInCredits +
+          (typeof usage.costInCredits === 'number' ? usage.costInCredits : 0),
+      };
+    },
+    { inputTokens: 0, outputTokens: 0, totalTokens: 0, costInCredits: 0 },
+  );
+
+  const hasTokenUsage =
+    tokenUsageTotals.inputTokens > 0 ||
+    tokenUsageTotals.outputTokens > 0 ||
+    tokenUsageTotals.totalTokens > 0;
+
+  const sqlExecutionTimes = caseResults
+    .map((result) => result.sqlExecutionTimeMs)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+
+  const sqlExecutionSummary =
+    sqlExecutionTimes.length > 0
+      ? {
+          totalMs: sqlExecutionTimes.reduce((sum, value) => sum + value, 0),
+          averageMs:
+            sqlExecutionTimes.reduce((sum, value) => sum + value, 0) /
+            sqlExecutionTimes.length,
+          casesWithSqlTiming: sqlExecutionTimes.length,
+        }
+      : undefined;
 
   const finalResult: EvalSuiteResult = {
     datasetId,
     runId,
     results: caseResults,
     summary: {
-      total: inlineResult.total,
-      passed: inlineResult.passed,
-      failed: inlineResult.failed,
-      avgScore: inlineResult.avgScore,
+      total: caseResults.length,
+      passed: caseResults.filter((result) => result.passed).length,
+      failed: caseResults.filter((result) => !result.passed).length,
+      avgScore:
+        caseResults.length > 0
+          ? caseResults.reduce((sum, result) => sum + result.score, 0) / caseResults.length
+          : 0,
+      ...(hasTokenUsage
+        ? {
+            tokenUsage: {
+              inputTokens: tokenUsageTotals.inputTokens,
+              outputTokens: tokenUsageTotals.outputTokens,
+              totalTokens: tokenUsageTotals.totalTokens,
+              ...(tokenUsageTotals.costInCredits > 0
+                ? { costInCredits: tokenUsageTotals.costInCredits }
+                : {}),
+            },
+          }
+        : {}),
+      ...(sqlExecutionSummary ? { sqlExecution: sqlExecutionSummary } : {}),
     },
   };
 

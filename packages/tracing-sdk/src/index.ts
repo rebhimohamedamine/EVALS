@@ -2,6 +2,13 @@
 export { EvalClient, EvalClientError } from './eval/eval-client';
 export { evalSuite } from './eval/eval-runner';
 export { evalConversation } from './eval/conversation-runner';
+export {
+  createDataset,
+  getDataset,
+  getDatasetContent,
+  addRowsToDataset,
+  listDatasetVersions,
+} from './eval/eval-dataset';
 export type {
   EvalCase,
   EvalSuiteOptions,
@@ -30,6 +37,13 @@ export type {
   ConversationInlineOutput,
   ConversationInlineExecuteResponse,
   ConversationVersionComparisonResult,
+  DatasetSourceType,
+  DatasetVersion,
+  SingleTurnDatasetRow,
+  CreateDatasetParams,
+  GetDatasetParams,
+  GetDatasetContentParams,
+  AddRowsToDatasetParams,
 } from './eval/types';
 
 // ─── Core ─────────────────────────────────────────────────────────────────────

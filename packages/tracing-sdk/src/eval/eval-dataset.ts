@@ -1,14 +1,21 @@
 import { EvalClient } from './eval-client';
 import type {
+  AddRowsToDatasetParams,
+  CreateDatasetParams,
   CustomMetric,
   ConversationTurnSpec,
   ConversationCustomTurnMetric,
   ConversationCustomMetric,
+  DatasetVersion,
+  EvalDatasetRow,
   EvalContext,
   EvalHelpers,
   ExpectedToolCall,
   FreeformMetadata,
+  GetDatasetContentParams,
+  GetDatasetParams,
   EvalExampleRow,
+  SingleTurnDatasetRow,
   ConversationEvalExampleRow,
 } from './types';
 
@@ -66,6 +73,11 @@ export type Golden = {
   customMetrics?: CustomMetric[];
 };
 
+export type DatasetRow = Golden & {
+  /** Optional known output imported with the dataset row. Agent run outputs remain in eval results. */
+  output?: unknown;
+};
+
 /**
  * A multi-turn / conversation evaluation golden.
  *
@@ -94,7 +106,11 @@ export type ConversationGolden = {
 export type EvalDatasetOptions = {
   name: string;
   description?: string;
-  goldens: Golden[];
+  rows?: DatasetRow[];
+  /** @deprecated Use `rows`. Kept so existing suites continue to compile. */
+  goldens?: DatasetRow[];
+  sourceType?: 'manual' | 'synthetic' | 'benchmark';
+  sourceMetadata?: FreeformMetadata;
 };
 
 export type PushOptions = {
@@ -157,12 +173,26 @@ export class EvalDataset {
   readonly _multiTurn = false as const;
   readonly name: string;
   readonly description: string;
-  readonly goldens: Golden[];
+  readonly rows: DatasetRow[];
+  /** @deprecated Use `rows`. */
+  readonly goldens: DatasetRow[];
+  readonly sourceType: 'manual' | 'synthetic' | 'benchmark';
+  readonly sourceMetadata: FreeformMetadata;
 
-  constructor({ name, description = '', goldens }: EvalDatasetOptions) {
+  constructor({
+    name,
+    description = '',
+    rows,
+    goldens,
+    sourceType = 'manual',
+    sourceMetadata = {},
+  }: EvalDatasetOptions) {
     this.name = name;
     this.description = description;
-    this.goldens = goldens;
+    this.rows = rows ?? goldens ?? [];
+    this.goldens = this.rows;
+    this.sourceType = sourceType;
+    this.sourceMetadata = sourceMetadata;
   }
 
   /**
@@ -181,11 +211,13 @@ export class EvalDataset {
       this.name,
       this.description,
       resolvedProject,
+      this.sourceType,
+      this.sourceMetadata,
     );
 
     await client.uploadExamples(
       datasetId,
-      this.goldens.map((g) => ({
+      this.rows.map((g) => ({
         input: g.input,
         groundTruth: resolveGroundTruth(g),
         context: g.context,
@@ -193,12 +225,13 @@ export class EvalDataset {
         expectedTools: g.expectedTools,
         metadata: {
           caseId: g.id,
+          ...(g.output !== undefined ? { __datasetRowOutput: g.output } : {}),
           ...(g.metadata ?? {}),
         },
       })),
     );
 
-    console.log(`  ✓ Pushed ${this.goldens.length} golden(s) → "${this.name}" (${datasetId})`);
+    console.log(`  ✓ Pushed ${this.rows.length} row(s) → "${this.name}" (${datasetId})`);
   }
 
   /**
@@ -209,7 +242,7 @@ export class EvalDataset {
    * - Pass `{ local: true }` to skip the network call and use in-memory goldens.
    */
   async pull({ local = false, baseUrl }: PullOptions = {}): Promise<Golden[]> {
-    if (local) return this.goldens;
+    if (local) return this.rows;
 
     const resolvedUrl = baseUrl ?? process.env['EVAL_BASE_URL'] ?? 'http://localhost:4097';
     const client = new EvalClient(resolvedUrl);
@@ -218,23 +251,27 @@ export class EvalDataset {
     const datasets = await client.listDatasets();
     const found = datasets.find((d) => d.name === this.name);
     if (!found) {
-      console.warn(`  ⚠  Dataset "${this.name}" not found on backend — using in-memory goldens. Run push() first.`);
-      return this.goldens;
+      console.warn(`  ⚠  Dataset "${this.name}" not found on backend — using in-memory rows. Run push() first.`);
+      return this.rows;
     }
 
     const { examples } = await client.getDataset(found.id);
 
     // Build a local lookup for custom metrics by caseId
-    const localById = new Map(this.goldens.map((g) => [g.id, g]));
+    const localById = new Map(this.rows.map((g) => [g.id, g]));
 
     return examples.map((ex: EvalExampleRow): Golden => {
       const rawCaseId = ex.metadata?.['caseId'];
       const caseId = typeof rawCaseId === 'string' ? rawCaseId : ex.id;
       const local = localById.get(caseId);
+      const persistedGroundTruth =
+        ex.groundTruth ||
+        (ex as EvalExampleRow & { goldenOutput?: string | null }).goldenOutput ||
+        '';
       return {
         id: caseId,
         input: ex.input,
-        groundTruth: ex.groundTruth ?? ex.goldenOutput ?? '',
+        groundTruth: persistedGroundTruth,
         context:
           ex.context ??
           parseJson<EvalContext>((ex.metadata as Record<string, unknown>)?.[META_CONTEXT_KEY]),
@@ -249,6 +286,52 @@ export class EvalDataset {
       };
     });
   }
+}
+
+function resolveEvalBaseUrl(baseUrl?: string): string {
+  return baseUrl ?? process.env['EVAL_BASE_URL'] ?? 'http://localhost:4097';
+}
+
+export async function createDataset(
+  rows: SingleTurnDatasetRow[],
+  name: string,
+  options: Omit<CreateDatasetParams, 'name' | 'rows'> & { baseUrl?: string } = {},
+): Promise<EvalDatasetRow> {
+  const client = new EvalClient(resolveEvalBaseUrl(options.baseUrl));
+  return client.createDataset({
+    ...options,
+    name,
+    rows,
+  });
+}
+
+export async function getDataset(
+  params: GetDatasetParams & { baseUrl?: string },
+): Promise<EvalDatasetRow> {
+  const client = new EvalClient(resolveEvalBaseUrl(params.baseUrl));
+  return client.getDataset(params);
+}
+
+export async function getDatasetContent(
+  params: GetDatasetContentParams & { baseUrl?: string },
+): Promise<{ dataset: EvalDatasetRow; version: DatasetVersion; rows: SingleTurnDatasetRow[] }> {
+  const client = new EvalClient(resolveEvalBaseUrl(params.baseUrl));
+  return client.getDatasetContent(params);
+}
+
+export async function addRowsToDataset(
+  params: AddRowsToDatasetParams & { baseUrl?: string },
+): Promise<DatasetVersion> {
+  const client = new EvalClient(resolveEvalBaseUrl(params.baseUrl));
+  return client.addRowsToDataset(params);
+}
+
+export async function listDatasetVersions(params: {
+  datasetId: string;
+  baseUrl?: string;
+}): Promise<DatasetVersion[]> {
+  const client = new EvalClient(resolveEvalBaseUrl(params.baseUrl));
+  return client.listDatasetVersions(params.datasetId);
 }
 
 // ─── ConversationEvalDataset ──────────────────────────────────────────────────
@@ -359,14 +442,20 @@ export class ConversationEvalDataset {
       const local = localById.get(caseId);
       return {
         id: caseId,
-        turns: ex.turns.map((t) => ({
-          input: t.input ?? t.userMessage ?? '',
-          groundTruth: t.groundTruth ?? t.goldenResponse ?? null,
-          context: t.context,
-          helpers: t.helpers,
-          expectedTools: t.expectedTools,
-          metadata: t.metadata,
-        })),
+        turns: ex.turns.map((t) => {
+          const turn = t as typeof t & {
+            userMessage?: string;
+            goldenResponse?: string | null;
+          };
+          return {
+            input: turn.userMessage ?? turn.input ?? '',
+            groundTruth: turn.goldenResponse ?? turn.groundTruth ?? null,
+            context: turn.context,
+            helpers: turn.helpers,
+            expectedTools: turn.expectedTools,
+            metadata: turn.metadata,
+          };
+        }),
         ...(ex.context ? { context: ex.context } : {}),
         ...(ex.helpers ? { helpers: ex.helpers } : {}),
         ...(ex.expectedTools ? { expectedTools: ex.expectedTools } : {}),

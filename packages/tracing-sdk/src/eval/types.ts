@@ -151,6 +151,75 @@ export type EvalEvidenceResolver<T> =
       input: string,
     ) => T | undefined | Promise<T | undefined>);
 
+// ─── Dataset schema ─────────────────────────────────────────────────────────
+
+export type DatasetSourceType = 'manual' | 'synthetic' | 'benchmark';
+
+export type DatasetVersion = {
+  id: string;
+  datasetId: string;
+  version: number;
+  label?: string;
+  rowCount: number;
+  metadata: FreeformMetadata;
+  createdAt: string;
+  createdBy?: string;
+};
+
+export type SingleTurnDatasetRow = {
+  id?: string;
+  datasetId?: string;
+  versionId?: string;
+  input: string;
+  output?: unknown;
+  groundTruth?: string;
+  metadata?: FreeformMetadata;
+  createdAt?: string;
+};
+
+export type CreateDatasetParams = {
+  name: string;
+  projectId?: string;
+  description?: string;
+  sourceType?: DatasetSourceType;
+  sourceMetadata?: FreeformMetadata;
+  rows?: SingleTurnDatasetRow[];
+  versionLabel?: string;
+  versionMetadata?: FreeformMetadata;
+};
+
+export type GetDatasetParams =
+  | { id: string; name?: never; projectId?: string }
+  | { name: string; id?: never; projectId?: string };
+
+export type GetDatasetContentParams = {
+  datasetId: string;
+  version?: number;
+  versionId?: string;
+  versionLabel?: string;
+};
+
+export type AddRowsToDatasetParams = {
+  datasetId: string;
+  rows: SingleTurnDatasetRow[];
+  versionLabel?: string;
+  versionMetadata?: FreeformMetadata;
+};
+
+// ─── Benchmark run metadata ──────────────────────────────────────────────────
+
+export type BenchmarkRunMeta = {
+  benchmarkId: string;
+  benchmarkVersion?: string;
+  title?: string;
+  variant?: string;
+  config?: FreeformMetadata;
+  filters?: FreeformMetadata;
+  assetSnapshot?: FreeformMetadata;
+  summary?: FreeformMetadata;
+  exampleCount?: number;
+} & FreeformMetadata;
+
 // ─── Custom metric ────────────────────────────────────────────────────────────
 
 export type CustomMetric = {
@@ -160,7 +229,13 @@ export type CustomMetric = {
    * Pure scoring function evaluated client-side.
    * Return a value in [0, 1].  Score >= 0.8 counts as passed.
    */
-  fn: (generatedOutput: string, groundTruth: string) => number | Promise<number>;
+  fn: (
+    generatedOutput: string,
+    groundTruth: string,
+  ) =>
+    | number
+    | { score: number; detail?: string }
+    | Promise<number | { score: number; detail?: string }>;
 };
 
 // ─── Eval case ────────────────────────────────────────────────────────────────
@@ -230,6 +305,9 @@ export type EvalSuiteOptions = {
   /** Free-form version tag for the agent under evaluation. */
   agentVersion?: string;
 
+  /** Optional benchmark metadata stored on the run at creation time. */
+  benchmarkMeta?: BenchmarkRunMeta;
+
   /** Built-in metric categories to score on the backend. */
   metrics?: BuiltInMetricsConfig;
 
@@ -253,12 +331,26 @@ export type MetricScore = {
   labels?: Record<string, string>;
 };
 
+export type EvalTokenUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costInCredits?: number;
+};
+
+export type EvalSqlExecutionSummary = {
+  totalMs: number;
+  averageMs: number;
+  casesWithSqlTiming: number;
+};
+
 export type EvalCaseResult = {
   id: string;
   input: string;
 
   /** The model/agent output generated for this case. */
   generatedOutput: string;
+  rawOutput?: string;
 
   extractedOutput?: string;
 
@@ -272,6 +364,8 @@ export type EvalCaseResult = {
   score: number;
   passed: boolean;
   durationMs?: number;
+  tokenUsage?: EvalTokenUsage;
+  sqlExecutionTimeMs?: number;
   error?: string;
 };
 
@@ -284,6 +378,8 @@ export type EvalSuiteResult = {
     passed: number;
     failed: number;
     avgScore: number;
+    tokenUsage?: EvalTokenUsage;
+    sqlExecution?: EvalSqlExecutionSummary;
   };
 };
 
@@ -294,6 +390,9 @@ export type EvalDatasetRow = {
   projectId?: string;
   name: string;
   description: string;
+  sourceType?: DatasetSourceType;
+  sourceMetadata?: FreeformMetadata;
+  currentVersionId?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -301,7 +400,9 @@ export type EvalDatasetRow = {
 export type EvalExampleRow = {
   id: string;
   datasetId: string;
+  versionId?: string;
   input: string;
+  output?: unknown;
   groundTruth?: string;
   goldenOutput?: string;
 
@@ -318,6 +419,11 @@ export type EvalRunRow = {
   agentVersion: string;
   status: string;
   createdAt: string;
+  datasetName?: string;
+  projectId?: string;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  benchmarkMeta?: BenchmarkRunMeta | null;
 };
 
 export type InlineOutput = {
@@ -539,6 +645,12 @@ export type ConversationInlineExecuteResponse = {
         score: number;
         passed: boolean;
         detail?: string;
+        level?: EvalMetricLevel;
+        component?: EvalMetricComponent;
+        kind?: EvalMetricKind;
+        value?: number | string | boolean;
+        unit?: EvalMetricUnit;
+        labels?: Record<string, string>;
       }>;
       turnScore: number;
       durationMs: number;
@@ -551,6 +663,12 @@ export type ConversationInlineExecuteResponse = {
       score: number;
       passed: boolean;
       detail?: string;
+      level?: EvalMetricLevel;
+      component?: EvalMetricComponent;
+      kind?: EvalMetricKind;
+      value?: number | string | boolean;
+      unit?: EvalMetricUnit;
+      labels?: Record<string, string>;
     }>;
     overallScore: number;
     passed: boolean;
