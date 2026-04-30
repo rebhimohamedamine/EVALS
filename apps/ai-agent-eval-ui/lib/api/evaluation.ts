@@ -70,11 +70,14 @@ function normalizeDatasetExample(value: unknown): DatasetExample | null {
         : "";
   const context = typeof value.context === "string" ? value.context : null;
   const createdAt = typeof value.createdAt === "string" ? value.createdAt : "";
+  const versionId = typeof value.versionId === "string" ? value.versionId : null;
 
   return {
     id,
     datasetId,
+    versionId,
     input,
+    output: value.output ?? null,
     goldenOutput,
     groundTruth:
       typeof value.groundTruth === "string"

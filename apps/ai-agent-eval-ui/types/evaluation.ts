@@ -3,6 +3,9 @@ export type EvalDataset = {
   projectId: string;
   name: string;
   description: string;
+  sourceType?: "manual" | "synthetic" | "benchmark";
+  sourceMetadata?: Record<string, unknown>;
+  currentVersionId?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -10,7 +13,9 @@ export type EvalDataset = {
 export type DatasetExample = {
   id: string;
   datasetId: string;
+  versionId?: string | null;
   input: string;
+  output?: unknown | null;
   goldenOutput: string;
   groundTruth?: string;
   context: string | null;

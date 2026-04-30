@@ -3,8 +3,10 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 
 import { BirdBenchmarkTable } from "@/components/datasets/BirdBenchmarkTable";
+import { DatasetVersionHistory } from "@/components/datasets/DatasetVersionHistory";
 import { ConversationExamplesList, SingleTurnExamplesTable } from "@/components/datasets/DatasetExamples";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   fetchConversationDatasetWithExamples,
   fetchEvalDatasetWithExamples,
@@ -48,22 +50,32 @@ export default async function DatasetDetailPage({ params }: DatasetDetailPagePro
     return (
       <div className="space-y-5">
         <Button asChild variant="outline" size="sm" className="w-fit">
-          <Link href="/dashboard/datasets/single-turn">
+          <Link href="/dashboard/datasets?kind=single-turn">
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to single-turn datasets
           </Link>
         </Button>
 
-        <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Single turn dataset</p>
-          <h1 className="mt-2 text-2xl font-semibold text-gray-900">{dataset.name}</h1>
-          <p className="mt-2 text-sm text-gray-600">{dataset.description || "No description"}</p>
-          <p className="mt-3 text-sm text-gray-500">
-            Project: {dataset.projectId} · Updated: {formatTimestamp(dataset.updatedAt)}
-          </p>
-        </section>
+        <nav className="flex min-w-0 items-center gap-2 text-sm font-medium text-gray-500" aria-label="Dataset hierarchy">
+          <span>Single turn</span>
+          <span className="text-gray-300">/</span>
+          <span className="truncate text-gray-900" title={dataset.name}>
+            {dataset.name}
+          </span>
+        </nav>
 
-        <SingleTurnExamplesTable title="Examples" examples={examples} />
+        <Tabs defaultValue="data">
+          <TabsList>
+            <TabsTrigger value="data">Data table</TabsTrigger>
+            <TabsTrigger value="versions">Version history</TabsTrigger>
+          </TabsList>
+          <TabsContent value="data">
+            <SingleTurnExamplesTable title="Examples" examples={examples} />
+          </TabsContent>
+          <TabsContent value="versions">
+            <DatasetVersionHistory examples={examples} />
+          </TabsContent>
+        </Tabs>
       </div>
     );
   }
@@ -74,20 +86,24 @@ export default async function DatasetDetailPage({ params }: DatasetDetailPagePro
     return (
       <div className="space-y-5">
         <Button asChild variant="outline" size="sm" className="w-fit">
-          <Link href="/dashboard/datasets/multi-turn">
+          <Link href="/dashboard/datasets?kind=multi-turn">
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to multi-turn datasets
           </Link>
         </Button>
 
-        <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Multi turn dataset</p>
-          <h1 className="mt-2 text-2xl font-semibold text-gray-900">{dataset.name}</h1>
-          <p className="mt-2 text-sm text-gray-600">{dataset.description || "No description"}</p>
-          <p className="mt-3 text-sm text-gray-500">
-            Project: {dataset.projectId} · Updated: {formatTimestamp(dataset.updatedAt)}
-          </p>
-        </section>
+        <header className="space-y-2">
+          <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Multi turn dataset</div>
+          <div className="min-w-0">
+            <h1 className="truncate text-2xl font-semibold text-gray-900" title={dataset.name}>
+              {dataset.name}
+            </h1>
+            <p className="mt-1 text-sm text-gray-600">{dataset.description || "No description"}</p>
+            <p className="mt-2 text-sm text-gray-500">
+              Project: {dataset.projectId} · Updated: {formatTimestamp(dataset.updatedAt)}
+            </p>
+          </div>
+        </header>
 
         <ConversationExamplesList title="Examples" examples={examples} />
       </div>
@@ -113,23 +129,25 @@ export default async function DatasetDetailPage({ params }: DatasetDetailPagePro
   return (
     <div className="space-y-5">
       <Button asChild variant="outline" size="sm" className="w-fit">
-        <Link href="/dashboard/datasets/benchmark">
+        <Link href="/dashboard/datasets?kind=benchmark">
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to benchmark datasets
         </Link>
       </Button>
 
-      <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Benchmark</p>
-        <h1 className="mt-2 text-2xl font-semibold text-gray-900">BIRD</h1>
-        <p className="mt-2 text-sm text-gray-600">
-          Benchmark examples from the latest BIRD dataset available in the eval backend.
-        </p>
-        <p className="mt-3 text-sm text-gray-500">
-          Source dataset: {latestBirdDataset?.name ?? "No BIRD dataset found"} · Updated:{" "}
-          {latestBirdDataset ? formatTimestamp(latestBirdDataset.updatedAt) : "-"}
-        </p>
-      </section>
+      <header className="space-y-2">
+        <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Benchmark</div>
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold text-gray-900">BIRD</h1>
+          <p className="mt-1 text-sm text-gray-600">
+            Benchmark examples from the latest BIRD dataset available in the eval backend.
+          </p>
+          <p className="mt-2 text-sm text-gray-500">
+            Source dataset: {latestBirdDataset?.name ?? "No BIRD dataset found"} · Updated:{" "}
+            {latestBirdDataset ? formatTimestamp(latestBirdDataset.updatedAt) : "-"}
+          </p>
+        </div>
+      </header>
 
       <BirdBenchmarkTable datasetName={latestBirdDataset?.name ?? "BIRD"} examples={examples} />
     </div>

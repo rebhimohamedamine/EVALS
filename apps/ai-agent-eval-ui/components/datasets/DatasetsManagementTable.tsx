@@ -80,7 +80,7 @@ export function DatasetsManagementTable({
   }, [rows, sortDirection]);
 
   return (
-    <section className="overflow-hidden rounded-[28px] border border-gray-200 bg-white shadow-sm">
+    <section className="overflow-hidden rounded-md border border-gray-200 bg-white">
       <div className="overflow-x-auto">
         <table className="min-w-[1080px] w-full border-separate border-spacing-0 text-sm">
           <thead className="bg-[#fbfbfd]">
