@@ -31,11 +31,54 @@ export type OverallMetricName =
   | 'plan_adherence'
   | 'plan_quality';
 
+export type SpanMetricName =
+  | 'faithfulness'
+  | 'relevance'
+  | 'instruction_adherence'
+  | 'tool_selection_accuracy'
+  | 'argument_correctness'
+  | 'hallucination_rate'
+  | 'reasoning_quality'
+  | 'context_precision'
+  | 'context_recall'
+  | 'execution_success_rate'
+  | 'exception_rate'
+  | 'runtime_ms'
+  | 'latency_ms'
+  | 'retry_count';
+
+export type TraceMetricName =
+  | 'exact_match'
+  | 'execution_accuracy'
+  | 'valid_sql_rate'
+  | 'soft_f1'
+  | 'recovery_success'
+  | 'cost_per_trace'
+  | 'time_to_final_answer_ms'
+  | 'failure_mode'
+  | 'failure_recovery'
+  | 'tool_efficiency'
+  | 'agentic_planning_quality';
+
+export type SessionMetricName =
+  | 'task_completion_rate'
+  | 'session_satisfaction_proxy'
+  | 'cost_per_success'
+  | 'session_success'
+  | 'production_reliability'
+  | 'long_session_stability'
+  | 'consistency'
+  | 'context_retention'
+  | 'user_correction_recovery';
+
 export type BuiltInMetricsConfig = {
   sql?: SqlMetricName[];
   chart?: ChartMetricName[];
   tool?: ToolMetricName[];
   overall?: OverallMetricName[];
+  span?: SpanMetricName[];
+  trace?: TraceMetricName[];
+  session?: SessionMetricName[];
 };
 
 // ─── Shared eval data primitives ─────────────────────────────────────────────
@@ -53,6 +96,60 @@ export type ExpectedToolCall =
       arguments?: unknown;
       required?: boolean;
     };
+
+export type EvalMetricLevel = 'span' | 'trace' | 'session';
+export type EvalMetricComponent = 'llm' | 'code' | 'system';
+export type EvalMetricKind = 'score' | 'measurement' | 'classification';
+export type EvalMetricUnit = 'ms' | 'usd' | 'count' | 'ratio' | 'label';
+
+export type EvalSpanEvidence = {
+  spanId?: string;
+  parentSpanId?: string;
+  name: string;
+  component: EvalMetricComponent;
+  input?: string;
+  output?: string;
+  expectedOutput?: string;
+  toolName?: string;
+  toolArguments?: unknown;
+  expectedToolName?: string;
+  expectedToolArguments?: unknown;
+  startedAt?: string;
+  endedAt?: string;
+  latencyMs?: number;
+  runtimeMs?: number;
+  retryCount?: number;
+  error?: string;
+  metadata?: FreeformMetadata;
+};
+
+export type EvalTraceEvidence = {
+  traceId?: string;
+  spans?: EvalSpanEvidence[];
+  totalLatencyMs?: number;
+  costUsd?: number;
+  finalOutput?: string;
+  expectedOutput?: string;
+  failureMode?: string;
+  metadata?: FreeformMetadata;
+};
+
+export type EvalSessionEvidence = {
+  sessionId?: string;
+  traces?: EvalTraceEvidence[];
+  turnCount?: number;
+  totalCostUsd?: number;
+  userCorrections?: number;
+  completed?: boolean;
+  metadata?: FreeformMetadata;
+};
+
+export type EvalEvidenceResolver<T> =
+  | T
+  | ((
+      generatedOutput: string,
+      input: string,
+    ) => T | undefined | Promise<T | undefined>);
 
 // ─── Custom metric ────────────────────────────────────────────────────────────
 
@@ -102,6 +199,10 @@ export type EvalCase = {
 
   /** Optional custom metrics evaluated client-side before posting to the backend. */
   customMetrics?: CustomMetric[];
+
+  /** Optional execution evidence used by span/trace/session metric families. */
+  trace?: EvalEvidenceResolver<EvalTraceEvidence>;
+  session?: EvalEvidenceResolver<EvalSessionEvidence>;
 };
 
 // ─── evalSuite options ────────────────────────────────────────────────────────
@@ -144,6 +245,12 @@ export type MetricScore = {
   score: number;
   passed: boolean;
   detail?: string;
+  level?: EvalMetricLevel;
+  component?: EvalMetricComponent;
+  kind?: EvalMetricKind;
+  value?: number | string | boolean;
+  unit?: EvalMetricUnit;
+  labels?: Record<string, string>;
 };
 
 export type EvalCaseResult = {
@@ -195,7 +302,8 @@ export type EvalExampleRow = {
   id: string;
   datasetId: string;
   input: string;
-  groundTruth: string;
+  groundTruth?: string;
+  goldenOutput?: string;
 
   context: EvalContext | null;
   helpers?: EvalHelpers | null;
@@ -220,6 +328,8 @@ export type InlineOutput = {
   metadata?: FreeformMetadata;
 
   customMetrics?: { name: string; score: number; passed: boolean; detail?: string }[];
+  trace?: EvalTraceEvidence;
+  session?: EvalSessionEvidence;
 };
 
 export type InlineExecuteResponse = {
@@ -256,6 +366,7 @@ export type ConversationTurnSpec = {
   helpers?: EvalHelpers;
   expectedTools?: ExpectedToolCall[];
   metadata?: FreeformMetadata;
+  trace?: EvalEvidenceResolver<EvalTraceEvidence>;
 };
 
 export type ConversationMetricName =
@@ -269,6 +380,7 @@ export type ConversationMetricName =
 export type ConversationMetricsConfig = {
   perTurn?: BuiltInMetricsConfig;
   conversation?: ConversationMetricName[];
+  session?: SessionMetricName[];
 };
 
 export type ConversationCustomTurnMetric = {
@@ -297,6 +409,7 @@ export type ConversationEvalCase = {
   agent: (history: ConversationMessage[], input: string) => Promise<string>;
   customTurnMetrics?: ConversationCustomTurnMetric[];
   customConversationMetrics?: ConversationCustomMetric[];
+  session?: EvalEvidenceResolver<EvalSessionEvidence>;
 };
 
 export type ConversationEvalSuiteOptions = {
@@ -367,8 +480,10 @@ export type ConversationEvalExampleRow = {
   id: string;
   datasetId: string;
   turns: Array<{
-    input: string;
+    input?: string;
+    userMessage?: string;
     groundTruth?: string | null;
+    goldenResponse?: string | null;
     context?: EvalContext;
     helpers?: EvalHelpers;
     expectedTools?: ExpectedToolCall[];
@@ -391,6 +506,7 @@ export type ConversationEvalRunRow = {
 
 export type ConversationInlineOutput = {
   exampleId: string;
+  session?: EvalSessionEvidence;
   turns: Array<{
     generatedOutput: string;
 
@@ -398,6 +514,7 @@ export type ConversationInlineOutput = {
     metadata?: FreeformMetadata;
     durationMs?: number;
     customMetrics?: { name: string; score: number; passed: boolean; detail?: string }[];
+    trace?: EvalTraceEvidence;
   }>;
 };
 

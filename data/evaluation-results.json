@@ -1,0 +1,2706 @@
+[
+  {
+    "id": "e61047e8-d28d-4d1f-a14e-4cccf0f75020",
+    "runId": "fd7d1029-5c0f-410f-9785-91538e2457eb",
+    "exampleId": "41b245db-016d-495c-9067-1ceb6dd79a5b",
+    "agentOutput": "SELECT region, SUM(revenue) AS total_revenue\nFROM orders\nGROUP BY region\nORDER BY total_revenue DESC",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "keyword overlap 100.0%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=1, steps=1"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.72,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 7004,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.5,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.5,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 7004,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "contains_select",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "contains_group_by",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "contains_sum",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "references_orders_table",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:27:57.805Z"
+  },
+  {
+    "id": "97c3b76e-3397-4563-9e77-7da51f7e1e1a",
+    "runId": "fd7d1029-5c0f-410f-9785-91538e2457eb",
+    "exampleId": "454e0775-812a-4a71-8515-26daddcd6b7c",
+    "agentOutput": "SELECT\n    month,\n    SUM(revenue) AS total_sales\nFROM sales\nWHERE date >= '2024-01-01' AND date < '2025-01-01'\nGROUP BY month\nORDER BY MIN(date)",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 0.875,
+        "passed": true,
+        "detail": "keyword overlap 87.5%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=1, steps=1"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.5401459854014599,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 6353,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.39999999999999997,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.39999999999999997,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 6353,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "has_date_grouping",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_order_by",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_aggregation",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:27:57.810Z"
+  },
+  {
+    "id": "257c65db-02c4-4ab3-8cc0-a7b0f8b6a9b8",
+    "runId": "fd7d1029-5c0f-410f-9785-91538e2457eb",
+    "exampleId": "ad61852e-4760-4d03-9b03-cf7f0d4f1787",
+    "agentOutput": "SELECT product, SUM(revenue) AS total_revenue\nFROM sales\nGROUP BY product\nORDER BY total_revenue DESC\nLIMIT 5",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "keyword overlap 100.0%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=1, steps=1"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 6409,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.625,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.625,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 6409,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "has_limit",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_desc_sort",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_group_by",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:27:57.816Z"
+  },
+  {
+    "id": "782b7abc-069f-4a36-9150-701cb19bfc70",
+    "runId": "fd7d1029-5c0f-410f-9785-91538e2457eb",
+    "exampleId": "4b81b1ae-3a80-45d8-b285-3dac79250bfc",
+    "agentOutput": "SELECT c.customer_id, c.name, SUM(o.sales) AS total_spend\nFROM customers c\nJOIN orders o ON c.customer_id = o.customer_id\nGROUP BY c.customer_id, c.name\nORDER BY total_spend DESC",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 0.8888888888888888,
+        "passed": true,
+        "detail": "keyword overlap 88.9%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=8, steps=1"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.7303370786516854,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 6940,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.4571428571428572,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.4571428571428572,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 6940,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "has_join",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_on_clause",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_group_by",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_aggregation",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:27:57.822Z"
+  },
+  {
+    "id": "41712d6b-423c-4ba0-abc6-c780caa19b58",
+    "runId": "fd7d1029-5c0f-410f-9785-91538e2457eb",
+    "exampleId": "216ab71d-f090-49ce-97b3-2051fd474c8d",
+    "agentOutput": "A **bar chart** is best for comparing revenue across product categories.\n\n**Why:**\n- **Easy visual comparison** – Bar length makes it simple to see which categories generate more/less revenue at a glance\n- **Handles discrete categories** – Product categories are discrete, non-ordered groups—perfect for bars\n- **Scalable** – Works well whether you have 3 categories or 30\n- **Clear labeling** – Category names are easy to read on the x-axis\n\n**Avoid pie charts** – They're for showing parts of a whole (proportions), not comparing magnitudes across categories. Humans are poor at judging angles/areas.\n\n**Use line charts** only if you're showing revenue *trends over time* for each category.",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "keyword overlap 100.0%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=4, steps=4"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.06095791001451378,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 3873,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.16129032258064516,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.16129032258064516,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 3873,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "mentions_bar_chart",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "mentions_comparison_reason",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:27:57.828Z"
+  },
+  {
+    "id": "81fa4f67-ef78-4067-8afa-fb3457530374",
+    "runId": "fd7d1029-5c0f-410f-9785-91538e2457eb",
+    "exampleId": "bd6778e4-4238-4cb8-b182-a57fe9e8e6bc",
+    "agentOutput": "A **line chart** is best for monthly revenue trends over time. It clearly shows the progression, highlights trends and seasonality, and makes it easy to spot growth patterns or declines.\n\nIf you'd like, I can query your data to create an actual chart—just let me know what table/columns contain your revenue and date data.",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 0.8,
+        "passed": true,
+        "detail": "keyword overlap 80.0%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=3, steps=1"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.09657320872274144,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 2743,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.25,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.25,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 2743,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "mentions_line_chart",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "mentions_time_series",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:27:57.831Z"
+  },
+  {
+    "id": "6b4f92bf-32cb-4de1-80a3-13adaff23a0d",
+    "runId": "fd7d1029-5c0f-410f-9785-91538e2457eb",
+    "exampleId": "7f1d17d8-4ac2-4589-8716-6767422b347e",
+    "agentOutput": "**Recommended Chart: Pie Chart** 📊\n\nA **pie chart** is ideal for market share distribution because:\n- Shows proportional parts of a whole (100% total)\n- Easy to compare relative sizes between companies\n- Labels clearly show each company's percentage\n\n**Data Summary:**\n| Company | Share % |\n|---------|---------|\n| Apple | 45% |\n| Samsung | 30% |\n| Google | 15% |\n| Others | 10% |\n\nThe chart has been generated above with distinct colors for each company.",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 0.8,
+        "passed": true,
+        "detail": "keyword overlap 80.0%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=1, steps=3"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.08167770419426046,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 21164,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.19999999999999998,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.19999999999999998,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 21164,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "mentions_pie_or_donut",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "mentions_distribution",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:27:57.837Z"
+  },
+  {
+    "id": "dd8c8f2f-86c6-440b-81e2-c87ea12dda9a",
+    "runId": "fd7d1029-5c0f-410f-9785-91538e2457eb",
+    "exampleId": "51670059-35b7-4099-b648-e858ab24ace6",
+    "agentOutput": "Here's the analysis of your sales data:\n\n**Schema Check:**\n- Found 4 tables: `orders`, `customers`, `sales`, `market_share`\n- The `sales` table has a `revenue` column (among others like region, product, category)\n\n**Revenue by Region:**\n\n| Region | Revenue |\n|--------|---------|\n| West | $136,000 |\n| North | $124,000 |\n| South | $118,000 |\n| East | $97,000 |\n\n**Chart:**\nA bar chart has been generated showing revenue by region, with West leading at $136K and East at $97K.",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 0.16666666666666666,
+        "passed": false,
+        "detail": "keyword overlap 16.7%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 2/2 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 0.6666666666666666,
+        "passed": false,
+        "detail": "matched 2/3 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=1, steps=2"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.22505307855626322,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 16588,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.11538461538461539,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.11538461538461539,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 16588,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "mentions_schema_first",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "mentions_validation",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "mentions_visualization_step",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "ran_a_query",
+        "category": "custom",
+        "score": 0,
+        "passed": false
+      }
+    ],
+    "createdAt": "2026-04-23T14:27:57.844Z"
+  },
+  {
+    "id": "2cde8952-5341-466c-9b23-bb4690c40285",
+    "runId": "86b968df-edfb-4322-873e-09a09e55b10a",
+    "exampleId": "41b245db-016d-495c-9067-1ceb6dd79a5b",
+    "agentOutput": "SELECT region, SUM(revenue) AS total_revenue\nFROM orders\nGROUP BY region\nORDER BY total_revenue DESC",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "keyword overlap 100.0%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=1, steps=1"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.72,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 5853,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.5185185185185185,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.5185185185185185,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 5853,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "contains_select",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "contains_group_by",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "contains_sum",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "references_orders_table",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:44:33.732Z"
+  },
+  {
+    "id": "f26c27ab-c924-4dc0-bb33-2727d8d90a1e",
+    "runId": "86b968df-edfb-4322-873e-09a09e55b10a",
+    "exampleId": "454e0775-812a-4a71-8515-26daddcd6b7c",
+    "agentOutput": "SELECT month, SUM(revenue) AS total_revenue\nFROM sales\nWHERE date >= '2024-01-01' AND date <= '2024-12-31'\nGROUP BY month\nORDER BY MIN(date)",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "keyword overlap 100.0%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=1, steps=1"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.5857142857142856,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 7426,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.4444444444444445,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.4444444444444445,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 7426,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "has_date_grouping",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_order_by",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_aggregation",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:44:33.740Z"
+  },
+  {
+    "id": "98e12493-28ad-4349-8492-6e1ca54dd5e3",
+    "runId": "86b968df-edfb-4322-873e-09a09e55b10a",
+    "exampleId": "ad61852e-4760-4d03-9b03-cf7f0d4f1787",
+    "agentOutput": "SELECT product, SUM(revenue) as total_revenue\nFROM sales\nGROUP BY product\nORDER BY total_revenue DESC\nLIMIT 5",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "keyword overlap 100.0%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=1, steps=1"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 6908,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.6060606060606061,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.6060606060606061,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 6908,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "has_limit",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_desc_sort",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_group_by",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:44:33.746Z"
+  },
+  {
+    "id": "339f85bc-f695-4789-801a-7d809eaa31e4",
+    "runId": "86b968df-edfb-4322-873e-09a09e55b10a",
+    "exampleId": "4b81b1ae-3a80-45d8-b285-3dac79250bfc",
+    "agentOutput": "SELECT\n    c.customer_id,\n    c.name,\n    SUM(o.revenue) AS total_spend\nFROM customers c\nJOIN orders o ON c.customer_id = o.customer_id\nGROUP BY c.customer_id, c.name\nORDER BY total_spend DESC",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "keyword overlap 100.0%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=8, steps=1"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.7666666666666666,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 7674,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.4864864864864865,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.4864864864864865,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 7674,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "has_join",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_on_clause",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_group_by",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "has_aggregation",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:44:33.754Z"
+  },
+  {
+    "id": "bcdaca5a-8376-4519-877a-af70f31fd973",
+    "runId": "86b968df-edfb-4322-873e-09a09e55b10a",
+    "exampleId": "216ab71d-f090-49ce-97b3-2051fd474c8d",
+    "agentOutput": "**Bar chart** is best for comparing revenue across product categories.\n\n**Why:**\n- **Easy visual comparison** – Bars make it simple to see which categories have higher/lower revenue at a glance\n- **Categorical data** – Product categories are discrete groups, and bars are ideal for showing values per category\n- **Flexible** – You can use horizontal bars (better for many categories with long labels) or vertical bars (better for few categories)\n\n**Alternatives to consider:**\n- **Pie chart** – Only if you want to show *proportion* of total, not direct comparison (harder to read)\n- **Line chart** – Better for trends over time, not categories\n\nWould you like me to explore your data and create an actual bar chart showing revenue by product category?",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "keyword overlap 100.0%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=2, steps=5"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.05473965287049398,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 4676,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.17857142857142855,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.17857142857142855,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 4676,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "mentions_bar_chart",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "mentions_comparison_reason",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:44:33.762Z"
+  },
+  {
+    "id": "9c479f58-6f47-4b9b-82aa-ddd9581a16fa",
+    "runId": "86b968df-edfb-4322-873e-09a09e55b10a",
+    "exampleId": "bd6778e4-4238-4cb8-b182-a57fe9e8e6bc",
+    "agentOutput": "A **line chart** is best for showing monthly revenue trends over time because it:\n\n- Displays continuous change across time periods clearly\n- Makes it easy to spot trends, seasonality, and anomalies\n- Allows straightforward comparison of multiple periods (e.g., year-over-year)\n\nA **bar chart** works as an alternative if you want to compare discrete monthly values without emphasizing the flow between them.",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 0.8,
+        "passed": true,
+        "detail": "keyword overlap 80.0%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=3, steps=3"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.07635467980295563,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 3149,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.18604651162790697,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.18604651162790697,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 3149,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "mentions_line_chart",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "mentions_time_series",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:44:33.770Z"
+  },
+  {
+    "id": "32506033-d580-45d6-8768-84b17539f571",
+    "runId": "86b968df-edfb-4322-873e-09a09e55b10a",
+    "exampleId": "7f1d17d8-4ac2-4589-8716-6767422b347e",
+    "agentOutput": "**Recommended Chart: Pie Chart**\n\nA pie chart is ideal for showing market share distribution, as it visually represents parts of a whole.\n\n**Data Summary:**\n| Company | Market Share |\n|---------|--------------|\n| Apple | 45% |\n| Samsung | 30% |\n| Google | 15% |\n| Others | 10% |\n\nThe pie chart has been generated showing each company's portion of the market.",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 0.8,
+        "passed": true,
+        "detail": "keyword overlap 80.0%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "matched 1/1 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=2, steps=1"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.10140845070422533,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 8390,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.2962962962962963,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.2962962962962963,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 8390,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "mentions_pie_or_donut",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "mentions_distribution",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      }
+    ],
+    "createdAt": "2026-04-23T14:44:33.776Z"
+  },
+  {
+    "id": "f004989a-d72e-4f7a-804f-5fb430d572bc",
+    "runId": "86b968df-edfb-4322-873e-09a09e55b10a",
+    "exampleId": "51670059-35b7-4099-b648-e858ab24ace6",
+    "agentOutput": "Here's the analysis:\n\n**Revenue by Region:**\n| Region | Revenue |\n|--------|---------|\n| West | $136,000 |\n| North | $124,000 |\n| South | $118,000 |\n| East | $97,000 |\n\n![Revenue by Region](chart) {#theme: \"light\"}\n\nWest leads with $136K, followed by North ($124K), South ($118K), and East ($97K). The data shows moderate variation across regions with West performing ~40% better than East.",
+    "metrics": [
+      {
+        "metric": "task_completion",
+        "category": "overall",
+        "score": 0.05555555555555555,
+        "passed": false,
+        "detail": "keyword overlap 5.6%"
+      },
+      {
+        "metric": "tool_correctness",
+        "category": "overall",
+        "score": 0.5,
+        "passed": false,
+        "detail": "matched 1/2 expected tool intents"
+      },
+      {
+        "metric": "plan_adherence",
+        "category": "overall",
+        "score": 0.3333333333333333,
+        "passed": false,
+        "detail": "matched 1/3 expected steps in order"
+      },
+      {
+        "metric": "step_efficiency",
+        "category": "overall",
+        "score": 1,
+        "passed": true,
+        "detail": "sentences=3, steps=1"
+      },
+      {
+        "metric": "string_similarity",
+        "category": "overall",
+        "score": 0.1989664082687338,
+        "passed": false
+      },
+      {
+        "metric": "instruction_adherence",
+        "category": "span",
+        "level": "span",
+        "component": "llm",
+        "kind": "score",
+        "score": 0,
+        "passed": false,
+        "detail": "Metric requires LLM judge execution"
+      },
+      {
+        "metric": "latency_ms",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 9585,
+        "unit": "ms",
+        "detail": "average across 1 span(s)"
+      },
+      {
+        "metric": "retry_count",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "count"
+      },
+      {
+        "metric": "execution_success_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 1,
+        "unit": "ratio",
+        "detail": "1/1 span(s) succeeded"
+      },
+      {
+        "metric": "exception_rate",
+        "category": "span",
+        "level": "span",
+        "component": "code",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "value": 0,
+        "unit": "ratio",
+        "detail": "0/1 span(s) errored"
+      },
+      {
+        "metric": "execution_accuracy",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.043478260869565216,
+        "passed": false,
+        "detail": "token F1 fallback"
+      },
+      {
+        "metric": "soft_f1",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 0.043478260869565216,
+        "passed": false
+      },
+      {
+        "metric": "time_to_final_answer_ms",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "measurement",
+        "score": 1,
+        "passed": true,
+        "value": 9585,
+        "unit": "ms"
+      },
+      {
+        "metric": "failure_mode",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "classification",
+        "score": 1,
+        "passed": true,
+        "value": "none",
+        "unit": "label"
+      },
+      {
+        "metric": "recovery_success",
+        "category": "trace",
+        "level": "trace",
+        "component": "system",
+        "kind": "score",
+        "score": 1,
+        "passed": true,
+        "detail": "no failure evidence present"
+      },
+      {
+        "metric": "mentions_schema_first",
+        "category": "custom",
+        "score": 0,
+        "passed": false
+      },
+      {
+        "metric": "mentions_validation",
+        "category": "custom",
+        "score": 0,
+        "passed": false
+      },
+      {
+        "metric": "mentions_visualization_step",
+        "category": "custom",
+        "score": 1,
+        "passed": true
+      },
+      {
+        "metric": "ran_a_query",
+        "category": "custom",
+        "score": 0,
+        "passed": false
+      }
+    ],
+    "createdAt": "2026-04-23T14:44:33.788Z"
+  }
+]

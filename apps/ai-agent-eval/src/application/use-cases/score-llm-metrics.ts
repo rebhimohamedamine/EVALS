@@ -1,0 +1,307 @@
+import type { LLMJudgeClient } from "./judge-interaction.use-case";
+import {
+  PASS_THRESHOLD,
+  type EvalSessionEvidence,
+  type EvalTraceEvidence,
+  type MetricCategory,
+  type MetricName,
+  type MetricResult,
+} from "../../domain/evaluation";
+import { newInteractionId, type InteractionEnv } from "../../domain/interaction";
+import { getRubric } from "../../rubrics";
+
+type JudgeCategory = Extract<MetricCategory, "span" | "trace" | "session">;
+
+type TranscriptMessage = {
+  role: string;
+  content: string;
+};
+
+type MetricJudgeExample = {
+  id: string;
+  input?: string;
+  context?: string | null;
+  goldenOutput?: string;
+};
+
+type ScoreLlmMetricsParams = {
+  metrics: MetricResult[];
+  judgeClient?: LLMJudgeClient;
+  example?: MetricJudgeExample;
+  goldenOutput: string;
+  agentOutput: string;
+  trace?: EvalTraceEvidence;
+  session?: EvalSessionEvidence;
+  transcript?: TranscriptMessage[];
+};
+
+const JUDGE_REQUIRED_DETAIL = "Metric requires LLM judge execution";
+
+const LLM_JUDGED_METRICS: Record<JudgeCategory, ReadonlySet<string>> = {
+  span: new Set([
+    "faithfulness",
+    "relevance",
+    "instruction_adherence",
+    "hallucination_rate",
+    "reasoning_quality",
+    "context_precision",
+    "context_recall",
+  ]),
+  trace: new Set(["agentic_planning_quality"]),
+  session: new Set([
+    "session_satisfaction_proxy",
+    "consistency",
+    "context_retention",
+  ]),
+};
+
+const RUBRIC_TASK_TYPE: Record<JudgeCategory, string> = {
+  span: "span_evaluation",
+  trace: "trace_evaluation",
+  session: "session_evaluation",
+};
+
+function clamp01(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(1, n));
+}
+
+function metricNeedsJudge(metric: MetricResult): metric is MetricResult & {
+  category: JudgeCategory;
+} {
+  if (
+    metric.category !== "span" &&
+    metric.category !== "trace" &&
+    metric.category !== "session"
+  ) {
+    return false;
+  }
+  return (
+    metric.detail === JUDGE_REQUIRED_DETAIL &&
+    LLM_JUDGED_METRICS[metric.category].has(metric.metric)
+  );
+}
+
+function safeString(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value === undefined || value === null) return "";
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function arrayFromMetadata(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map(safeString).filter(Boolean);
+  }
+  if (typeof value === "string" && value.trim()) {
+    return [value.trim()];
+  }
+  return [];
+}
+
+function buildPayload(params: {
+  category: JudgeCategory;
+  example?: ScoreLlmMetricsParams["example"];
+  goldenOutput: string;
+  agentOutput: string;
+  trace?: EvalTraceEvidence;
+  session?: EvalSessionEvidence;
+  transcript?: TranscriptMessage[];
+}): Record<string, unknown> {
+  const { category, example, goldenOutput, agentOutput, trace, session } =
+    params;
+  const spans = trace?.spans ?? [];
+  const userMessage = example?.input ?? "";
+  const context = example?.context ?? "";
+  const finalOutput = trace?.finalOutput ?? agentOutput;
+  const expectedOutput = trace?.expectedOutput ?? goldenOutput;
+
+  if (category === "span") {
+    return {
+      user_message: userMessage,
+      assistant_message: finalOutput,
+      expected_output: expectedOutput,
+      context_used: [
+        ...arrayFromMetadata(context),
+        ...arrayFromMetadata(trace?.metadata?.["context_used"]),
+      ],
+      schema: safeString(trace?.metadata?.["schema"]),
+      tool_calls: spans
+        .filter((span) => span.toolName || span.expectedToolName)
+        .map((span) => ({
+          tool_name: span.toolName ?? span.name,
+          arguments: span.toolArguments,
+          expected_tool_name: span.expectedToolName,
+          expected_arguments: span.expectedToolArguments,
+          result_summary: span.output,
+          error: span.error,
+        })),
+    };
+  }
+
+  if (category === "trace") {
+    return {
+      user_message: userMessage,
+      assistant_message: finalOutput,
+      expected_output: expectedOutput,
+      tool_call_sequence: spans
+        .map((span) => span.toolName ?? span.name)
+        .filter(Boolean),
+      reasoning_chain: arrayFromMetadata(trace?.metadata?.["reasoning_chain"]),
+      failure_mode: trace?.failureMode ?? "none",
+    };
+  }
+
+  const transcript =
+    params.transcript && params.transcript.length > 0
+      ? params.transcript
+      : [
+          { role: "user", content: userMessage },
+          { role: "assistant", content: finalOutput },
+        ];
+
+  return {
+    conversation_history: transcript,
+    user_message: userMessage,
+    assistant_message: finalOutput,
+    expected_output: expectedOutput,
+    prior_corrections:
+      (session?.userCorrections ?? 0) > 0
+        ? [`${session?.userCorrections} user correction(s)`]
+        : [],
+    traces: session?.traces ?? [],
+  };
+}
+
+function makeJudgeResult(params: {
+  source: MetricResult;
+  score: number;
+  label?: string | null;
+  reason?: string | null;
+  model: string;
+  overallConfidence: number | null;
+}): MetricResult {
+  const score = clamp01(params.score);
+  return {
+    ...params.source,
+    score,
+    passed: score >= PASS_THRESHOLD,
+    detail: params.reason ?? params.label ?? "LLM judge score",
+    labels: {
+      ...(params.source.labels ?? {}),
+      judge_model: params.model,
+      ...(params.label ? { judge_label: params.label } : {}),
+      ...(params.overallConfidence === null
+        ? {}
+        : { judge_confidence: String(params.overallConfidence) }),
+    },
+  };
+}
+
+function withJudgeFailure(metric: MetricResult, err: unknown): MetricResult {
+  const message = err instanceof Error ? err.message : String(err);
+  return {
+    ...metric,
+    detail: `LLM judge failed: ${message}`,
+  };
+}
+
+export async function scoreLlmJudgedMetrics(
+  params: ScoreLlmMetricsParams,
+): Promise<MetricResult[]> {
+  const { metrics, judgeClient } = params;
+  if (!judgeClient || !metrics.some(metricNeedsJudge)) return metrics;
+
+  let nextMetrics = [...metrics];
+
+  for (const category of ["span", "trace", "session"] as const) {
+    const candidates = nextMetrics.filter(
+      (metric) => metric.category === category && metricNeedsJudge(metric),
+    );
+    if (candidates.length === 0) continue;
+
+    const rubric = getRubric(RUBRIC_TASK_TYPE[category]);
+    if (!rubric) continue;
+
+    const candidateNames = new Set<string>(
+      candidates.map((metric) => metric.metric),
+    );
+    const payload = buildPayload({ ...params, category });
+    const createdAt = new Date();
+    const interactionId = newInteractionId();
+    const domainInteraction = {
+      id: interactionId,
+      timestamp: createdAt,
+      tenantId: null,
+      app: "ai-agent-eval",
+      env: (process.env["NODE_ENV"] === "production" ? "prod" : "dev") as InteractionEnv,
+      agentName: "inline-eval",
+      agentVersion: "inline",
+      modelName: "unknown",
+      modelVersion: null,
+      sessionId: params.session?.sessionId ?? null,
+      turnIndex: null,
+      taskType: RUBRIC_TASK_TYPE[category],
+      payload,
+    };
+
+    const prompt = rubric.buildPrompt(domainInteraction);
+
+    try {
+      const response = await judgeClient.judge({
+        rubric,
+        interaction: {
+          id: interactionId,
+          task_type: RUBRIC_TASK_TYPE[category],
+          env: domainInteraction.env,
+          app: domainInteraction.app,
+          agent_name: domainInteraction.agentName,
+          agent_version: domainInteraction.agentVersion,
+          model_name: domainInteraction.modelName,
+          model_version: domainInteraction.modelVersion,
+          payload,
+          created_at: createdAt,
+        },
+        prompt,
+      });
+
+      const judgedByMetric = new Map(
+        response.metrics
+          .filter((metric) => candidateNames.has(metric.metricName))
+          .map((metric) => [metric.metricName, metric] as const),
+      );
+
+      nextMetrics = nextMetrics.map((metric) => {
+        if (metric.category !== category || !candidateNames.has(metric.metric)) {
+          return metric;
+        }
+        const judged = judgedByMetric.get(metric.metric);
+        if (!judged) {
+          return {
+            ...metric,
+            detail: "LLM judge did not return this metric",
+          };
+        }
+        return makeJudgeResult({
+          source: metric,
+          score: judged.score,
+          label: judged.label,
+          reason: judged.reason,
+          model: response.model,
+          overallConfidence: response.overallConfidence,
+        });
+      });
+    } catch (err) {
+      nextMetrics = nextMetrics.map((metric) =>
+        metric.category === category && candidateNames.has(metric.metric)
+          ? withJudgeFailure(metric, err)
+          : metric,
+      );
+    }
+  }
+
+  return nextMetrics;
+}

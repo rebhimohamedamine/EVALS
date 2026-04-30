@@ -16,6 +16,7 @@ import type {
   EvalRunRow,
   InlineExecuteResponse,
   InlineOutput,
+  SessionMetricName,
 } from './types';
 
 function resolveGroundTruth(input: { groundTruth: string }): string {
@@ -146,6 +147,9 @@ export class EvalClient {
         chart: params.metrics.chart ?? [],
         tool: params.metrics.tool ?? [],
         overall: params.metrics.overall ?? [],
+        span: params.metrics.span ?? [],
+        trace: params.metrics.trace ?? [],
+        session: params.metrics.session ?? [],
       },
     });
     return run.id;
@@ -294,6 +298,7 @@ export class EvalClient {
     agentVersion: string;
     perTurnMetrics: BuiltInMetricsConfig;
     conversationMetrics?: ConversationMetricName[];
+    sessionMetrics?: SessionMetricName[];
   }): Promise<string> {
     const run = await this.post<ConversationEvalRunRow>('/evaluation/conversations/runs', {
       datasetId: params.datasetId,
@@ -303,8 +308,12 @@ export class EvalClient {
         chart: params.perTurnMetrics.chart ?? [],
         tool: params.perTurnMetrics.tool ?? [],
         overall: params.perTurnMetrics.overall ?? [],
+        span: params.perTurnMetrics.span ?? [],
+        trace: params.perTurnMetrics.trace ?? [],
+        session: params.perTurnMetrics.session ?? [],
       },
       conversationMetrics: params.conversationMetrics ?? [],
+      sessionMetrics: params.sessionMetrics ?? [],
     });
     return run.id;
   }
@@ -326,7 +335,9 @@ export class EvalClient {
         generatedOutput: turn.generatedOutput,
         durationMs: turn.durationMs,
         customMetrics: turn.customMetrics ?? [],
+        trace: turn.trace,
       })),
+      session: output.session,
     }));
 
     return this.post<ConversationInlineExecuteResponse>(
@@ -359,6 +370,8 @@ export class EvalClient {
       actualTools: output.actualTools,
       metadata: output.metadata,
       customMetrics: output.customMetrics ?? [],
+      trace: output.trace,
+      session: output.session,
     }));
 
     return this.post<InlineExecuteResponse>(

@@ -96,7 +96,7 @@ export class ExecuteEvaluationRunUseCase {
                 )
               ).output;
         const metrics = computeAllMetrics({
-          goldenOutput: example.groundTruth,
+          goldenOutput: example.goldenOutput,
           agentOutput: responseOutput,
           config: run.metrics,
         });

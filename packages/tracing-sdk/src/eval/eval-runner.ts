@@ -6,6 +6,7 @@ import type {
   EvalSuiteResult,
   InlineOutput,
   MetricScore,
+  EvalEvidenceResolver,
 } from './types';
 import { extractSqlFromText } from './sql-extract';
 
@@ -146,6 +147,21 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+async function resolveEvidence<T>(
+  resolver: EvalEvidenceResolver<T> | undefined,
+  generatedOutput: string,
+  input: string,
+): Promise<T | undefined> {
+  if (!resolver) return undefined;
+  if (typeof resolver === 'function') {
+    return (resolver as (generatedOutput: string, input: string) => T | undefined | Promise<T | undefined>)(
+      generatedOutput,
+      input,
+    );
+  }
+  return resolver;
+}
+
 // ─── evalSuite ────────────────────────────────────────────────────────────────
 
 /**
@@ -268,8 +284,16 @@ export async function evalSuite(
       // either the dataset name signals SQL/benchmark, or the golden output itself is SQL.
       const isSqlCase = isSqlLikeCase(datasetName, c.input, groundTruth);
       const finalOutputForBackend = isSqlCase ? extractSqlFromText(agentResult.output) : agentResult.output;
+      const trace = await resolveEvidence(c.trace, agentResult.output, c.input);
+      const session = await resolveEvidence(c.session, agentResult.output, c.input);
 
-      return { exampleId, generatedOutput: finalOutputForBackend, customMetrics: customScores };
+      return {
+        exampleId,
+        generatedOutput: finalOutputForBackend,
+        customMetrics: customScores,
+        ...(trace ? { trace } : {}),
+        ...(session ? { session } : {}),
+      };
     }),
   );
 

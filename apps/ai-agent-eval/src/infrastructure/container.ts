@@ -14,6 +14,10 @@ import { JsonFilePromptRepository } from "./persistence/json-file-prompt.reposit
 import { getDataDir } from "./persistence/json-file-store";
 import { HttpAgentExecutorAdapter } from "./adapters/http-agent-executor.adapter";
 import {
+  createLLMJudgeClient,
+  isLLMJudgeClientConfigured,
+} from "./adapters/llm-judge-client.adapter";
+import {
   CreateTraceUseCase,
   AddStepUseCase,
   CompleteTraceUseCase,
@@ -118,6 +122,9 @@ function buildContainer() {
     : new JsonFilePromptRepository();
 
   const agentExecutor = new HttpAgentExecutorAdapter();
+  const llmJudgeClient = isLLMJudgeClientConfigured()
+    ? createLLMJudgeClient()
+    : undefined;
 
   if (!databaseUrl) {
     console.warn(
@@ -152,7 +159,12 @@ function buildContainer() {
         datasetRepository,
       ),
       listEvaluationResults: new ListEvaluationResultsUseCase(evaluationRepository),
-      executeEvaluationInline: new ExecuteEvaluationInlineUseCase(datasetRepository, evaluationRepository, promptRepository),
+      executeEvaluationInline: new ExecuteEvaluationInlineUseCase(
+        datasetRepository,
+        evaluationRepository,
+        promptRepository,
+        llmJudgeClient,
+      ),
       compareVersions: new CompareVersionsUseCase(datasetRepository, evaluationRepository),
       // ── Conversation Evaluation ────────────────────────────────────────────
       createConversationDataset: new CreateConversationDatasetUseCase(
@@ -174,6 +186,7 @@ function buildContainer() {
       executeConversationEvalInline: new ExecuteConversationEvalInlineUseCase(
         conversationDatasetRepository,
         conversationEvaluationRepository,
+        llmJudgeClient,
       ),
       getConversationEvalRun: new GetConversationEvalRunUseCase(
         conversationEvaluationRepository,

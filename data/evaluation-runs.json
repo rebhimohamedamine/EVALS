@@ -1,0 +1,78 @@
+[
+  {
+    "id": "fd7d1029-5c0f-410f-9785-91538e2457eb",
+    "datasetId": "b269a335-fc15-4b95-a36e-df912467b14f",
+    "agentVersion": "ollama-cloud/minimax-m2.5",
+    "agentUrl": "inline://",
+    "metrics": {
+      "sql": [],
+      "chart": [],
+      "tool": [],
+      "overall": [
+        "task_completion",
+        "tool_correctness",
+        "plan_adherence",
+        "step_efficiency",
+        "string_similarity"
+      ],
+      "span": [
+        "instruction_adherence",
+        "latency_ms",
+        "retry_count",
+        "execution_success_rate",
+        "exception_rate"
+      ],
+      "trace": [
+        "execution_accuracy",
+        "soft_f1",
+        "time_to_final_answer_ms",
+        "failure_mode",
+        "recovery_success"
+      ],
+      "session": []
+    },
+    "status": "completed",
+    "errorMessage": null,
+    "createdAt": "2026-04-23T14:26:46.678Z",
+    "startedAt": "2026-04-23T14:27:57.795Z",
+    "completedAt": "2026-04-23T14:27:57.848Z"
+  },
+  {
+    "id": "86b968df-edfb-4322-873e-09a09e55b10a",
+    "datasetId": "b269a335-fc15-4b95-a36e-df912467b14f",
+    "agentVersion": "ollama-cloud/minimax-m2.5",
+    "agentUrl": "inline://",
+    "metrics": {
+      "sql": [],
+      "chart": [],
+      "tool": [],
+      "overall": [
+        "task_completion",
+        "tool_correctness",
+        "plan_adherence",
+        "step_efficiency",
+        "string_similarity"
+      ],
+      "span": [
+        "instruction_adherence",
+        "latency_ms",
+        "retry_count",
+        "execution_success_rate",
+        "exception_rate"
+      ],
+      "trace": [
+        "execution_accuracy",
+        "soft_f1",
+        "time_to_final_answer_ms",
+        "failure_mode",
+        "recovery_success"
+      ],
+      "session": []
+    },
+    "status": "completed",
+    "errorMessage": null,
+    "createdAt": "2026-04-23T14:43:39.988Z",
+    "startedAt": "2026-04-23T14:44:33.724Z",
+    "completedAt": "2026-04-23T14:44:33.794Z"
+  }
+]

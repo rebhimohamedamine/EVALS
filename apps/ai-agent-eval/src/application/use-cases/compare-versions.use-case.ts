@@ -112,7 +112,7 @@ export class CompareVersionsUseCase {
           exampleId: rA.exampleId,
           caseId: toOptionalString(example?.metadata?.["caseId"]),
           input: example?.input ?? null,
-          groundTruth: example?.groundTruth ?? null,
+          groundTruth: example?.goldenOutput ?? null,
           agentOutputA: rA.agentOutput ?? null,
           agentOutputB: rB?.agentOutput ?? null,
           scoreA: avgA,

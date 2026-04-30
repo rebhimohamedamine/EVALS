@@ -10,3 +10,10 @@ export type {
   BirdMetricResult,
   BirdSplit,
 } from './bird/types';
+export type {
+  SyntheticBenchmarkCase,
+  SyntheticBenchmarkDataset,
+  SyntheticBenchmarkDatasource,
+  SyntheticDifficulty,
+  SyntheticExpectedBehavior,
+} from './synthetic/types';

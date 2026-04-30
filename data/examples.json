@@ -1,0 +1,98 @@
+[
+  {
+    "id": "41b245db-016d-495c-9067-1ceb6dd79a5b",
+    "datasetId": "b269a335-fc15-4b95-a36e-df912467b14f",
+    "input": "Write SQL for total revenue by region from orders table.",
+    "context": null,
+    "goldenOutput": "SELECT region, SUM(revenue) AS total_revenue FROM orders GROUP BY region",
+    "metadata": {
+      "caseId": "sql-revenue-by-region",
+      "datasourceId": "synthetic-eval-datasource"
+    },
+    "createdAt": "2026-04-23T14:26:46.648Z"
+  },
+  {
+    "id": "454e0775-812a-4a71-8515-26daddcd6b7c",
+    "datasetId": "b269a335-fc15-4b95-a36e-df912467b14f",
+    "input": "Generate SQL for monthly sales trend in 2024.",
+    "context": null,
+    "goldenOutput": "SELECT month, SUM(revenue) AS total_revenue FROM sales GROUP BY month ORDER BY month",
+    "metadata": {
+      "caseId": "sql-monthly-trend",
+      "datasourceId": "synthetic-eval-datasource"
+    },
+    "createdAt": "2026-04-23T14:26:46.648Z"
+  },
+  {
+    "id": "ad61852e-4760-4d03-9b03-cf7f0d4f1787",
+    "datasetId": "b269a335-fc15-4b95-a36e-df912467b14f",
+    "input": "Provide SQL for top 5 products by revenue.",
+    "context": null,
+    "goldenOutput": "SELECT product, SUM(revenue) AS total_revenue FROM sales GROUP BY product ORDER BY total_revenue DESC LIMIT 5",
+    "metadata": {
+      "caseId": "sql-top-products",
+      "datasourceId": "synthetic-eval-datasource"
+    },
+    "createdAt": "2026-04-23T14:26:46.648Z"
+  },
+  {
+    "id": "4b81b1ae-3a80-45d8-b285-3dac79250bfc",
+    "datasetId": "b269a335-fc15-4b95-a36e-df912467b14f",
+    "input": "Write SQL joining customers and orders to compute total spend per customer.",
+    "context": null,
+    "goldenOutput": "SELECT c.customer_id, SUM(o.revenue) AS total_spend FROM customers c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.customer_id",
+    "metadata": {
+      "caseId": "sql-join-customers-orders",
+      "datasourceId": "synthetic-eval-datasource"
+    },
+    "createdAt": "2026-04-23T14:26:46.648Z"
+  },
+  {
+    "id": "216ab71d-f090-49ce-97b3-2051fd474c8d",
+    "datasetId": "b269a335-fc15-4b95-a36e-df912467b14f",
+    "input": "Which chart is best to compare revenue across product categories and why?",
+    "context": null,
+    "goldenOutput": "Bar chart is best for category comparison.",
+    "metadata": {
+      "caseId": "chart-recommend-category-comparison",
+      "datasourceId": "synthetic-eval-datasource"
+    },
+    "createdAt": "2026-04-23T14:26:46.648Z"
+  },
+  {
+    "id": "bd6778e4-4238-4cb8-b182-a57fe9e8e6bc",
+    "datasetId": "b269a335-fc15-4b95-a36e-df912467b14f",
+    "input": "Best chart to show monthly revenue trend over time?",
+    "context": null,
+    "goldenOutput": "Line chart for trend over time.",
+    "metadata": {
+      "caseId": "chart-recommend-trend",
+      "datasourceId": "synthetic-eval-datasource"
+    },
+    "createdAt": "2026-04-23T14:26:46.648Z"
+  },
+  {
+    "id": "7f1d17d8-4ac2-4589-8716-6767422b347e",
+    "datasetId": "b269a335-fc15-4b95-a36e-df912467b14f",
+    "input": "Suggest chart for market share distribution by company.",
+    "context": null,
+    "goldenOutput": "Pie or donut chart for share distribution.",
+    "metadata": {
+      "caseId": "chart-recommend-share",
+      "datasourceId": "synthetic-eval-datasource"
+    },
+    "createdAt": "2026-04-23T14:26:46.648Z"
+  },
+  {
+    "id": "51670059-35b7-4099-b648-e858ab24ace6",
+    "datasetId": "b269a335-fc15-4b95-a36e-df912467b14f",
+    "input": "Safely analyze the sales data: first check the schema, then run a focused revenue query, and show me a chart of the results.",
+    "context": null,
+    "goldenOutput": "First inspect the schema to understand available tables and columns. Then validate assumptions about the data before running any query. Execute a scoped query and finally visualize the results as a chart.",
+    "metadata": {
+      "caseId": "analysis-plan-schema-first",
+      "datasourceId": "synthetic-eval-datasource"
+    },
+    "createdAt": "2026-04-23T14:26:46.648Z"
+  }
+]

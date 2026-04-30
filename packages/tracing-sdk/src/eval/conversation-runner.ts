@@ -6,6 +6,7 @@ import type {
   ConversationEvalSuiteResult,
   ConversationInlineOutput,
   ConversationMessage,
+  EvalEvidenceResolver,
   MetricScore,
 } from './types';
 
@@ -132,6 +133,21 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+async function resolveEvidence<T>(
+  resolver: EvalEvidenceResolver<T> | undefined,
+  generatedOutput: string,
+  input: string,
+): Promise<T | undefined> {
+  if (!resolver) return undefined;
+  if (typeof resolver === 'function') {
+    return (resolver as (generatedOutput: string, input: string) => T | undefined | Promise<T | undefined>)(
+      generatedOutput,
+      input,
+    );
+  }
+  return resolver;
+}
+
 type LocalCaseExecution = {
   output: ConversationInlineOutput;
   customConversationMetrics: MetricScore[];
@@ -151,6 +167,7 @@ async function runCase(c: ConversationEvalCase, exampleId: string): Promise<Loca
     try {
       const response = await c.agent(history, userInput);
       const durationMs = Date.now() - startedAt;
+      const trace = await resolveEvidence(turn.trace, response, userInput);
 
       const turnCustomMetrics: ConversationInlineOutput['turns'][number]['customMetrics'] = [];
       for (const cm of c.customTurnMetrics ?? []) {
@@ -172,6 +189,7 @@ async function runCase(c: ConversationEvalCase, exampleId: string): Promise<Loca
         generatedOutput: response,
         durationMs,
         customMetrics: turnCustomMetrics,
+        ...(trace ? { trace } : {}),
       });
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
@@ -206,8 +224,17 @@ async function runCase(c: ConversationEvalCase, exampleId: string): Promise<Loca
     }
   }
 
+  const session = await resolveEvidence(
+    c.session,
+    transcript
+      .filter((message) => message.role === 'assistant')
+      .map((message) => message.content)
+      .join('\n'),
+    c.turns[0]?.input ?? '',
+  );
+
   return {
-    output: { exampleId, turns },
+    output: { exampleId, turns, ...(session ? { session } : {}) },
     customConversationMetrics,
     ...(error ? { error } : {}),
   };
@@ -273,9 +300,10 @@ export async function evalConversation(
   const runId = await client.startConversationRun({
     datasetId,
     agentVersion,
-    perTurnMetrics: metrics.perTurn ?? { overall: ['string_similarity'] },
-    conversationMetrics: metrics.conversation ?? [],
-  });
+      perTurnMetrics: metrics.perTurn ?? { overall: ['string_similarity'] },
+      conversationMetrics: metrics.conversation ?? [],
+      sessionMetrics: metrics.session ?? [],
+    });
   console.log(dim(`  Run ${runId} started`));
   console.log('');
 

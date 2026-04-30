@@ -55,6 +55,20 @@ function parseMetricResult(raw: unknown): MetricResult | null {
     score: r["score"],
     passed: r["passed"],
     ...(typeof r["detail"] === "string" ? { detail: r["detail"] } : {}),
+    ...(typeof r["level"] === "string" ? { level: r["level"] as MetricResult["level"] } : {}),
+    ...(typeof r["component"] === "string" ? { component: r["component"] as MetricResult["component"] } : {}),
+    ...(typeof r["kind"] === "string" ? { kind: r["kind"] as MetricResult["kind"] } : {}),
+    ...(
+      ["string", "number", "boolean"].includes(typeof r["value"])
+        ? { value: r["value"] as MetricResult["value"] }
+        : {}
+    ),
+    ...(typeof r["unit"] === "string" ? { unit: r["unit"] as MetricResult["unit"] } : {}),
+    ...(
+      r["labels"] && typeof r["labels"] === "object" && !Array.isArray(r["labels"])
+        ? { labels: r["labels"] as Record<string, string> }
+        : {}
+    ),
   };
 }
 
@@ -75,6 +89,15 @@ function parseMetricsConfig(raw: unknown): EvaluationMetricsConfig {
       : [],
     overall: Array.isArray(r["overall"])
       ? (r["overall"] as EvaluationMetricsConfig["overall"])
+      : [],
+    span: Array.isArray(r["span"])
+      ? (r["span"] as EvaluationMetricsConfig["span"])
+      : [],
+    trace: Array.isArray(r["trace"])
+      ? (r["trace"] as EvaluationMetricsConfig["trace"])
+      : [],
+    session: Array.isArray(r["session"])
+      ? (r["session"] as EvaluationMetricsConfig["session"])
       : [],
   };
 }

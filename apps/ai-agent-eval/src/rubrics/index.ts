@@ -233,10 +233,372 @@ const rubricsByTaskType: Record<string, Rubric> = {
   },
 };
 
+// ═══════════════════════════════════════════════════════════════════════
+// LLM-JUDGED METRICS RUBRICS
+// ═══════════════════════════════════════════════════════════════════════
+
+const LLM_JUDGE_SYSTEM_PROMPT = `You are a precise evaluation engine for scoring AI agent outputs.
+
+Your job:
+- Score each metric from 0.0 to 1.0 based on the provided criteria
+- Return ONLY valid JSON (no markdown, no extra text)
+- Be consistent: same input → same output
+- If evidence is insufficient, score 0.5 with label "uncertain"
+- If output is empty or critically flawed, score 0.0 with label "fail"
+
+Output schema:
+{
+  "model": "<judge model name>",
+  "overall_confidence": <number 0.0..1.0>,
+  "metrics": [
+    {
+      "metric_name": "<metric name>",
+      "score": <number 0.0..1.0>,
+      "label": "pass" | "fail" | "uncertain",
+      "reason": "<one sentence, criterion-linked>",
+      "details": { <any> }
+    }
+  ]
+}
+
+Bias controls:
+- Ignore information ordering
+- Ignore verbosity (concise correct answers are fine)
+- Do not infer missing context`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// FAITHFULNESS - Does the output accurately reflect the data/sources?
+// ═══════════════════════════════════════════════════════════════════════
+
+const FAITHFULNESS_CRITERIA = `
+Score guidelines for "faithfulness":
+- 1.0: Output accurately reflects all facts from source data
+- 0.75: Output reflects most facts with minor omissions
+- 0.5: Output has some factual errors or major omissions
+- 0.25: Output contains significant factual errors
+- 0.0: Output contradicts source data or is completely fabricated`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// RELEVANCE - Is the output relevant to the user query?
+// ═══════════════════════════════════════════════════════════════════════
+
+const RELEVANCE_CRITERIA = `
+Score guidelines for "relevance":
+- 1.0: Output directly addresses the user's question
+- 0.75: Output mostly addresses the question with minor tangents
+- 0.5: Output partially addresses the question
+- 0.25: Output mostly irrelevant to the question
+- 0.0: Output completely unrelated to the question`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// INSTRUCTION ADHERENCE - Did the agent follow the user's instructions?
+// ══════���════════════════════════════════════════════════════════════════
+
+const INSTRUCTION_ADHERENCE_CRITERIA = `
+Score guidelines for "instruction_adherence":
+- 1.0: All instructions followed correctly
+- 0.75: Most instructions followed, minor omissions
+- 0.5: Some instructions followed, some ignored
+- 0.25: Few instructions followed
+- 0.0: No instructions followed`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// TOOL SELECTION ACCURACY - Did the agent call the right tool?
+// ═══════════════════════════════════════════════════════════════════════
+
+const TOOL_SELECTION_CRITERIA = `
+Score guidelines for "tool_selection_accuracy":
+- 1.0: Correct tool selected for the task
+- 0.75: Acceptable alternative tool selected
+- 0.5: Wrong tool but still produced output
+- 0.25: Wrong tool, poor output
+- 0.0: No tool called or completely wrong tool`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// ARGUMENT CORRECTNESS - Are the tool arguments correct?
+// ═══════════════════════════════════════════════════════════════════════
+
+const ARGUMENT_CORRECTNESS_CRITERIA = `
+Score guidelines for "argument_correctness":
+- 1.0: All arguments correct and complete
+- 0.75: Minor argument errors
+- 0.5: Some incorrect arguments
+- 0.25: Mostly incorrect arguments
+- 0.0: All arguments incorrect`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// HALLUCINATION RATE - Does the output contain hallucinations?
+// ═══════════════════════════════════════════════════════════════════════
+
+const HALLUCINATION_CRITERIA = `
+Score guidelines for "hallucination_rate":
+- 1.0: No hallucinations, all facts verifiable
+- 0.75: Minor unverified claims
+- 0.5: Some unverified claims
+- 0.25: Many unverified claims
+- 0.0: Significant hallucinations or fabrications`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// REASONING QUALITY - Is the reasoning sound?
+// ═══════════════════════════════════════════════════════════════════════
+
+const REASONING_QUALITY_CRITERIA = `
+Score guidelines for "reasoning_quality":
+- 1.0: Sound reasoning, clear logic chain
+- 0.75: Mostly sound reasoning, minor gaps
+- 0.5: Some logic errors or gaps
+- 0.25: Significant reasoning flaws
+- 0.0: No reasoning or completely flawed`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// CONTEXT PRECISION - Did the agent use relevant context?
+// ════════════════════════════���══════════════════════════════════════════
+
+const CONTEXT_PRECISION_CRITERIA = `
+Score guidelines for "context_precision":
+- 1.0: Used only relevant context
+- 0.75: Mostly relevant, minimal noise
+- 0.5: Mixed relevant and irrelevant context
+- 0.25: Mostly irrelevant context
+- 0.0: No relevant context used`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// CONTEXT RECALL - Did the agent capture all needed context?
+// ═══════════════════════════════════════════════════════════════════════
+
+const CONTEXT_RECALL_CRITERIA = `
+Score guidelines for "context_recall":
+- 1.0: Captured all necessary context
+- 0.75: Captured most context, minor omissions
+- 0.5: Captured some context
+- 0.25: Missed most context
+- 0.0: No context captured`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// CONTEXT RETENTION (Session) - Does the agent remember earlier context?
+// ═══════════════════════════════════════════════════════════════════════
+
+const CONTEXT_RETENTION_CRITERIA = `
+Score guidelines for "context_retention":
+- 1.0: Remembered all relevant prior turns
+- 0.75: Remembered most prior context
+- 0.5: Some context lost
+- 0.25: Significant context forgotten
+- 0.0: No memory of prior turns`;
+
+const SESSION_SATISFACTION_CRITERIA = `
+Score guidelines for "session_satisfaction_proxy":
+- 1.0: The session is complete, useful, and likely satisfying to the user
+- 0.75: Mostly satisfying with minor gaps or friction
+- 0.5: Partially helpful but leaves important issues unresolved
+- 0.25: Low usefulness or repeated friction
+- 0.0: The session fails the user's goal`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// USER CORRECTION RECOVERY - Did the agent recover from user corrections?
+// ═══════════════════════════════════════════════════════════════════════
+
+const CORRECTION_RECOVERY_CRITERIA = `
+Score guidelines for "user_correction_recovery":
+- 1.0: Correctly addressed the correction
+- 0.75: Mostly addressed correction
+- 0.5: Partially addressed correction
+- 0.25: Ignored correction
+- 0.0: Made same error again`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// CONSISTENCY - Is the output consistent with itself/prior?
+// ═══════════════════════════════════════════════════════════════════════
+
+const CONSISTENCY_CRITERIA = `
+Score guidelines for "consistency":
+- 1.0: Fully consistent throughout
+- 0.75: Minor inconsistencies
+- 0.5: Some inconsistencies
+- 0.25: Significant inconsistencies
+- 0.0: Contradictory information`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// AGENTIC PLANNING QUALITY - Did the agent plan effectively?
+// ═══════════════════════════════════════════════════════════════════════
+
+const PLANNING_QUALITY_CRITERIA = `
+Score guidelines for "agentic_planning_quality":
+- 1.0: Clear, effective plan with logical steps
+- 0.75: Good plan, minor inefficiencies
+- 0.5: Some plan, but inefficient
+- 0.25: Poor planning
+- 0.0: No planning, random attempts`;
+
+// ═══════════════════════════════════════════════════════════════════════
+// COMPOSITE RUBRICS (combines multiple metrics)
+// ═══════════════════════════════════════════════════════════════════════
+
+export const SPAN_METRICS_RUBRIC: Rubric = {
+  id: "span_metrics_v1",
+  version: "1.0.0",
+  taskType: "span_evaluation",
+  metrics: [
+    { name: "faithfulness" },
+    { name: "relevance" },
+    { name: "instruction_adherence" },
+    { name: "tool_selection_accuracy" },
+    { name: "argument_correctness" },
+    { name: "hallucination_rate" },
+    { name: "reasoning_quality" },
+    { name: "context_precision" },
+    { name: "context_recall" },
+  ],
+  buildPrompt: (interaction) => {
+    const payload = interaction.payload as {
+      user_message?: string;
+      assistant_message?: string;
+      tool_calls?: Array<{
+        tool_name?: string;
+        arguments?: unknown;
+        result_summary?: string;
+        error?: string;
+      }>;
+      context_used?: string[];
+      schema?: string;
+    } | undefined;
+
+    const userMessage = payload?.user_message ?? "<empty>";
+    const assistantMessage = payload?.assistant_message ?? "<empty>";
+    const toolCalls = payload?.tool_calls ?? [];
+    const contextUsed = payload?.context_used ?? [];
+    const schema = payload?.schema ?? "";
+
+    const toolLines = toolCalls.map((t, i) => 
+      `${i + 1}. ${t.tool_name}: ${JSON.stringify(t.arguments)?.slice(0, 100)}`
+    ).join("\n");
+
+    const user = [
+      `Task type: span_evaluation`,
+      `Metrics: faithfulness, relevance, instruction_adherence, tool_selection_accuracy, argument_correctness, hallucination_rate, reasoning_quality, context_precision, context_recall`,
+      schema ? `Schema:\n${schema}` : "",
+      `Context used: ${contextUsed.join(", ") || "none"}`,
+      "",
+      `Tool calls:\n${toolLines || "none"}`,
+      "",
+      `User message:`,
+      userMessage,
+      "",
+      `Assistant output:`,
+      assistantMessage,
+    ].filter(Boolean).join("\n");
+
+    return {
+      system: LLM_JUDGE_SYSTEM_PROMPT,
+      user: user + FAITHFULNESS_CRITERIA + RELEVANCE_CRITERIA + INSTRUCTION_ADHERENCE_CRITERIA + TOOL_SELECTION_CRITERIA + ARGUMENT_CORRECTNESS_CRITERIA + HALLUCINATION_CRITERIA + REASONING_QUALITY_CRITERIA + CONTEXT_PRECISION_CRITERIA + CONTEXT_RECALL_CRITERIA
+    };
+  },
+};
+
+export const TRACE_METRICS_RUBRIC: Rubric = {
+  id: "trace_metrics_v1",
+  version: "1.0.0",
+  taskType: "trace_evaluation",
+  metrics: [
+    { name: "agentic_planning_quality" },
+  ],
+  buildPrompt: (interaction) => {
+    const payload = interaction.payload as {
+      user_message?: string;
+      assistant_message?: string;
+      tool_call_sequence?: string[];
+      reasoning_chain?: string[];
+    } | undefined;
+
+    const userMessage = payload?.user_message ?? "<empty>";
+    const assistantMessage = payload?.assistant_message ?? "<empty>";
+    const toolSequence = payload?.tool_call_sequence ?? [];
+    const reasoningChain = payload?.reasoning_chain ?? [];
+
+    const user = [
+      `Task type: trace_evaluation`,
+      `Metrics: agentic_planning_quality`,
+      "",
+      `User message:`,
+      userMessage,
+      "",
+      `Assistant output:`,
+      assistantMessage,
+      "",
+      `Tool call sequence:`,
+      toolSequence.join(" → "),
+      "",
+      `Reasoning chain:`,
+      reasoningChain.join("\n"),
+    ].filter(Boolean).join("\n");
+
+    return {
+      system: LLM_JUDGE_SYSTEM_PROMPT,
+      user: user + PLANNING_QUALITY_CRITERIA
+    };
+  },
+};
+
+export const SESSION_METRICS_RUBRIC: Rubric = {
+  id: "session_metrics_v1",
+  version: "1.0.0",
+  taskType: "session_evaluation",
+  metrics: [
+    { name: "session_satisfaction_proxy" },
+    { name: "context_retention" },
+    { name: "user_correction_recovery" },
+    { name: "consistency" },
+  ],
+  buildPrompt: (interaction) => {
+    const payload = interaction.payload as {
+      conversation_history?: Array<{ role: string; content: string }>;
+      user_message?: string;
+      assistant_message?: string;
+      prior_corrections?: string[];
+    } | undefined;
+
+    const history = payload?.conversation_history ?? [];
+    const userMessage = payload?.user_message ?? "<empty>";
+    const assistantMessage = payload?.assistant_message ?? "<empty>";
+    const priorCorrections = payload?.prior_corrections ?? [];
+
+    const historyText = history.slice(-5).map((h: { role: string; content: string }) =>
+      `${h.role}: ${h.content.slice(0, 150)}`
+    ).join("\n");
+
+    const user = [
+      `Task type: session_evaluation`,
+      `Metrics: session_satisfaction_proxy, context_retention, user_correction_recovery, consistency`,
+      "",
+      `Recent conversation (last 5 turns):`,
+      historyText,
+      "",
+      `Prior corrections addressed: ${priorCorrections.join(", ") || "none"}`,
+      "",
+      `Current user message:`,
+      userMessage,
+      "",
+      `Current assistant output:`,
+      assistantMessage,
+    ].filter(Boolean).join("\n");
+
+    return {
+      system: LLM_JUDGE_SYSTEM_PROMPT,
+      user: user + SESSION_SATISFACTION_CRITERIA + CONTEXT_RETENTION_CRITERIA + CORRECTION_RECOVERY_CRITERIA + CONSISTENCY_CRITERIA
+    };
+  },
+};
+
 export function getRubric(taskType: string): Rubric | null {
-  return rubricsByTaskType[taskType] ?? null;
+  const ALL_RUBRICS = {
+    ...rubricsByTaskType,
+    span_evaluation: SPAN_METRICS_RUBRIC,
+    trace_evaluation: TRACE_METRICS_RUBRIC,
+    session_evaluation: SESSION_METRICS_RUBRIC,
+  };
+  return ALL_RUBRICS[taskType] ?? null;
 }
 
 export function listRubrics(): Rubric[] {
-  return Object.values(rubricsByTaskType);
+  return [...Object.values(rubricsByTaskType), SPAN_METRICS_RUBRIC, TRACE_METRICS_RUBRIC, SESSION_METRICS_RUBRIC];
 }

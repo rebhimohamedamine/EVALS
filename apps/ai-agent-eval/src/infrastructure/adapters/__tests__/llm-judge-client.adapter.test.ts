@@ -24,9 +24,14 @@ describe("createLLMJudgeClient", () => {
     delete process.env.AZURE_API_KEY;
     delete process.env.AZURE_RESOURCE_NAME;
     delete process.env.AZURE_OPENAI_DEPLOYMENT;
+    delete process.env.EVAL_LLM_JUDGE_MODEL;
+    delete process.env.JUDGE_MODEL;
+    delete process.env.OLLAMA_CLOUD_MODEL;
+    delete process.env.DEFAULT_MODEL;
+    delete process.env.EVAL_MODEL;
 
     expect(() => createLLMJudgeClient()).toThrow(
-      "[judge] No judge configured. Set JUDGE_API_URL or AZURE_* env vars.",
+      "[judge] No judge configured. Set JUDGE_API_URL, AZURE_* env vars, or EVAL_LLM_JUDGE_MODEL/JUDGE_MODEL with Ollama env vars.",
     );
   });
 

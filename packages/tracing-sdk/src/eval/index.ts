@@ -4,6 +4,7 @@ export { EvalClient, EvalClientError } from './eval-client';
 export { evalSuite } from './eval-runner';
 export { evalConversation } from './conversation-runner';
 export { BirdBenchmark, BirdTask } from './benchmarks';
+export { generateSyntheticDataset } from './synthetic';
 export {
   EvalDataset,
   ConversationEvalDataset,
@@ -20,8 +21,19 @@ export type {
   ChartMetricName,
   ToolMetricName,
   OverallMetricName,
+  SpanMetricName,
+  TraceMetricName,
+  SessionMetricName,
   InlineOutput,
   InlineExecuteResponse,
+  EvalMetricLevel,
+  EvalMetricComponent,
+  EvalMetricKind,
+  EvalMetricUnit,
+  EvalSpanEvidence,
+  EvalTraceEvidence,
+  EvalSessionEvidence,
+  EvalEvidenceResolver,
   ConversationMessage,
   ConversationTurnSpec,
   ConversationMetricName,
@@ -46,6 +58,9 @@ export type {
   PullOptions,
 } from './eval-dataset';
 export type {
+  SyntheticPipelineOutput,
+} from './synthetic';
+export type {
   BirdBenchmarkMeta,
   BirdBenchmarkOptions,
   BirdCaseResult,
@@ -54,4 +69,17 @@ export type {
   BirdExample,
   BirdMetricResult,
   BirdSplit,
+  SyntheticBenchmarkCase,
+  SyntheticBenchmarkDataset,
+  SyntheticBenchmarkDatasource,
+  SyntheticDifficulty,
+  SyntheticExpectedBehavior,
 } from './benchmarks';
+export type {
+  SyntheticColumnSpec,
+  SyntheticColumnType,
+  SyntheticGenerationOptions,
+  SyntheticLlmConfig,
+  SyntheticSchemaSpec,
+  SyntheticTableSpec,
+} from './synthetic';

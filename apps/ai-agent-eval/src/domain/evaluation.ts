@@ -131,14 +131,155 @@ export const OVERALL_METRICS: OverallMetricName[] = [
   "plan_quality",
 ];
 
+export type SpanMetricName =
+  | "faithfulness"
+  | "relevance"
+  | "instruction_adherence"
+  | "tool_selection_accuracy"
+  | "argument_correctness"
+  | "hallucination_rate"
+  | "reasoning_quality"
+  | "context_precision"
+  | "context_recall"
+  | "execution_success_rate"
+  | "exception_rate"
+  | "runtime_ms"
+  | "latency_ms"
+  | "retry_count";
+
+export const SPAN_METRICS: SpanMetricName[] = [
+  "faithfulness",
+  "relevance",
+  "instruction_adherence",
+  "tool_selection_accuracy",
+  "argument_correctness",
+  "hallucination_rate",
+  "reasoning_quality",
+  "context_precision",
+  "context_recall",
+  "execution_success_rate",
+  "exception_rate",
+  "runtime_ms",
+  "latency_ms",
+  "retry_count",
+];
+
+export type TraceMetricName =
+  | "exact_match"
+  | "execution_accuracy"
+  | "valid_sql_rate"
+  | "soft_f1"
+  | "recovery_success"
+  | "cost_per_trace"
+  | "time_to_final_answer_ms"
+  | "failure_mode"
+  | "failure_recovery"
+  | "tool_efficiency"
+  | "agentic_planning_quality";
+
+export const TRACE_METRICS: TraceMetricName[] = [
+  "exact_match",
+  "execution_accuracy",
+  "valid_sql_rate",
+  "soft_f1",
+  "recovery_success",
+  "cost_per_trace",
+  "time_to_final_answer_ms",
+  "failure_mode",
+  "failure_recovery",
+  "tool_efficiency",
+  "agentic_planning_quality",
+];
+
+export type SessionMetricName =
+  | "task_completion_rate"
+  | "session_satisfaction_proxy"
+  | "cost_per_success"
+  | "session_success"
+  | "production_reliability"
+  | "long_session_stability"
+  | "consistency"
+  | "context_retention"
+  | "user_correction_recovery";
+
+export const SESSION_METRICS: SessionMetricName[] = [
+  "task_completion_rate",
+  "session_satisfaction_proxy",
+  "cost_per_success",
+  "session_success",
+  "production_reliability",
+  "long_session_stability",
+  "consistency",
+  "context_retention",
+  "user_correction_recovery",
+];
+
+export type EvalMetricLevel = "span" | "trace" | "session";
+export type EvalMetricComponent = "llm" | "code" | "system";
+export type EvalMetricKind = "score" | "measurement" | "classification";
+export type EvalMetricUnit = "ms" | "usd" | "count" | "ratio" | "label";
+
+export type EvalSpanEvidence = {
+  spanId?: string;
+  parentSpanId?: string;
+  name: string;
+  component: EvalMetricComponent;
+  input?: string;
+  output?: string;
+  expectedOutput?: string;
+  toolName?: string;
+  toolArguments?: unknown;
+  expectedToolName?: string;
+  expectedToolArguments?: unknown;
+  startedAt?: string;
+  endedAt?: string;
+  latencyMs?: number;
+  runtimeMs?: number;
+  retryCount?: number;
+  error?: string;
+  metadata?: Record<string, unknown>;
+};
+
+export type EvalTraceEvidence = {
+  traceId?: string;
+  spans?: EvalSpanEvidence[];
+  totalLatencyMs?: number;
+  costUsd?: number;
+  finalOutput?: string;
+  expectedOutput?: string;
+  failureMode?: string;
+  metadata?: Record<string, unknown>;
+};
+
+export type EvalSessionEvidence = {
+  sessionId?: string;
+  traces?: EvalTraceEvidence[];
+  turnCount?: number;
+  totalCostUsd?: number;
+  userCorrections?: number;
+  completed?: boolean;
+  metadata?: Record<string, unknown>;
+};
+
 // ─── Unified metric name + category ──────────────────────────────────────────
 
-export type MetricCategory = "sql" | "chart" | "tool" | "overall" | "custom";
+export type MetricCategory =
+  | "sql"
+  | "chart"
+  | "tool"
+  | "overall"
+  | "span"
+  | "trace"
+  | "session"
+  | "custom";
 export type MetricName =
   | SqlMetricName
   | ChartMetricName
   | ToolMetricName
-  | OverallMetricName;
+  | OverallMetricName
+  | SpanMetricName
+  | TraceMetricName
+  | SessionMetricName;
 
 /** Config object that declares which metrics to run, grouped by category. */
 export type EvaluationMetricsConfig = {
@@ -146,6 +287,9 @@ export type EvaluationMetricsConfig = {
   readonly chart: ReadonlyArray<ChartMetricName>;
   readonly tool: ReadonlyArray<ToolMetricName>;
   readonly overall: ReadonlyArray<OverallMetricName>;
+  readonly span: ReadonlyArray<SpanMetricName>;
+  readonly trace: ReadonlyArray<TraceMetricName>;
+  readonly session: ReadonlyArray<SessionMetricName>;
 };
 
 export const EMPTY_METRICS_CONFIG: EvaluationMetricsConfig = {
@@ -153,6 +297,9 @@ export const EMPTY_METRICS_CONFIG: EvaluationMetricsConfig = {
   chart: [],
   tool: [],
   overall: [],
+  span: [],
+  trace: [],
+  session: [],
 };
 
 export type EvaluationRunStatus =
@@ -200,9 +347,15 @@ export type EvaluationRun = {
 export type MetricResult = {
   readonly metric: MetricName;
   readonly category: MetricCategory;
-  readonly score: number; // 0–1
+  readonly score: number; // 0-1
   readonly passed: boolean;
   readonly detail?: string; // human-readable explanation
+  readonly level?: EvalMetricLevel;
+  readonly component?: EvalMetricComponent;
+  readonly kind?: EvalMetricKind;
+  readonly value?: number | string | boolean;
+  readonly unit?: EvalMetricUnit;
+  readonly labels?: Record<string, string>;
 };
 
 export type EvaluationResult = {
@@ -276,6 +429,9 @@ export function createEvaluationRun(
       chart: params.metrics.chart ?? [],
       tool: params.metrics.tool ?? [],
       overall: params.metrics.overall ?? [],
+      span: params.metrics.span ?? [],
+      trace: params.metrics.trace ?? [],
+      session: params.metrics.session ?? [],
     },
     status: "pending",
     errorMessage: null,
@@ -1052,12 +1208,495 @@ export function computeOverallMetrics(
   });
 }
 
+// ─── Span / trace / session metric computation ───────────────────────────────
+
+function avgMetric(nums: number[]): number {
+  if (nums.length === 0) return 0;
+  return nums.reduce((sum, n) => sum + n, 0) / nums.length;
+}
+
+function optionalNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function measurementMetric(
+  metric: MetricName,
+  category: Extract<MetricCategory, "span" | "trace" | "session">,
+  value: number,
+  unit: EvalMetricUnit,
+  detail?: string,
+): MetricResult {
+  return {
+    metric,
+    category,
+    level: category,
+    component: category === "span" ? "code" : "system",
+    kind: "measurement",
+    score: 1,
+    passed: true,
+    value,
+    unit,
+    ...(detail ? { detail } : {}),
+  };
+}
+
+function unsupportedJudgeMetric(
+  metric: MetricName,
+  category: Extract<MetricCategory, "span" | "trace" | "session">,
+  component: EvalMetricComponent = "llm",
+): MetricResult {
+  return {
+    metric,
+    category,
+    level: category,
+    component,
+    kind: "score",
+    score: 0,
+    passed: false,
+    detail: "Metric requires LLM judge execution",
+  };
+}
+
+function noEvidenceMetric(
+  metric: MetricName,
+  category: Extract<MetricCategory, "span" | "trace" | "session">,
+): MetricResult {
+  return {
+    metric,
+    category,
+    level: category,
+    component: "system",
+    kind: "score",
+    score: 0,
+    passed: false,
+    detail: "No execution evidence supplied",
+  };
+}
+
+function tokenF1(expected: string, actual: string): number {
+  const expectedTokens = extractKeywords(expected);
+  const actualTokens = extractKeywords(actual);
+  if (expectedTokens.length === 0) return actualTokens.length > 0 ? 1 : 0;
+  if (actualTokens.length === 0) return 0;
+
+  const actualCounts = new Map<string, number>();
+  for (const token of actualTokens) {
+    actualCounts.set(token, (actualCounts.get(token) ?? 0) + 1);
+  }
+
+  let overlap = 0;
+  for (const token of expectedTokens) {
+    const count = actualCounts.get(token) ?? 0;
+    if (count <= 0) continue;
+    overlap += 1;
+    actualCounts.set(token, count - 1);
+  }
+
+  const precision = overlap / actualTokens.length;
+  const recall = overlap / expectedTokens.length;
+  if (precision + recall === 0) return 0;
+  return (2 * precision * recall) / (precision + recall);
+}
+
+function expectedToolSpans(
+  spans: ReadonlyArray<EvalSpanEvidence>,
+): EvalSpanEvidence[] {
+  return spans.filter((span) => Boolean(span.expectedToolName));
+}
+
+function jsonFingerprint(value: unknown): string {
+  if (value === undefined) return "";
+  try {
+    return JSON.stringify(value, Object.keys(value as object).sort());
+  } catch {
+    return String(value);
+  }
+}
+
+function hasValidSqlText(text: string): boolean {
+  return isSqlSyntaxValid(text);
+}
+
+export function computeSpanMetrics(params: {
+  spans: ReadonlyArray<EvalSpanEvidence>;
+  metrics: ReadonlyArray<SpanMetricName>;
+}): MetricResult[] {
+  const { spans, metrics } = params;
+
+  return metrics.map((metric): MetricResult => {
+    if (spans.length === 0) return noEvidenceMetric(metric, "span");
+
+    switch (metric) {
+      case "execution_success_rate": {
+        const successes = spans.filter((span) => !span.error).length;
+        const score = successes / spans.length;
+        return {
+          metric,
+          category: "span",
+          level: "span",
+          component: "code",
+          kind: "score",
+          score,
+          passed: score >= PASS_THRESHOLD,
+          value: score,
+          unit: "ratio",
+          detail: `${successes}/${spans.length} span(s) succeeded`,
+        };
+      }
+      case "exception_rate": {
+        const failures = spans.filter((span) => Boolean(span.error)).length;
+        const value = failures / spans.length;
+        const score = clamp01(1 - value);
+        return {
+          metric,
+          category: "span",
+          level: "span",
+          component: "code",
+          kind: "score",
+          score,
+          passed: score >= PASS_THRESHOLD,
+          value,
+          unit: "ratio",
+          detail: `${failures}/${spans.length} span(s) errored`,
+        };
+      }
+      case "latency_ms": {
+        const values = spans
+          .map((span) => optionalNumber(span.latencyMs))
+          .filter((value): value is number => value !== null);
+        return measurementMetric(
+          metric,
+          "span",
+          Math.round(avgMetric(values)),
+          "ms",
+          values.length ? `average across ${values.length} span(s)` : "no latency values supplied",
+        );
+      }
+      case "runtime_ms": {
+        const values = spans
+          .map((span) => optionalNumber(span.runtimeMs))
+          .filter((value): value is number => value !== null);
+        return measurementMetric(
+          metric,
+          "span",
+          Math.round(avgMetric(values)),
+          "ms",
+          values.length ? `average across ${values.length} span(s)` : "no runtime values supplied",
+        );
+      }
+      case "retry_count": {
+        const value = spans.reduce(
+          (sum, span) => sum + Math.max(0, optionalNumber(span.retryCount) ?? 0),
+          0,
+        );
+        return measurementMetric(metric, "span", value, "count");
+      }
+      case "tool_selection_accuracy": {
+        const expected = expectedToolSpans(spans);
+        if (expected.length === 0) {
+          return noEvidenceMetric(metric, "span");
+        }
+        const matched = expected.filter(
+          (span) => span.toolName === span.expectedToolName,
+        ).length;
+        const score = matched / expected.length;
+        return {
+          metric,
+          category: "span",
+          level: "span",
+          component: "llm",
+          kind: "score",
+          score,
+          passed: score >= PASS_THRESHOLD,
+          detail: `${matched}/${expected.length} expected tool selection(s) matched`,
+        };
+      }
+      case "argument_correctness": {
+        const expected = expectedToolSpans(spans).filter(
+          (span) => span.expectedToolArguments !== undefined,
+        );
+        if (expected.length === 0) {
+          return noEvidenceMetric(metric, "span");
+        }
+        const matched = expected.filter(
+          (span) =>
+            jsonFingerprint(span.toolArguments) ===
+            jsonFingerprint(span.expectedToolArguments),
+        ).length;
+        const score = matched / expected.length;
+        return {
+          metric,
+          category: "span",
+          level: "span",
+          component: "llm",
+          kind: "score",
+          score,
+          passed: score >= PASS_THRESHOLD,
+          detail: `${matched}/${expected.length} expected tool argument set(s) matched`,
+        };
+      }
+      case "faithfulness":
+      case "relevance":
+      case "instruction_adherence":
+      case "hallucination_rate":
+      case "reasoning_quality":
+      case "context_precision":
+      case "context_recall":
+        return unsupportedJudgeMetric(metric, "span", "llm");
+    }
+  });
+}
+
+export function computeTraceMetrics(params: {
+  goldenOutput: string;
+  agentOutput: string;
+  trace?: EvalTraceEvidence;
+  metrics: ReadonlyArray<TraceMetricName>;
+}): MetricResult[] {
+  const { goldenOutput, agentOutput, trace, metrics } = params;
+  const finalOutput = trace?.finalOutput ?? agentOutput;
+  const expectedOutput = trace?.expectedOutput ?? goldenOutput;
+  const spans = trace?.spans ?? [];
+
+  return metrics.map((metric): MetricResult => {
+    switch (metric) {
+      case "exact_match": {
+        const score = normalise(expectedOutput) === normalise(finalOutput) ? 1 : 0;
+        return {
+          metric,
+          category: "trace",
+          level: "trace",
+          component: "system",
+          kind: "score",
+          score,
+          passed: score === 1,
+        };
+      }
+      case "soft_f1": {
+        const score = tokenF1(expectedOutput, finalOutput);
+        return {
+          metric,
+          category: "trace",
+          level: "trace",
+          component: "system",
+          kind: "score",
+          score,
+          passed: score >= PASS_THRESHOLD,
+        };
+      }
+      case "valid_sql_rate": {
+        const candidates = [finalOutput, ...spans.map((span) => span.output ?? "")]
+          .map((text) => text.trim())
+          .filter(Boolean);
+        if (candidates.length === 0) return noEvidenceMetric(metric, "trace");
+        const valid = candidates.filter(hasValidSqlText).length;
+        const score = valid / candidates.length;
+        return {
+          metric,
+          category: "trace",
+          level: "trace",
+          component: "system",
+          kind: "score",
+          score,
+          passed: score >= PASS_THRESHOLD,
+          detail: `${valid}/${candidates.length} SQL candidate(s) valid`,
+        };
+      }
+      case "time_to_final_answer_ms": {
+        const value = optionalNumber(trace?.totalLatencyMs) ?? 0;
+        return measurementMetric(metric, "trace", Math.round(value), "ms");
+      }
+      case "cost_per_trace": {
+        const value = optionalNumber(trace?.costUsd) ?? 0;
+        return measurementMetric(metric, "trace", value, "usd");
+      }
+      case "failure_mode": {
+        const value = trace?.failureMode?.trim() || "none";
+        const passed = value === "none";
+        return {
+          metric,
+          category: "trace",
+          level: "trace",
+          component: "system",
+          kind: "classification",
+          score: passed ? 1 : 0,
+          passed,
+          value,
+          unit: "label",
+        };
+      }
+      case "recovery_success":
+      case "failure_recovery": {
+        const hadFailure = Boolean(trace?.failureMode && trace.failureMode !== "none") ||
+          spans.some((span) => Boolean(span.error));
+        const recovered = hadFailure ? finalOutput.trim().length > 0 : true;
+        return {
+          metric,
+          category: "trace",
+          level: "trace",
+          component: "system",
+          kind: "score",
+          score: recovered ? 1 : 0,
+          passed: recovered,
+          detail: hadFailure
+            ? "failure evidence present; final output used as recovery signal"
+            : "no failure evidence present",
+        };
+      }
+      case "tool_efficiency": {
+        const toolSpans = spans.filter((span) => span.toolName);
+        if (toolSpans.length === 0) return noEvidenceMetric(metric, "trace");
+        const failedTools = toolSpans.filter((span) => Boolean(span.error)).length;
+        const retries = toolSpans.reduce(
+          (sum, span) => sum + Math.max(0, optionalNumber(span.retryCount) ?? 0),
+          0,
+        );
+        const score = clamp01(1 - failedTools / toolSpans.length - retries * 0.05);
+        return {
+          metric,
+          category: "trace",
+          level: "trace",
+          component: "system",
+          kind: "score",
+          score,
+          passed: score >= PASS_THRESHOLD,
+          detail: `${toolSpans.length} tool span(s), ${failedTools} failure(s), ${retries} retry/retries`,
+        };
+      }
+      case "execution_accuracy": {
+        const exact = normalise(expectedOutput) === normalise(finalOutput);
+        const f1 = tokenF1(expectedOutput, finalOutput);
+        const score = exact ? 1 : f1;
+        return {
+          metric,
+          category: "trace",
+          level: "trace",
+          component: "system",
+          kind: "score",
+          score,
+          passed: score >= PASS_THRESHOLD,
+          detail: exact ? "exact output match" : "token F1 fallback",
+        };
+      }
+      case "agentic_planning_quality":
+        return unsupportedJudgeMetric(metric, "trace", "llm");
+    }
+  });
+}
+
+export function computeSessionMetrics(params: {
+  session?: EvalSessionEvidence;
+  metrics: ReadonlyArray<SessionMetricName>;
+}): MetricResult[] {
+  const { session, metrics } = params;
+  const traces = session?.traces ?? [];
+
+  return metrics.map((metric): MetricResult => {
+    if (!session) return noEvidenceMetric(metric, "session");
+
+    switch (metric) {
+      case "session_success": {
+        const passed = session.completed !== false &&
+          traces.every((trace) => !trace.failureMode || trace.failureMode === "none");
+        return {
+          metric,
+          category: "session",
+          level: "session",
+          component: "system",
+          kind: "score",
+          score: passed ? 1 : 0,
+          passed,
+        };
+      }
+      case "task_completion_rate": {
+        const completed = traces.length > 0
+          ? traces.filter((trace) => (trace.finalOutput ?? "").trim().length > 0).length / traces.length
+          : session.completed
+            ? 1
+            : 0;
+        return {
+          metric,
+          category: "session",
+          level: "session",
+          component: "system",
+          kind: "score",
+          score: completed,
+          passed: completed >= PASS_THRESHOLD,
+          value: completed,
+          unit: "ratio",
+        };
+      }
+      case "cost_per_success": {
+        const value = optionalNumber(session.totalCostUsd) ??
+          traces.reduce((sum, trace) => sum + (optionalNumber(trace.costUsd) ?? 0), 0);
+        return measurementMetric(metric, "session", value, "usd");
+      }
+      case "production_reliability": {
+        const total = Math.max(traces.length, 1);
+        const reliable = traces.filter(
+          (trace) => !trace.failureMode || trace.failureMode === "none",
+        ).length;
+        const score = reliable / total;
+        return {
+          metric,
+          category: "session",
+          level: "session",
+          component: "system",
+          kind: "score",
+          score,
+          passed: score >= PASS_THRESHOLD,
+          detail: `${reliable}/${total} trace(s) without failure mode`,
+        };
+      }
+      case "long_session_stability": {
+        const turnCount = Math.max(0, optionalNumber(session.turnCount) ?? traces.length);
+        const failures = traces.filter(
+          (trace) => trace.failureMode && trace.failureMode !== "none",
+        ).length;
+        const score = turnCount === 0 ? 0 : clamp01(1 - failures / Math.max(turnCount, 1));
+        return {
+          metric,
+          category: "session",
+          level: "session",
+          component: "system",
+          kind: "score",
+          score,
+          passed: score >= PASS_THRESHOLD,
+          detail: `turns=${turnCount}, failures=${failures}`,
+        };
+      }
+      case "user_correction_recovery": {
+        const corrections = Math.max(0, optionalNumber(session.userCorrections) ?? 0);
+        const passed = corrections === 0 || session.completed !== false;
+        return {
+          metric,
+          category: "session",
+          level: "session",
+          component: "llm",
+          kind: "score",
+          score: passed ? 1 : 0,
+          passed,
+          value: corrections,
+          unit: "count",
+          detail: `${corrections} user correction(s) observed`,
+        };
+      }
+      case "session_satisfaction_proxy":
+      case "consistency":
+      case "context_retention":
+        return unsupportedJudgeMetric(metric, "session", "llm");
+    }
+  });
+}
+
 // ─── Unified compute (all categories) ────────────────────────────────────────
 
 export type ComputeAllMetricsParams = {
   goldenOutput: string;
   agentOutput: string;
   config: EvaluationMetricsConfig;
+  trace?: EvalTraceEvidence;
+  session?: EvalSessionEvidence;
 };
 
 export function computeAllMetrics(
@@ -1069,6 +1708,20 @@ export function computeAllMetrics(
     ...computeChartMetrics(goldenOutput, agentOutput, config.chart),
     ...computeToolMetrics(goldenOutput, agentOutput, config.tool),
     ...computeOverallMetrics(goldenOutput, agentOutput, config.overall),
+    ...computeSpanMetrics({
+      spans: params.trace?.spans ?? [],
+      metrics: config.span,
+    }),
+    ...computeTraceMetrics({
+      goldenOutput,
+      agentOutput,
+      trace: params.trace,
+      metrics: config.trace,
+    }),
+    ...computeSessionMetrics({
+      session: params.session,
+      metrics: config.session,
+    }),
   ];
 }
 

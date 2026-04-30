@@ -10,12 +10,16 @@ import type {
   MetricCategory,
   MetricName,
   MetricResult,
+  EvalTraceEvidence,
+  EvalSessionEvidence,
 } from "../../domain/evaluation";
 import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
 import { EvaluationRunNotFoundError } from "../evaluation-errors";
 import type { PostgresPromptRepository } from "../../infrastructure/persistence/postgres-prompt.repository";
 import type { JsonFilePromptRepository } from "../../infrastructure/persistence/json-file-prompt.repository";
+import type { LLMJudgeClient } from "./judge-interaction.use-case";
+import { scoreLlmJudgedMetrics } from "./score-llm-metrics";
 
 type PromptRepo = PostgresPromptRepository | JsonFilePromptRepository;
 
@@ -38,6 +42,8 @@ export type InlineOutput = {
     passed: boolean;
     detail?: string;
   }[];
+  trace?: EvalTraceEvidence;
+  session?: EvalSessionEvidence;
 };
 
 export type ExecuteEvaluationInlineCommand = {
@@ -74,6 +80,7 @@ export class ExecuteEvaluationInlineUseCase {
     private readonly datasetRepo: DatasetRepository,
     private readonly evalRepo: EvaluationRepository,
     private readonly promptRepo?: PromptRepo,
+    private readonly llmJudgeClient?: LLMJudgeClient,
   ) {}
 
   async execute(
@@ -86,8 +93,9 @@ export class ExecuteEvaluationInlineUseCase {
 
     // Fetch all examples upfront for golden output lookup
     const examples = await this.datasetRepo.listExamples(run.datasetId);
+    const exampleMap = new Map(examples.map((e) => [e.id as string, e]));
     const goldenMap = new Map<string, string>(
-      examples.map((e) => [e.id, e.groundTruth]),
+      examples.map((e) => [e.id, e.goldenOutput]),
     );
 
     await this.evalRepo.updateRunStatus(runId, "running", {
@@ -109,6 +117,17 @@ export class ExecuteEvaluationInlineUseCase {
           goldenOutput: golden,
           agentOutput: generatedOutput,
           config: run.metrics,
+          trace: output.trace,
+          session: output.session,
+        });
+        builtInMetrics = await scoreLlmJudgedMetrics({
+          metrics: builtInMetrics,
+          judgeClient: this.llmJudgeClient,
+          example: exampleMap.get(output.exampleId),
+          goldenOutput: golden,
+          agentOutput: generatedOutput,
+          trace: output.trace,
+          session: output.session,
         });
       } catch {
         /* swallow — continue with custom metrics only */

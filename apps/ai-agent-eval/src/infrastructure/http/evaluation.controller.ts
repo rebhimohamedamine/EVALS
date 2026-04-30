@@ -131,6 +131,46 @@ const overallMetricSchema = z.enum([
   "plan_adherence",
   "plan_quality",
 ]);
+const spanMetricSchema = z.enum([
+  "faithfulness",
+  "relevance",
+  "instruction_adherence",
+  "tool_selection_accuracy",
+  "argument_correctness",
+  "hallucination_rate",
+  "reasoning_quality",
+  "context_precision",
+  "context_recall",
+  "execution_success_rate",
+  "exception_rate",
+  "runtime_ms",
+  "latency_ms",
+  "retry_count",
+]);
+const traceMetricSchema = z.enum([
+  "exact_match",
+  "execution_accuracy",
+  "valid_sql_rate",
+  "soft_f1",
+  "recovery_success",
+  "cost_per_trace",
+  "time_to_final_answer_ms",
+  "failure_mode",
+  "failure_recovery",
+  "tool_efficiency",
+  "agentic_planning_quality",
+]);
+const sessionMetricSchema = z.enum([
+  "task_completion_rate",
+  "session_satisfaction_proxy",
+  "cost_per_success",
+  "session_success",
+  "production_reliability",
+  "long_session_stability",
+  "consistency",
+  "context_retention",
+  "user_correction_recovery",
+]);
 const traceOverallMetricSchema = z.enum([
   "correctness",
   "reasoning",
@@ -199,6 +239,9 @@ const startRunSchema = z.object({
         .array(overallMetricSchema)
         .optional()
         .default(["exact_match", "string_similarity"]),
+      span: z.array(spanMetricSchema).optional().default([]),
+      trace: z.array(traceMetricSchema).optional().default([]),
+      session: z.array(sessionMetricSchema).optional().default([]),
     })
     .optional()
     .default({
@@ -206,6 +249,9 @@ const startRunSchema = z.object({
       chart: [],
       tool: [],
       overall: ["exact_match", "string_similarity"],
+      span: [],
+      trace: [],
+      session: [],
     }),
 });
 
@@ -224,6 +270,9 @@ const assessDatasetQualitySchema = z.object({
           "step_efficiency",
           "string_similarity",
         ]),
+      span: z.array(spanMetricSchema).optional().default([]),
+      trace: z.array(traceMetricSchema).optional().default([]),
+      session: z.array(sessionMetricSchema).optional().default([]),
     })
     .optional()
     .default({
@@ -236,6 +285,9 @@ const assessDatasetQualitySchema = z.object({
         "step_efficiency",
         "string_similarity",
       ],
+      span: [],
+      trace: [],
+      session: [],
     }),
 });
 
@@ -246,12 +298,30 @@ const conversationMetricSchema = z.enum([
   "turn_consistency",
   "no_contradictions",
   "length_efficiency",
+  "task_completion_rate",
+  "session_satisfaction_proxy",
+  "cost_per_success",
+  "session_success",
+  "production_reliability",
+  "long_session_stability",
+  "consistency",
+  "user_correction_recovery",
 ]);
 
-const conversationTurnSchema = z.object({
-  userMessage: z.string().min(1),
-  goldenResponse: z.string().nullable().optional().default(null),
-});
+const conversationTurnSchema = z
+  .object({
+    userMessage: z.string().min(1).optional(),
+    input: z.string().min(1).optional(),
+    goldenResponse: z.string().nullable().optional(),
+    groundTruth: z.string().nullable().optional(),
+  })
+  .transform((value) => ({
+    userMessage: value.userMessage ?? value.input ?? "",
+    goldenResponse: value.goldenResponse ?? value.groundTruth ?? null,
+  }))
+  .refine((value) => value.userMessage.trim().length > 0, {
+    message: "Each conversation turn requires userMessage or input",
+  });
 
 const createConversationDatasetSchema = z.object({
   projectId: z.string().min(1).optional(),
@@ -264,7 +334,7 @@ const uploadConversationExamplesSchema = z.object({
     .array(
       z.object({
         turns: z.array(conversationTurnSchema).min(1),
-        metadata: z.record(z.string(), z.string()).optional(),
+        metadata: z.record(z.string(), z.unknown()).optional(),
       }),
     )
     .min(1),
@@ -279,11 +349,67 @@ const startConversationRunSchema = z.object({
       chart: z.array(chartMetricSchema).optional().default([]),
       tool: z.array(toolMetricSchema).optional().default([]),
       overall: z.array(overallMetricSchema).optional().default([]),
+      span: z.array(spanMetricSchema).optional().default([]),
+      trace: z.array(traceMetricSchema).optional().default([]),
+      session: z.array(sessionMetricSchema).optional().default([]),
     })
     .optional()
-    .default({ sql: [], chart: [], tool: [], overall: [] }),
+    .default({ sql: [], chart: [], tool: [], overall: [], span: [], trace: [], session: [] }),
   conversationMetrics: z.array(conversationMetricSchema).optional().default([]),
+  sessionMetrics: z.array(sessionMetricSchema).optional().default([]),
 });
+
+const evalSpanEvidenceSchema = z.object({
+  spanId: z.string().optional(),
+  parentSpanId: z.string().optional(),
+  name: z.string().min(1),
+  component: z.enum(["llm", "code", "system"]),
+  input: z.string().optional(),
+  output: z.string().optional(),
+  expectedOutput: z.string().optional(),
+  toolName: z.string().optional(),
+  toolArguments: z.unknown().optional(),
+  expectedToolName: z.string().optional(),
+  expectedToolArguments: z.unknown().optional(),
+  startedAt: z.string().optional(),
+  endedAt: z.string().optional(),
+  latencyMs: z.number().nonnegative().optional(),
+  runtimeMs: z.number().nonnegative().optional(),
+  retryCount: z.number().nonnegative().optional(),
+  error: z.string().optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+});
+
+const evalTraceEvidenceSchema = z.object({
+  traceId: z.string().optional(),
+  spans: z.array(evalSpanEvidenceSchema).optional(),
+  totalLatencyMs: z.number().nonnegative().optional(),
+  costUsd: z.number().nonnegative().optional(),
+  finalOutput: z.string().optional(),
+  expectedOutput: z.string().optional(),
+  failureMode: z.string().optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+});
+
+const evalSessionEvidenceSchema: z.ZodType<{
+  sessionId?: string;
+  traces?: z.infer<typeof evalTraceEvidenceSchema>[];
+  turnCount?: number;
+  totalCostUsd?: number;
+  userCorrections?: number;
+  completed?: boolean;
+  metadata?: Record<string, unknown>;
+}> = z.lazy(() =>
+  z.object({
+    sessionId: z.string().optional(),
+    traces: z.array(evalTraceEvidenceSchema).optional(),
+    turnCount: z.number().nonnegative().optional(),
+    totalCostUsd: z.number().nonnegative().optional(),
+    userCorrections: z.number().nonnegative().optional(),
+    completed: z.boolean().optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
+  }),
+);
 
 const executeConversationInlineSchema = z.object({
   outputs: z
@@ -292,41 +418,64 @@ const executeConversationInlineSchema = z.object({
         exampleId: z.string().min(1),
         turns: z
           .array(
-            z.object({
-              agentResponse: z.string(),
-              durationMs: z.number().nonnegative().optional(),
-              customMetrics: z
-                .array(
-                  z.object({
-                    name: z.string().min(1),
-                    score: z.number().min(0).max(1),
-                    passed: z.boolean(),
-                    detail: z.string().optional(),
-                  }),
-                )
-                .optional()
-                .default([]),
-            }),
+              z
+                .object({
+                  agentResponse: z.string().optional(),
+                  generatedOutput: z.string().optional(),
+                  durationMs: z.number().nonnegative().optional(),
+                  customMetrics: z
+                    .array(
+                      z.object({
+                        name: z.string().min(1),
+                        score: z.number().min(0).max(1),
+                        passed: z.boolean(),
+                        detail: z.string().optional(),
+                      }),
+                    )
+                    .optional()
+                    .default([]),
+                  trace: evalTraceEvidenceSchema.optional(),
+                })
+                .refine(
+                  (value) =>
+                    typeof (value.agentResponse ?? value.generatedOutput) ===
+                    "string",
+                  {
+                    message:
+                      "Each conversation turn output requires agentResponse or generatedOutput",
+                  },
+                ),
           )
           .min(1),
+        session: evalSessionEvidenceSchema.optional(),
       }),
     )
     .min(1),
 });
 
-const benchmarkMetaSchema = z.object({
-  benchmarkId: z.literal("bird"),
-  split: z.string().min(1),
-  tasks: z.array(z.string().min(1)),
-  difficulty: z.array(z.enum(["simple", "moderate", "challenging"])),
-  exampleCount: z.number().int().nonnegative(),
-});
+const benchmarkMetaSchema = z
+  .object({
+    benchmarkId: z.string().min(1),
+    benchmarkVersion: z.string().min(1).optional(),
+    title: z.string().min(1).optional(),
+    variant: z.string().min(1).optional(),
+    config: z.record(z.string(), z.unknown()).optional(),
+    filters: z.record(z.string(), z.unknown()).optional(),
+    assetSnapshot: z.record(z.string(), z.unknown()).optional(),
+    summary: z.record(z.string(), z.unknown()).optional(),
+    exampleCount: z.number().int().nonnegative().optional(),
+  })
+  .catchall(z.unknown());
 
 const patchBenchmarkMetaSchema = z.object({
   benchmark_meta: benchmarkMetaSchema,
 });
 
 type BenchmarkMetaPayload = z.infer<typeof benchmarkMetaSchema>;
+
+const startBenchmarkRunSchema = startRunSchema.extend({
+  benchmarkMeta: benchmarkMetaSchema,
+});
 
 const localBenchmarkMetaByRunId = new Map<string, BenchmarkMetaPayload>();
 const LOCAL_BENCHMARK_META_FILE = "benchmark-meta.json";
@@ -370,6 +519,28 @@ async function saveLocalBenchmarkMeta(
     }),
   );
   await writeCollection(LOCAL_BENCHMARK_META_FILE, rows);
+}
+
+async function persistBenchmarkMeta(params: {
+  runId: string;
+  benchmarkMeta: BenchmarkMetaPayload;
+  sql: postgres.Sql | undefined;
+}) {
+  const { runId, benchmarkMeta, sql } = params;
+  if (!sql) {
+    await saveLocalBenchmarkMeta(runId, benchmarkMeta);
+    return;
+  }
+
+  const normalizedMeta = JSON.parse(
+    JSON.stringify(benchmarkMeta),
+  ) as Record<string, unknown>;
+
+  await sql`
+    UPDATE eval_runs
+    SET benchmark_meta = ${sql.json(normalizedMeta as any)}
+    WHERE id = ${runId}
+  `;
 }
 
 // ─── Controller factory ───────────────────────────────────────────────────────
@@ -1136,7 +1307,17 @@ export function createEvaluationRoutes(
       try {
         const examples = await useCases.uploadConversationExamples.execute({
           datasetId: id,
-          examples: body.examples,
+          examples: body.examples.map((example) => ({
+            turns: example.turns,
+            metadata: example.metadata
+              ? Object.fromEntries(
+                  Object.entries(example.metadata).map(([key, value]) => [
+                    key,
+                    typeof value === "string" ? value : JSON.stringify(value),
+                  ]),
+                )
+              : undefined,
+          })),
         });
         return c.json({ count: examples.length, examples }, 201);
       } catch (err) {
@@ -1196,7 +1377,10 @@ export function createEvaluationRoutes(
           datasetId: body.datasetId as ConversationDatasetId,
           agentVersion: body.agentVersion,
           perTurnMetrics: body.perTurnMetrics,
-          conversationMetrics: body.conversationMetrics,
+          conversationMetrics: [
+            ...body.conversationMetrics,
+            ...body.sessionMetrics,
+          ],
         });
         return c.json(run, 201);
       } catch (err) {
@@ -1221,7 +1405,16 @@ export function createEvaluationRoutes(
       try {
         const result = await useCases.executeConversationEvalInline.execute({
           runId,
-          outputs: body.outputs,
+          outputs: body.outputs.map((output) => ({
+            exampleId: output.exampleId,
+            session: output.session,
+            turns: output.turns.map((turn) => ({
+              agentResponse: turn.agentResponse ?? turn.generatedOutput ?? "",
+              durationMs: turn.durationMs,
+              customMetrics: turn.customMetrics,
+              trace: turn.trace,
+            })),
+          })),
         });
         return c.json(result);
       } catch (err) {
@@ -1382,12 +1575,21 @@ export function createEvaluationRoutes(
           datasetId: id,
           examples: body.examples.map((example) => ({
             input: example.input,
-            context: example.context,
-            groundTruth: example.groundTruth ?? example.goldenOutput!,
-            generatedOutput: example.generatedOutput,
-            helpers: example.helpers,
-            expectedTools: example.expectedTools,
-            metadata: example.metadata,
+            context:
+              typeof example.context === "string"
+                ? example.context
+                : example.context
+                  ? JSON.stringify(example.context)
+                  : undefined,
+            goldenOutput: example.groundTruth ?? example.goldenOutput!,
+            metadata: example.metadata
+              ? Object.fromEntries(
+                  Object.entries(example.metadata).map(([key, value]) => [
+                    key,
+                    typeof value === "string" ? value : JSON.stringify(value),
+                  ]),
+                )
+              : undefined,
           })),
         });
         return c.json({ count: examples.length, examples }, 201);
@@ -1525,6 +1727,35 @@ export function createEvaluationRoutes(
     }
   });
 
+  app.post(
+    "/benchmarks/runs",
+    zValidator("json", startBenchmarkRunSchema),
+    async (c) => {
+      const body = c.req.valid("json");
+      try {
+        const run = await useCases.startEvaluationRun.execute({
+          datasetId: body.datasetId as DatasetId,
+          agentVersion: body.agentVersion,
+          agentUrl: body.agentUrl,
+          metrics: body.metrics,
+        });
+        await persistBenchmarkMeta({
+          runId: run.id,
+          benchmarkMeta: body.benchmarkMeta,
+          sql,
+        });
+        return c.json(run, 201);
+      } catch (err) {
+        if (err instanceof DatasetNotFoundError)
+          return c.json({ error: err.message }, 404);
+        if (err instanceof DatasetQualityGateError)
+          return c.json({ error: err.message, report: err.report }, 422);
+        const mapped = toHttpError(err);
+        return c.json({ error: mapped.error }, mapped.status);
+      }
+    },
+  );
+
   app.get("/runs/summaries", async (c) => {
     const datasetId = c.req.query("datasetId");
     const projectId = c.req.query("projectId");
@@ -1615,6 +1846,8 @@ export function createEvaluationRoutes(
             )
             .optional()
             .default([]),
+          trace: evalTraceEvidenceSchema.optional(),
+          session: evalSessionEvidenceSchema.optional(),
         }),
       )
       .min(1),
@@ -1634,6 +1867,8 @@ export function createEvaluationRoutes(
             generatedOutput: output.generatedOutput ?? output.agentOutput ?? "",
             actualTools: output.actualTools,
             customMetrics: output.customMetrics,
+            trace: output.trace,
+            session: output.session,
           })),
         });
         return c.json(result);
@@ -1688,20 +1923,30 @@ export function createEvaluationRoutes(
       try {
         if (!sql) {
           await useCases.getEvaluationRun.execute(runId);
-          await saveLocalBenchmarkMeta(runId, body.benchmark_meta);
+          await persistBenchmarkMeta({
+            runId,
+            benchmarkMeta: body.benchmark_meta,
+            sql,
+          });
           return c.json({ ok: true });
         }
 
         const rows = await sql<{ id: string }[]>`
-          UPDATE eval_runs
-          SET benchmark_meta = ${sql.json(body.benchmark_meta)}
+          SELECT id
+          FROM eval_runs
           WHERE id = ${runId}
-          RETURNING id
+          LIMIT 1
         `;
 
         if (!rows.length) {
           return c.json({ error: "Evaluation run not found" }, 404);
         }
+
+        await persistBenchmarkMeta({
+          runId,
+          benchmarkMeta: body.benchmark_meta,
+          sql,
+        });
 
         return c.json({ ok: true });
       } catch (err) {

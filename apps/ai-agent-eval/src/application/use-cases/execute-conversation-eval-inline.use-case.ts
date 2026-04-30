@@ -11,9 +11,13 @@ import type {
 } from "../../domain/conversation-eval";
 import {
   computeAllMetrics,
+  computeSessionMetrics,
   PASS_THRESHOLD,
 } from "../../domain/evaluation";
 import type {
+  EvalSessionEvidence,
+  EvalTraceEvidence,
+  SessionMetricName,
   MetricCategory,
   MetricName,
   MetricResult,
@@ -21,12 +25,15 @@ import type {
 import type { ConversationDatasetRepository } from "../../domain/ports/conversation-dataset-repository.port";
 import type { ConversationEvalRepository } from "../../domain/ports/conversation-eval-repository.port";
 import { ConversationEvalRunNotFoundError } from "../evaluation-errors";
+import type { LLMJudgeClient } from "./judge-interaction.use-case";
+import { scoreLlmJudgedMetrics } from "./score-llm-metrics";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export type ConversationInlineTurnOutput = {
   agentResponse: string;
   durationMs?: number;
+  trace?: EvalTraceEvidence;
   customMetrics?: {
     name: string;
     score: number;
@@ -38,6 +45,7 @@ export type ConversationInlineTurnOutput = {
 export type ConversationInlineOutput = {
   exampleId: string;
   turns: ConversationInlineTurnOutput[];
+  session?: EvalSessionEvidence;
 };
 
 export type ExecuteConversationEvalInlineCommand = {
@@ -78,12 +86,28 @@ function turnDurationMs(value: number | undefined): number {
   return Math.max(0, Math.round(value));
 }
 
+const SESSION_METRIC_NAMES = new Set<string>([
+  "task_completion_rate",
+  "session_satisfaction_proxy",
+  "cost_per_success",
+  "session_success",
+  "production_reliability",
+  "long_session_stability",
+  "consistency",
+  "user_correction_recovery",
+]);
+
+function isSessionMetricName(metric: string): metric is SessionMetricName {
+  return SESSION_METRIC_NAMES.has(metric);
+}
+
 // ─── Use Case ─────────────────────────────────────────────────────────────────
 
 export class ExecuteConversationEvalInlineUseCase {
   constructor(
     private readonly datasetRepo: ConversationDatasetRepository,
     private readonly evalRepo: ConversationEvalRepository,
+    private readonly llmJudgeClient?: LLMJudgeClient,
   ) {}
 
   async execute(
@@ -134,14 +158,28 @@ export class ExecuteConversationEvalInlineUseCase {
         const goldenResponse = expected?.goldenResponse ?? null;
         const agentResponse = actual?.agentResponse ?? "";
 
-        const builtInMetrics: MetricResult[] =
+        let builtInMetrics: MetricResult[] =
           goldenResponse !== null
             ? computeAllMetrics({
                 goldenOutput: goldenResponse,
                 agentOutput: agentResponse,
                 config: run.perTurnMetrics,
+                trace: actual?.trace,
               })
             : [];
+        builtInMetrics = await scoreLlmJudgedMetrics({
+          metrics: builtInMetrics,
+          judgeClient: this.llmJudgeClient,
+          example: {
+            id: example.id,
+            input: userMessage,
+            context: null,
+            goldenOutput: goldenResponse ?? "",
+          },
+          goldenOutput: goldenResponse ?? "",
+          agentOutput: agentResponse,
+          trace: actual?.trace,
+        });
 
         const customMetrics: MetricResult[] = (actual?.customMetrics ?? []).map(
           (cm) => ({
@@ -175,15 +213,51 @@ export class ExecuteConversationEvalInlineUseCase {
         transcript.push({ role: "assistant", content: agentResponse });
       }
 
+      const requestedConversationMetrics = run.conversationMetrics.filter(
+        (metric) => !isSessionMetricName(metric),
+      );
+      const requestedSessionMetrics = run.conversationMetrics.filter(
+        isSessionMetricName,
+      );
+
       const conversationMetrics = computeConversationMetrics({
         transcript,
         turns: example.turns,
-        metrics: run.conversationMetrics,
+        metrics: requestedConversationMetrics,
       });
+      let sessionMetrics = computeSessionMetrics({
+        session: output.session,
+        metrics: requestedSessionMetrics,
+      });
+      sessionMetrics = await scoreLlmJudgedMetrics({
+        metrics: sessionMetrics,
+        judgeClient: this.llmJudgeClient,
+        example: {
+          id: example.id,
+          input: example.turns.map((turn) => turn.userMessage).join("\n"),
+          context: null,
+          goldenOutput: example.turns
+            .map((turn) => turn.goldenResponse)
+            .join("\n"),
+        },
+        goldenOutput: example.turns
+          .map((turn) => turn.goldenResponse)
+          .join("\n"),
+        agentOutput: transcript
+          .filter((message) => message.role === "assistant")
+          .map((message) => message.content)
+          .join("\n"),
+        session: output.session,
+        transcript,
+      });
+      const allConversationMetrics: ConversationMetricResult[] = [
+        ...conversationMetrics,
+        ...sessionMetrics,
+      ];
 
       const overallScore = avg([
         ...turnResults.map((t) => t.turnScore),
-        ...conversationMetrics.map((m) => m.score),
+        ...allConversationMetrics.map((m) => m.score),
       ]);
       const passed = overallScore >= PASS_THRESHOLD;
 
@@ -195,7 +269,7 @@ export class ExecuteConversationEvalInlineUseCase {
         runId,
         exampleId: example.id,
         turns: turnResults,
-        conversationMetrics,
+        conversationMetrics: allConversationMetrics,
         overallScore,
         passed,
         createdAt: new Date(),
@@ -205,7 +279,7 @@ export class ExecuteConversationEvalInlineUseCase {
       resultRows.push({
         exampleId: output.exampleId,
         turns: turnResults,
-        conversationMetrics,
+        conversationMetrics: allConversationMetrics,
         overallScore,
         passed,
       });

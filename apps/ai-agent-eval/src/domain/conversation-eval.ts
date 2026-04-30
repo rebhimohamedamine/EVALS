@@ -1,6 +1,8 @@
 import { v4 as uuidv4 } from "uuid";
 import {
   PASS_THRESHOLD,
+  SESSION_METRICS,
+  type SessionMetricName,
   type EvaluationMetricsConfig,
   type EvaluationRunStatus,
   type MetricResult,
@@ -54,13 +56,31 @@ export type ConversationMetricName =
   | "task_completion"
   | "turn_consistency"
   | "no_contradictions"
-  | "length_efficiency";
+  | "length_efficiency"
+  | SessionMetricName;
+
+export const CONVERSATION_METRICS: ConversationMetricName[] = [
+  "context_retention",
+  "conversation_coherence",
+  "task_completion",
+  "turn_consistency",
+  "no_contradictions",
+  "length_efficiency",
+  ...SESSION_METRICS,
+];
 
 export type ConversationMetricResult = {
   readonly metric: ConversationMetricName | string;
+  readonly category?: string;
   readonly score: number; // 0-1
   readonly passed: boolean;
   readonly detail?: string;
+  readonly level?: string;
+  readonly component?: string;
+  readonly kind?: string;
+  readonly value?: number | string | boolean;
+  readonly unit?: string;
+  readonly labels?: Record<string, string>;
 };
 
 // ─── Entities ────────────────────────────────────────────────────────────────
@@ -165,6 +185,9 @@ export function createConversationEvalRun(params: {
       chart: params.perTurnMetrics?.chart ?? [],
       tool: params.perTurnMetrics?.tool ?? [],
       overall: params.perTurnMetrics?.overall ?? [],
+      span: params.perTurnMetrics?.span ?? [],
+      trace: params.perTurnMetrics?.trace ?? [],
+      session: params.perTurnMetrics?.session ?? [],
     },
     conversationMetrics: params.conversationMetrics ?? [],
     status: "pending",
@@ -377,6 +400,14 @@ export function computeConversationMetrics(
         return computeLengthEfficiency(transcript, turns);
       case "conversation_coherence":
       case "task_completion":
+      case "task_completion_rate":
+      case "session_satisfaction_proxy":
+      case "cost_per_success":
+      case "session_success":
+      case "production_reliability":
+      case "long_session_stability":
+      case "consistency":
+      case "user_correction_recovery":
         return unsupportedJudgeMetric(metric);
     }
   });

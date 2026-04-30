@@ -1,0 +1,10 @@
+[
+  {
+    "id": "b269a335-fc15-4b95-a36e-df912467b14f",
+    "projectId": "qwery-core",
+    "name": "ask-agent-core-evals",
+    "description": "Ask agent core evaluation: SQL generation, chart recommendation, analysis planning",
+    "createdAt": "2026-04-23T14:26:46.614Z",
+    "updatedAt": "2026-04-23T14:26:46.614Z"
+  }
+]

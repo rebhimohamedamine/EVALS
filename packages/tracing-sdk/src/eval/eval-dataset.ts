@@ -228,12 +228,13 @@ export class EvalDataset {
     const localById = new Map(this.goldens.map((g) => [g.id, g]));
 
     return examples.map((ex: EvalExampleRow): Golden => {
-      const caseId = ex.metadata?.['caseId'] ?? ex.id;
+      const rawCaseId = ex.metadata?.['caseId'];
+      const caseId = typeof rawCaseId === 'string' ? rawCaseId : ex.id;
       const local = localById.get(caseId);
       return {
         id: caseId,
         input: ex.input,
-        groundTruth: ex.groundTruth,
+        groundTruth: ex.groundTruth ?? ex.goldenOutput ?? '',
         context:
           ex.context ??
           parseJson<EvalContext>((ex.metadata as Record<string, unknown>)?.[META_CONTEXT_KEY]),
@@ -353,21 +354,22 @@ export class ConversationEvalDataset {
     const localById = new Map(this.goldens.map((g) => [g.id, g]));
 
     return examples.map((ex: ConversationEvalExampleRow): ConversationGolden => {
-      const caseId = ex.metadata?.['caseId'] ?? ex.id;
+      const rawCaseId = ex.metadata?.['caseId'];
+      const caseId = typeof rawCaseId === 'string' ? rawCaseId : ex.id;
       const local = localById.get(caseId);
       return {
         id: caseId,
         turns: ex.turns.map((t) => ({
-          input: t.input,
-          groundTruth: t.groundTruth ?? null,
+          input: t.input ?? t.userMessage ?? '',
+          groundTruth: t.groundTruth ?? t.goldenResponse ?? null,
           context: t.context,
           helpers: t.helpers,
           expectedTools: t.expectedTools,
           metadata: t.metadata,
         })),
-        context: ex.context,
-        helpers: ex.helpers,
-        expectedTools: ex.expectedTools,
+        ...(ex.context ? { context: ex.context } : {}),
+        ...(ex.helpers ? { helpers: ex.helpers } : {}),
+        ...(ex.expectedTools ? { expectedTools: ex.expectedTools } : {}),
         metadata: ex.metadata,
         ...(local?.customTurnMetrics ? { customTurnMetrics: local.customTurnMetrics } : {}),
         ...(local?.customConversationMetrics ? { customConversationMetrics: local.customConversationMetrics } : {}),

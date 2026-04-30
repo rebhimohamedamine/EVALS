@@ -1,0 +1,70 @@
+import { Project } from "@/types/project";
+
+export const projects: Project[] = [
+  {
+    id: "qwerty-core",
+    name: "qwerty-core",
+    isSample: false,
+    logStreams: 24,
+    experiments: 7,
+    lastModified: "2h ago",
+    created: "Feb 20, 2026",
+    owner: "Ahmed",
+  },
+  {
+    id: "my-first-project",
+    name: "My First Project",
+    isSample: true,
+    logStreams: 12,
+    experiments: 3,
+    lastModified: "1d ago",
+    created: "Jan 18, 2026",
+    owner: "Evals",
+  },
+  {
+    id: "multi-agent-benchmark",
+    name: "Multi-Agent Benchmark",
+    isSample: true,
+    logStreams: 46,
+    experiments: 18,
+    lastModified: "3d ago",
+    created: "Mar 04, 2026",
+    owner: "Platform Team",
+  },
+  {
+    id: "preset-metric",
+    name: "Preset Metric",
+    isSample: true,
+    logStreams: 8,
+    experiments: 5,
+    lastModified: "5d ago",
+    created: "Dec 09, 2025",
+    owner: "Research",
+  },
+  {
+    id: "simple-chatbot",
+    name: "Simple Chatbot",
+    isSample: true,
+    logStreams: 31,
+    experiments: 14,
+    lastModified: "7d ago",
+    created: "Nov 27, 2025",
+    owner: "AI Ops",
+  },
+  {
+    id: "invoice-classifier",
+    name: "Invoice Classifier",
+    isSample: false,
+    logStreams: 17,
+    experiments: 9,
+    lastModified: "12d ago",
+    created: "Oct 11, 2025",
+    owner: "Data Team",
+  },
+];
+
+export const BOOKMARKED_PROJECT_IDS = new Set<string>([
+  "qwerty-core",
+  "multi-agent-benchmark",
+  "invoice-classifier",
+]);

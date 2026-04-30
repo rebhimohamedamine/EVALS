@@ -351,22 +351,44 @@ export function createLLMJudgeClient(): LLMJudgeClient {
   }
 
   const judgeModel =
+    process.env["EVAL_LLM_JUDGE_MODEL"] ??
     process.env["JUDGE_MODEL"] ??
+    process.env["OLLAMA_CLOUD_MODEL"] ??
     process.env["DEFAULT_MODEL"] ??
     process.env["EVAL_MODEL"];
   const parsedJudgeModel = parseProviderModel(judgeModel);
-  const provider = parsedJudgeModel.provider ?? process.env["AGENT_PROVIDER"];
+  const provider =
+    parsedJudgeModel.provider ??
+    process.env["EVAL_LLM_JUDGE_PROVIDER"] ??
+    process.env["JUDGE_PROVIDER"] ??
+    process.env["AGENT_PROVIDER"] ??
+    (process.env["OLLAMA_CLOUD_API_KEY"] ? "ollama-cloud" : null);
   const model = parsedJudgeModel.model ?? judgeModel;
 
   if ((provider === "ollama" || provider === "ollama-cloud") && model) {
+    const ollamaApiKey =
+      process.env["EVAL_LLM_JUDGE_API_KEY"] ??
+      process.env["JUDGE_API_KEY"] ??
+      process.env["OLLAMA_CLOUD_API_KEY"] ??
+      process.env["OLLAMA_API_KEY"];
+    if (provider === "ollama-cloud" && !ollamaApiKey) {
+      if (process.env["NODE_ENV"] === "production") {
+        throw new Error(
+          "[judge] Ollama Cloud judge selected but no API key was configured. Set EVAL_LLM_JUDGE_API_KEY or OLLAMA_CLOUD_API_KEY.",
+        );
+      }
+      return new StubJudgeClient();
+    }
+
     const ollamaBaseUrl =
+      process.env["EVAL_LLM_JUDGE_BASE_URL"] ??
       process.env["JUDGE_BASE_URL"] ??
-      process.env["OLLAMA_BASE_URL"] ??
+      (provider === "ollama-cloud"
+        ? process.env["OLLAMA_CLOUD_BASE_URL"]
+        : process.env["OLLAMA_BASE_URL"]) ??
       (provider === "ollama-cloud"
         ? "https://ollama.com/v1"
         : "http://localhost:11434/v1");
-    const ollamaApiKey =
-      process.env["JUDGE_API_KEY"] ?? process.env["OLLAMA_API_KEY"];
     return new OpenAICompatibleJudgeClient(
       ollamaBaseUrl.replace(/\/$/, ""),
       model,
@@ -376,9 +398,47 @@ export function createLLMJudgeClient(): LLMJudgeClient {
 
   if (process.env["NODE_ENV"] === "production") {
     throw new Error(
-      "[judge] No judge configured. Set JUDGE_API_URL, AZURE_* env vars, or JUDGE_MODEL/DEFAULT_MODEL with Ollama env vars.",
+      "[judge] No judge configured. Set JUDGE_API_URL, AZURE_* env vars, or EVAL_LLM_JUDGE_MODEL/JUDGE_MODEL with Ollama env vars.",
     );
   }
 
   return new StubJudgeClient();
+}
+
+export function isLLMJudgeClientConfigured(): boolean {
+  if (process.env["JUDGE_API_URL"]) return true;
+  if (
+    process.env["AZURE_API_KEY"] &&
+    process.env["AZURE_RESOURCE_NAME"] &&
+    process.env["AZURE_OPENAI_DEPLOYMENT"]
+  ) {
+    return true;
+  }
+
+  const judgeModel =
+    process.env["EVAL_LLM_JUDGE_MODEL"] ??
+    process.env["JUDGE_MODEL"] ??
+    process.env["OLLAMA_CLOUD_MODEL"] ??
+    process.env["DEFAULT_MODEL"] ??
+    process.env["EVAL_MODEL"];
+  const parsedJudgeModel = parseProviderModel(judgeModel);
+  const provider =
+    parsedJudgeModel.provider ??
+    process.env["EVAL_LLM_JUDGE_PROVIDER"] ??
+    process.env["JUDGE_PROVIDER"] ??
+    process.env["AGENT_PROVIDER"] ??
+    (process.env["OLLAMA_CLOUD_API_KEY"] ? "ollama-cloud" : null);
+  const model = parsedJudgeModel.model ?? judgeModel;
+  if (!model) return false;
+
+  if (provider === "ollama-cloud") {
+    return Boolean(
+      process.env["EVAL_LLM_JUDGE_API_KEY"] ??
+        process.env["JUDGE_API_KEY"] ??
+        process.env["OLLAMA_CLOUD_API_KEY"] ??
+        process.env["OLLAMA_API_KEY"],
+    );
+  }
+
+  return provider === "ollama";
 }
