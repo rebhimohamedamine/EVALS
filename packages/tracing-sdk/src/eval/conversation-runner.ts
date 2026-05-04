@@ -1,4 +1,4 @@
-import { EvalClient } from './eval-client';
+import { EvalClient } from "./eval-client";
 import type {
   ConversationCaseResult,
   ConversationEvalCase,
@@ -8,29 +8,41 @@ import type {
   ConversationMessage,
   EvalEvidenceResolver,
   MetricScore,
-} from './types';
+} from "./types";
 
-function resolveTurnInput(turn: ConversationEvalCase['turns'][number]): string {
+function resolveTurnInput(turn: ConversationEvalCase["turns"][number]): string {
   const input = turn.input.trim();
   if (!input) {
-    throw new Error('[evalConversation] Turn is missing input');
+    throw new Error("[evalConversation] Turn is missing input");
   }
   return input;
 }
 
 function resolveTurnGroundTruth(
-  turn: ConversationEvalCase['turns'][number],
-): string | null {
-  return turn.groundTruth ?? null;
+  turn: ConversationEvalCase["turns"][number],
+): string {
+  return turn.groundTruth;
 }
 
-const NO_COLOR = typeof process !== 'undefined' && (process.env.NO_COLOR || !process.stdout?.isTTY);
+const NO_COLOR =
+  typeof process !== "undefined" &&
+  (process.env.NO_COLOR || !process.stdout?.isTTY);
 
-function green(s: string) { return NO_COLOR ? s : `\x1b[32m${s}\x1b[0m`; }
-function red(s: string) { return NO_COLOR ? s : `\x1b[31m${s}\x1b[0m`; }
-function yellow(s: string) { return NO_COLOR ? s : `\x1b[33m${s}\x1b[0m`; }
-function bold(s: string) { return NO_COLOR ? s : `\x1b[1m${s}\x1b[0m`; }
-function dim(s: string) { return NO_COLOR ? s : `\x1b[2m${s}\x1b[0m`; }
+function green(s: string) {
+  return NO_COLOR ? s : `\x1b[32m${s}\x1b[0m`;
+}
+function red(s: string) {
+  return NO_COLOR ? s : `\x1b[31m${s}\x1b[0m`;
+}
+function yellow(s: string) {
+  return NO_COLOR ? s : `\x1b[33m${s}\x1b[0m`;
+}
+function bold(s: string) {
+  return NO_COLOR ? s : `\x1b[1m${s}\x1b[0m`;
+}
+function dim(s: string) {
+  return NO_COLOR ? s : `\x1b[2m${s}\x1b[0m`;
+}
 
 function clamp01(n: number): number {
   if (!Number.isFinite(n)) return 0;
@@ -38,16 +50,23 @@ function clamp01(n: number): number {
 }
 
 function truncate(s: string, max = 120): string {
-  const single = s.replace(/\n/g, ' ').trim();
-  return single.length > max ? single.slice(0, max) + '…' : single;
+  const single = s.replace(/\n/g, " ").trim();
+  return single.length > max ? single.slice(0, max) + "…" : single;
 }
 
 function metricToScore(
-  m: { metric?: string; name?: string; category?: string; score: number; passed: boolean; detail?: string },
+  m: {
+    metric?: string;
+    name?: string;
+    category?: string;
+    score: number;
+    passed: boolean;
+    detail?: string;
+  },
   fallbackCategory: string,
 ): MetricScore {
   return {
-    name: m.name ?? m.metric ?? '(unknown)',
+    name: m.name ?? m.metric ?? "(unknown)",
     category: m.category ?? fallbackCategory,
     score: m.score,
     passed: m.passed,
@@ -56,42 +75,55 @@ function metricToScore(
 }
 
 function printHeader(suiteName: string, datasetName: string): void {
-  console.log('');
+  console.log("");
   console.log(bold(`  ${suiteName}`));
   console.log(dim(`  dataset: ${datasetName}`));
-  console.log('');
+  console.log("");
 }
 
 function printCaseResult(result: ConversationCaseResult): void {
-  const icon = result.error ? red('✗') : result.passed ? green('✓') : red('✗');
+  const icon = result.error ? red("✗") : result.passed ? green("✓") : red("✗");
   const score = result.overallScore;
-  const scoreStr = score >= 0.8 ? green(score.toFixed(2)) : score >= 0.5 ? yellow(score.toFixed(2)) : red(score.toFixed(2));
-  console.log(`  ${icon} ${bold(result.id)} ${dim('(')}${scoreStr}${dim(')')} · ${result.turns.length} turns`);
+  const scoreStr =
+    score >= 0.8
+      ? green(score.toFixed(2))
+      : score >= 0.5
+        ? yellow(score.toFixed(2))
+        : red(score.toFixed(2));
+  console.log(
+    `  ${icon} ${bold(result.id)} ${dim("(")}${scoreStr}${dim(")")} · ${result.turns.length} turns`,
+  );
 
   if (result.error) {
-    console.log(`    ${red('Error:')} ${result.error}`);
+    console.log(`    ${red("Error:")} ${result.error}`);
     return;
   }
 
   const firstTurn = result.turns[0];
   const lastTurn = result.turns[result.turns.length - 1];
   if (firstTurn) {
-    console.log(`    ${dim('Turn 1:')} ${truncate(firstTurn.generatedOutput, 90)}`);
+    console.log(
+      `    ${dim("Turn 1:")} ${truncate(firstTurn.generatedOutput, 90)}`,
+    );
   }
   if (lastTurn && lastTurn !== firstTurn) {
-    console.log(`    ${dim(`Turn ${lastTurn.turnIndex + 1}:`)} ${truncate(lastTurn.generatedOutput, 90)}`);
+    console.log(
+      `    ${dim(`Turn ${lastTurn.turnIndex + 1}:`)} ${truncate(lastTurn.generatedOutput, 90)}`,
+    );
   }
 }
 
 function printSummary(result: ConversationEvalSuiteResult): void {
   const { total, passed, failed, avgScore, avgTurns } = result.summary;
-  const icon = failed === 0 ? green('✓') : red('✗');
-  console.log('');
+  const icon = failed === 0 ? green("✓") : red("✗");
+  console.log("");
   console.log(
-    `  ${icon} ${bold('Summary')}  ${green(String(passed))}/${total} passed · avg score ${avgScore >= 0.8 ? green(avgScore.toFixed(3)) : yellow(avgScore.toFixed(3))} · avg turns ${avgTurns.toFixed(2)}`,
+    `  ${icon} ${bold("Summary")}  ${green(String(passed))}/${total} passed · avg score ${avgScore >= 0.8 ? green(avgScore.toFixed(3)) : yellow(avgScore.toFixed(3))} · avg turns ${avgTurns.toFixed(2)}`,
   );
-  console.log(dim(`  Results → ${result.runId ? `run ${result.runId}` : 'n/a'}`));
-  console.log('');
+  console.log(
+    dim(`  Results → ${result.runId ? `run ${result.runId}` : "n/a"}`),
+  );
+  console.log("");
 }
 
 function parseConcurrency(
@@ -139,11 +171,13 @@ async function resolveEvidence<T>(
   input: string,
 ): Promise<T | undefined> {
   if (!resolver) return undefined;
-  if (typeof resolver === 'function') {
-    return (resolver as (generatedOutput: string, input: string) => T | undefined | Promise<T | undefined>)(
-      generatedOutput,
-      input,
-    );
+  if (typeof resolver === "function") {
+    return (
+      resolver as (
+        generatedOutput: string,
+        input: string,
+      ) => T | undefined | Promise<T | undefined>
+    )(generatedOutput, input);
   }
   return resolver;
 }
@@ -154,10 +188,13 @@ type LocalCaseExecution = {
   error?: string;
 };
 
-async function runCase(c: ConversationEvalCase, exampleId: string): Promise<LocalCaseExecution> {
+async function runCase(
+  c: ConversationEvalCase,
+  exampleId: string,
+): Promise<LocalCaseExecution> {
   const history: ConversationMessage[] = [];
   const transcript: ConversationMessage[] = [];
-  const turns: ConversationInlineOutput['turns'] = [];
+  const turns: ConversationInlineOutput["turns"] = [];
   let error: string | undefined;
 
   for (const turn of c.turns) {
@@ -169,21 +206,35 @@ async function runCase(c: ConversationEvalCase, exampleId: string): Promise<Loca
       const durationMs = Date.now() - startedAt;
       const trace = await resolveEvidence(turn.trace, response, userInput);
 
-      const turnCustomMetrics: ConversationInlineOutput['turns'][number]['customMetrics'] = [];
+      const turnCustomMetrics: ConversationInlineOutput["turns"][number]["customMetrics"] =
+        [];
       for (const cm of c.customTurnMetrics ?? []) {
         try {
-          const raw = await cm.fn(response, turnGroundTruth ?? undefined, history);
+          const raw = await cm.fn(
+            response,
+            turnGroundTruth ?? undefined,
+            history,
+          );
           const score = clamp01(raw);
-          turnCustomMetrics.push({ name: cm.name, score, passed: score >= 0.8 });
+          turnCustomMetrics.push({
+            name: cm.name,
+            score,
+            passed: score >= 0.8,
+          });
         } catch {
-          turnCustomMetrics.push({ name: cm.name, score: 0, passed: false, detail: 'metric fn threw' });
+          turnCustomMetrics.push({
+            name: cm.name,
+            score: 0,
+            passed: false,
+            detail: "metric fn threw",
+          });
         }
       }
 
-      history.push({ role: 'user', content: userInput });
-      history.push({ role: 'assistant', content: response });
-      transcript.push({ role: 'user', content: userInput });
-      transcript.push({ role: 'assistant', content: response });
+      history.push({ role: "user", content: userInput });
+      history.push({ role: "assistant", content: response });
+      transcript.push({ role: "user", content: userInput });
+      transcript.push({ role: "assistant", content: response });
 
       turns.push({
         generatedOutput: response,
@@ -194,7 +245,7 @@ async function runCase(c: ConversationEvalCase, exampleId: string): Promise<Loca
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
       turns.push({
-        generatedOutput: '',
+        generatedOutput: "",
         durationMs: Date.now() - startedAt,
         customMetrics: [],
       });
@@ -209,17 +260,17 @@ async function runCase(c: ConversationEvalCase, exampleId: string): Promise<Loca
       const score = clamp01(raw);
       customConversationMetrics.push({
         name: cm.name,
-        category: 'custom',
+        category: "custom",
         score,
         passed: score >= 0.8,
       });
     } catch {
       customConversationMetrics.push({
         name: cm.name,
-        category: 'custom',
+        category: "custom",
         score: 0,
         passed: false,
-        detail: 'metric fn threw',
+        detail: "metric fn threw",
       });
     }
   }
@@ -227,10 +278,10 @@ async function runCase(c: ConversationEvalCase, exampleId: string): Promise<Loca
   const session = await resolveEvidence(
     c.session,
     transcript
-      .filter((message) => message.role === 'assistant')
+      .filter((message) => message.role === "assistant")
       .map((message) => message.content)
-      .join('\n'),
-    c.turns[0]?.input ?? '',
+      .join("\n"),
+    c.turns[0]?.input ?? "",
   );
 
   return {
@@ -245,15 +296,14 @@ export async function evalConversation(
   options: ConversationEvalSuiteOptions,
 ): Promise<ConversationEvalSuiteResult> {
   const {
-    baseUrl = 'http://localhost:4097',
+    baseUrl = "http://localhost:4097",
     datasetName,
-    projectId = process.env['EVAL_PROJECT_ID'],
-    datasourceId =
-      process.env['EVAL_DATASOURCE_ID']?.trim() || undefined,
+    projectId = process.env["EVAL_PROJECT_ID"],
+    datasourceId = process.env["EVAL_DATASOURCE_ID"]?.trim() || undefined,
     caseConcurrency,
-    agentVersion = process.env['AGENT_VERSION'] ?? '1.0.0',
+    agentVersion = process.env["AGENT_VERSION"] ?? "1.0.0",
     metrics = {
-      perTurn: { overall: ['string_similarity'] },
+      perTurn: { overall: ["string_similarity"] },
       conversation: [],
     },
     cases,
@@ -262,25 +312,26 @@ export async function evalConversation(
   const client = new EvalClient(baseUrl);
   const maxCaseConcurrency = parseConcurrency(
     caseConcurrency,
-    process.env['EVAL_CASE_CONCURRENCY'],
+    process.env["EVAL_CASE_CONCURRENCY"],
     1,
   );
   printHeader(suiteName, datasetName);
 
-  console.log(dim('  Creating / resolving conversation dataset…'));
+  console.log(dim("  Creating / resolving conversation dataset…"));
   const datasetId = await client.findOrCreateConversationDataset(
     datasetName,
     `Created by evalConversation: ${suiteName}`,
     projectId,
   );
 
-  console.log(dim('  Uploading conversation examples…'));
+  console.log(dim("  Uploading conversation examples…"));
   const exampleIds = await client.uploadConversationExamples(
     datasetId,
     cases.map((c) => ({
       turns: c.turns.map((t) => ({
         input: resolveTurnInput(t),
         groundTruth: resolveTurnGroundTruth(t),
+        output: t.output,
         context: t.context,
         helpers: t.helpers,
         expectedTools: t.expectedTools,
@@ -300,12 +351,12 @@ export async function evalConversation(
   const runId = await client.startConversationRun({
     datasetId,
     agentVersion,
-      perTurnMetrics: metrics.perTurn ?? { overall: ['string_similarity'] },
-      conversationMetrics: metrics.conversation ?? [],
-      sessionMetrics: metrics.session ?? [],
-    });
+    perTurnMetrics: metrics.perTurn ?? { overall: ["string_similarity"] },
+    conversationMetrics: metrics.conversation ?? [],
+    sessionMetrics: metrics.session ?? [],
+  });
   console.log(dim(`  Run ${runId} started`));
-  console.log('');
+  console.log("");
 
   const localExecutions = await mapWithConcurrency(
     cases,
@@ -314,7 +365,10 @@ export async function evalConversation(
   );
 
   const inlineOutputs = localExecutions.map((x) => x.output);
-  const inlineResult = await client.executeConversationInline(runId, inlineOutputs);
+  const inlineResult = await client.executeConversationInline(
+    runId,
+    inlineOutputs,
+  );
 
   const results: ConversationCaseResult[] = cases.map((c, i) => {
     const local = localExecutions[i]!;
@@ -327,7 +381,7 @@ export async function evalConversation(
         conversationMetrics: local.customConversationMetrics,
         overallScore: 0,
         passed: false,
-        error: local.error ?? 'Missing server result',
+        error: local.error ?? "Missing server result",
       };
       printCaseResult(result);
       return result;
@@ -339,14 +393,16 @@ export async function evalConversation(
       generatedOutput: t.generatedOutput,
       groundTruth: t.groundTruth ?? null,
       actualTools: t.actualTools,
-      turnMetrics: (t.turnMetrics ?? []).map((m) => metricToScore(m, 'turn')),
+      turnMetrics: (t.turnMetrics ?? []).map((m) => metricToScore(m, "turn")),
       turnScore: t.turnScore,
       durationMs: t.durationMs,
       ...(t.error ? { error: t.error } : {}),
     }));
 
     const conversationMetrics: MetricScore[] = [
-      ...(server.conversationMetrics ?? []).map((m) => metricToScore(m, 'conversation')),
+      ...(server.conversationMetrics ?? []).map((m) =>
+        metricToScore(m, "conversation"),
+      ),
       ...local.customConversationMetrics,
     ];
 
@@ -356,7 +412,9 @@ export async function evalConversation(
       conversationMetrics,
       overallScore: server.overallScore,
       passed: server.passed,
-      ...(local.error || server.error ? { error: local.error ?? server.error } : {}),
+      ...(local.error || server.error
+        ? { error: local.error ?? server.error }
+        : {}),
     };
     printCaseResult(result);
     return result;

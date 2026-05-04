@@ -14,6 +14,11 @@ export type {
   SyntheticBenchmarkCase,
   SyntheticBenchmarkDataset,
   SyntheticBenchmarkDatasource,
+  SyntheticCaseSource,
   SyntheticDifficulty,
   SyntheticExpectedBehavior,
+  SyntheticGenerationMethod,
+  SyntheticGoldenInput,
+  SyntheticSqlCapability,
+  SyntheticTrajectoryLog,
 } from './synthetic/types';

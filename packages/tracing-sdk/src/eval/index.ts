@@ -1,10 +1,15 @@
 // Eval-only barrel — imports evalSuite and EvalClient without touching the
 // rest of the tracing-sdk (which requires other modules to be built first).
-export { EvalClient, EvalClientError } from './eval-client';
-export { evalSuite } from './eval-runner';
-export { evalConversation } from './conversation-runner';
-export { BirdBenchmark, BirdTask } from './benchmarks';
-export { generateSyntheticDataset } from './synthetic';
+export { EvalClient, EvalClientError } from "./eval-client";
+export { evalSuite } from "./eval-runner";
+export { evalConversation } from "./conversation-runner";
+export { BirdBenchmark, BirdTask } from "./benchmarks";
+export {
+  createSyntheticMultiTurnDatasetFromInput,
+  createSyntheticSingleTurnDatasetFromInput,
+  generateSyntheticDataset,
+  synthetizer,
+} from "./synthetic";
 export {
   EvalDataset,
   ConversationEvalDataset,
@@ -13,7 +18,7 @@ export {
   getDatasetContent,
   addRowsToDataset,
   listDatasetVersions,
-} from './eval-dataset';
+} from "./eval-dataset";
 export type {
   EvalCase,
   EvalSuiteOptions,
@@ -42,6 +47,7 @@ export type {
   DatasetSourceType,
   DatasetVersion,
   SingleTurnDatasetRow,
+  ConversationDatasetRow,
   CreateDatasetParams,
   GetDatasetParams,
   GetDatasetContentParams,
@@ -63,7 +69,7 @@ export type {
   ConversationInlineExecuteResponse,
   ConversationVersionComparisonResult,
   BenchmarkRunMeta,
-} from './types';
+} from "./types";
 export type {
   Golden,
   DatasetRow,
@@ -72,10 +78,8 @@ export type {
   ConversationEvalDatasetOptions,
   PushOptions,
   PullOptions,
-} from './eval-dataset';
-export type {
-  SyntheticPipelineOutput,
-} from './synthetic';
+} from "./eval-dataset";
+export type { SyntheticPipelineOutput } from "./synthetic";
 export type {
   BirdBenchmarkMeta,
   BirdBenchmarkOptions,
@@ -90,12 +94,28 @@ export type {
   SyntheticBenchmarkDatasource,
   SyntheticDifficulty,
   SyntheticExpectedBehavior,
-} from './benchmarks';
+} from "./benchmarks";
 export type {
+  SyntheticCaseSource,
   SyntheticColumnSpec,
   SyntheticColumnType,
   SyntheticGenerationOptions,
+  SyntheticGenerationMethod,
+  SyntheticDatasetCreationInput,
+  FromGoldensInput,
+  FromScratchInput,
+  FromToolsInput,
+  FromTrajectoryInput,
+  SyntheticMethod,
+  SyntheticPrompt,
+  SyntheticTestCase,
+  SyntheticTurnType,
+  SynthetizerInput,
+  SynthetizerOutput,
+  SyntheticGoldenInput,
   SyntheticLlmConfig,
   SyntheticSchemaSpec,
+  SyntheticSqlCapability,
   SyntheticTableSpec,
-} from './synthetic';
+  SyntheticTrajectoryLog,
+} from "./synthetic";
