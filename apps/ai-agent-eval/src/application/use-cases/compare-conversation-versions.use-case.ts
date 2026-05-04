@@ -13,10 +13,7 @@ import {
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export type ConversationCaseDiffStatus =
-  | "improved"
-  | "regressed"
-  | "unchanged";
+export type ConversationCaseDiffStatus = "improved" | "regressed" | "unchanged";
 
 export type ConversationCaseDiff = {
   exampleId: string;
@@ -81,12 +78,14 @@ export class CompareConversationVersionsUseCase {
     const runsA = allRuns
       .filter((r) => r.agentVersion === versionA)
       .sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
       );
     const runsB = allRuns
       .filter((r) => r.agentVersion === versionB)
       .sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
       );
 
     const runA = runsA[0];
@@ -126,7 +125,10 @@ export class CompareConversationVersionsUseCase {
 
         return {
           exampleId: rA.exampleId,
-          caseId: ex?.metadata?.["caseId"] ?? null,
+          caseId:
+            typeof ex?.metadata?.["caseId"] === "string"
+              ? ex.metadata["caseId"]
+              : null,
           turnsA: rA.turns,
           turnsB: rB?.turns ?? [],
           scoreA,
@@ -171,4 +173,3 @@ function avg(nums: number[]): number {
   if (nums.length === 0) return 0;
   return nums.reduce((sum, n) => sum + n, 0) / nums.length;
 }
-

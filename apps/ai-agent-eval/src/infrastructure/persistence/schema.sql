@@ -227,17 +227,22 @@ CREATE TABLE IF NOT EXISTS conversation_datasets (
   project_id   TEXT        NOT NULL DEFAULT 'default',
   name         TEXT        NOT NULL UNIQUE,
   description  TEXT        NOT NULL DEFAULT '',
+  source_type  TEXT        NOT NULL DEFAULT 'manual',
+  source_metadata JSONB    NOT NULL DEFAULT '{}',
   created_at   TIMESTAMPTZ NOT NULL,
   updated_at   TIMESTAMPTZ NOT NULL
 );
 ALTER TABLE conversation_datasets ADD COLUMN IF NOT EXISTS project_id TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE conversation_datasets ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'manual';
+ALTER TABLE conversation_datasets ADD COLUMN IF NOT EXISTS source_metadata JSONB NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS idx_conversation_datasets_project_id ON conversation_datasets (project_id);
+CREATE INDEX IF NOT EXISTS idx_conversation_datasets_source_type ON conversation_datasets (source_type);
 
 -- ─── Conversation Evaluation: Dataset Examples ───────────────────────────────
 CREATE TABLE IF NOT EXISTS conversation_examples (
   id          TEXT        PRIMARY KEY,
   dataset_id  TEXT        NOT NULL REFERENCES conversation_datasets(id) ON DELETE CASCADE,
-  -- [{ userMessage: string, goldenResponse: string | null }]
+  -- [{ input: string, groundTruth: string, output: unknown | null, metadata?: object }]
   turns       JSONB       NOT NULL DEFAULT '[]',
   metadata    JSONB       NOT NULL DEFAULT '{}',
   created_at  TIMESTAMPTZ NOT NULL

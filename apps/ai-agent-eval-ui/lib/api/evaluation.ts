@@ -11,13 +11,19 @@ type UnknownRecord = Record<string, unknown>;
 
 function getApiBaseUrl() {
   const configured = process.env.NEXT_PUBLIC_EVALS_API_BASE_URL?.trim();
-  const rawBase = configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL;
+  const rawBase =
+    configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL;
   const trimmed = rawBase.replace(/\/+$/, "");
 
-  return trimmed.endsWith("/dashboard") ? trimmed.slice(0, -"/dashboard".length) : trimmed;
+  return trimmed.endsWith("/dashboard")
+    ? trimmed.slice(0, -"/dashboard".length)
+    : trimmed;
 }
 
-function buildEvaluationApiUrl(path: string, query?: Record<string, string | number | undefined>) {
+function buildEvaluationApiUrl(
+  path: string,
+  query?: Record<string, string | number | undefined>,
+) {
   const url = new URL(`/evaluation${path}`, `${getApiBaseUrl()}/`);
 
   if (query) {
@@ -33,14 +39,19 @@ function buildEvaluationApiUrl(path: string, query?: Record<string, string | num
   return url.toString();
 }
 
-async function fetchEvaluationJson<T>(path: string, query?: Record<string, string | number | undefined>) {
+async function fetchEvaluationJson<T>(
+  path: string,
+  query?: Record<string, string | number | undefined>,
+) {
   const response = await fetch(buildEvaluationApiUrl(path, query), {
     cache: "no-store",
   });
 
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Evaluation API request failed (${response.status}): ${message}`);
+    throw new Error(
+      `Evaluation API request failed (${response.status}): ${message}`,
+    );
   }
 
   return (await response.json()) as T;
@@ -70,7 +81,8 @@ function normalizeDatasetExample(value: unknown): DatasetExample | null {
         : "";
   const context = typeof value.context === "string" ? value.context : null;
   const createdAt = typeof value.createdAt === "string" ? value.createdAt : "";
-  const versionId = typeof value.versionId === "string" ? value.versionId : null;
+  const versionId =
+    typeof value.versionId === "string" ? value.versionId : null;
 
   return {
     id,
@@ -91,7 +103,9 @@ function normalizeDatasetExample(value: unknown): DatasetExample | null {
   };
 }
 
-function normalizeConversationExample(value: unknown): ConversationExample | null {
+function normalizeConversationExample(
+  value: unknown,
+): ConversationExample | null {
   if (!isRecord(value) || !Array.isArray(value.turns)) {
     return null;
   }
@@ -99,18 +113,36 @@ function normalizeConversationExample(value: unknown): ConversationExample | nul
   return {
     id: typeof value.id === "string" ? value.id : "",
     datasetId: typeof value.datasetId === "string" ? value.datasetId : "",
+    versionId: typeof value.versionId === "string" ? value.versionId : null,
     turns: value.turns
-      .map((turn) => {
+      .map((turn): ConversationExample["turns"][number] | null => {
         if (!isRecord(turn)) {
           return null;
         }
 
+        const input =
+          typeof turn.input === "string"
+            ? turn.input
+            : typeof turn.userMessage === "string"
+              ? turn.userMessage
+              : "";
+        const groundTruth =
+          typeof turn.groundTruth === "string"
+            ? turn.groundTruth
+            : typeof turn.goldenResponse === "string"
+              ? turn.goldenResponse
+              : "";
+
         return {
-          userMessage: typeof turn.userMessage === "string" ? turn.userMessage : "",
-          goldenResponse: typeof turn.goldenResponse === "string" ? turn.goldenResponse : null,
+          input,
+          groundTruth,
+          output: turn.output ?? null,
+          metadata: normalizeMetadata(turn.metadata),
         };
       })
-      .filter((turn): turn is ConversationExample["turns"][number] => turn !== null),
+      .filter(
+        (turn): turn is ConversationExample["turns"][number] => turn !== null,
+      ),
     metadata: normalizeMetadata(value.metadata),
     createdAt: typeof value.createdAt === "string" ? value.createdAt : "",
   };
@@ -121,9 +153,12 @@ export function isBirdBenchmarkDataset(dataset: EvalDataset) {
 }
 
 export async function fetchEvalDatasets(projectId?: string) {
-  const data = await fetchEvaluationJson<{ datasets: EvalDataset[] }>("/datasets", {
-    projectId,
-  });
+  const data = await fetchEvaluationJson<{ datasets: EvalDataset[] }>(
+    "/datasets",
+    {
+      projectId,
+    },
+  );
 
   return data.datasets;
 }
@@ -143,9 +178,12 @@ export async function fetchEvalDatasetWithExamples(id: string) {
 }
 
 export async function fetchConversationDatasets(projectId?: string) {
-  const data = await fetchEvaluationJson<{ datasets: ConversationDataset[] }>("/conversations/datasets", {
-    projectId,
-  });
+  const data = await fetchEvaluationJson<{ datasets: ConversationDataset[] }>(
+    "/conversations/datasets",
+    {
+      projectId,
+    },
+  );
 
   return data.datasets;
 }

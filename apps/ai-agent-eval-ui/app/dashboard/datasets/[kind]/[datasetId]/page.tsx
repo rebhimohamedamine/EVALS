@@ -4,7 +4,10 @@ import { ArrowLeft } from "lucide-react";
 
 import { BirdBenchmarkTable } from "@/components/datasets/BirdBenchmarkTable";
 import { DatasetVersionHistory } from "@/components/datasets/DatasetVersionHistory";
-import { ConversationExamplesList, SingleTurnExamplesTable } from "@/components/datasets/DatasetExamples";
+import {
+  ConversationExamplesList,
+  SingleTurnExamplesTable,
+} from "@/components/datasets/DatasetExamples";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -22,7 +25,11 @@ type DatasetDetailPageProps = {
 };
 
 function parseKind(value: string) {
-  if (value === "single-turn" || value === "multi-turn" || value === "benchmark") {
+  if (
+    value === "single-turn" ||
+    value === "multi-turn" ||
+    value === "benchmark"
+  ) {
     return value;
   }
 
@@ -38,14 +45,18 @@ function formatTimestamp(value: string) {
   return new Date(parsed).toLocaleString();
 }
 
-export default async function DatasetDetailPage({ params }: DatasetDetailPageProps) {
+export default async function DatasetDetailPage({
+  params,
+}: DatasetDetailPageProps) {
   const kind = parseKind(params.kind);
   if (!kind) {
     notFound();
   }
 
   if (kind === "single-turn") {
-    const { dataset, examples } = await fetchEvalDatasetWithExamples(params.datasetId);
+    const { dataset, examples } = await fetchEvalDatasetWithExamples(
+      params.datasetId,
+    );
 
     return (
       <div className="space-y-5">
@@ -56,7 +67,10 @@ export default async function DatasetDetailPage({ params }: DatasetDetailPagePro
           </Link>
         </Button>
 
-        <nav className="flex min-w-0 items-center gap-2 text-sm font-medium text-gray-500" aria-label="Dataset hierarchy">
+        <nav
+          className="flex min-w-0 items-center gap-2 text-sm font-medium text-gray-500"
+          aria-label="Dataset hierarchy"
+        >
           <span>Single turn</span>
           <span className="text-gray-300">/</span>
           <span className="truncate text-gray-900" title={dataset.name}>
@@ -81,7 +95,9 @@ export default async function DatasetDetailPage({ params }: DatasetDetailPagePro
   }
 
   if (kind === "multi-turn") {
-    const { dataset, examples } = await fetchConversationDatasetWithExamples(params.datasetId);
+    const { dataset, examples } = await fetchConversationDatasetWithExamples(
+      params.datasetId,
+    );
 
     return (
       <div className="space-y-5">
@@ -93,19 +109,38 @@ export default async function DatasetDetailPage({ params }: DatasetDetailPagePro
         </Button>
 
         <header className="space-y-2">
-          <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Multi turn dataset</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+            Multi turn dataset
+          </div>
           <div className="min-w-0">
-            <h1 className="truncate text-2xl font-semibold text-gray-900" title={dataset.name}>
+            <h1
+              className="truncate text-2xl font-semibold text-gray-900"
+              title={dataset.name}
+            >
               {dataset.name}
             </h1>
-            <p className="mt-1 text-sm text-gray-600">{dataset.description || "No description"}</p>
+            <p className="mt-1 text-sm text-gray-600">
+              {dataset.description || "No description"}
+            </p>
             <p className="mt-2 text-sm text-gray-500">
-              Project: {dataset.projectId} · Updated: {formatTimestamp(dataset.updatedAt)}
+              Project: {dataset.projectId} · Updated:{" "}
+              {formatTimestamp(dataset.updatedAt)}
             </p>
           </div>
         </header>
 
-        <ConversationExamplesList title="Examples" examples={examples} />
+        <Tabs defaultValue="data">
+          <TabsList>
+            <TabsTrigger value="data">Data table</TabsTrigger>
+            <TabsTrigger value="versions">Version history</TabsTrigger>
+          </TabsList>
+          <TabsContent value="data">
+            <ConversationExamplesList title="Examples" examples={examples} />
+          </TabsContent>
+          <TabsContent value="versions">
+            <DatasetVersionHistory examples={examples} />
+          </TabsContent>
+        </Tabs>
       </div>
     );
   }
@@ -114,12 +149,16 @@ export default async function DatasetDetailPage({ params }: DatasetDetailPagePro
     notFound();
   }
 
-  const birdDatasets = (await fetchEvalDatasets()).filter(isBirdBenchmarkDataset);
+  const birdDatasets = (await fetchEvalDatasets()).filter(
+    isBirdBenchmarkDataset,
+  );
   const latestBirdDataset = [...birdDatasets].sort(
     (left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
   )[0];
 
-  let examples: Awaited<ReturnType<typeof fetchEvalDatasetWithExamples>>["examples"] = [];
+  let examples: Awaited<
+    ReturnType<typeof fetchEvalDatasetWithExamples>
+  >["examples"] = [];
 
   if (latestBirdDataset) {
     const detail = await fetchEvalDatasetWithExamples(latestBirdDataset.id);
@@ -136,20 +175,29 @@ export default async function DatasetDetailPage({ params }: DatasetDetailPagePro
       </Button>
 
       <header className="space-y-2">
-        <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Benchmark</div>
+        <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+          Benchmark
+        </div>
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold text-gray-900">BIRD</h1>
           <p className="mt-1 text-sm text-gray-600">
-            Benchmark examples from the latest BIRD dataset available in the eval backend.
+            Benchmark examples from the latest BIRD dataset available in the
+            eval backend.
           </p>
           <p className="mt-2 text-sm text-gray-500">
-            Source dataset: {latestBirdDataset?.name ?? "No BIRD dataset found"} · Updated:{" "}
-            {latestBirdDataset ? formatTimestamp(latestBirdDataset.updatedAt) : "-"}
+            Source dataset: {latestBirdDataset?.name ?? "No BIRD dataset found"}{" "}
+            · Updated:{" "}
+            {latestBirdDataset
+              ? formatTimestamp(latestBirdDataset.updatedAt)
+              : "-"}
           </p>
         </div>
       </header>
 
-      <BirdBenchmarkTable datasetName={latestBirdDataset?.name ?? "BIRD"} examples={examples} />
+      <BirdBenchmarkTable
+        datasetName={latestBirdDataset?.name ?? "BIRD"}
+        examples={examples}
+      />
     </div>
   );
 }

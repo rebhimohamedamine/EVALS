@@ -33,13 +33,16 @@ export type ConversationDataset = {
 };
 
 export type ConversationTurn = {
-  userMessage: string;
-  goldenResponse: string | null;
+  input: string;
+  groundTruth: string;
+  output?: unknown | null;
+  metadata?: Record<string, unknown>;
 };
 
 export type ConversationExample = {
   id: string;
   datasetId: string;
+  versionId?: string | null;
   turns: ConversationTurn[];
   metadata: Record<string, unknown>;
   createdAt: string;

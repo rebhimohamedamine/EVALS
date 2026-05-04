@@ -4,6 +4,7 @@ import type {
   ConversationDatasetId,
   ConversationExample,
   ConversationExampleId,
+  ConversationTurn,
 } from "../../domain/conversation-eval";
 import { readCollection, writeCollection } from "./json-file-store";
 
@@ -16,14 +17,46 @@ function reviveDataset(raw: ConversationDataset): ConversationDataset {
     projectId:
       (raw as ConversationDataset & { projectId?: string }).projectId ??
       "default",
+    sourceType:
+      (raw as ConversationDataset & { sourceType?: ConversationDataset["sourceType"] })
+        .sourceType ?? "manual",
+    sourceMetadata:
+      (raw as ConversationDataset & { sourceMetadata?: Record<string, unknown> })
+        .sourceMetadata ?? {},
     createdAt: new Date(raw.createdAt as unknown as string),
     updatedAt: new Date(raw.updatedAt as unknown as string),
   };
 }
 
 function reviveExample(raw: ConversationExample): ConversationExample {
+  const rawVersionId = raw.metadata?.["__datasetVersionId"];
   return {
     ...raw,
+    versionId:
+      (raw as ConversationExample & { versionId?: string | null }).versionId ??
+      (typeof rawVersionId === "string" ? rawVersionId : null),
+    turns: raw.turns
+      .map((turn): ConversationTurn | null => {
+        const legacy = turn as ConversationTurn & {
+          userMessage?: string;
+          goldenResponse?: string | null;
+        };
+        const input = legacy.input ?? legacy.userMessage ?? "";
+        const groundTruth =
+          legacy.groundTruth ??
+          (typeof legacy.goldenResponse === "string"
+            ? legacy.goldenResponse
+            : "");
+        if (!input || !groundTruth) return null;
+        return {
+          input,
+          groundTruth,
+          output: legacy.output ?? null,
+          ...(legacy.metadata ? { metadata: legacy.metadata } : {}),
+        };
+      })
+      .filter((turn): turn is ConversationTurn => turn !== null),
+    metadata: raw.metadata ?? {},
     createdAt: new Date(raw.createdAt as unknown as string),
   };
 }

@@ -4,8 +4,14 @@ import { useMemo, useState, type ReactNode } from "react";
 import { ChevronRight, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { ConversationExample, DatasetExample } from "@/types/evaluation";
 
@@ -13,15 +19,6 @@ const DEFAULT_API_BASE_URL = "http://localhost:4097";
 const DATASET_VERSION_KEY = "__datasetVersion";
 const DATASET_VERSION_ID_KEY = "__datasetVersionId";
 const DATASET_VERSION_LABEL_KEY = "__datasetVersionLabel";
-
-function formatTimestamp(value: string) {
-  const parsed = Date.parse(value);
-  if (Number.isNaN(parsed)) {
-    return value || "-";
-  }
-
-  return new Date(parsed).toLocaleString();
-}
 
 function readMetadataText(metadata: Record<string, unknown>, keys: string[]) {
   for (const key of keys) {
@@ -53,10 +50,13 @@ function formatInlineValue(value: unknown) {
 
 function getApiBaseUrl() {
   const configured = process.env.NEXT_PUBLIC_EVALS_API_BASE_URL?.trim();
-  const rawBase = configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL;
+  const rawBase =
+    configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL;
   const trimmed = rawBase.replace(/\/+$/, "");
 
-  return trimmed.endsWith("/dashboard") ? trimmed.slice(0, -"/dashboard".length) : trimmed;
+  return trimmed.endsWith("/dashboard")
+    ? trimmed.slice(0, -"/dashboard".length)
+    : trimmed;
 }
 
 function readVersionNumber(example: DatasetExample) {
@@ -64,16 +64,44 @@ function readVersionNumber(example: DatasetExample) {
   const parsed = typeof raw === "number" ? raw : Number(raw);
   if (Number.isFinite(parsed) && parsed > 0) return parsed;
 
-  const versionId = example.versionId ?? (typeof example.metadata?.[DATASET_VERSION_ID_KEY] === "string"
-    ? example.metadata[DATASET_VERSION_ID_KEY]
-    : "");
+  const versionId =
+    example.versionId ??
+    (typeof example.metadata?.[DATASET_VERSION_ID_KEY] === "string"
+      ? example.metadata[DATASET_VERSION_ID_KEY]
+      : "");
+  const match = versionId.match(/:v(\d+)$/);
+  return match ? Number(match[1]) : 1;
+}
+
+function readConversationVersionNumber(example: ConversationExample) {
+  const raw = example.metadata?.[DATASET_VERSION_KEY];
+  const parsed = typeof raw === "number" ? raw : Number(raw);
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+
+  const versionId =
+    example.versionId ??
+    (typeof example.metadata?.[DATASET_VERSION_ID_KEY] === "string"
+      ? example.metadata[DATASET_VERSION_ID_KEY]
+      : "");
   const match = versionId.match(/:v(\d+)$/);
   return match ? Number(match[1]) : 1;
 }
 
 function latestVersionExamples(examples: DatasetExample[]) {
   const latestVersion = Math.max(0, ...examples.map(readVersionNumber));
-  return examples.filter((example) => readVersionNumber(example) === latestVersion);
+  return examples.filter(
+    (example) => readVersionNumber(example) === latestVersion,
+  );
+}
+
+function latestConversationExamples(examples: ConversationExample[]) {
+  const latestVersion = Math.max(
+    0,
+    ...examples.map(readConversationVersionNumber),
+  );
+  return examples.filter(
+    (example) => readConversationVersionNumber(example) === latestVersion,
+  );
 }
 
 function parseJsonField(value: string, fieldName: string) {
@@ -100,6 +128,47 @@ function parseOutputField(value: string) {
 
 function metadataKeyCount(metadata: Record<string, unknown>) {
   return Object.keys(metadata).length;
+}
+
+function parseConversationTurnsField(
+  value: string,
+): ConversationExample["turns"] {
+  const parsed = parseJsonField(value, "Turns");
+  if (!Array.isArray(parsed)) {
+    throw new Error("Turns must be a JSON array.");
+  }
+
+  return parsed.map((item, index) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new Error(`Turns[${index}] must be a JSON object.`);
+    }
+
+    const record = item as Record<string, unknown>;
+    const input = typeof record.input === "string" ? record.input.trim() : "";
+    const groundTruth =
+      typeof record.groundTruth === "string" ? record.groundTruth.trim() : "";
+    if (!input) throw new Error(`Turns[${index}].input is required.`);
+    if (!groundTruth) {
+      throw new Error(`Turns[${index}].groundTruth is required.`);
+    }
+
+    const metadata = record.metadata;
+    if (
+      metadata !== undefined &&
+      (!metadata || typeof metadata !== "object" || Array.isArray(metadata))
+    ) {
+      throw new Error(`Turns[${index}].metadata must be a JSON object.`);
+    }
+
+    return {
+      input,
+      groundTruth,
+      output: record.output ?? null,
+      ...(metadata !== undefined
+        ? { metadata: metadata as Record<string, unknown> }
+        : {}),
+    };
+  });
 }
 
 function EditableSection({
@@ -135,7 +204,9 @@ export function SingleTurnExamplesTable({
   const [outputDraft, setOutputDraft] = useState("");
   const [groundTruthDraft, setGroundTruthDraft] = useState("");
   const [metadataDraft, setMetadataDraft] = useState("");
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveState, setSaveState] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
   const [saveMessage, setSaveMessage] = useState("");
 
   const selected = useMemo(
@@ -168,7 +239,11 @@ export function SingleTurnExamplesTable({
     try {
       const parsedOutput = parseOutputField(outputDraft);
       const parsedMetadata = parseJsonField(metadataDraft, "Metadata");
-      if (!parsedMetadata || typeof parsedMetadata !== "object" || Array.isArray(parsedMetadata)) {
+      if (
+        !parsedMetadata ||
+        typeof parsedMetadata !== "object" ||
+        Array.isArray(parsedMetadata)
+      ) {
         throw new Error("Metadata must be a JSON object.");
       }
 
@@ -176,7 +251,9 @@ export function SingleTurnExamplesTable({
       const nextVersionId = `${selected.datasetId}:v${nextVersion}`;
       const nextRows = rows.map((row) => {
         const edited = row.id === selected.id;
-        const metadata = edited ? parsedMetadata as Record<string, unknown> : row.metadata;
+        const metadata = edited
+          ? (parsedMetadata as Record<string, unknown>)
+          : row.metadata;
 
         return {
           input: edited ? inputDraft : row.input,
@@ -207,18 +284,23 @@ export function SingleTurnExamplesTable({
         throw new Error(await response.text());
       }
 
-      const payload = await response.json() as { examples?: DatasetExample[] };
+      const payload = (await response.json()) as {
+        examples?: DatasetExample[];
+      };
       const savedRows = payload.examples ?? [];
       if (savedRows.length > 0) {
         setRows(savedRows);
-        const editedSavedRow = savedRows.find((row) => row.input === inputDraft) ?? savedRows[0]!;
+        const editedSavedRow =
+          savedRows.find((row) => row.input === inputDraft) ?? savedRows[0]!;
         selectRow(editedSavedRow);
       }
       setSaveState("saved");
       setSaveMessage(`Saved ${nextVersionId}`);
     } catch (error) {
       setSaveState("error");
-      setSaveMessage(error instanceof Error ? error.message : "Failed to save changes.");
+      setSaveMessage(
+        error instanceof Error ? error.message : "Failed to save changes.",
+      );
     }
   }
 
@@ -227,7 +309,9 @@ export function SingleTurnExamplesTable({
       <section className="overflow-hidden rounded-md border border-gray-200 bg-white">
         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
           <h2 className="text-base font-semibold text-gray-900">{title}</h2>
-          <p className="text-xs text-gray-500">{rows.length.toLocaleString()} example(s)</p>
+          <p className="text-xs text-gray-500">
+            {rows.length.toLocaleString()} example(s)
+          </p>
         </div>
 
         <Table>
@@ -244,19 +328,32 @@ export function SingleTurnExamplesTable({
               rows.map((example) => (
                 <TableRow
                   key={example.id}
-                  className={cn("cursor-pointer", selectedId === example.id ? "bg-gray-50" : null)}
+                  className={cn(
+                    "cursor-pointer",
+                    selectedId === example.id ? "bg-gray-50" : null,
+                  )}
                   onClick={() => selectRow(example)}
                 >
                   <TableCell className="max-w-[360px] px-3 py-2 text-xs text-gray-800">
-                    <span className="block truncate" title={example.input}>{example.input}</span>
+                    <span className="block truncate" title={example.input}>
+                      {example.input}
+                    </span>
                   </TableCell>
                   <TableCell className="max-w-[260px] px-3 py-2 text-xs text-gray-700">
-                    <span className="block truncate" title={formatJson(example.output)}>
+                    <span
+                      className="block truncate"
+                      title={formatJson(example.output)}
+                    >
                       {formatInlineValue(example.output)}
                     </span>
                   </TableCell>
                   <TableCell className="max-w-[320px] px-3 py-2 text-xs text-gray-700">
-                    <span className="block truncate" title={example.goldenOutput}>{example.goldenOutput || "-"}</span>
+                    <span
+                      className="block truncate"
+                      title={example.goldenOutput}
+                    >
+                      {example.goldenOutput || "-"}
+                    </span>
                   </TableCell>
                   <TableCell className="px-3 py-2 text-right text-xs text-gray-600">
                     {metadataKeyCount(example.metadata)} key(s)
@@ -265,7 +362,10 @@ export function SingleTurnExamplesTable({
               ))
             ) : (
               <TableRow>
-                <TableCell colSpan={4} className="h-24 text-center text-sm text-gray-500">
+                <TableCell
+                  colSpan={4}
+                  className="h-24 text-center text-sm text-gray-500"
+                >
                   No examples were found for this dataset.
                 </TableCell>
               </TableRow>
@@ -278,12 +378,20 @@ export function SingleTurnExamplesTable({
         <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-xl flex-col border-l border-gray-200 bg-white shadow-xl">
           <div className="flex items-start justify-between border-b border-gray-200 px-5 py-4">
             <div className="min-w-0">
-              <h3 className="truncate text-base font-semibold text-gray-900">Edit dataset row</h3>
+              <h3 className="truncate text-base font-semibold text-gray-900">
+                Edit dataset row
+              </h3>
               <p className="mt-1 text-xs text-gray-500">
                 Saving creates a new dataset version.
               </p>
             </div>
-            <Button type="button" variant="ghost" size="icon" onClick={() => setSelectedId(null)} aria-label="Close row editor">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setSelectedId(null)}
+              aria-label="Close row editor"
+            >
               <X className="h-4 w-4" />
             </Button>
           </div>
@@ -311,7 +419,9 @@ export function SingleTurnExamplesTable({
                 className="min-h-32 w-full rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
               />
             </EditableSection>
-            <EditableSection title={`Metadata (${metadataKeyCount(selected.metadata)} key(s))`}>
+            <EditableSection
+              title={`Metadata (${metadataKeyCount(selected.metadata)} key(s))`}
+            >
               <textarea
                 value={metadataDraft}
                 onChange={(event) => setMetadataDraft(event.target.value)}
@@ -322,15 +432,28 @@ export function SingleTurnExamplesTable({
 
           <div className="border-t border-gray-200 px-5 py-4">
             {saveMessage ? (
-              <p className={cn("mb-3 text-sm", saveState === "error" ? "text-red-600" : "text-emerald-700")}>
+              <p
+                className={cn(
+                  "mb-3 text-sm",
+                  saveState === "error" ? "text-red-600" : "text-emerald-700",
+                )}
+              >
                 {saveMessage}
               </p>
             ) : null}
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => selectRow(selected)}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => selectRow(selected)}
+              >
                 Reset
               </Button>
-              <Button type="button" onClick={saveNewVersion} disabled={saveState === "saving"}>
+              <Button
+                type="button"
+                onClick={saveNewVersion}
+                disabled={saveState === "saving"}
+              >
                 {saveState === "saving" ? "Saving..." : "Save new version"}
               </Button>
             </div>
@@ -348,59 +471,261 @@ export function ConversationExamplesList({
   title: string;
   examples: ConversationExample[];
 }) {
+  const [rows, setRows] = useState(() => latestConversationExamples(examples));
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [turnsDraft, setTurnsDraft] = useState("");
+  const [metadataDraft, setMetadataDraft] = useState("");
+  const [saveState, setSaveState] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
+  const [saveMessage, setSaveMessage] = useState("");
+
+  const selected = useMemo(
+    () => rows.find((example) => example.id === selectedId) ?? null,
+    [rows, selectedId],
+  );
+
+  function selectRow(example: ConversationExample) {
+    setSelectedId(example.id);
+    setTurnsDraft(JSON.stringify(example.turns, null, 2));
+    setMetadataDraft(JSON.stringify(example.metadata, null, 2));
+    setSaveState("idle");
+    setSaveMessage("");
+  }
+
+  async function saveNewVersion() {
+    if (!selected) return;
+
+    setSaveState("saving");
+    setSaveMessage("");
+
+    try {
+      const parsedTurns = parseConversationTurnsField(turnsDraft);
+      const parsedMetadata = parseJsonField(metadataDraft, "Metadata");
+      if (
+        !parsedMetadata ||
+        typeof parsedMetadata !== "object" ||
+        Array.isArray(parsedMetadata)
+      ) {
+        throw new Error("Metadata must be a JSON object.");
+      }
+
+      const nextVersion =
+        Math.max(0, ...rows.map(readConversationVersionNumber)) + 1;
+      const nextVersionId = `${selected.datasetId}:v${nextVersion}`;
+      const nextRows = rows.map((row) => {
+        const edited = row.id === selected.id;
+        const metadata = edited
+          ? (parsedMetadata as Record<string, unknown>)
+          : row.metadata;
+
+        return {
+          turns: edited ? parsedTurns : row.turns,
+          versionId: nextVersionId,
+          metadata: {
+            ...metadata,
+            [DATASET_VERSION_KEY]: nextVersion,
+            [DATASET_VERSION_ID_KEY]: nextVersionId,
+            [DATASET_VERSION_LABEL_KEY]: "manual",
+          },
+        };
+      });
+
+      const response = await fetch(
+        `${getApiBaseUrl()}/evaluation/conversations/datasets/${encodeURIComponent(selected.datasetId)}/examples`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ examples: nextRows }),
+        },
+      );
+
+      if (!response.ok) {
+        throw new Error(await response.text());
+      }
+
+      const payload = (await response.json()) as {
+        examples?: ConversationExample[];
+      };
+      const savedRows = payload.examples ?? [];
+      if (savedRows.length > 0) {
+        setRows(savedRows);
+        const editedSavedRow =
+          savedRows.find((row) => {
+            const rowCaseId = readMetadataText(row.metadata, ["caseId"]);
+            const selectedCaseId = readMetadataText(selected.metadata, [
+              "caseId",
+            ]);
+            return rowCaseId && rowCaseId === selectedCaseId;
+          }) ?? savedRows[0]!;
+        selectRow(editedSavedRow);
+      }
+      setSaveState("saved");
+      setSaveMessage(`Saved ${nextVersionId}`);
+    } catch (error) {
+      setSaveState("error");
+      setSaveMessage(
+        error instanceof Error ? error.message : "Failed to save changes.",
+      );
+    }
+  }
+
   return (
-    <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
-      <div className="border-b border-gray-200 px-5 py-4">
-        <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
-        <p className="mt-1 text-sm text-gray-600">{examples.length.toLocaleString()} conversation example(s)</p>
-      </div>
+    <div className="relative">
+      <section className="overflow-hidden rounded-md border border-gray-200 bg-white">
+        <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
+          <h2 className="text-base font-semibold text-gray-900">{title}</h2>
+          <p className="text-xs text-gray-500">
+            {rows.length.toLocaleString()} conversation example(s)
+          </p>
+        </div>
 
-      <div className="space-y-4 px-5 py-5">
-        {examples.length > 0 ? (
-          examples.map((example, exampleIndex) => {
-            const caseId = readMetadataText(example.metadata, ["caseId"]);
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-white">
+              <TableHead className="h-9 px-3">Input</TableHead>
+              <TableHead className="h-9 px-3">Output</TableHead>
+              <TableHead className="h-9 px-3">Ground truth</TableHead>
+              <TableHead className="h-9 px-3 text-right">Metadata</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.length > 0 ? (
+              rows.map((example) => {
+                const firstTurn = example.turns[0];
+                const outputs = example.turns
+                  .map((turn) => turn.output)
+                  .filter((output) => output !== undefined && output !== null);
+                const caseId = readMetadataText(example.metadata, ["caseId"]);
 
-            return (
-              <article key={example.id} className="rounded-xl border border-gray-200 bg-gray-50/70 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-semibold text-gray-900">Conversation {exampleIndex + 1}</h3>
-                    <p className="mt-1 text-xs text-gray-500">{formatTimestamp(example.createdAt)}</p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {caseId ? <Badge className="rounded-full bg-gray-100 text-gray-700">{caseId}</Badge> : null}
-                    <Badge className="rounded-full bg-violet-100 text-violet-700">
-                      {example.turns.length} turns
-                    </Badge>
-                  </div>
-                </div>
+                return (
+                  <TableRow
+                    key={example.id}
+                    className={cn(
+                      "cursor-pointer",
+                      selectedId === example.id ? "bg-gray-50" : null,
+                    )}
+                    onClick={() => selectRow(example)}
+                  >
+                    <TableCell className="max-w-[360px] px-3 py-2 text-xs text-gray-800">
+                      <span
+                        className="block truncate"
+                        title={firstTurn?.input ?? ""}
+                      >
+                        {firstTurn?.input ?? "-"}
+                      </span>
+                      <span className="mt-1 block text-[11px] text-gray-500">
+                        {caseId ?? "conversation"} · {example.turns.length}{" "}
+                        turn(s)
+                      </span>
+                    </TableCell>
+                    <TableCell className="max-w-[260px] px-3 py-2 text-xs text-gray-700">
+                      <span
+                        className="block truncate"
+                        title={formatJson(outputs.length > 0 ? outputs : null)}
+                      >
+                        {outputs.length > 0 ? formatInlineValue(outputs) : "-"}
+                      </span>
+                    </TableCell>
+                    <TableCell className="max-w-[320px] px-3 py-2 text-xs text-gray-700">
+                      <span
+                        className="block truncate"
+                        title={firstTurn?.groundTruth ?? ""}
+                      >
+                        {firstTurn?.groundTruth || "-"}
+                      </span>
+                    </TableCell>
+                    <TableCell className="px-3 py-2 text-right text-xs text-gray-600">
+                      {metadataKeyCount(example.metadata)} key(s)
+                    </TableCell>
+                  </TableRow>
+                );
+              })
+            ) : (
+              <TableRow>
+                <TableCell
+                  colSpan={4}
+                  className="h-24 text-center text-sm text-gray-500"
+                >
+                  No conversation examples were found for this dataset.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </section>
 
-                <div className="mt-4 space-y-3">
-                  {example.turns.map((turn, turnIndex) => (
-                    <div key={`${example.id}-${turnIndex}`} className="rounded-lg border border-gray-200 bg-white p-4">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Turn {turnIndex + 1}</p>
-                      <div className="mt-3 grid gap-3 lg:grid-cols-2">
-                        <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
-                          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">User message</p>
-                          <p className="mt-2 text-sm leading-6 text-gray-900">{turn.userMessage}</p>
-                        </div>
-                        <div className="rounded-lg border border-gray-200 bg-white p-3">
-                          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Golden response</p>
-                          <p className="mt-2 text-sm leading-6 text-gray-700">{turn.goldenResponse || "-"}</p>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </article>
-            );
-          })
-        ) : (
-          <div className="rounded-lg border border-dashed border-gray-200 bg-gray-50 p-6 text-center text-sm text-gray-500">
-            No conversation examples were found for this dataset.
+      {selected ? (
+        <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-2xl flex-col border-l border-gray-200 bg-white shadow-xl">
+          <div className="flex items-start justify-between border-b border-gray-200 px-5 py-4">
+            <div className="min-w-0">
+              <h3 className="truncate text-base font-semibold text-gray-900">
+                Edit conversation row
+              </h3>
+              <p className="mt-1 text-xs text-gray-500">
+                Saving creates a new dataset version.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setSelectedId(null)}
+              aria-label="Close row editor"
+            >
+              <X className="h-4 w-4" />
+            </Button>
           </div>
-        )}
-      </div>
-    </section>
+
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <EditableSection title="Turns" defaultOpen>
+              <textarea
+                value={turnsDraft}
+                onChange={(event) => setTurnsDraft(event.target.value)}
+                className="min-h-[28rem] w-full rounded-md border border-gray-300 px-3 py-2 font-mono text-sm text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+              />
+            </EditableSection>
+            <EditableSection
+              title={`Metadata (${metadataKeyCount(selected.metadata)} key(s))`}
+            >
+              <textarea
+                value={metadataDraft}
+                onChange={(event) => setMetadataDraft(event.target.value)}
+                className="min-h-56 w-full rounded-md border border-gray-300 px-3 py-2 font-mono text-sm text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+              />
+            </EditableSection>
+          </div>
+
+          <div className="border-t border-gray-200 px-5 py-4">
+            {saveMessage ? (
+              <p
+                className={cn(
+                  "mb-3 text-sm",
+                  saveState === "error" ? "text-red-600" : "text-emerald-700",
+                )}
+              >
+                {saveMessage}
+              </p>
+            ) : null}
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => selectRow(selected)}
+              >
+                Reset
+              </Button>
+              <Button
+                type="button"
+                onClick={saveNewVersion}
+                disabled={saveState === "saving"}
+              >
+                {saveState === "saving" ? "Saving..." : "Save new version"}
+              </Button>
+            </div>
+          </div>
+        </aside>
+      ) : null}
+    </div>
   );
 }

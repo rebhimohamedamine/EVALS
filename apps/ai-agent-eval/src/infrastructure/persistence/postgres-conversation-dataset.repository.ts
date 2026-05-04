@@ -9,11 +9,19 @@ import type {
 } from "../../domain/conversation-eval";
 import { withDbRetry } from "./db-retry";
 
+function toJsonValue(value: unknown): any {
+  return JSON.parse(JSON.stringify(value ?? null));
+}
+
+const DATASET_VERSION_ID_KEY = "__datasetVersionId";
+
 type DatasetRow = {
   id: string;
   project_id?: string | null;
   name: string;
   description: string;
+  source_type?: string | null;
+  source_metadata?: Record<string, unknown> | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -34,26 +42,38 @@ function parseTurns(raw: unknown): ConversationTurn[] {
         return null;
       }
       const r = item as Record<string, unknown>;
-      const userMessage =
-        typeof r["userMessage"] === "string" ? r["userMessage"] : "";
-      const goldenResponse =
-        typeof r["goldenResponse"] === "string" ? r["goldenResponse"] : null;
-      if (!userMessage) return null;
+      const input =
+        typeof r["input"] === "string"
+          ? r["input"]
+          : typeof r["userMessage"] === "string"
+            ? r["userMessage"]
+            : "";
+      const groundTruth =
+        typeof r["groundTruth"] === "string"
+          ? r["groundTruth"]
+          : typeof r["goldenResponse"] === "string"
+            ? r["goldenResponse"]
+            : "";
+      if (!input || !groundTruth) return null;
+      const metadata =
+        r["metadata"] != null &&
+        typeof r["metadata"] === "object" &&
+        !Array.isArray(r["metadata"])
+          ? (r["metadata"] as Record<string, unknown>)
+          : undefined;
       return {
-        userMessage,
-        goldenResponse,
+        input,
+        groundTruth,
+        output: r["output"] ?? null,
+        ...(metadata ? { metadata } : {}),
       };
     })
     .filter((x): x is ConversationTurn => x !== null);
 }
 
-function parseMetadata(raw: unknown): Record<string, string> {
+function parseMetadata(raw: unknown): Record<string, unknown> {
   if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === "string") out[k] = v;
-  }
-  return out;
+  return raw as Record<string, unknown>;
 }
 
 function rowToDataset(row: DatasetRow): ConversationDataset {
@@ -62,17 +82,25 @@ function rowToDataset(row: DatasetRow): ConversationDataset {
     projectId: row.project_id?.trim() || "default",
     name: row.name,
     description: row.description,
+    sourceType:
+      row.source_type === "synthetic" || row.source_type === "benchmark"
+        ? row.source_type
+        : "manual",
+    sourceMetadata: row.source_metadata ?? {},
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
 function rowToExample(row: ExampleRow): ConversationExample {
+  const metadata = parseMetadata(row.metadata);
+  const rawVersionId = metadata[DATASET_VERSION_ID_KEY];
   return {
     id: row.id as ConversationExampleId,
     datasetId: row.dataset_id as ConversationDatasetId,
+    versionId: typeof rawVersionId === "string" ? rawVersionId : null,
     turns: parseTurns(row.turns),
-    metadata: parseMetadata(row.metadata),
+    metadata,
     createdAt: row.created_at,
   };
 }
@@ -107,21 +135,25 @@ export class PostgresConversationDatasetRepository
     await withDbRetry("saving conversation dataset", async () => {
       if (await this.hasProjectIdColumn()) {
         await this.sql`
-          INSERT INTO conversation_datasets (id, project_id, name, description, created_at, updated_at)
-          VALUES (${dataset.id}, ${dataset.projectId}, ${dataset.name}, ${dataset.description}, ${dataset.createdAt}, ${dataset.updatedAt})
+          INSERT INTO conversation_datasets (id, project_id, name, description, source_type, source_metadata, created_at, updated_at)
+          VALUES (${dataset.id}, ${dataset.projectId}, ${dataset.name}, ${dataset.description}, ${dataset.sourceType}, ${this.sql.json(toJsonValue(dataset.sourceMetadata ?? {}))}, ${dataset.createdAt}, ${dataset.updatedAt})
           ON CONFLICT (id) DO UPDATE SET
             project_id = EXCLUDED.project_id,
             name = EXCLUDED.name,
             description = EXCLUDED.description,
+            source_type = EXCLUDED.source_type,
+            source_metadata = EXCLUDED.source_metadata,
             updated_at = EXCLUDED.updated_at
         `;
       } else {
         await this.sql`
-          INSERT INTO conversation_datasets (id, name, description, created_at, updated_at)
-          VALUES (${dataset.id}, ${dataset.name}, ${dataset.description}, ${dataset.createdAt}, ${dataset.updatedAt})
+          INSERT INTO conversation_datasets (id, name, description, source_type, source_metadata, created_at, updated_at)
+          VALUES (${dataset.id}, ${dataset.name}, ${dataset.description}, ${dataset.sourceType}, ${this.sql.json(toJsonValue(dataset.sourceMetadata ?? {}))}, ${dataset.createdAt}, ${dataset.updatedAt})
           ON CONFLICT (id) DO UPDATE SET
             name = EXCLUDED.name,
             description = EXCLUDED.description,
+            source_type = EXCLUDED.source_type,
+            source_metadata = EXCLUDED.source_metadata,
             updated_at = EXCLUDED.updated_at
         `;
       }
@@ -170,8 +202,15 @@ export class PostgresConversationDatasetRepository
           VALUES (
             ${example.id},
             ${example.datasetId},
-            ${this.sql.json(example.turns)},
-            ${this.sql.json(example.metadata ?? {})},
+            ${this.sql.json(toJsonValue(example.turns))},
+            ${this.sql.json(
+              toJsonValue({
+                ...(example.metadata ?? {}),
+                ...(example.versionId
+                  ? { [DATASET_VERSION_ID_KEY]: example.versionId }
+                  : {}),
+              }),
+            )},
             ${example.createdAt}
           )
           ON CONFLICT (id) DO NOTHING

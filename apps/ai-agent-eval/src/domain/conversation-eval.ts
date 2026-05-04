@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from "uuid";
 import {
   PASS_THRESHOLD,
   SESSION_METRICS,
+  type DatasetSourceType,
   type SessionMetricName,
   type EvaluationMetricsConfig,
   type EvaluationRunStatus,
@@ -39,8 +40,10 @@ export function newConversationEvalResultId(): ConversationEvalResultId {
 // ─── Conversation blocks ─────────────────────────────────────────────────────
 
 export type ConversationTurn = {
-  readonly userMessage: string;
-  readonly goldenResponse: string | null;
+  readonly input: string;
+  readonly groundTruth: string;
+  readonly output?: unknown;
+  readonly metadata?: Record<string, unknown>;
 };
 
 export type ConversationMessage = {
@@ -90,6 +93,8 @@ export type ConversationDataset = {
   readonly projectId: string;
   readonly name: string;
   readonly description: string;
+  readonly sourceType: DatasetSourceType;
+  readonly sourceMetadata: Record<string, unknown>;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 };
@@ -97,8 +102,9 @@ export type ConversationDataset = {
 export type ConversationExample = {
   readonly id: ConversationExampleId;
   readonly datasetId: ConversationDatasetId;
+  readonly versionId: string | null;
   readonly turns: ReadonlyArray<ConversationTurn>;
-  readonly metadata: Record<string, string>;
+  readonly metadata: Record<string, unknown>;
   readonly createdAt: Date;
 };
 
@@ -144,6 +150,8 @@ export function createConversationDataset(params: {
   projectId?: string;
   name: string;
   description?: string;
+  sourceType?: DatasetSourceType;
+  sourceMetadata?: Record<string, unknown>;
 }): ConversationDataset {
   const now = new Date();
   return {
@@ -151,6 +159,8 @@ export function createConversationDataset(params: {
     projectId: params.projectId?.trim() || "default",
     name: params.name,
     description: params.description ?? "",
+    sourceType: params.sourceType ?? "manual",
+    sourceMetadata: params.sourceMetadata ?? {},
     createdAt: now,
     updatedAt: now,
   };
@@ -158,12 +168,14 @@ export function createConversationDataset(params: {
 
 export function createConversationExample(params: {
   datasetId: ConversationDatasetId;
+  versionId?: string | null;
   turns: ReadonlyArray<ConversationTurn>;
-  metadata?: Record<string, string>;
+  metadata?: Record<string, unknown>;
 }): ConversationExample {
   return {
     id: newConversationExampleId(),
     datasetId: params.datasetId,
+    versionId: params.versionId ?? null,
     turns: params.turns,
     metadata: params.metadata ?? {},
     createdAt: new Date(),
@@ -221,7 +233,9 @@ function normaliseText(s: string): string {
   return s.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-function extractNumericFacts(text: string): Array<{ key: string; value: number }> {
+function extractNumericFacts(
+  text: string,
+): Array<{ key: string; value: number }> {
   const out: Array<{ key: string; value: number }> = [];
   const re = /([a-zA-Z_][a-zA-Z0-9_ ]{1,40})\s*(?:=|:|is)\s*(-?\d+(?:\.\d+)?)/g;
   let m: RegExpExecArray | null;
@@ -239,7 +253,7 @@ function extractSeedFacts(turns: ReadonlyArray<ConversationTurn>): string[] {
   const sampleCount = Math.max(1, Math.ceil(turns.length / 2));
   const seeded = new Set<string>();
   for (const t of turns.slice(0, sampleCount)) {
-    const text = t.userMessage ?? "";
+    const text = t.input ?? "";
 
     for (const m of text.matchAll(/"([^"]+)"/g)) {
       const fact = normaliseText(m[1] ?? "");

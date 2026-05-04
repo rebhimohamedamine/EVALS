@@ -13,7 +13,11 @@ import type { GetEvaluationRunUseCase } from "../../application/use-cases/get-ev
 import type { ListEvaluationRunsUseCase } from "../../application/use-cases/list-evaluation-runs.use-case";
 import type { ListEvaluationRunSummariesUseCase } from "../../application/use-cases/list-evaluation-run-summaries.use-case";
 import type { ListEvaluationResultsUseCase } from "../../application/use-cases/list-evaluation-results.use-case";
-import type { DatasetId, EvaluationRunId, MetricResult } from "../../domain/evaluation";
+import type {
+  DatasetId,
+  EvaluationRunId,
+  MetricResult,
+} from "../../domain/evaluation";
 import type {
   ConversationDatasetId,
   ConversationEvalRunId,
@@ -26,7 +30,11 @@ import {
   ConversationDatasetNotFoundError,
   ConversationEvalRunNotFoundError,
 } from "../../application/evaluation-errors";
-import { computeAllMetrics, PASS_THRESHOLD, newEvaluationResultId } from "../../domain/evaluation";
+import {
+  computeAllMetrics,
+  PASS_THRESHOLD,
+  newEvaluationResultId,
+} from "../../domain/evaluation";
 import type { CreateDatasetFromTracesUseCase } from "../../application/use-cases/create-dataset-from-traces.use-case";
 import type { EvaluateTracesDirectlyUseCase } from "../../application/use-cases/evaluate-traces-directly.use-case";
 import type { ExecuteEvaluationInlineUseCase } from "../../application/use-cases/execute-evaluation-inline.use-case";
@@ -44,7 +52,10 @@ import type { ListConversationEvalResultsUseCase } from "../../application/use-c
 import type { CompareConversationVersionsUseCase } from "../../application/use-cases/compare-conversation-versions.use-case";
 
 import { saveTraceEval, loadTraceEval } from "../persistence/trace-eval.store";
-import { readCollection, writeCollection } from "../persistence/json-file-store";
+import {
+  readCollection,
+  writeCollection,
+} from "../persistence/json-file-store";
 import {
   DatabaseConnectivityError,
   isTransientDbError,
@@ -88,7 +99,9 @@ const exampleSchema = z
     input: z.string().min(1),
     versionId: z.string().min(1).nullable().optional(),
     output: z.unknown().optional(),
-    context: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+    context: z
+      .union([z.string(), z.record(z.string(), z.unknown())])
+      .optional(),
     groundTruth: z.string().min(1).optional(),
     goldenOutput: z.string().min(1).optional(),
     generatedOutput: z.string().optional(),
@@ -319,25 +332,35 @@ const conversationTurnSchema = z
     input: z.string().min(1).optional(),
     goldenResponse: z.string().nullable().optional(),
     groundTruth: z.string().nullable().optional(),
+    output: z.unknown().optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
   })
   .transform((value) => ({
-    userMessage: value.userMessage ?? value.input ?? "",
-    goldenResponse: value.goldenResponse ?? value.groundTruth ?? null,
+    input: value.input ?? value.userMessage ?? "",
+    groundTruth: value.groundTruth ?? value.goldenResponse ?? "",
+    output: value.output ?? null,
+    metadata: value.metadata,
   }))
-  .refine((value) => value.userMessage.trim().length > 0, {
-    message: "Each conversation turn requires userMessage or input",
+  .refine((value) => value.input.trim().length > 0, {
+    message: "Each conversation turn requires input",
+  })
+  .refine((value) => value.groundTruth.trim().length > 0, {
+    message: "Each conversation turn requires groundTruth",
   });
 
 const createConversationDatasetSchema = z.object({
   projectId: z.string().min(1).optional(),
   name: z.string().min(1),
   description: z.string().optional(),
+  sourceType: z.enum(["manual", "synthetic", "benchmark"]).optional(),
+  sourceMetadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 const uploadConversationExamplesSchema = z.object({
   examples: z
     .array(
       z.object({
+        versionId: z.string().min(1).nullable().optional(),
         turns: z.array(conversationTurnSchema).min(1),
         metadata: z.record(z.string(), z.unknown()).optional(),
       }),
@@ -359,7 +382,15 @@ const startConversationRunSchema = z.object({
       session: z.array(sessionMetricSchema).optional().default([]),
     })
     .optional()
-    .default({ sql: [], chart: [], tool: [], overall: [], span: [], trace: [], session: [] }),
+    .default({
+      sql: [],
+      chart: [],
+      tool: [],
+      overall: [],
+      span: [],
+      trace: [],
+      session: [],
+    }),
   conversationMetrics: z.array(conversationMetricSchema).optional().default([]),
   sessionMetrics: z.array(sessionMetricSchema).optional().default([]),
 });
@@ -423,33 +454,33 @@ const executeConversationInlineSchema = z.object({
         exampleId: z.string().min(1),
         turns: z
           .array(
-              z
-                .object({
-                  agentResponse: z.string().optional(),
-                  generatedOutput: z.string().optional(),
-                  durationMs: z.number().nonnegative().optional(),
-                  customMetrics: z
-                    .array(
-                      z.object({
-                        name: z.string().min(1),
-                        score: z.number().min(0).max(1),
-                        passed: z.boolean(),
-                        detail: z.string().optional(),
-                      }),
-                    )
-                    .optional()
-                    .default([]),
-                  trace: evalTraceEvidenceSchema.optional(),
-                })
-                .refine(
-                  (value) =>
-                    typeof (value.agentResponse ?? value.generatedOutput) ===
-                    "string",
-                  {
-                    message:
-                      "Each conversation turn output requires agentResponse or generatedOutput",
-                  },
-                ),
+            z
+              .object({
+                agentResponse: z.string().optional(),
+                generatedOutput: z.string().optional(),
+                durationMs: z.number().nonnegative().optional(),
+                customMetrics: z
+                  .array(
+                    z.object({
+                      name: z.string().min(1),
+                      score: z.number().min(0).max(1),
+                      passed: z.boolean(),
+                      detail: z.string().optional(),
+                    }),
+                  )
+                  .optional()
+                  .default([]),
+                trace: evalTraceEvidenceSchema.optional(),
+              })
+              .refine(
+                (value) =>
+                  typeof (value.agentResponse ?? value.generatedOutput) ===
+                  "string",
+                {
+                  message:
+                    "Each conversation turn output requires agentResponse or generatedOutput",
+                },
+              ),
           )
           .min(1),
         session: evalSessionEvidenceSchema.optional(),
@@ -537,9 +568,10 @@ async function persistBenchmarkMeta(params: {
     return;
   }
 
-  const normalizedMeta = JSON.parse(
-    JSON.stringify(benchmarkMeta),
-  ) as Record<string, unknown>;
+  const normalizedMeta = JSON.parse(JSON.stringify(benchmarkMeta)) as Record<
+    string,
+    unknown
+  >;
 
   await sql`
     UPDATE eval_runs
@@ -580,14 +612,15 @@ type EvalUseCases = {
   compareConversationVersions?: CompareConversationVersionsUseCase;
 };
 
-
 function parseNumber(value: string | undefined): number | undefined {
   if (!value) return undefined;
   const n = Number(value);
   return Number.isFinite(n) ? n : undefined;
 }
 
-function localOverallConfidence(rows: LocalInteractionEvalRow[]): number | null {
+function localOverallConfidence(
+  rows: LocalInteractionEvalRow[],
+): number | null {
   let overallConfidence: number | null = null;
   for (const row of rows) {
     const conf =
@@ -672,14 +705,20 @@ async function listLocalJudgeRows(qp: Record<string, string>) {
         (!qp["agent"] || interaction.agent_name === qp["agent"]) &&
         (!qp["model"] || interaction.model_name === qp["model"]) &&
         (!qp["judge_model"] ||
-          interactionEvals.some((row) => row.judge_model === qp["judge_model"])) &&
+          interactionEvals.some(
+            (row) => row.judge_model === qp["judge_model"],
+          )) &&
         (!qp["metric_name"] ||
           interactionEvals.some((row) =>
             String(row.metric_name)
               .toLowerCase()
               .includes(qp["metric_name"]!.toLowerCase()),
           )) &&
-        localMetricThresholdMatches(interactionEvals, metricThreshold, metricOp) &&
+        localMetricThresholdMatches(
+          interactionEvals,
+          metricThreshold,
+          metricOp,
+        ) &&
         (from === null || latestEvalMs >= from) &&
         (to === null || latestEvalMs <= to)
       );
@@ -703,7 +742,8 @@ async function listLocalJudgeRows(qp: Record<string, string>) {
         agentVersion: interaction.agent_version,
         modelName: interaction.model_name,
         modelVersion: interaction.model_version,
-        judgeModel: interactionEvals.find((row) => row.judge_model)?.judge_model ?? "",
+        judgeModel:
+          interactionEvals.find((row) => row.judge_model)?.judge_model ?? "",
         overallScore,
         overallConfidence: localOverallConfidence(interactionEvals),
       };
@@ -816,7 +856,8 @@ function toHttpError(
   }
   return {
     status: 500,
-    error: err instanceof Error ? err.message || defaultMessage : defaultMessage,
+    error:
+      err instanceof Error ? err.message || defaultMessage : defaultMessage,
   };
 }
 
@@ -902,22 +943,22 @@ export function createEvaluationRoutes(
       undefined;
     try {
       const rows = await sql<
-      {
-        interaction_id: string;
-        eval_id: string;
-        task_type: string;
-        env: string;
-        app: string;
-        agent_name: string;
-        agent_version: string;
-        model_name: string;
-        model_version: string | null;
-        judge_model: string | null;
-        created_at: Date;
-        overall_score: number;
-        overall_confidence: number | null;
-      }[]
-    >`
+        {
+          interaction_id: string;
+          eval_id: string;
+          task_type: string;
+          env: string;
+          app: string;
+          agent_name: string;
+          agent_version: string;
+          model_name: string;
+          model_version: string | null;
+          judge_model: string | null;
+          created_at: Date;
+          overall_score: number;
+          overall_confidence: number | null;
+        }[]
+      >`
       SELECT
         MIN(e.id)      AS eval_id,
         e.interaction_id,
@@ -940,36 +981,44 @@ export function createEvaluationRoutes(
         )                                        AS overall_confidence
       FROM interaction_evals e
       JOIN interactions i ON i.id = e.interaction_id
-      WHERE (${qp["task_type"] ?? null}::text IS NULL OR i.task_type = ${qp["task_type"] ?? null
+      WHERE (${qp["task_type"] ?? null}::text IS NULL OR i.task_type = ${
+        qp["task_type"] ?? null
       })
         AND (${qp["env"] ?? null}::text IS NULL OR i.env = ${qp["env"] ?? null})
         AND (${qp["app"] ?? null}::text IS NULL OR i.app = ${qp["app"] ?? null})
-        AND (${qp["agent"] ?? null}::text IS NULL OR i.agent_name = ${qp["agent"] ?? null
-      })
-        AND (${qp["model"] ?? null}::text IS NULL OR i.model_name = ${qp["model"] ?? null
-      })
-        AND (${qp["judge_model"] ?? null
-      }::text IS NULL OR e.judge_model = ${qp["judge_model"] ?? null})
-        AND (${qp["metric_name"] ?? null}::text IS NULL OR e.metric_name ILIKE ${qp["metric_name"]
-        ? `%${qp["metric_name"]}%`
-        : (null as unknown as string)
-      })
-        AND (${metricThreshold ?? null}::double precision IS NULL OR ${metricOp === "lt"
-        ? sql`e.score < ${metricThreshold}`
-        : metricOp === "lte"
-          ? sql`e.score <= ${metricThreshold}`
-          : metricOp === "gt"
-            ? sql`e.score > ${metricThreshold}`
-            : metricOp === "gte"
-              ? sql`e.score >= ${metricThreshold}`
-              : metricOp === "eq"
-                ? sql`e.score = ${metricThreshold}`
-                : sql`TRUE`
-      })
-        AND (${qp["from"] ?? null}::timestamptz IS NULL OR e.created_at >= ${qp["from"] ?? null
-      }::timestamptz)
-        AND (${qp["to"] ?? null}::timestamptz IS NULL OR e.created_at <= ${qp["to"] ?? null
-      }::timestamptz)
+        AND (${qp["agent"] ?? null}::text IS NULL OR i.agent_name = ${
+          qp["agent"] ?? null
+        })
+        AND (${qp["model"] ?? null}::text IS NULL OR i.model_name = ${
+          qp["model"] ?? null
+        })
+        AND (${
+          qp["judge_model"] ?? null
+        }::text IS NULL OR e.judge_model = ${qp["judge_model"] ?? null})
+        AND (${qp["metric_name"] ?? null}::text IS NULL OR e.metric_name ILIKE ${
+          qp["metric_name"]
+            ? `%${qp["metric_name"]}%`
+            : (null as unknown as string)
+        })
+        AND (${metricThreshold ?? null}::double precision IS NULL OR ${
+          metricOp === "lt"
+            ? sql`e.score < ${metricThreshold}`
+            : metricOp === "lte"
+              ? sql`e.score <= ${metricThreshold}`
+              : metricOp === "gt"
+                ? sql`e.score > ${metricThreshold}`
+                : metricOp === "gte"
+                  ? sql`e.score >= ${metricThreshold}`
+                  : metricOp === "eq"
+                    ? sql`e.score = ${metricThreshold}`
+                    : sql`TRUE`
+        })
+        AND (${qp["from"] ?? null}::timestamptz IS NULL OR e.created_at >= ${
+          qp["from"] ?? null
+        }::timestamptz)
+        AND (${qp["to"] ?? null}::timestamptz IS NULL OR e.created_at <= ${
+          qp["to"] ?? null
+        }::timestamptz)
       GROUP BY
         e.interaction_id,
         i.task_type,
@@ -979,11 +1028,12 @@ export function createEvaluationRoutes(
         i.agent_version,
         i.model_name,
         i.model_version
-      ORDER BY ${sortBy === "overall_score"
-        ? sql`overall_score`
-        : sortBy === "overall_confidence"
-          ? sql`overall_confidence`
-          : sql`created_at`
+      ORDER BY ${
+        sortBy === "overall_score"
+          ? sql`overall_score`
+          : sortBy === "overall_confidence"
+            ? sql`overall_confidence`
+            : sql`created_at`
       } ${sql.unsafe(sortDir === "asc" ? "ASC" : "DESC")}
       LIMIT 500
     `;
@@ -1079,27 +1129,27 @@ export function createEvaluationRoutes(
     const interactionId = c.req.param("interactionId");
     try {
       const rows = await sql<
-      {
-        interaction_id: string;
-        task_type: string;
-        env: string;
-        app: string;
-        agent_name: string;
-        agent_version: string;
-        model_name: string;
-        model_version: string | null;
-        payload: unknown;
-        rubric_id: string;
-        rubric_version: string;
-        judge_model: string | null;
-        metric_name: string;
-        score: number;
-        label: string | null;
-        reason: string | null;
-        details: Record<string, unknown>;
-        created_at: Date;
-      }[]
-    >`
+        {
+          interaction_id: string;
+          task_type: string;
+          env: string;
+          app: string;
+          agent_name: string;
+          agent_version: string;
+          model_name: string;
+          model_version: string | null;
+          payload: unknown;
+          rubric_id: string;
+          rubric_version: string;
+          judge_model: string | null;
+          metric_name: string;
+          score: number;
+          label: string | null;
+          reason: string | null;
+          details: Record<string, unknown>;
+          created_at: Date;
+        }[]
+      >`
       SELECT
         e.interaction_id,
         i.task_type,
@@ -1165,7 +1215,9 @@ export function createEvaluationRoutes(
             : null;
         if (conf !== null) {
           overallConfidence =
-            overallConfidence === null ? conf : Math.max(overallConfidence, conf);
+            overallConfidence === null
+              ? conf
+              : Math.max(overallConfidence, conf);
         }
         return {
           metricName: row.metric_name,
@@ -1321,6 +1373,8 @@ export function createEvaluationRoutes(
           projectId: body.projectId,
           name: body.name,
           description: body.description,
+          sourceType: body.sourceType,
+          sourceMetadata: body.sourceMetadata,
         });
         return c.json(dataset, 201);
       } catch (err) {
@@ -1336,7 +1390,8 @@ export function createEvaluationRoutes(
     }
     try {
       const projectId = c.req.query("projectId");
-      const datasets = await useCases.listConversationDatasets.execute(projectId);
+      const datasets =
+        await useCases.listConversationDatasets.execute(projectId);
       return c.json({ datasets });
     } catch (err) {
       const mapped = toHttpError(err, formatUnknownError(err));
@@ -1374,15 +1429,9 @@ export function createEvaluationRoutes(
         const examples = await useCases.uploadConversationExamples.execute({
           datasetId: id,
           examples: body.examples.map((example) => ({
+            versionId: example.versionId,
             turns: example.turns,
-            metadata: example.metadata
-              ? Object.fromEntries(
-                  Object.entries(example.metadata).map(([key, value]) => [
-                    key,
-                    typeof value === "string" ? value : JSON.stringify(value),
-                  ]),
-                )
-              : undefined,
+            metadata: example.metadata,
           })),
         });
         return c.json({ count: examples.length, examples }, 201);
@@ -1418,11 +1467,13 @@ export function createEvaluationRoutes(
     const projectId = c.req.query("projectId");
     const limit = parseNumber(c.req.query("limit")) ?? 6;
     try {
-      const summaries = await useCases.listConversationEvalRunSummaries.execute({
-        datasetId,
-        projectId,
-        limit,
-      });
+      const summaries = await useCases.listConversationEvalRunSummaries.execute(
+        {
+          datasetId,
+          projectId,
+          limit,
+        },
+      );
       return c.json({ summaries });
     } catch (err) {
       const mapped = toHttpError(err);
@@ -1611,7 +1662,10 @@ export function createEvaluationRoutes(
       if (err.message && err.message.includes("already exists")) {
         return c.json({ error: err.message }, 409);
       }
-      return c.json({ error: err instanceof Error ? err.message : "Internal error" }, 500);
+      return c.json(
+        { error: err instanceof Error ? err.message : "Internal error" },
+        500,
+      );
     }
   });
 
@@ -1693,7 +1747,10 @@ export function createEvaluationRoutes(
         },
       });
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : "Internal error" }, 500);
+      return c.json(
+        { error: err instanceof Error ? err.message : "Internal error" },
+        500,
+      );
     }
   });
 
@@ -1778,7 +1835,9 @@ export function createEvaluationRoutes(
               return true;
             })
             .map(async (run) => {
-              const { dataset } = await useCases.getDataset.execute(run.datasetId);
+              const { dataset } = await useCases.getDataset.execute(
+                run.datasetId,
+              );
               const meta = localBenchmarkMeta.get(run.id) ?? null;
               return {
                 id: run.id,
@@ -1803,18 +1862,20 @@ export function createEvaluationRoutes(
         });
       }
 
-      const rows = await sql<{
-        id: string;
-        dataset_id: string;
-        dataset_name: string;
-        project_id: string | null;
-        agent_version: string;
-        status: string;
-        created_at: Date;
-        started_at: Date | null;
-        completed_at: Date | null;
-        benchmark_meta: Record<string, unknown> | null;
-      }[]>`
+      const rows = await sql<
+        {
+          id: string;
+          dataset_id: string;
+          dataset_name: string;
+          project_id: string | null;
+          agent_version: string;
+          status: string;
+          created_at: Date;
+          started_at: Date | null;
+          completed_at: Date | null;
+          benchmark_meta: Record<string, unknown> | null;
+        }[]
+      >`
         SELECT
           r.id,
           r.dataset_id,
@@ -2018,15 +2079,30 @@ export function createEvaluationRoutes(
     const versionA = c.req.query("versionA");
     const versionB = c.req.query("versionB");
     if (!datasetName || !versionA || !versionB) {
-      return c.json({ error: "datasetName, versionA, and versionB query params are required" }, 400);
+      return c.json(
+        {
+          error:
+            "datasetName, versionA, and versionB query params are required",
+        },
+        400,
+      );
     }
     try {
-      const result = await useCases.compareVersions.execute({ datasetName, versionA, versionB });
+      const result = await useCases.compareVersions.execute({
+        datasetName,
+        versionA,
+        versionB,
+      });
       return c.json(result);
     } catch (err) {
-      if (err instanceof DatasetNotFoundError) return c.json({ error: err.message }, 404);
-      if (err instanceof EvaluationRunNotFoundError) return c.json({ error: err.message }, 404);
-      return c.json({ error: err instanceof Error ? err.message : "Internal error" }, 500);
+      if (err instanceof DatasetNotFoundError)
+        return c.json({ error: err.message }, 404);
+      if (err instanceof EvaluationRunNotFoundError)
+        return c.json({ error: err.message }, 404);
+      return c.json(
+        { error: err instanceof Error ? err.message : "Internal error" },
+        500,
+      );
     }
   });
 
@@ -2094,7 +2170,9 @@ export function createEvaluationRoutes(
         });
       }
 
-      const rows = await sql<{ benchmark_meta: Record<string, unknown> | null }[]>`
+      const rows = await sql<
+        { benchmark_meta: Record<string, unknown> | null }[]
+      >`
         SELECT benchmark_meta
         FROM eval_runs
         WHERE id = ${runId}

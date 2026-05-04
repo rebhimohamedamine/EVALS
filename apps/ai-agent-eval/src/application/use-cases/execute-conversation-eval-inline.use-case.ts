@@ -154,12 +154,12 @@ export class ExecuteConversationEvalInlineUseCase {
         const expected = example.turns[i];
         const actual = output.turns[i];
 
-        const userMessage = expected?.userMessage ?? "";
-        const goldenResponse = expected?.goldenResponse ?? null;
+        const userMessage = expected?.input ?? "";
+        const goldenResponse = expected?.groundTruth ?? "";
         const agentResponse = actual?.agentResponse ?? "";
 
         let builtInMetrics: MetricResult[] =
-          goldenResponse !== null
+          goldenResponse.length > 0
             ? computeAllMetrics({
                 goldenOutput: goldenResponse,
                 agentOutput: agentResponse,
@@ -216,9 +216,8 @@ export class ExecuteConversationEvalInlineUseCase {
       const requestedConversationMetrics = run.conversationMetrics.filter(
         (metric) => !isSessionMetricName(metric),
       );
-      const requestedSessionMetrics = run.conversationMetrics.filter(
-        isSessionMetricName,
-      );
+      const requestedSessionMetrics =
+        run.conversationMetrics.filter(isSessionMetricName);
 
       const conversationMetrics = computeConversationMetrics({
         transcript,
@@ -234,15 +233,13 @@ export class ExecuteConversationEvalInlineUseCase {
         judgeClient: this.llmJudgeClient,
         example: {
           id: example.id,
-          input: example.turns.map((turn) => turn.userMessage).join("\n"),
+          input: example.turns.map((turn) => turn.input).join("\n"),
           context: null,
           goldenOutput: example.turns
-            .map((turn) => turn.goldenResponse)
+            .map((turn) => turn.groundTruth)
             .join("\n"),
         },
-        goldenOutput: example.turns
-          .map((turn) => turn.goldenResponse)
-          .join("\n"),
+        goldenOutput: example.turns.map((turn) => turn.groundTruth).join("\n"),
         agentOutput: transcript
           .filter((message) => message.role === "assistant")
           .map((message) => message.content)

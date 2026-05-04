@@ -6,6 +6,8 @@ export type CreateConversationDatasetCommand = {
   projectId?: string;
   name: string;
   description?: string;
+  sourceType?: "manual" | "synthetic" | "benchmark";
+  sourceMetadata?: Record<string, unknown>;
 };
 
 export class CreateConversationDatasetUseCase {

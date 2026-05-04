@@ -1,5 +1,7 @@
 import { Badge } from "@/components/ui/badge";
-import type { DatasetExample } from "@/types/evaluation";
+import type { ConversationExample, DatasetExample } from "@/types/evaluation";
+
+type VersionedExample = DatasetExample | ConversationExample;
 
 type VersionSummary = {
   id: string;
@@ -32,30 +34,46 @@ function parseVersionNumber(versionId: string) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function readMetadataString(example: DatasetExample, key: string) {
+function readMetadataString(example: VersionedExample, key: string) {
   const value = example.metadata?.[key];
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : null;
 }
 
-function readMetadataNumber(example: DatasetExample, key: string) {
+function readMetadataNumber(example: VersionedExample, key: string) {
   const value = example.metadata?.[key];
   const parsed = typeof value === "number" ? value : Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
-function readExampleVersionId(example: DatasetExample) {
+function readExampleVersionId(example: VersionedExample) {
   return (
     example.versionId ||
     readMetadataString(example, METADATA_VERSION_ID_KEY) ||
-    (readMetadataNumber(example, METADATA_VERSION_KEY) ? `v${readMetadataNumber(example, METADATA_VERSION_KEY)}` : "v1")
+    (readMetadataNumber(example, METADATA_VERSION_KEY)
+      ? `v${readMetadataNumber(example, METADATA_VERSION_KEY)}`
+      : "v1")
   );
 }
 
-function readExampleVersionLabel(example: DatasetExample, versionId: string) {
+function readExampleVersionLabel(example: VersionedExample, versionId: string) {
   return readMetadataString(example, METADATA_VERSION_LABEL_KEY) || versionId;
 }
 
-function stableExampleFingerprint(example: DatasetExample) {
+function stableExampleFingerprint(example: VersionedExample) {
+  if ("turns" in example) {
+    return JSON.stringify({
+      turns: example.turns.map((turn) => ({
+        input: turn.input,
+        groundTruth: turn.groundTruth,
+        output: turn.output ?? null,
+        metadata: turn.metadata ?? {},
+      })),
+      metadata: example.metadata ?? {},
+    });
+  }
+
   return JSON.stringify({
     input: example.input,
     output: example.output ?? null,
@@ -65,13 +83,17 @@ function stableExampleFingerprint(example: DatasetExample) {
   });
 }
 
-function stableExampleKey(example: DatasetExample) {
+function stableExampleKey(example: VersionedExample) {
   const caseId = readMetadataString(example, "caseId");
+  if (caseId) return caseId;
+  if ("turns" in example) {
+    return example.turns.map((turn) => turn.input).join("\u0000");
+  }
   return caseId ?? example.input;
 }
 
-function groupByVersion(examples: DatasetExample[]) {
-  const byVersion = new Map<string, DatasetExample[]>();
+function groupByVersion(examples: VersionedExample[]) {
+  const byVersion = new Map<string, VersionedExample[]>();
 
   for (const example of examples) {
     const versionId = readExampleVersionId(example);
@@ -81,20 +103,31 @@ function groupByVersion(examples: DatasetExample[]) {
   return byVersion;
 }
 
-function buildVersionSummaries(examples: DatasetExample[]): VersionSummary[] {
+function buildVersionSummaries(examples: VersionedExample[]): VersionSummary[] {
   const byVersion = groupByVersion(examples);
 
   const versions = Array.from(byVersion.entries())
     .map(([versionId, rows]) => {
       const versionNumber = parseVersionNumber(versionId);
-      const createdAt = rows
-        .map((row) => row.createdAt)
-        .sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? new Date().toISOString();
-      const label = versionNumber ? `v${versionNumber}` : readExampleVersionLabel(rows[0]!, versionId);
-      return { versionId, versionNumber: versionNumber ?? Number.POSITIVE_INFINITY, createdAt, rows, label };
+      const createdAt =
+        rows
+          .map((row) => row.createdAt)
+          .sort((a, b) => Date.parse(a) - Date.parse(b))[0] ??
+        new Date().toISOString();
+      const label = versionNumber
+        ? `v${versionNumber}`
+        : readExampleVersionLabel(rows[0]!, versionId);
+      return {
+        versionId,
+        versionNumber: versionNumber ?? Number.POSITIVE_INFINITY,
+        createdAt,
+        rows,
+        label,
+      };
     })
     .sort((a, b) => {
-      if (a.versionNumber !== b.versionNumber) return a.versionNumber - b.versionNumber;
+      if (a.versionNumber !== b.versionNumber)
+        return a.versionNumber - b.versionNumber;
       return Date.parse(a.createdAt) - Date.parse(b.createdAt);
     });
 
@@ -103,10 +136,12 @@ function buildVersionSummaries(examples: DatasetExample[]): VersionSummary[] {
     const current = versions[index]!;
     const previous = index > 0 ? versions[index - 1]! : null;
 
-    const currentById = new Map(current.rows.map((row) => [stableExampleKey(row), row]));
+    const currentById = new Map(
+      current.rows.map((row) => [stableExampleKey(row), row]),
+    );
     const previousById = previous
       ? new Map(previous.rows.map((row) => [stableExampleKey(row), row]))
-      : new Map<string, DatasetExample>();
+      : new Map<string, VersionedExample>();
 
     let deltaAdded = 0;
     let deltaRemoved = 0;
@@ -144,7 +179,13 @@ function buildVersionSummaries(examples: DatasetExample[]): VersionSummary[] {
   return summaries.reverse();
 }
 
-function ChangeBadge({ label, variant }: { label: string; variant: "added" | "removed" | "changed" }) {
+function ChangeBadge({
+  label,
+  variant,
+}: {
+  label: string;
+  variant: "added" | "removed" | "changed";
+}) {
   const className =
     variant === "added"
       ? "rounded-full bg-emerald-100 text-emerald-800"
@@ -158,7 +199,7 @@ function ChangeBadge({ label, variant }: { label: string; variant: "added" | "re
 export function DatasetVersionHistory({
   examples,
 }: {
-  examples: DatasetExample[];
+  examples: VersionedExample[];
 }) {
   const versions = buildVersionSummaries(examples);
 
@@ -174,12 +215,17 @@ export function DatasetVersionHistory({
     <section className="rounded-md border border-gray-200 bg-white">
       <div className="border-b border-gray-200 px-5 py-4">
         <h2 className="text-lg font-semibold text-gray-900">Version history</h2>
-        <p className="mt-1 text-sm text-gray-600">{versions.length} version(s)</p>
+        <p className="mt-1 text-sm text-gray-600">
+          {versions.length} version(s)
+        </p>
       </div>
 
       <div className="divide-y divide-gray-100">
         {versions.map((version) => (
-          <div key={version.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div
+            key={version.id}
+            className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
+          >
             <div className="flex min-w-0 items-center gap-3">
               <span className="inline-flex h-8 w-8 items-center justify-center rounded bg-gray-100 text-xs font-semibold text-gray-700">
                 {version.label}
@@ -187,30 +233,51 @@ export function DatasetVersionHistory({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   {version.deltaAdded > 0 ? (
-                    <ChangeBadge label={`+ ${version.deltaAdded} row(s) added`} variant="added" />
+                    <ChangeBadge
+                      label={`+ ${version.deltaAdded} row(s) added`}
+                      variant="added"
+                    />
                   ) : null}
                   {version.deltaRemoved > 0 ? (
-                    <ChangeBadge label={`- ${version.deltaRemoved} row(s) removed`} variant="removed" />
+                    <ChangeBadge
+                      label={`- ${version.deltaRemoved} row(s) removed`}
+                      variant="removed"
+                    />
                   ) : null}
                   {version.deltaChanged > 0 ? (
-                    <ChangeBadge label={`${version.deltaChanged} row(s) changed`} variant="changed" />
+                    <ChangeBadge
+                      label={`${version.deltaChanged} row(s) changed`}
+                      variant="changed"
+                    />
                   ) : null}
-                  {version.deltaAdded + version.deltaRemoved + version.deltaChanged === 0 ? (
-                    <Badge className="rounded-full bg-gray-100 text-gray-700">No changes</Badge>
+                  {version.deltaAdded +
+                    version.deltaRemoved +
+                    version.deltaChanged ===
+                  0 ? (
+                    <Badge className="rounded-full bg-gray-100 text-gray-700">
+                      No changes
+                    </Badge>
                   ) : null}
                 </div>
-                <p className="mt-2 text-sm text-gray-600">{version.rowCount.toLocaleString()} row(s)</p>
+                <p className="mt-2 text-sm text-gray-600">
+                  {version.rowCount.toLocaleString()} row(s)
+                </p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-sm text-gray-600">
               {version.isLatest ? (
                 <span className="inline-flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                  <span
+                    className="h-2 w-2 rounded-full bg-emerald-500"
+                    aria-hidden="true"
+                  />
                   Latest
                 </span>
               ) : null}
-              <span className="whitespace-nowrap">{formatTimestamp(version.createdAt)}</span>
+              <span className="whitespace-nowrap">
+                {formatTimestamp(version.createdAt)}
+              </span>
             </div>
           </div>
         ))}
