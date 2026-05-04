@@ -49,6 +49,24 @@ export class TracingHttpClient {
     return this.parseResponse<Trace>(res);
   }
 
+  async listTraces(params: {
+    limit?: number;
+    projectId?: string;
+    conversationId?: string;
+    status?: string;
+  } = {}): Promise<Trace[]> {
+    const query = new URLSearchParams();
+    if (params.limit) query.set('limit', String(params.limit));
+    if (params.projectId) query.set('projectId', params.projectId);
+    if (params.conversationId) query.set('conversationId', params.conversationId);
+    if (params.status) query.set('status', params.status);
+    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    const res = await fetch(`${this.baseUrl}/traces${suffix}`, {
+      headers: this.headers,
+    });
+    return this.parseResponse<Trace[]>(res);
+  }
+
   // ─── Internal ──────────────────────────────────────────────────────────────
 
   private async post<T>(path: string, body: unknown): Promise<T> {
