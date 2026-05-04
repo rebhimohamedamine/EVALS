@@ -2,13 +2,17 @@ export type {
   SyntheticBenchmarkCase,
   SyntheticBenchmarkDataset,
   SyntheticBenchmarkDatasource,
+  SyntheticCaseSource,
   SyntheticColumnSpec,
   SyntheticColumnType,
   SyntheticDifficulty,
   SyntheticExpectedBehavior,
   SyntheticGenerationOptions,
+  SyntheticGenerationMethod,
+  SyntheticGoldenInput,
   SyntheticLlmConfig,
   SyntheticSchemaSpec,
+  SyntheticSqlCapability,
   SyntheticTableSpec,
+  SyntheticTrajectoryLog,
 } from '../../synthetic/types';
-

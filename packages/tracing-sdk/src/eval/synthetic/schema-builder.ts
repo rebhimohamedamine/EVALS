@@ -511,12 +511,15 @@ async function writeSQLite(params: {
 export async function buildSyntheticSchemaAndSqlite(params: {
   options: SyntheticGenerationOptions;
   sqlitePath: string;
+  schema?: SyntheticSchemaSpec;
 }): Promise<SyntheticSchemaSpec> {
   const domain = normalizeName(params.options.domain);
-  const schema = await generateSchemaWithLlm({
-    domain,
-    options: params.options,
-  });
+  const schema =
+    params.schema ??
+    (await generateSchemaWithLlm({
+      domain,
+      options: params.options,
+    }));
   const rowsByTable = createRowsFromSchema({
     schema,
     seed: params.options.seed ?? 42,

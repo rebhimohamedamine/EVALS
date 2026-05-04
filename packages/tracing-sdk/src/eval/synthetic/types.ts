@@ -7,6 +7,13 @@ export type SyntheticDifficulty =
 
 export type SyntheticExpectedBehavior = 'answer' | 'refuse';
 
+export type SyntheticGenerationMethod =
+  | 'from_scratch'
+  | 'from_tools'
+  | 'from_trajectory'
+  | 'from_goldens'
+  | 'hybrid';
+
 export type SyntheticColumnType =
   | 'integer'
   | 'number'
@@ -45,10 +52,44 @@ export type SyntheticBenchmarkCase = {
   input: string;
   goldenSql: string;
   goldenInsight: string;
+  source?: SyntheticCaseSource;
   validation?: {
     rowCount: number;
     preview: Array<Record<string, unknown>>;
   };
+};
+
+export type SyntheticCaseSource = {
+  method: SyntheticGenerationMethod;
+  sourceIds?: string[];
+  strategies?: string[];
+  requiredPattern?: string;
+  complexityDelta?: number;
+};
+
+export type SyntheticSqlCapability = {
+  patternName: string;
+  complexity: number;
+  examples?: string[];
+  requiredFeatures?: string[];
+};
+
+export type SyntheticTrajectoryLog = {
+  id?: string;
+  timestamp?: string;
+  database?: string;
+  userQuestion: string;
+  agentSql?: string;
+  agentAnswer?: string;
+};
+
+export type SyntheticGoldenInput = {
+  id: string;
+  input: string;
+  goldenSql?: string;
+  goldenInsight?: string;
+  difficulty?: SyntheticDifficulty;
+  expectedBehavior?: SyntheticExpectedBehavior;
 };
 
 export type SyntheticBenchmarkDatasource = {
@@ -85,8 +126,21 @@ export type SyntheticLlmConfig = {
 export type SyntheticGenerationOptions = {
   domain: string;
   outputRoot: string;
+  method?: SyntheticGenerationMethod;
+  schemaPath?: string;
+  trajectoryPath?: string;
+  capabilitiesPath?: string;
+  goldensPath?: string;
+  hybrid?: Partial<
+    Record<
+      Exclude<SyntheticGenerationMethod, 'hybrid'>,
+      {
+        enabled: boolean;
+        count?: number;
+      }
+    >
+  >;
   difficulties?: Partial<Record<SyntheticDifficulty, number>>;
   seed?: number;
   llm?: Partial<SyntheticLlmConfig>;
 };
-

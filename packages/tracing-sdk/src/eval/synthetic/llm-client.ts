@@ -2,6 +2,7 @@ import type { SyntheticLlmConfig } from './types';
 
 const DEFAULT_MODEL = 'gpt-4.1-mini';
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
+let warnedMissingApiKey = false;
 
 function stripCodeFences(value: string): string {
   const trimmed = value.trim();
@@ -118,9 +119,12 @@ export async function requestJsonFromLlm<T>(params: {
   const maxRetries = config.maxRetries ?? 2;
 
   if (!config.apiKey) {
-    console.warn(
-      '[synthetic-llm] No API key configured (SYNTH_LLM_API_KEY/OLLAMA_API_KEY/OPENAI_API_KEY). Falling back to deterministic generator.',
-    );
+    if (!warnedMissingApiKey) {
+      warnedMissingApiKey = true;
+      console.warn(
+        '[synthetic-llm] No API key configured (SYNTH_LLM_API_KEY/OLLAMA_API_KEY/OPENAI_API_KEY). Falling back to deterministic generator.',
+      );
+    }
     return fallback();
   }
 

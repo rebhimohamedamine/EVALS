@@ -1,75 +1,75 @@
 // ─── Built-in metric name unions ─────────────────────────────────────────────
 
 export type SqlMetricName =
-  | 'sql_exact_match'
-  | 'sql_normalized_match'
-  | 'sql_syntax_valid'
-  | 'sql_columns_match';
+  | "sql_exact_match"
+  | "sql_normalized_match"
+  | "sql_syntax_valid"
+  | "sql_columns_match";
 
 export type ChartMetricName =
-  | 'chart_svg_valid'
-  | 'chart_type_match'
-  | 'chart_svg_similarity'
-  | 'chart_data_present';
+  | "chart_svg_valid"
+  | "chart_type_match"
+  | "chart_svg_similarity"
+  | "chart_data_present";
 
 export type ToolMetricName =
-  | 'tool_called'
-  | 'tool_args_exact'
-  | 'tool_args_similarity'
-  | 'tool_sequence_correct';
+  | "tool_called"
+  | "tool_args_exact"
+  | "tool_args_similarity"
+  | "tool_sequence_correct";
 
 export type OverallMetricName =
-  | 'exact_match'
-  | 'string_similarity'
-  | 'pass_fail'
-  | 'json_exact_match'
-  | 'contains_match'
-  | 'task_completion'
-  | 'argument_correctness'
-  | 'tool_correctness'
-  | 'step_efficiency'
-  | 'plan_adherence'
-  | 'plan_quality';
+  | "exact_match"
+  | "string_similarity"
+  | "pass_fail"
+  | "json_exact_match"
+  | "contains_match"
+  | "task_completion"
+  | "argument_correctness"
+  | "tool_correctness"
+  | "step_efficiency"
+  | "plan_adherence"
+  | "plan_quality";
 
 export type SpanMetricName =
-  | 'faithfulness'
-  | 'relevance'
-  | 'instruction_adherence'
-  | 'tool_selection_accuracy'
-  | 'argument_correctness'
-  | 'hallucination_rate'
-  | 'reasoning_quality'
-  | 'context_precision'
-  | 'context_recall'
-  | 'execution_success_rate'
-  | 'exception_rate'
-  | 'runtime_ms'
-  | 'latency_ms'
-  | 'retry_count';
+  | "faithfulness"
+  | "relevance"
+  | "instruction_adherence"
+  | "tool_selection_accuracy"
+  | "argument_correctness"
+  | "hallucination_rate"
+  | "reasoning_quality"
+  | "context_precision"
+  | "context_recall"
+  | "execution_success_rate"
+  | "exception_rate"
+  | "runtime_ms"
+  | "latency_ms"
+  | "retry_count";
 
 export type TraceMetricName =
-  | 'exact_match'
-  | 'execution_accuracy'
-  | 'valid_sql_rate'
-  | 'soft_f1'
-  | 'recovery_success'
-  | 'cost_per_trace'
-  | 'time_to_final_answer_ms'
-  | 'failure_mode'
-  | 'failure_recovery'
-  | 'tool_efficiency'
-  | 'agentic_planning_quality';
+  | "exact_match"
+  | "execution_accuracy"
+  | "valid_sql_rate"
+  | "soft_f1"
+  | "recovery_success"
+  | "cost_per_trace"
+  | "time_to_final_answer_ms"
+  | "failure_mode"
+  | "failure_recovery"
+  | "tool_efficiency"
+  | "agentic_planning_quality";
 
 export type SessionMetricName =
-  | 'task_completion_rate'
-  | 'session_satisfaction_proxy'
-  | 'cost_per_success'
-  | 'session_success'
-  | 'production_reliability'
-  | 'long_session_stability'
-  | 'consistency'
-  | 'context_retention'
-  | 'user_correction_recovery';
+  | "task_completion_rate"
+  | "session_satisfaction_proxy"
+  | "cost_per_success"
+  | "session_success"
+  | "production_reliability"
+  | "long_session_stability"
+  | "consistency"
+  | "context_retention"
+  | "user_correction_recovery";
 
 export type BuiltInMetricsConfig = {
   sql?: SqlMetricName[];
@@ -97,10 +97,10 @@ export type ExpectedToolCall =
       required?: boolean;
     };
 
-export type EvalMetricLevel = 'span' | 'trace' | 'session';
-export type EvalMetricComponent = 'llm' | 'code' | 'system';
-export type EvalMetricKind = 'score' | 'measurement' | 'classification';
-export type EvalMetricUnit = 'ms' | 'usd' | 'count' | 'ratio' | 'label';
+export type EvalMetricLevel = "span" | "trace" | "session";
+export type EvalMetricComponent = "llm" | "code" | "system";
+export type EvalMetricKind = "score" | "measurement" | "classification";
+export type EvalMetricUnit = "ms" | "usd" | "count" | "ratio" | "label";
 
 export type EvalSpanEvidence = {
   spanId?: string;
@@ -153,7 +153,7 @@ export type EvalEvidenceResolver<T> =
 
 // ─── Dataset schema ─────────────────────────────────────────────────────────
 
-export type DatasetSourceType = 'manual' | 'synthetic' | 'benchmark';
+export type DatasetSourceType = "manual" | "synthetic" | "benchmark";
 
 export type DatasetVersion = {
   id: string;
@@ -173,6 +173,15 @@ export type SingleTurnDatasetRow = {
   input: string;
   output?: unknown;
   groundTruth?: string;
+  metadata?: FreeformMetadata;
+  createdAt?: string;
+};
+
+export type ConversationDatasetRow = {
+  id?: string;
+  datasetId?: string;
+  versionId?: string;
+  turns: ConversationTurnSpec[];
   metadata?: FreeformMetadata;
   createdAt?: string;
 };
@@ -433,7 +442,12 @@ export type InlineOutput = {
   actualTools?: ExpectedToolCall[];
   metadata?: FreeformMetadata;
 
-  customMetrics?: { name: string; score: number; passed: boolean; detail?: string }[];
+  customMetrics?: {
+    name: string;
+    score: number;
+    passed: boolean;
+    detail?: string;
+  }[];
   trace?: EvalTraceEvidence;
   session?: EvalSessionEvidence;
 };
@@ -460,13 +474,14 @@ export type InlineExecuteResponse = {
 // ─── Conversation eval types ─────────────────────────────────────────────────
 
 export type ConversationMessage = {
-  role: 'user' | 'assistant';
+  role: "user" | "assistant";
   content: string;
 };
 
 export type ConversationTurnSpec = {
   input: string;
-  groundTruth?: string | null;
+  groundTruth: string;
+  output?: unknown;
 
   context?: EvalContext;
   helpers?: EvalHelpers;
@@ -476,12 +491,12 @@ export type ConversationTurnSpec = {
 };
 
 export type ConversationMetricName =
-  | 'context_retention'
-  | 'conversation_coherence'
-  | 'task_completion'
-  | 'turn_consistency'
-  | 'no_contradictions'
-  | 'length_efficiency';
+  | "context_retention"
+  | "conversation_coherence"
+  | "task_completion"
+  | "turn_consistency"
+  | "no_contradictions"
+  | "length_efficiency";
 
 export type ConversationMetricsConfig = {
   perTurn?: BuiltInMetricsConfig;
@@ -578,6 +593,8 @@ export type ConversationEvalDatasetRow = {
   projectId?: string;
   name: string;
   description: string;
+  sourceType?: DatasetSourceType;
+  sourceMetadata?: FreeformMetadata;
   createdAt: string;
   updatedAt: string;
 };
@@ -585,11 +602,13 @@ export type ConversationEvalDatasetRow = {
 export type ConversationEvalExampleRow = {
   id: string;
   datasetId: string;
+  versionId?: string | null;
   turns: Array<{
     input?: string;
     userMessage?: string;
     groundTruth?: string | null;
     goldenResponse?: string | null;
+    output?: unknown;
     context?: EvalContext;
     helpers?: EvalHelpers;
     expectedTools?: ExpectedToolCall[];
@@ -619,7 +638,12 @@ export type ConversationInlineOutput = {
     actualTools?: ExpectedToolCall[];
     metadata?: FreeformMetadata;
     durationMs?: number;
-    customMetrics?: { name: string; score: number; passed: boolean; detail?: string }[];
+    customMetrics?: {
+      name: string;
+      score: number;
+      passed: boolean;
+      detail?: string;
+    }[];
     trace?: EvalTraceEvidence;
   }>;
 };
@@ -694,7 +718,7 @@ export type ConversationVersionComparisonResult = {
     scoreA: number;
     scoreB: number;
     delta: number;
-    status: 'improved' | 'regressed' | 'unchanged';
+    status: "improved" | "regressed" | "unchanged";
     turnsA: unknown[];
     turnsB: unknown[];
     conversationMetricsA: unknown[];

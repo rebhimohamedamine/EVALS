@@ -25,6 +25,14 @@ function isReadOnlySql(sql: string): boolean {
   return normalized.startsWith('select') || normalized.startsWith('with');
 }
 
+function normalizeSqlForDuckDb(sql: string): string {
+  return sql.replace(
+    /strftime\(\s*('(?:[^']|'')*')\s*,\s*([A-Za-z_][A-Za-z0-9_."`]*)(\s*\))/giu,
+    (_match, format: string, expression: string, close: string) =>
+      `strftime(CAST(${expression} AS DATE), ${format}${close}`,
+  );
+}
+
 function normalizeForJson(value: unknown): unknown {
   if (value === null || value === undefined) return null;
   if (typeof value === 'bigint') return value.toString();
@@ -98,7 +106,7 @@ async function runSql(sqlitePath: string, sql: string): Promise<QueryResult> {
     }
 
     const startedAt = Date.now();
-    const result = await connection.run(sql);
+    const result = await connection.run(normalizeSqlForDuckDb(sql));
     const rows = (await result.getRowObjectsJS()) as Array<Record<string, unknown>>;
     const executionTimeMs = Date.now() - startedAt;
 
