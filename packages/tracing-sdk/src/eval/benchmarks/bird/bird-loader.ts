@@ -29,6 +29,20 @@ const HF_ROWS_URL = 'https://datasets-server.huggingface.co/rows';
 const HF_SPLITS_URL = 'https://datasets-server.huggingface.co/splits';
 const HF_DATASET = 'birdsql/bird_mini_dev';
 const PAGE_SIZE = 100;
+const BIRD_ANNOTATION_DEFINITIONS = {
+  correctness: {
+    type: 'categorical',
+    labels: ['correct', 'incorrect'],
+  },
+  difficulty: {
+    type: 'categorical',
+    labels: ['simple', 'moderate', 'challenging'],
+  },
+  confidence: {
+    type: 'continuous',
+    range: [0, 1],
+  },
+} as const;
 
 function isBirdDifficulty(value: unknown): value is BirdDifficulty {
   return value === 'simple' || value === 'moderate' || value === 'challenging';
@@ -211,6 +225,21 @@ export function birdExampleToDatasetRow(
       birdEvidence: example.evidence,
       birdDifficulty: example.difficulty,
       birdGoldenSql: example.goldenSql,
+      annotationDefinitions: BIRD_ANNOTATION_DEFINITIONS,
+      groundTruthAnnotations: [
+        {
+          key: 'correctness',
+          type: 'categorical',
+          value: 'correct',
+          source: 'heuristic',
+        },
+        {
+          key: 'difficulty',
+          type: 'categorical',
+          value: example.difficulty,
+          source: 'heuristic',
+        },
+      ],
     },
   };
 }
