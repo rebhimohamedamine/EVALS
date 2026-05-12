@@ -12,6 +12,7 @@ import { JsonFileConversationEvalRepository } from "./persistence/json-file-conv
 import { PostgresPromptRepository } from "./persistence/postgres-prompt.repository";
 import { JsonFilePromptRepository } from "./persistence/json-file-prompt.repository";
 import { getDataDir } from "./persistence/json-file-store";
+import { JsonFileAnnotationStore } from "./persistence/annotation.store";
 import { HttpAgentExecutorAdapter } from "./adapters/http-agent-executor.adapter";
 import {
   createLLMJudgeClient,
@@ -54,6 +55,7 @@ import {
   PullPromptUseCase,
   ListPromptVersionsUseCase,
 } from "../application";
+import { AnnotationService } from "../annotation/annotation.service";
 
 
 // ─── Wire once, reuse everywhere ─────────────────────────────────────────────
@@ -120,6 +122,12 @@ function buildContainer() {
   const promptRepository = sql
     ? new PostgresPromptRepository(sql)
     : new JsonFilePromptRepository();
+
+  const annotationStore = new JsonFileAnnotationStore();
+  const annotationService = new AnnotationService(
+    annotationStore,
+    traceRepository,
+  );
 
   const agentExecutor = new HttpAgentExecutorAdapter();
   const llmJudgeClient = isLLMJudgeClientConfigured()
@@ -210,6 +218,7 @@ function buildContainer() {
       pullPrompt: new PullPromptUseCase(promptRepository),
       listPromptVersions: new ListPromptVersionsUseCase(promptRepository),
     },
+    annotationService,
     promptRepository,
   };
 }

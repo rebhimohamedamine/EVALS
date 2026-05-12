@@ -7,6 +7,10 @@ import { createEvaluationRoutes } from "./infrastructure/http/evaluation.control
 import { createDatasourceRoutes } from "./infrastructure/http/datasource.controller";
 import { createInteractionIngestRoutes } from "./infrastructure/http/interaction-ingest.controller";
 import { createPromptStudioRoutes } from "./infrastructure/http/prompt-studio.controller";
+import {
+  createAnnotationRoutes,
+  createTraceAnnotationRoutes,
+} from "./annotation/annotation.controller";
 import { getContainer } from "./infrastructure/container";
 import {
   DatabaseConnectivityError,
@@ -67,7 +71,7 @@ export function createApp() {
 
   app.get("/health", (c) => c.json({ status: "ok", service: "ai-agent-eval" }));
 
-  const { useCases, sql } = getContainer();
+  const { useCases, sql, annotationService } = getContainer();
 
   app.get("/health/db", async (c) => {
     if (!sql) {
@@ -159,7 +163,11 @@ export function createApp() {
   app.get("/", (c) => c.redirect("/dashboard"));
 
   // Write API at /traces (requires Bearer auth)
+  app.route("/traces", createTraceAnnotationRoutes(annotationService));
   app.route("/traces", createTracingRoutes(useCases));
+
+  // Annotation API
+  app.route("/annotations", createAnnotationRoutes(annotationService));
 
   // Online interactions ingestion API
   app.route("/interactions", createInteractionIngestRoutes(sql));

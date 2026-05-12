@@ -25,6 +25,8 @@ const COLLECTION_PATHS: Record<string, string> = {
   "conversation-eval-results.json": "multi-turn/evaluation-results.json",
   "benchmark.json": "benchmark/benchmark.json",
   "benchmark-meta.json": "benchmark/benchmark-meta.json",
+  "annotations.json": "annotations/annotations.json",
+  "annotation-config.json": "annotations/config.json",
   "prompts.json": "prompts/prompts.json",
   "prompt-versions.json": "prompts/prompt-versions.json",
   "eval-run-prompts.json": "prompts/eval-run-prompts.json",
