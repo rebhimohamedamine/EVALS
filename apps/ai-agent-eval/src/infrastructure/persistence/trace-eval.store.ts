@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { getDataDir } from "./json-file-store";
 
 // ─── Saved trace eval results ─────────────────────────────────────────────────
-// Each trace gets its own file: data/trace-evals/<traceId>.json
+// Each trace gets its own file: data/traces/trace-evals/<traceId>.json
 // Stores the most recent eval result for that trace so you can revisit it.
 
 export type SavedTraceEval = {
@@ -26,6 +26,10 @@ export type SavedTraceEval = {
 };
 
 function traceEvalDir(): string {
+  return join(getDataDir(), "traces", "trace-evals");
+}
+
+function legacyTraceEvalDir(): string {
   return join(getDataDir(), "trace-evals");
 }
 
@@ -51,9 +55,11 @@ export async function loadTraceEval(
   traceId: string,
 ): Promise<SavedTraceEval | null> {
   const path = evalFilePath(traceId);
-  if (!existsSync(path)) return null;
+  const legacyPath = join(legacyTraceEvalDir(), `${traceId.replace(/[^a-zA-Z0-9_-]/g, "_")}.json`);
+  const readablePath = existsSync(path) ? path : legacyPath;
+  if (!existsSync(readablePath)) return null;
   try {
-    const raw = await readFile(path, "utf8");
+    const raw = await readFile(readablePath, "utf8");
     return JSON.parse(raw) as SavedTraceEval;
   } catch {
     return null;

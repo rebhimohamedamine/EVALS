@@ -1,6 +1,6 @@
 import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 // ─── JSON File Store ──────────────────────────────────────────────────────────
 // Flat-file persistence layer. Each collection is stored as a JSON array in
@@ -11,6 +11,33 @@ export function getDataDir(): string {
   return process.env["DATA_DIR"] ?? join(process.cwd(), "data");
 }
 
+const COLLECTION_PATHS: Record<string, string> = {
+  "traces.json": "traces/traces.json",
+  "interactions.json": "traces/interactions.json",
+  "interaction-evals.json": "traces/interaction-evals.json",
+  "datasets.json": "single-turn/datasets.json",
+  "examples.json": "single-turn/examples.json",
+  "evaluation-runs.json": "single-turn/evaluation-runs.json",
+  "evaluation-results.json": "single-turn/evaluation-results.json",
+  "conversation-datasets.json": "multi-turn/datasets.json",
+  "conversation-examples.json": "multi-turn/examples.json",
+  "conversation-eval-runs.json": "multi-turn/evaluation-runs.json",
+  "conversation-eval-results.json": "multi-turn/evaluation-results.json",
+  "benchmark.json": "benchmark/benchmark.json",
+  "benchmark-meta.json": "benchmark/benchmark-meta.json",
+  "prompts.json": "prompts/prompts.json",
+  "prompt-versions.json": "prompts/prompt-versions.json",
+  "eval-run-prompts.json": "prompts/eval-run-prompts.json",
+};
+
+export function getDataFilePath(filename: string): string {
+  return join(getDataDir(), COLLECTION_PATHS[filename] ?? filename);
+}
+
+function getLegacyDataFilePath(filename: string): string {
+  return join(getDataDir(), filename);
+}
+
 async function ensureDir(dir: string): Promise<void> {
   if (!existsSync(dir)) {
     await mkdir(dir, { recursive: true });
@@ -18,9 +45,17 @@ async function ensureDir(dir: string): Promise<void> {
 }
 
 export async function readCollection<T>(filename: string): Promise<T[]> {
-  const dir = getDataDir();
-  await ensureDir(dir);
-  const filePath = join(dir, filename);
+  const filePath = getDataFilePath(filename);
+  await ensureDir(dirname(filePath));
+  const legacyPath = getLegacyDataFilePath(filename);
+  if (!existsSync(filePath) && existsSync(legacyPath)) {
+    const raw = await readFile(legacyPath, "utf8");
+    try {
+      return JSON.parse(raw) as T[];
+    } catch {
+      return [];
+    }
+  }
   if (!existsSync(filePath)) return [];
   const raw = await readFile(filePath, "utf8");
   try {
@@ -41,8 +76,7 @@ export async function readCollection<T>(filename: string): Promise<T[]> {
 }
 
 export async function writeCollection<T>(filename: string, items: T[]): Promise<void> {
-  const dir = getDataDir();
-  await ensureDir(dir);
-  const filePath = join(dir, filename);
+  const filePath = getDataFilePath(filename);
+  await ensureDir(dirname(filePath));
   await writeFile(filePath, JSON.stringify(items, null, 2), "utf8");
 }

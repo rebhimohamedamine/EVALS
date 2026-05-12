@@ -4,6 +4,7 @@ import { cors } from "hono/cors";
 import { createTracingRoutes } from "./infrastructure/http/tracing.controller";
 import { createDashboardRoutes } from "./infrastructure/http/dashboard.controller";
 import { createEvaluationRoutes } from "./infrastructure/http/evaluation.controller";
+import { createDatasourceRoutes } from "./infrastructure/http/datasource.controller";
 import { createInteractionIngestRoutes } from "./infrastructure/http/interaction-ingest.controller";
 import { createPromptStudioRoutes } from "./infrastructure/http/prompt-studio.controller";
 import { getContainer } from "./infrastructure/container";
@@ -165,6 +166,9 @@ export function createApp() {
 
   // Evaluation API
   app.route("/evaluation", createEvaluationRoutes(useCases, sql));
+
+  // Datasource benchmark imports
+  app.route("/datasource", createDatasourceRoutes(useCases));
 
   // Prompt Studio API
   app.route("/prompt-studio", createPromptStudioRoutes(useCases));

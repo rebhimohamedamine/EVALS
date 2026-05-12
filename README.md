@@ -124,7 +124,7 @@ await session.complete({ output: finalAnswer });
 
 | Mode | How to enable | Data location |
 |---|---|---|
-| JSON files | Omit `DATABASE_URL` | `apps/ai-agent-eval/data/` |
+| JSON files | Omit `DATABASE_URL` | `apps/ai-agent-eval/data/` grouped by `traces/`, `single-turn/`, `multi-turn/`, and `benchmark/` |
 | PostgreSQL | Set `DATABASE_URL` | Your Postgres database |
 
 ## API Endpoints
@@ -140,6 +140,8 @@ await session.complete({ output: finalAnswer });
 | `POST` | `/evaluation/datasets` | Create a dataset |
 | `POST` | `/evaluation/runs` | Start an evaluation run |
 | `GET` | `/evaluation/runs/:id/results` | Get evaluation results |
+| `GET` | `/datasource/benchmark` | List importable benchmark datasources |
+| `POST` | `/datasource/benchmark/bird` | Import BIRD questions into a benchmark eval dataset |
 
 ## Scripts
 
@@ -151,3 +153,19 @@ await session.complete({ output: finalAnswer });
 | `pnpm typecheck` | Type-check all packages |
 | `pnpm test` | Run all tests |
 | `pnpm lint` | Lint all packages |
+
+## Benchmark datasource imports
+
+Call `POST /datasource/benchmark/bird` to load BIRD rows into the backend as an
+eval dataset. Each imported example stores the BIRD question as `input`, the
+ground-truth SQL as `groundTruth`, and keeps evidence, complexity, HuggingFace
+row data, and SQLite/database-description paths in `metadata`.
+
+```json
+{
+  "datasetName": "benchmark-bird-formula-1",
+  "task": "formula_1",
+  "limit": 20,
+  "datasourceRoot": "C:/path/to/MINIDEV"
+}
+```
