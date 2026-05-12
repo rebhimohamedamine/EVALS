@@ -1,3 +1,4 @@
+import type { DatasetRow } from '../../eval-dataset';
 import type { BirdBenchmarkOptions, BirdDifficulty, BirdExample } from './types';
 
 type DatasetServerRow = {
@@ -177,4 +178,51 @@ export async function loadBirdExamples(
   }
 
   return examples;
+}
+
+export function birdExampleToDatasetRow(
+  example: BirdExample,
+  options: {
+    benchmarkName?: string;
+    split?: string;
+    includeEvidence?: boolean;
+  } = {},
+): DatasetRow {
+  const split = options.split ?? 'mini_dev_sqlite';
+  const includeEvidence = options.includeEvidence ?? true;
+
+  return {
+    id: example.id,
+    input:
+      includeEvidence && example.evidence
+        ? `[Evidence: ${example.evidence}]\n\n${example.question}`
+        : example.question,
+    output: null,
+    groundTruth: example.goldenSql,
+    metadata: {
+      benchmarkId: 'bird',
+      benchmarkName: options.benchmarkName ?? `bird-${split}`,
+      benchmarkTitle: 'BIRD mini dev',
+      benchmarkDataset: HF_DATASET,
+      benchmarkSplit: split,
+      benchmarkTask: example.dbId,
+      birdDbId: example.dbId,
+      birdQuestion: example.question,
+      birdEvidence: example.evidence,
+      birdDifficulty: example.difficulty,
+      birdGoldenSql: example.goldenSql,
+    },
+  };
+}
+
+export async function loadBirdDatasetRows(
+  options: BirdBenchmarkOptions = {},
+): Promise<DatasetRow[]> {
+  const examples = await loadBirdExamples(options);
+  return examples.map((example) =>
+    birdExampleToDatasetRow(example, {
+      split: options.split,
+      includeEvidence: options.includeEvidence,
+    }),
+  );
 }

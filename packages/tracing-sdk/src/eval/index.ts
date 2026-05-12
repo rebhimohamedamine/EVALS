@@ -3,7 +3,13 @@
 export { EvalClient, EvalClientError } from "./eval-client";
 export { evalSuite } from "./eval-runner";
 export { evalConversation } from "./conversation-runner";
-export { BirdBenchmark, BirdTask } from "./benchmarks";
+export {
+  BirdBenchmark,
+  BirdTask,
+  birdExampleToDatasetRow,
+  loadBirdDatasetRows,
+  loadBirdExamples,
+} from "./benchmarks";
 export {
   createSyntheticMultiTurnDatasetFromInput,
   createSyntheticSingleTurnDatasetFromInput,
@@ -19,6 +25,7 @@ export {
   addRowsToDataset,
   listDatasetVersions,
 } from "./eval-dataset";
+export * from "./prompt-optimizer";
 export type {
   EvalCase,
   EvalSuiteOptions,

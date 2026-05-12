@@ -1,4 +1,9 @@
 export { BirdBenchmark } from './bird/bird-benchmark';
+export {
+  birdExampleToDatasetRow,
+  loadBirdDatasetRows,
+  loadBirdExamples,
+} from './bird/bird-loader';
 export { BirdTask } from './bird/bird-task';
 export type {
   BirdBenchmarkMeta,

@@ -9,6 +9,7 @@ export {
   addRowsToDataset,
   listDatasetVersions,
 } from './eval/eval-dataset';
+export * from './eval/prompt-optimizer';
 export type {
   EvalCase,
   EvalSuiteOptions,
