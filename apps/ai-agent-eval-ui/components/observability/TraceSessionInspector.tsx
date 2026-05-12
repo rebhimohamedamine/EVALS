@@ -9,6 +9,7 @@ import {
   type HierarchyAccent,
   type HierarchyNode,
 } from "@/components/observability/EvaluationHierarchyPanel";
+import { AnnotationPanel } from "@/components/annotations/AnnotationPanel";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { DashboardSpan, DashboardTraceDetail, ObservabilityTrace } from "@/types/observability";
@@ -895,11 +896,19 @@ function TraceView({
           </div>
         </div>
       </section>
+
+      <AnnotationPanel traceId={trace.traceId} title="Trace annotations" />
     </div>
   );
 }
 
-function SpanView({ span }: { span: DashboardSpan }) {
+function SpanView({
+  traceId,
+  span,
+}: {
+  traceId: string;
+  span: DashboardSpan;
+}) {
   const kind = getSpanKind(span);
   const artifacts = useMemo(() => extractArtifacts(span), [span]);
 
@@ -934,6 +943,8 @@ function SpanView({ span }: { span: DashboardSpan }) {
           </div>
         )}
       </DetailSection>
+
+      <AnnotationPanel traceId={traceId} spanId={span.spanId} title="Span annotations" />
     </div>
   );
 }
@@ -1155,7 +1166,7 @@ export function TraceSessionInspector({
               {selectedFocus === "event" && activeEvent ? (
                 <EventView event={activeEvent} parentSpan={activeSpan} />
               ) : activeSpan ? (
-                <SpanView span={activeSpan} />
+                <SpanView traceId={activeTrace?.traceId ?? activeTraceId} span={activeSpan} />
               ) : (
                 <section className="rounded-[28px] border border-gray-200 bg-white p-6 text-sm text-gray-500 shadow-sm">
                   Select a step from the timeline to inspect its structured input, output, artifacts, and related events.
@@ -1167,7 +1178,7 @@ export function TraceSessionInspector({
           ) : selectedFocus === "event" && activeEvent ? (
             <EventView event={activeEvent} parentSpan={activeSpan} />
           ) : activeTrace && activeSpan ? (
-            <SpanView span={activeSpan} />
+            <SpanView traceId={activeTrace.traceId} span={activeSpan} />
           ) : activeTrace ? (
             <TraceView trace={activeTrace} detail={activeDetail} />
           ) : (
