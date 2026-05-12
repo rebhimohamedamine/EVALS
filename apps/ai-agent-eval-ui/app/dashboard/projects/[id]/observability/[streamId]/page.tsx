@@ -1,8 +1,11 @@
 "use client";
 
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
+import { Maximize2, Minimize2, Moon, Sun, X } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { LogsToolbar } from "@/components/observability/LogsToolbar";
 import { ObservabilityTabs } from "@/components/observability/ObservabilityTabs";
 import { SessionsTable } from "@/components/observability/SessionsTable";
@@ -16,13 +19,26 @@ import {
   fetchProjectObservabilityTraces,
   fetchTraceDetailsAndMetricsForTraces,
   filterTracesByStream,
+  getProjectNameFromId,
 } from "@/lib/api/dashboard";
+import { TraceSessionInspector } from "@/components/observability/TraceSessionInspector";
 import { DashboardSpan, TraceDetailMetrics, type DashboardTraceDetail } from "@/types/observability";
 
 type TimeRange = "1h" | "24h" | "7d" | "30d" | "all";
 type ViewMode = "all" | "high-span" | "tool-errors";
 type ObservabilityTab = "logs" | "trends" | "agent-graph";
 type LogsView = "sessions" | "traces" | "spans";
+type InspectorFocus = "session" | "trace" | "span" | "event";
+type InspectorView = "messages" | "timeline";
+type InspectorTheme = "light" | "dark";
+type InspectorSelection = {
+  traceId: string;
+  sessionId?: string;
+  focus: InspectorFocus;
+  spanId?: string | null;
+  eventKey?: string | null;
+  view: InspectorView;
+};
 type SessionColumnKey = "sessionId" | "traces" | "tokens" | "duration" | "firstMessage" | "lastActive";
 type TraceColumnKey =
   | "index"
@@ -378,6 +394,10 @@ export default function ObservabilityLogsPage() {
     useState<Record<TraceColumnKey, boolean>>(DEFAULT_TRACE_COLUMNS);
   const [visibleSpanColumns, setVisibleSpanColumns] =
     useState<Record<SpanColumnKey, boolean>>(DEFAULT_SPAN_COLUMNS);
+  const [inspectorSelection, setInspectorSelection] = useState<InspectorSelection | null>(null);
+  const [inspectorExpanded, setInspectorExpanded] = useState(false);
+  const [inspectorWidth, setInspectorWidth] = useState(1240);
+  const [inspectorTheme, setInspectorTheme] = useState<InspectorTheme>("light");
 
   useEffect(() => {
     const nextLogsView = parseLogsView(searchParams.get("logsView"));
@@ -591,6 +611,119 @@ export default function ObservabilityLogsPage() {
     return rows.sort((left, right) => safeDateMs(right.time) - safeDateMs(left.time));
   }, [orderedTracesBase, traceDetailsByTraceId]);
 
+  const selectedInspectorTrace = useMemo(() => {
+    if (!inspectorSelection) {
+      return null;
+    }
+
+    return traces.find((trace) => trace.traceId === inspectorSelection.traceId) ?? null;
+  }, [inspectorSelection, traces]);
+
+  const selectedInspectorSessionId = useMemo(() => {
+    if (!inspectorSelection || !selectedInspectorTrace) {
+      return "";
+    }
+
+    return (
+      inspectorSelection.sessionId ??
+      detailMetricsByTraceId[selectedInspectorTrace.traceId]?.sessionId ??
+      selectedInspectorTrace.sessionId
+    );
+  }, [detailMetricsByTraceId, inspectorSelection, selectedInspectorTrace]);
+
+  const selectedInspectorTraces = useMemo(() => {
+    if (!inspectorSelection || !selectedInspectorTrace) {
+      return [];
+    }
+
+    const sessionTraces = traces.filter((trace) => {
+      const sessionId = detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId;
+      return sessionId === selectedInspectorSessionId;
+    });
+
+    return sessionTraces.length > 0 ? sessionTraces : [selectedInspectorTrace];
+  }, [detailMetricsByTraceId, inspectorSelection, selectedInspectorSessionId, selectedInspectorTrace, traces]);
+
+  function openTraceInspector(traceId: string, sessionId?: string, view: InspectorView = "messages") {
+    setInspectorSelection({
+      traceId,
+      sessionId,
+      focus: "trace",
+      spanId: null,
+      eventKey: null,
+      view,
+    });
+  }
+
+  function openSessionInspector(traceId: string, sessionId: string) {
+    setInspectorSelection({
+      traceId,
+      sessionId,
+      focus: "session",
+      spanId: null,
+      eventKey: null,
+      view: "messages",
+    });
+  }
+
+  function openSpanInspector(traceId: string, spanId: string) {
+    const trace = traces.find((candidate) => candidate.traceId === traceId);
+    setInspectorSelection({
+      traceId,
+      sessionId: trace ? detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId : undefined,
+      focus: "span",
+      spanId,
+      eventKey: null,
+      view: "timeline",
+    });
+  }
+
+  function updateInspectorSelection(next: {
+    traceId: string;
+    focus: InspectorFocus;
+    spanId?: string | null;
+    eventKey?: string | null;
+    view?: InspectorView;
+  }) {
+    const trace = traces.find((candidate) => candidate.traceId === next.traceId);
+    setInspectorSelection((current) => ({
+      traceId: next.traceId,
+      sessionId:
+        current?.sessionId ??
+        (trace ? detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId : undefined),
+      focus: next.focus,
+      spanId: next.spanId ?? null,
+      eventKey: next.eventKey ?? null,
+      view: next.view ?? current?.view ?? "messages",
+    }));
+  }
+
+  function startInspectorResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (inspectorExpanded) {
+      return;
+    }
+
+    event.preventDefault();
+    const pointerId = event.pointerId;
+    event.currentTarget.setPointerCapture(pointerId);
+
+    function handleMove(moveEvent: PointerEvent) {
+      const viewportWidth = window.innerWidth;
+      const nextWidth = viewportWidth - moveEvent.clientX;
+      const minWidth = Math.min(760, viewportWidth - 24);
+      const maxWidth = Math.max(minWidth, viewportWidth - 48);
+      setInspectorWidth(Math.min(maxWidth, Math.max(minWidth, nextWidth)));
+    }
+
+    function handleUp() {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+    }
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  }
+
   const filteredSpanRows = useMemo(() => {
     return spanRowsBase.filter((row) => {
       const searchableByColumn: Record<LogsSearchColumn, string> = {
@@ -754,6 +887,7 @@ export default function ObservabilityLogsPage() {
               projectId={params.id}
               streamId={effectiveStreamId}
               hiddenColumns={hiddenSessionColumns}
+              onSelectSession={(row) => openSessionInspector(row.representativeTraceId, row.sessionId)}
             />
           ) : null}
 
@@ -766,6 +900,7 @@ export default function ObservabilityLogsPage() {
               initialSessionFilter={presetTraceSessionFilter}
               initialTraceIdFilter={presetTraceIdFilter}
               hiddenColumns={hiddenTraceColumns}
+              onSelectTrace={(row) => openTraceInspector(row.traceId, row.resolvedSessionId)}
             />
           ) : null}
 
@@ -776,10 +911,120 @@ export default function ObservabilityLogsPage() {
               streamId={effectiveStreamId}
               initialTraceFilter={presetSpanTraceFilter}
               hiddenColumns={hiddenSpanColumns}
+              onSelectSpan={(row) => openSpanInspector(row.traceId, row.spanId)}
             />
           ) : null}
         </>
       )}
+
+      {inspectorSelection && selectedInspectorTrace ? (
+        <div className={inspectorExpanded ? "pointer-events-none fixed inset-0 z-50" : "pointer-events-none fixed inset-y-0 right-0 z-50"}>
+          <aside
+            className={
+              inspectorExpanded
+                ? inspectorTheme === "dark"
+                  ? "pointer-events-auto absolute inset-0 bg-[#0d0d0e]"
+                  : "pointer-events-auto absolute inset-0 bg-gray-50"
+                : inspectorTheme === "dark"
+                  ? "pointer-events-auto absolute inset-y-0 right-0 border-l border-neutral-800 bg-[#0d0d0e]"
+                  : "pointer-events-auto absolute inset-y-0 right-0 border-l border-gray-200 bg-gray-50"
+            }
+            style={inspectorExpanded ? undefined : { width: `${inspectorWidth}px`, maxWidth: "calc(100vw - 24px)" }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {!inspectorExpanded ? (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                title="Drag to resize"
+                onPointerDown={startInspectorResize}
+                className={
+                  inspectorTheme === "dark"
+                    ? "absolute inset-y-0 left-0 z-20 w-2 cursor-col-resize border-l border-neutral-700 bg-neutral-900/80 hover:bg-neutral-700"
+                    : "absolute inset-y-0 left-0 z-20 w-2 cursor-col-resize border-l border-gray-300 bg-gray-200/80 hover:bg-gray-300"
+                }
+              />
+            ) : null}
+
+            <div
+              className={
+                inspectorTheme === "dark"
+                  ? "flex h-12 items-center justify-between border-b border-neutral-800 bg-[#101113] px-4 pl-5"
+                  : "flex h-12 items-center justify-between border-b border-gray-200 bg-white px-4 pl-5"
+              }
+            >
+              <div className="min-w-0">
+                <p className={inspectorTheme === "dark" ? "text-[10px] font-semibold uppercase tracking-[0.18em] text-neutral-500" : "text-[10px] font-semibold uppercase tracking-[0.18em] text-gray-500"}>
+                  {inspectorSelection.focus === "session" ? "Session inspector" : "Trace inspector"}
+                </p>
+                <p className={inspectorTheme === "dark" ? "truncate text-sm font-semibold text-neutral-100" : "truncate text-sm font-semibold text-gray-900"}>
+                  {inspectorSelection.focus === "session" ? selectedInspectorSessionId : inspectorSelection.traceId}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className={
+                    inspectorTheme === "dark"
+                      ? "h-8 rounded-md border-neutral-700 bg-neutral-900 px-3 text-neutral-200 hover:bg-neutral-800"
+                      : "h-8 rounded-md border-gray-200 bg-white px-3 text-gray-700 hover:bg-gray-50"
+                  }
+                  onClick={() => setInspectorTheme((current) => (current === "dark" ? "light" : "dark"))}
+                >
+                  {inspectorTheme === "dark" ? <Sun className="mr-2 h-4 w-4" /> : <Moon className="mr-2 h-4 w-4" />}
+                  {inspectorTheme === "dark" ? "Light" : "Dark"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className={
+                    inspectorTheme === "dark"
+                      ? "h-8 rounded-md border-neutral-700 bg-neutral-900 px-3 text-neutral-200 hover:bg-neutral-800"
+                      : "h-8 rounded-md border-gray-200 bg-white px-3 text-gray-700 hover:bg-gray-50"
+                  }
+                  onClick={() => setInspectorExpanded((current) => !current)}
+                >
+                  {inspectorExpanded ? <Minimize2 className="mr-2 h-4 w-4" /> : <Maximize2 className="mr-2 h-4 w-4" />}
+                  {inspectorExpanded ? "Collapse" : "Expand"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className={
+                    inspectorTheme === "dark"
+                      ? "h-8 w-8 rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100"
+                      : "h-8 w-8 rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+                  }
+                  onClick={() => setInspectorSelection(null)}
+                  aria-label="Close inspector"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+
+            <TraceSessionInspector
+              projectId={params.id}
+              projectName={getProjectNameFromId(params.id)}
+              sessionId={selectedInspectorSessionId}
+              traces={selectedInspectorTraces}
+              traceDetailsByTraceId={traceDetailsByTraceId}
+              activeTraceId={inspectorSelection.traceId}
+              activeSpanId={inspectorSelection.spanId}
+              activeEventKey={inspectorSelection.eventKey}
+              focus={inspectorSelection.focus}
+              view={inspectorSelection.view}
+              embedded
+              theme={inspectorTheme}
+              onSelectionChange={updateInspectorSelection}
+            />
+          </aside>
+        </div>
+      ) : null}
 
       {activeTab === "trends" && (
         <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">

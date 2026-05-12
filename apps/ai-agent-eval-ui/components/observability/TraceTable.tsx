@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +25,7 @@ type TraceTableProps = {
   initialSessionFilter?: string;
   initialTraceIdFilter?: string;
   hiddenColumns?: string[];
+  onSelectTrace?: (row: ObservabilityTrace & { resolvedSessionId: string }) => void;
 };
 
 type TraceRowWithMetrics = ObservabilityTrace & {
@@ -158,8 +158,8 @@ export function TraceTable({
   initialSessionFilter,
   initialTraceIdFilter,
   hiddenColumns = [],
+  onSelectTrace,
 }: TraceTableProps) {
-  const router = useRouter();
   const initialState = getInitialTraceFilterState(initialSessionFilter, initialTraceIdFilter);
   const [pageIndex, setPageIndex] = useState(0);
   const [filterColumn, setFilterColumn] = useState<TraceFilterColumn>(initialState.column);
@@ -280,7 +280,7 @@ export function TraceTable({
                   <TableRow
                     key={row.traceId}
                     className="cursor-pointer"
-                    onClick={() => router.push(`/dashboard/projects/${projectId}/traces/${row.traceId}`)}
+                    onClick={() => onSelectTrace?.(row)}
                   >
                     {!hidden.has("index") ? (
                       <TableCell className="font-medium text-gray-800">{startIndex + index + 1}</TableCell>

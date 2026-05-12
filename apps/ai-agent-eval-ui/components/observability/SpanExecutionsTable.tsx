@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,6 +34,7 @@ type SpanExecutionsTableProps = {
   streamId: string;
   initialTraceFilter?: string;
   hiddenColumns?: string[];
+  onSelectSpan?: (row: SpanExecutionRow) => void;
 };
 
 type SpanFilterColumn =
@@ -140,8 +140,8 @@ export function SpanExecutionsTable({
   streamId: _streamId,
   initialTraceFilter,
   hiddenColumns = [],
+  onSelectSpan,
 }: SpanExecutionsTableProps) {
-  const router = useRouter();
   const initialState = getInitialSpanFilterState(initialTraceFilter);
   const [pageIndex, setPageIndex] = useState(0);
   const [filterColumn, setFilterColumn] = useState<SpanFilterColumn>(initialState.column);
@@ -243,9 +243,7 @@ export function SpanExecutionsTable({
                 <TableRow
                   key={row.id}
                   className="cursor-pointer"
-                  onClick={() =>
-                    router.push(`/dashboard/projects/${projectId}/traces/${row.traceId}?spanId=${row.spanId}`)
-                  }
+                  onClick={() => onSelectSpan?.(row)}
                 >
                   {!hidden.has("index") ? (
                     <TableCell className="font-medium text-gray-800">{startIndex + index + 1}</TableCell>

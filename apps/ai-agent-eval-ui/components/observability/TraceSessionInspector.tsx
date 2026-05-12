@@ -1,8 +1,9 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { Maximize2, Minimize2 } from "lucide-react";
 
 import {
   EvaluationHierarchyPanel,
@@ -16,6 +17,8 @@ import { DashboardSpan, DashboardTraceDetail, ObservabilityTrace } from "@/types
 
 type InspectorFocus = "session" | "trace" | "span" | "event";
 type InspectorView = "messages" | "timeline";
+type InspectorTheme = "light" | "dark";
+type InspectorPane = "navigation" | "details" | "annotations";
 
 type TraceSessionInspectorProps = {
   projectId: string;
@@ -28,6 +31,15 @@ type TraceSessionInspectorProps = {
   activeEventKey?: string | null;
   focus: InspectorFocus;
   view: InspectorView;
+  embedded?: boolean;
+  theme?: InspectorTheme;
+  onSelectionChange?: (selection: {
+    traceId: string;
+    focus: InspectorFocus;
+    spanId?: string | null;
+    eventKey?: string | null;
+    view?: InspectorView;
+  }) => void;
 };
 
 type TraceConversation = {
@@ -444,21 +456,78 @@ function StatCard({ label, value }: { label: string; value: string }) {
   );
 }
 
+function SectionChevron({ open }: { open: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className={cn("h-4 w-4 text-gray-400 transition-transform", open ? "rotate-90" : "")}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6 3.5L10.5 8 6 12.5" />
+    </svg>
+  );
+}
+
+function PaneShell({
+  title,
+  active,
+  onToggle,
+  children,
+}: {
+  title: string;
+  active: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className="flex h-full min-h-0 flex-col border-r border-gray-200 bg-transparent last:border-r-0">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-gray-200 bg-white px-3">
+        <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-500">{title}</h3>
+        <button
+          type="button"
+          onClick={onToggle}
+          className="inline-flex h-7 items-center gap-1 rounded-md border border-gray-200 bg-white px-2 text-xs font-medium text-gray-600 transition hover:bg-gray-50 hover:text-gray-900"
+          aria-label={active ? `Collapse ${title}` : `Expand ${title}`}
+        >
+          {active ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          {active ? "Reset" : "Focus"}
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+    </section>
+  );
+}
+
 function DetailSection({
   title,
   accentClass,
   children,
+  defaultOpen = true,
 }: {
   title: string;
   accentClass?: string;
   children: ReactNode;
+  defaultOpen?: boolean;
 }) {
+  const [open, setOpen] = useState(defaultOpen);
+
   return (
     <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
-      <div className="border-b border-gray-200 px-4 py-3">
+      <button
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        className="flex w-full items-center justify-between gap-3 border-b border-gray-200 px-4 py-3 text-left transition hover:bg-gray-50"
+        aria-expanded={open}
+      >
         <h3 className={cn("text-sm font-semibold uppercase tracking-wide text-gray-500", accentClass)}>{title}</h3>
-      </div>
-      <div className="px-4 py-4">{children}</div>
+        <SectionChevron open={open} />
+      </button>
+      {open ? <div className="px-4 py-4">{children}</div> : null}
     </section>
   );
 }
@@ -702,8 +771,8 @@ function extractArtifacts(span: DashboardSpan): ArtifactItem[] {
 
 function ArtifactCard({ artifact }: { artifact: ArtifactItem }) {
   return (
-    <article className="overflow-hidden rounded-2xl border border-gray-200">
-      <div className="flex items-center gap-3 border-b border-gray-200 bg-gray-50 px-4 py-3">
+    <DetailSection title={artifact.name}>
+      <div className="mb-3 flex items-center gap-3">
         <span
           className={cn(
             "rounded-md px-2 py-1 text-xs font-semibold uppercase tracking-wide",
@@ -718,12 +787,9 @@ function ArtifactCard({ artifact }: { artifact: ArtifactItem }) {
         >
           {artifact.kind}
         </span>
-        <span className="text-sm font-semibold text-gray-900">{artifact.name}</span>
       </div>
-      <div className="px-4 py-4">
-        <StructuredValue value={artifact.data} />
-      </div>
-    </article>
+      <StructuredValue value={artifact.data} />
+    </DetailSection>
   );
 }
 
@@ -742,23 +808,22 @@ function TimelineSection({
   const bounds = useMemo(() => getTimelineBounds(sortedSpans), [sortedSpans]);
 
   return (
-    <section className="overflow-hidden rounded-[28px] border border-gray-200 bg-white shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-5 py-4">
+    <section className="overflow-hidden border-b border-gray-200 bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-3 py-2">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500">Latency</p>
-          <h2 className="mt-1 text-lg font-semibold text-gray-900">Execution timeline</h2>
+          <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-500">Timeline</h2>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Badge className="rounded-full bg-slate-100 text-slate-700">
+        <div className="flex flex-wrap gap-1">
+          <Badge className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
             {detail ? `${detail.spans.length} spans` : "No spans"}
           </Badge>
-          <Badge className="rounded-full bg-slate-100 text-slate-700">{formatDuration(bounds.totalMs)}</Badge>
+          <Badge className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">{formatDuration(bounds.totalMs)}</Badge>
         </div>
       </div>
 
       {sortedSpans.length > 0 ? (
-        <div className="space-y-3 px-5 py-4">
-          <div className="grid grid-cols-[minmax(160px,240px)_1fr_84px] gap-3 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+        <div className="space-y-1 px-2 py-2">
+          <div className="grid grid-cols-[minmax(130px,210px)_1fr_64px] gap-2 px-1 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
             <span>Step</span>
             <div className="grid grid-cols-5 gap-2">
               {Array.from({ length: 5 }, (_, index) => (
@@ -779,21 +844,21 @@ function TimelineSection({
                 type="button"
                 onClick={() => onSelectSpan(span.spanId)}
                 className={cn(
-                  "grid w-full grid-cols-[minmax(160px,240px)_1fr_84px] items-center gap-3 rounded-2xl border px-3 py-2 text-left transition",
+                  "grid w-full grid-cols-[minmax(130px,210px)_1fr_64px] items-center gap-2 rounded-md border px-2 py-1.5 text-left transition",
                   activeSpanId === span.spanId
                     ? "border-violet-200 bg-violet-50"
                     : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50",
                 )}
               >
                 <div className="min-w-0">
-                  <span className="block truncate text-sm font-medium text-gray-900">{getSpanLabel(span)}</span>
-                  <span className="block truncate text-xs text-gray-500">{span.operationName}</span>
+                  <span className="block truncate text-xs font-medium text-gray-900">{getSpanLabel(span)}</span>
+                  <span className="block truncate text-[11px] text-gray-500">{span.operationName}</span>
                 </div>
 
-                <div className="relative h-7 rounded-full bg-gray-100">
+                <div className="relative h-4 rounded-sm bg-gray-100">
                   <div
                     className={cn(
-                      "absolute top-1/2 h-4 -translate-y-1/2 rounded-full",
+                      "absolute top-1/2 h-2.5 -translate-y-1/2 rounded-sm",
                       kind === "tool"
                         ? "bg-pink-500"
                         : kind === "retriever"
@@ -809,13 +874,13 @@ function TimelineSection({
                   />
                 </div>
 
-                <span className="text-right text-xs font-semibold text-gray-700">{formatDuration(span.durationMs)}</span>
+                <span className="text-right text-[11px] font-semibold text-gray-700">{formatDuration(span.durationMs)}</span>
               </button>
             );
           })}
         </div>
       ) : (
-        <div className="px-5 py-8 text-sm text-gray-500">No timeline data is available for this trace yet.</div>
+        <div className="px-3 py-4 text-sm text-gray-500">No timeline data is available for this trace yet.</div>
       )}
     </section>
   );
@@ -829,15 +894,14 @@ function SessionConversationView({
   traceDetailsByTraceId: Record<string, DashboardTraceDetail>;
 }) {
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {traces.map((trace, index) => {
         const conversation = getTraceConversation(trace, traceDetailsByTraceId[trace.traceId] ?? null);
 
         return (
-          <article key={trace.traceId} className="rounded-[28px] border border-gray-200 bg-white p-5 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          <DetailSection key={trace.traceId} title={`Trace ${index + 1}`}>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Trace {index + 1}</p>
                 <h3 className="mt-1 text-sm font-semibold text-gray-900">{trace.traceId}</h3>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -848,17 +912,15 @@ function SessionConversationView({
               </div>
             </div>
 
-            <div className="mt-4 space-y-4">
-              <div className="max-w-3xl rounded-3xl border border-gray-200 bg-gray-50 px-4 py-3">
-                <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Question</p>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-900">{conversation.question}</p>
-              </div>
-              <div className="ml-auto max-w-3xl rounded-3xl bg-blue-600 px-4 py-3 text-white shadow-sm">
-                <p className="text-xs font-semibold uppercase tracking-wide text-blue-100">Response</p>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-6">{conversation.answer}</p>
-              </div>
+            <div className="space-y-3">
+              <DetailSection title="Question">
+                <p className="whitespace-pre-wrap text-sm leading-6 text-gray-900">{conversation.question}</p>
+              </DetailSection>
+              <DetailSection title="Response" accentClass="text-blue-700">
+                <p className="whitespace-pre-wrap text-sm leading-6 text-gray-900">{conversation.answer}</p>
+              </DetailSection>
             </div>
-          </article>
+          </DetailSection>
         );
       })}
     </div>
@@ -883,30 +945,20 @@ function TraceView({
         <StatCard label="Tokens" value={trace.totalTokens.toLocaleString()} />
       </section>
 
-      <section className="rounded-[28px] border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="max-w-4xl space-y-4">
-          <div className="rounded-3xl border border-gray-200 bg-gray-50 px-4 py-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Question</p>
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-900">{conversation.question}</p>
-          </div>
+      <DetailSection title="Question">
+        <p className="whitespace-pre-wrap text-sm leading-6 text-gray-900">{conversation.question}</p>
+      </DetailSection>
 
-          <div className="rounded-3xl bg-blue-600 px-4 py-3 text-white shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-blue-100">Response</p>
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-6">{conversation.answer}</p>
-          </div>
-        </div>
-      </section>
-
-      <AnnotationPanel traceId={trace.traceId} title="Trace annotations" />
+      <DetailSection title="Response" accentClass="text-blue-700">
+        <p className="whitespace-pre-wrap text-sm leading-6 text-gray-900">{conversation.answer}</p>
+      </DetailSection>
     </div>
   );
 }
 
 function SpanView({
-  traceId,
   span,
 }: {
-  traceId: string;
   span: DashboardSpan;
 }) {
   const kind = getSpanKind(span);
@@ -914,16 +966,15 @@ function SpanView({
 
   return (
     <div className="space-y-5">
-      <section className="rounded-[28px] border border-gray-200 bg-white p-5 shadow-sm">
+      <DetailSection title={getSpanLabel(span)}>
         <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-xl font-semibold text-gray-900">{getSpanLabel(span)}</h2>
           <Badge className={getKindBadgeClass(kind)}>{kind}</Badge>
           <Badge className={span.status === "ok" ? "rounded-full bg-emerald-100 text-emerald-700" : "rounded-full bg-red-100 text-red-700"}>
             {span.status}
           </Badge>
           <Badge className="rounded-full bg-slate-100 text-slate-700">{formatDuration(span.durationMs)}</Badge>
         </div>
-      </section>
+      </DetailSection>
 
       <section className="grid gap-4 xl:grid-cols-2">
         <StructuredPayloadCard title="Input" rawValue={span.attributes["input.value"]} accentClass="text-blue-700" />
@@ -943,8 +994,6 @@ function SpanView({
           </div>
         )}
       </DetailSection>
-
-      <AnnotationPanel traceId={traceId} spanId={span.spanId} title="Span annotations" />
     </div>
   );
 }
@@ -958,9 +1007,8 @@ function EventView({
 }) {
   return (
     <div className="space-y-5">
-      <section className="rounded-[28px] border border-gray-200 bg-white p-5 shadow-sm">
+      <DetailSection title={formatLabel(event.name)}>
         <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-xl font-semibold text-gray-900">{formatLabel(event.name)}</h2>
           <Badge className="rounded-full bg-cyan-100 text-cyan-700">event</Badge>
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -968,7 +1016,7 @@ function EventView({
           <StatCard label="Parent step" value={parentSpan ? getSpanLabel(parentSpan) : "Unknown"} />
           <StatCard label="Operation" value={parentSpan?.operationName ?? "Unknown"} />
         </div>
-      </section>
+      </DetailSection>
     </div>
   );
 }
@@ -984,6 +1032,9 @@ export function TraceSessionInspector({
   activeEventKey,
   focus,
   view,
+  embedded = false,
+  theme = "light",
+  onSelectionChange,
 }: TraceSessionInspectorProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -1015,6 +1066,7 @@ export function TraceSessionInspector({
   const selectedView: InspectorView = view === "timeline" ? "timeline" : "messages";
   const totalDuration = orderedTraces.reduce((total, trace) => total + trace.durationMs, 0);
   const totalTokens = orderedTraces.reduce((total, trace) => total + trace.totalTokens, 0);
+  const [focusedPane, setFocusedPane] = useState<InspectorPane | null>(null);
 
   const hierarchyTree = useMemo(
     () => buildHierarchyTree(sessionId, orderedTraces, traceDetailsByTraceId),
@@ -1045,10 +1097,30 @@ export function TraceSessionInspector({
       params.set("eventKey", nextEventKey);
     }
 
+    if (onSelectionChange) {
+      onSelectionChange({
+        traceId: nextTraceId,
+        focus: nextFocus,
+        spanId: nextSpanId,
+        eventKey: nextEventKey,
+        view: nextView,
+      });
+      return;
+    }
+
     router.push(`/dashboard/projects/${projectId}/traces/${nextTraceId}?${params.toString()}`);
   }
 
   function showSessionView() {
+    if (onSelectionChange && activeTrace) {
+      onSelectionChange({
+        traceId: activeTrace.traceId,
+        focus: "session",
+        view: selectedView,
+      });
+      return;
+    }
+
     const params = new URLSearchParams();
     params.set("sessionId", sessionId);
     params.set("focus", "session");
@@ -1058,6 +1130,17 @@ export function TraceSessionInspector({
 
   function showInspectorView(nextView: InspectorView) {
     if (!activeTrace) {
+      return;
+    }
+
+    if (onSelectionChange) {
+      onSelectionChange({
+        traceId: activeTrace.traceId,
+        focus: selectedFocus,
+        spanId: activeSpanId,
+        eventKey: activeEventKey,
+        view: nextView,
+      });
       return;
     }
 
@@ -1096,48 +1179,79 @@ export function TraceSessionInspector({
     );
   }
 
+  function toggleFocusedPane(pane: InspectorPane) {
+    setFocusedPane((current) => (current === pane ? null : pane));
+  }
+
   return (
-    <div className="space-y-6">
-      <section className="rounded-[28px] border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500">Trace inspector</p>
-            <h1 className="mt-2 text-2xl font-semibold text-gray-900">{projectName}</h1>
-            <p className="mt-2 text-sm text-gray-600">
-              Session {sessionId} with {orderedTraces.length} trace{orderedTraces.length === 1 ? "" : "s"}
-            </p>
-          </div>
+    <div
+      className={cn(
+        !embedded && "space-y-6",
+        embedded &&
+          "h-full min-h-0 space-y-2 [&_.gap-4]:gap-2 [&_.px-4]:px-3 [&_.px-5]:px-3 [&_.py-3]:py-2 [&_.py-4]:py-2 [&_.p-5]:p-3 [&_.rounded-2xl]:rounded-md [&_.rounded-3xl]:rounded-lg [&_.shadow-sm]:shadow-none [&_pre]:text-xs",
+        embedded && theme === "light" && "bg-gray-50 text-gray-900",
+        embedded &&
+          theme === "dark" &&
+          "bg-[#0d0d0e] text-neutral-100 [&_.bg-white]:bg-[#111214] [&_.bg-gray-50]:bg-[#17181a] [&_.border-gray-200]:border-neutral-800 [&_.text-gray-900]:text-neutral-100 [&_.text-gray-800]:text-neutral-200 [&_.text-gray-700]:text-neutral-300 [&_.text-gray-600]:text-neutral-400 [&_.text-gray-500]:text-neutral-500",
+      )}
+    >
+      {!embedded ? (
+        <section className="rounded-[28px] border border-gray-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500">Trace inspector</p>
+              <h1 className="mt-2 text-2xl font-semibold text-gray-900">{projectName}</h1>
+              <p className="mt-2 text-sm text-gray-600">
+                Session {sessionId} with {orderedTraces.length} trace{orderedTraces.length === 1 ? "" : "s"}
+              </p>
+            </div>
 
-          <div className="grid min-w-[300px] gap-3 sm:grid-cols-3">
-            <StatCard label="Session traces" value={orderedTraces.length.toLocaleString()} />
-            <StatCard label="Total duration" value={formatDuration(totalDuration)} />
-            <StatCard label="Total tokens" value={totalTokens.toLocaleString()} />
+            <div className="grid min-w-[300px] gap-3 sm:grid-cols-3">
+              <StatCard label="Session traces" value={orderedTraces.length.toLocaleString()} />
+              <StatCard label="Total duration" value={formatDuration(totalDuration)} />
+              <StatCard label="Total tokens" value={totalTokens.toLocaleString()} />
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      ) : null}
 
-      <section className="rounded-[24px] border border-gray-200 bg-white p-2 shadow-sm">
-        <div className="flex flex-wrap gap-2">
+      <section
+        className={cn(
+          "border border-gray-200 bg-white p-2 shadow-sm",
+          embedded && theme === "light" && "mx-2 rounded-none border-x-0 border-t-0 bg-gray-50 p-1",
+          embedded && theme === "dark" && "mx-2 rounded-none border-x-0 border-t-0 bg-[#0d0d0e] p-1",
+          !embedded && "rounded-[24px]",
+        )}
+      >
+        <div className="flex flex-wrap gap-1">
           <button
             type="button"
             onClick={() => showInspectorView("messages")}
             className={cn(
-              "rounded-2xl px-4 py-2 text-sm font-medium transition",
+              embedded ? "rounded-md px-3 py-1.5 text-xs font-semibold transition" : "rounded-2xl px-4 py-2 text-sm font-medium transition",
               selectedView === "messages"
-                ? "bg-gray-900 text-white shadow-sm"
-                : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
+                ? embedded && theme === "dark"
+                  ? "bg-neutral-100 text-neutral-950"
+                  : "bg-gray-900 text-white shadow-sm"
+                : embedded && theme === "dark"
+                  ? "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
             )}
           >
-            Messages
+            Hierarchy
           </button>
           <button
             type="button"
             onClick={() => showInspectorView("timeline")}
             className={cn(
-              "rounded-2xl px-4 py-2 text-sm font-medium transition",
+              embedded ? "rounded-md px-3 py-1.5 text-xs font-semibold transition" : "rounded-2xl px-4 py-2 text-sm font-medium transition",
               selectedView === "timeline"
-                ? "bg-gray-900 text-white shadow-sm"
-                : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
+                ? embedded && theme === "dark"
+                  ? "bg-neutral-100 text-neutral-950"
+                  : "bg-gray-900 text-white shadow-sm"
+                : embedded && theme === "dark"
+                  ? "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
             )}
           >
             Timeline
@@ -1145,48 +1259,81 @@ export function TraceSessionInspector({
         </div>
       </section>
 
-      <section className="grid gap-6 xl:grid-cols-[360px_minmax(0,1fr)]">
-        <EvaluationHierarchyPanel
-          tree={hierarchyTree}
-          selectedNodeId={selectedNodeId}
-          selectedTraceId={activeTraceId}
-          selectedSpanId={activeSpanId}
-          metricOptions={metricOptions}
-          onSelectNode={handleNodeSelect}
-        />
-
-        <main className="min-w-0">
-          {selectedView === "timeline" ? (
-            <div className="space-y-5">
+      <section
+        className={cn(
+          "grid min-h-0",
+          embedded && focusedPane === null && "h-[calc(100vh-104px)] grid-cols-[32%_minmax(0,1fr)_30%] px-0",
+          embedded && focusedPane !== null && "h-[calc(100vh-104px)] grid-cols-1 px-0",
+          !embedded && focusedPane === null && "gap-4 xl:grid-cols-[360px_minmax(0,1fr)_360px]",
+          !embedded && focusedPane !== null && "gap-4 grid-cols-1",
+        )}
+      >
+        {(focusedPane === null || focusedPane === "navigation") && (
+          <PaneShell
+            title={selectedView === "timeline" ? "Timeline" : "Hierarchy"}
+            active={focusedPane === "navigation"}
+            onToggle={() => toggleFocusedPane("navigation")}
+          >
+            {selectedView === "timeline" ? (
               <TimelineSection
                 detail={activeDetail}
                 activeSpanId={activeSpanId}
                 onSelectSpan={(spanId) => activeTrace && pushToSelection(activeTrace.traceId, "span", spanId, "timeline")}
               />
-              {selectedFocus === "event" && activeEvent ? (
+            ) : (
+              <EvaluationHierarchyPanel
+                tree={hierarchyTree}
+                selectedNodeId={selectedNodeId}
+                selectedTraceId={activeTraceId}
+                selectedSpanId={activeSpanId}
+                metricOptions={metricOptions}
+                onSelectNode={handleNodeSelect}
+              />
+            )}
+          </PaneShell>
+        )}
+
+        {(focusedPane === null || focusedPane === "details") && (
+          <PaneShell title="Details" active={focusedPane === "details"} onToggle={() => toggleFocusedPane("details")}>
+            <main className="min-h-0 min-w-0 p-2">
+              {selectedFocus === "session" ? (
+                <SessionConversationView traces={orderedTraces} traceDetailsByTraceId={traceDetailsByTraceId} />
+              ) : selectedFocus === "event" && activeEvent ? (
                 <EventView event={activeEvent} parentSpan={activeSpan} />
-              ) : activeSpan ? (
-                <SpanView traceId={activeTrace?.traceId ?? activeTraceId} span={activeSpan} />
+              ) : activeTrace && activeSpan ? (
+                <SpanView span={activeSpan} />
+              ) : activeTrace ? (
+                <TraceView trace={activeTrace} detail={activeDetail} />
               ) : (
                 <section className="rounded-[28px] border border-gray-200 bg-white p-6 text-sm text-gray-500 shadow-sm">
-                  Select a step from the timeline to inspect its structured input, output, artifacts, and related events.
+                  No trace is currently selected.
+                </section>
+              )}
+            </main>
+          </PaneShell>
+        )}
+
+        {(focusedPane === null || focusedPane === "annotations") && (
+          <PaneShell
+            title="Annotations"
+            active={focusedPane === "annotations"}
+            onToggle={() => toggleFocusedPane("annotations")}
+          >
+            <div className="p-2">
+              {activeTrace ? (
+                <AnnotationPanel
+                  traceId={activeTrace.traceId}
+                  spanId={activeSpan?.spanId ?? undefined}
+                  title={activeSpan ? "Span annotations" : "Trace annotations"}
+                />
+              ) : (
+                <section className="rounded-[28px] border border-gray-200 bg-white p-5 text-sm text-gray-500 shadow-sm">
+                  Select a trace or span to annotate it.
                 </section>
               )}
             </div>
-          ) : selectedFocus === "session" ? (
-            <SessionConversationView traces={orderedTraces} traceDetailsByTraceId={traceDetailsByTraceId} />
-          ) : selectedFocus === "event" && activeEvent ? (
-            <EventView event={activeEvent} parentSpan={activeSpan} />
-          ) : activeTrace && activeSpan ? (
-            <SpanView traceId={activeTrace.traceId} span={activeSpan} />
-          ) : activeTrace ? (
-            <TraceView trace={activeTrace} detail={activeDetail} />
-          ) : (
-            <section className="rounded-[28px] border border-gray-200 bg-white p-6 text-sm text-gray-500 shadow-sm">
-              No trace is currently selected.
-            </section>
-          )}
-        </main>
+          </PaneShell>
+        )}
       </section>
     </div>
   );

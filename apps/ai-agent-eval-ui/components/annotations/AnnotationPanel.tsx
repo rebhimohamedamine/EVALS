@@ -1,7 +1,7 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
-import { Check, PencilLine, Plus, Trash2 } from "lucide-react";
+import { FormEvent, ReactNode, useMemo, useState } from "react";
+import { Check, ChevronRight, PencilLine, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -69,6 +69,40 @@ function buildFormFromAnnotation(annotation: RuntimeAnnotation): FormState {
         : "",
     tags: annotation.metadata?.tags?.join(", ") ?? "",
   };
+}
+
+function AnnotationSection({
+  title,
+  count,
+  defaultOpen = true,
+  children,
+}: {
+  title: string;
+  count?: number;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+
+  return (
+    <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white">
+      <button
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        className="flex w-full items-center justify-between gap-3 border-b border-gray-200 px-3 py-2 text-left hover:bg-gray-50"
+        aria-expanded={open}
+      >
+        <span className="flex items-center gap-2">
+          <ChevronRight className={cn("h-4 w-4 text-gray-400 transition-transform", open ? "rotate-90" : "")} />
+          <span className="text-sm font-semibold text-gray-900">{title}</span>
+          {typeof count === "number" ? (
+            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-600">{count}</span>
+          ) : null}
+        </span>
+      </button>
+      {open ? <div className="p-3">{children}</div> : null}
+    </section>
+  );
 }
 
 export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: AnnotationPanelProps) {
@@ -188,99 +222,103 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-4 grid gap-3 rounded-2xl border border-gray-200 bg-gray-50 p-3">
-        <div className="grid gap-3 md:grid-cols-[1fr_1fr]">
-          <label className="grid gap-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Key
-            <select
-              value={form.key}
-              onChange={(event) => updateKey(event.target.value)}
-              className="h-10 rounded-xl border border-gray-200 bg-white px-3 text-sm font-normal normal-case tracking-normal text-gray-900"
-            >
-              {definitionEntries.map(([key]) => (
-                <option key={key} value={key}>
-                  {key}
-                </option>
-              ))}
-            </select>
-          </label>
+      <div className="mt-4 space-y-3">
+        <AnnotationSection title={editing ? "Edit annotation" : "Create annotation"}>
+          <form onSubmit={handleSubmit} className="grid gap-3">
+            <div className="grid gap-3 md:grid-cols-[1fr_1fr]">
+              <label className="grid gap-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                Key
+                <select
+                  value={form.key}
+                  onChange={(event) => updateKey(event.target.value)}
+                  className="h-10 rounded-xl border border-gray-200 bg-white px-3 text-sm font-normal normal-case tracking-normal text-gray-900"
+                >
+                  {definitionEntries.map(([key]) => (
+                    <option key={key} value={key}>
+                      {key}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <label className="grid gap-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Value
-            {activeDefinition?.type === "categorical" ? (
-              <select
-                value={form.value}
-                onChange={(event) => setForm((current) => ({ ...current, value: event.target.value }))}
-                className="h-10 rounded-xl border border-gray-200 bg-white px-3 text-sm font-normal normal-case tracking-normal text-gray-900"
-              >
-                {activeDefinition.labels.map((label) => (
-                  <option key={label} value={label}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            ) : activeDefinition?.type === "continuous" ? (
+              <label className="grid gap-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                Value
+                {activeDefinition?.type === "categorical" ? (
+                  <select
+                    value={form.value}
+                    onChange={(event) => setForm((current) => ({ ...current, value: event.target.value }))}
+                    className="h-10 rounded-xl border border-gray-200 bg-white px-3 text-sm font-normal normal-case tracking-normal text-gray-900"
+                  >
+                    {activeDefinition.labels.map((label) => (
+                      <option key={label} value={label}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                ) : activeDefinition?.type === "continuous" ? (
+                  <Input
+                    type="number"
+                    min={activeDefinition.range[0]}
+                    max={activeDefinition.range[1]}
+                    step="0.01"
+                    value={form.value}
+                    onChange={(event) => setForm((current) => ({ ...current, value: event.target.value }))}
+                    className="h-10 rounded-xl border-gray-200 bg-white"
+                  />
+                ) : (
+                  <textarea
+                    value={form.value}
+                    onChange={(event) => setForm((current) => ({ ...current, value: event.target.value }))}
+                    rows={3}
+                    className="rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-gray-900 outline-none focus:border-gray-300"
+                  />
+                )}
+              </label>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-[140px_1fr_auto] md:items-end">
               <Input
-                type="number"
-                min={activeDefinition.range[0]}
-                max={activeDefinition.range[1]}
-                step="0.01"
-                value={form.value}
-                onChange={(event) => setForm((current) => ({ ...current, value: event.target.value }))}
+                value={form.confidence}
+                onChange={(event) => setForm((current) => ({ ...current, confidence: event.target.value }))}
+                placeholder="0-1 confidence"
                 className="h-10 rounded-xl border-gray-200 bg-white"
               />
-            ) : (
-              <textarea
-                value={form.value}
-                onChange={(event) => setForm((current) => ({ ...current, value: event.target.value }))}
-                rows={3}
-                className="rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-gray-900 outline-none focus:border-gray-300"
+              <Input
+                value={form.tags}
+                onChange={(event) => setForm((current) => ({ ...current, tags: event.target.value }))}
+                placeholder="edge-case, failure, production"
+                className="h-10 rounded-xl border-gray-200 bg-white"
               />
-            )}
-          </label>
-        </div>
+              <div className="flex gap-2">
+                {editing ? (
+                  <Button type="button" variant="outline" className="h-10 rounded-xl" onClick={resetForm}>
+                    Cancel
+                  </Button>
+                ) : null}
+                <Button type="submit" disabled={saving} className="h-10 rounded-xl bg-gray-900 px-4 hover:bg-gray-800">
+                  {editing ? <Check className="mr-2 h-4 w-4" /> : <Plus className="mr-2 h-4 w-4" />}
+                  {editing ? "Save" : "Add"}
+                </Button>
+              </div>
+            </div>
+          </form>
+        </AnnotationSection>
 
-        <div className="grid gap-3 md:grid-cols-[140px_1fr_auto] md:items-end">
-          <Input
-            value={form.confidence}
-            onChange={(event) => setForm((current) => ({ ...current, confidence: event.target.value }))}
-            placeholder="0-1 confidence"
-            className="h-10 rounded-xl border-gray-200 bg-white"
-          />
-          <Input
-            value={form.tags}
-            onChange={(event) => setForm((current) => ({ ...current, tags: event.target.value }))}
-            placeholder="edge-case, failure, production"
-            className="h-10 rounded-xl border-gray-200 bg-white"
-          />
-          <div className="flex gap-2">
-            {editing ? (
-              <Button type="button" variant="outline" className="h-10 rounded-xl" onClick={resetForm}>
-                Cancel
-              </Button>
-            ) : null}
-            <Button type="submit" disabled={saving} className="h-10 rounded-xl bg-gray-900 px-4 hover:bg-gray-800">
-              {editing ? <Check className="mr-2 h-4 w-4" /> : <Plus className="mr-2 h-4 w-4" />}
-              {editing ? "Save" : "Add"}
-            </Button>
-          </div>
-        </div>
-      </form>
-
-      <div className="mt-4 space-y-2">
-        {loading ? (
-          <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50 px-4 py-5 text-sm text-gray-500">
-            Loading annotations...
-          </div>
-        ) : error ? (
-          <div className="rounded-2xl border border-red-100 bg-red-50 px-4 py-5 text-sm text-red-700">{error}</div>
-        ) : annotations.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50 px-4 py-5 text-sm text-gray-500">
-            No annotations match this selection.
-          </div>
-        ) : (
-          annotations.map((annotation) => (
-            <article key={annotation.id} className="rounded-2xl border border-gray-200 px-4 py-3">
+        <AnnotationSection title="Existing annotations" count={annotations.length}>
+          <div className="space-y-2">
+            {loading ? (
+              <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50 px-4 py-5 text-sm text-gray-500">
+                Loading annotations...
+              </div>
+            ) : error ? (
+              <div className="rounded-2xl border border-red-100 bg-red-50 px-4 py-5 text-sm text-red-700">{error}</div>
+            ) : annotations.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50 px-4 py-5 text-sm text-gray-500">
+                No annotations match this selection.
+              </div>
+            ) : (
+              annotations.map((annotation) => (
+                <article key={annotation.id} className="rounded-2xl border border-gray-200 px-4 py-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -322,9 +360,11 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
                   </button>
                 </div>
               </div>
-            </article>
-          ))
-        )}
+                </article>
+              ))
+            )}
+          </div>
+        </AnnotationSection>
       </div>
     </section>
   );

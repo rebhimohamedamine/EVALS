@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +30,7 @@ type SessionsTableProps = {
   projectId: string;
   streamId: string;
   hiddenColumns?: string[];
+  onSelectSession?: (row: SessionTableRow) => void;
 };
 
 type SessionFilterColumn =
@@ -106,8 +106,7 @@ function getSessionRowColumnValue(row: SessionTableRow, column: SessionFilterCol
   }
 }
 
-export function SessionsTable({ rows, projectId, streamId: _streamId, hiddenColumns = [] }: SessionsTableProps) {
-  const router = useRouter();
+export function SessionsTable({ rows, projectId, streamId: _streamId, hiddenColumns = [], onSelectSession }: SessionsTableProps) {
   const [pageIndex, setPageIndex] = useState(0);
   const [filterColumn, setFilterColumn] = useState<SessionFilterColumn>("all");
   const [filterQuery, setFilterQuery] = useState("");
@@ -194,11 +193,7 @@ export function SessionsTable({ rows, projectId, streamId: _streamId, hiddenColu
                 <TableRow
                   key={row.sessionId}
                   className="cursor-pointer"
-                  onClick={() =>
-                    router.push(
-                      `/dashboard/projects/${projectId}/traces/${row.representativeTraceId}?focus=session&sessionId=${encodeURIComponent(row.sessionId)}`,
-                    )
-                  }
+                  onClick={() => onSelectSession?.(row)}
                 >
                   {!hidden.has("sessionId") ? (
                     <TableCell className="whitespace-nowrap font-medium text-gray-800" title={row.sessionId}>
