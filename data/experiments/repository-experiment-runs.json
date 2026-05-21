@@ -1,0 +1,56 @@
+[
+  {
+    "id": "cff369ac-ba9c-4131-ab99-b827b2c9fda2",
+    "repositoryId": "qwery-core",
+    "experimentId": "mustache-token-impact",
+    "suiteId": "mustache-token",
+    "datasetName": "mustache-token-optimization",
+    "status": "queued",
+    "primaryMetric": {
+      "name": "total_tokens",
+      "direction": "lower_is_better"
+    },
+    "guardrails": [
+      {
+        "metric": "avg_score",
+        "direction": "higher_is_better",
+        "maxRegression": 0.01
+      },
+      {
+        "metric": "success_rate",
+        "direction": "higher_is_better",
+        "maxRegression": 0.02
+      }
+    ],
+    "variants": [
+      {
+        "variantId": "before",
+        "label": "Before",
+        "gitRef": "HEAD~1",
+        "gitSha": "5a33d33be28d3fbfc03cb09badd2ca18feff1018",
+        "agentVersion": "mustache-token-impact:before:5a33d33b",
+        "worktreePath": null,
+        "evalRunId": null,
+        "status": "queued",
+        "errorMessage": null
+      },
+      {
+        "variantId": "after",
+        "label": "After",
+        "gitRef": "HEAD",
+        "gitSha": "403cfac01ba6881a7f48d5c6a618aaa96c020e34",
+        "agentVersion": "mustache-token-impact:after:403cfac0",
+        "worktreePath": null,
+        "evalRunId": null,
+        "status": "queued",
+        "errorMessage": null
+      }
+    ],
+    "model": "ollama-cloud/minimax-m2.5",
+    "keepWorktrees": false,
+    "createdAt": "2026-05-13T16:26:18.840Z",
+    "startedAt": null,
+    "completedAt": null,
+    "errorMessage": null
+  }
+]

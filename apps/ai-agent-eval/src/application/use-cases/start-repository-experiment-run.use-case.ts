@@ -1,0 +1,89 @@
+import { v4 as uuidv4 } from "uuid";
+import type {
+  RegisteredExperimentRepository,
+  RepositoryExperimentRun,
+} from "../../domain/repository-experiments";
+import { getRepositoryExperiment } from "../../infrastructure/repositories/experiment-discovery";
+import { resolveGitRef } from "../../infrastructure/git/git-ref.service";
+import { saveRepositoryExperimentRun } from "../../infrastructure/persistence/repository-experiment-run.store";
+
+export type StartRepositoryExperimentRunCommand = {
+  repository: RegisteredExperimentRepository;
+  experimentId: string;
+  before?: string;
+  after?: string;
+  model?: string;
+  keepWorktrees?: boolean;
+};
+
+export class StartRepositoryExperimentRunUseCase {
+  async execute(
+    command: StartRepositoryExperimentRunCommand,
+  ): Promise<RepositoryExperimentRun> {
+    const detail = await getRepositoryExperiment(
+      command.repository,
+      command.experimentId,
+    );
+    if (!detail) {
+      throw new Error(`Experiment not found: ${command.experimentId}`);
+    }
+
+    const createdAt = new Date().toISOString();
+    const runId = uuidv4();
+    const variants = await Promise.all(
+      detail.experiment.variants.map(async (variant) => {
+        const gitRef =
+          variant.id === "before"
+            ? (command.before ?? variant.ref)
+            : variant.id === "after"
+              ? (command.after ?? variant.ref)
+              : variant.ref;
+        const gitSha = await resolveGitRef({
+          repositoryPath: command.repository.path,
+          ref: gitRef,
+        });
+        const shortSha = gitSha.slice(0, 8);
+        return {
+          variantId: variant.id,
+          label: variant.label,
+          gitRef,
+          gitSha,
+          agentVersion: `${detail.experiment.id}:${variant.id}:${shortSha}`,
+          worktreePath: null,
+          evalRunId: null,
+          serverUrl: null,
+          command: null,
+          exitCode: null,
+          startedAt: null,
+          completedAt: null,
+          status: "queued" as const,
+          errorMessage: null,
+          logs: [],
+        };
+      }),
+    );
+
+    const run: RepositoryExperimentRun = {
+      id: runId,
+      repositoryId: command.repository.id,
+      experimentId: detail.experiment.id,
+      datasetName: detail.experiment.datasetName,
+      ...(detail.experiment.suiteId ? { suiteId: detail.experiment.suiteId } : {}),
+      status: "queued",
+      primaryMetric: detail.experiment.primaryMetric,
+      metrics: detail.experiment.metrics,
+      guardrails: detail.experiment.guardrails,
+      variants,
+      model: command.model ?? process.env["EVAL_MODEL"] ?? null,
+      keepWorktrees: command.keepWorktrees ?? false,
+      comparison: null,
+      createdAt,
+      startedAt: null,
+      completedAt: null,
+      errorMessage: null,
+    };
+
+    await saveRepositoryExperimentRun(run);
+    return run;
+  }
+}
