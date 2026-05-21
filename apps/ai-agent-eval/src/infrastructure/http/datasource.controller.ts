@@ -17,17 +17,25 @@ const BIRD_DATASET = "birdsql/bird_mini_dev";
 const BIRD_MINIDEV_DRIVE_FILE_ID = "13VLWIwpw5E3d5DUkMvzw7hvHE67a4XkG";
 const BIRD_MINIDEV_DOWNLOAD_URL = `https://drive.google.com/uc?export=download&id=${BIRD_MINIDEV_DRIVE_FILE_ID}&confirm=t`;
 const DEFAULT_BIRD_SPLIT = "mini_dev_sqlite";
+const WIKISQL_DATASET = "salesforce/WikiSQL";
+const WIKISQL_DOWNLOAD_URL =
+  "https://github.com/salesforce/WikiSQL/raw/master/data.tar.bz2";
+const DEFAULT_WIKISQL_SPLIT = "dev";
+const SPIDER_DATASET = "xlangai/spider";
+const SPIDER_DOWNLOAD_URL =
+  "https://huggingface.co/datasets/xlangai/spider/resolve/33bb2d632e7e53f1f8150777ee7bfeda5c0853ab/data/spider.zip";
+const DEFAULT_SPIDER_SPLIT = "all";
+const SPIDER2_LITE_DATASET = "xlang-ai/Spider2/spider2-lite";
+const SPIDER2_LITE_JSONL_URL =
+  "https://raw.githubusercontent.com/xlang-ai/Spider2/main/spider2-lite/spider2-lite.jsonl";
+const SPIDER2_LITE_GOLD_SQL_BASE_URL =
+  "https://raw.githubusercontent.com/xlang-ai/Spider2/main/spider2-lite/evaluation_suite/gold/sql";
+const DEFAULT_SPIDER2_LITE_SPLIT = "all";
 const PAGE_SIZE = 100;
 const DEFAULT_BIRD_DATASOURCE_ROOT = resolve(
-  process.cwd(),
-  "..",
-  "..",
-  "..",
-  "qwery-core",
-  "packages",
-  "agent-factory-sdk",
-  "evals-regression",
-  "data",
+  dirname(getDataFilePath("benchmark.json")),
+  "bird",
+  "datasources",
   "bird-mini-dev",
   "minidev",
   "MINIDEV",
@@ -48,9 +56,27 @@ const birdTasks = [
 ] as const;
 
 const birdDifficulties = ["simple", "moderate", "challenging"] as const;
+const wikiSqlSplits = ["train", "dev", "test"] as const;
+const wikiSqlAggregators = ["", "MAX", "MIN", "COUNT", "SUM", "AVG"] as const;
+const wikiSqlOperators = ["=", ">", "<", "OP"] as const;
+const spiderSplits = ["all", "train", "dev", "test"] as const;
+const spider2LiteSplits = ["all"] as const;
 
 type BirdTask = (typeof birdTasks)[number];
 type BirdDifficulty = (typeof birdDifficulties)[number];
+type WikiSqlSplit = (typeof wikiSqlSplits)[number];
+type SpiderSplit = (typeof spiderSplits)[number];
+type Spider2LiteSplit = (typeof spider2LiteSplits)[number];
+
+type BenchmarkFilterDefinition = {
+  id: string;
+  label: string;
+  type: "select" | "multiselect" | "text";
+  requestKey: string;
+  options?: readonly string[];
+  defaultValue?: string;
+  placeholder?: string;
+};
 
 type DatasourceUseCases = {
   createDataset: CreateDatasetUseCase;
@@ -69,7 +95,7 @@ type DatasetServerRow = {
   };
 };
 
-type BirdImportRow = {
+type BenchmarkImportRow = {
   input: string;
   output: unknown | null;
   groundTruth: string;
@@ -83,8 +109,49 @@ type BenchmarkJsonArtifact = {
   datasetId: string;
   versionId: string;
   sourceMetadata: Record<string, unknown>;
-  examples: BirdImportRow[];
+  examples: BenchmarkImportRow[];
 };
+
+type NlToSqlBenchmarkResponseParams = {
+  benchmarkId: string;
+  benchmarkTitle: string;
+  benchmarkDataset: string;
+  split: string;
+  dataset: Dataset;
+  versionId: string;
+  imported: number;
+  benchmarkFiles: string[];
+  sourceMetadata: Record<string, unknown>;
+  examples: unknown[];
+  progress?: BenchmarkProgressEvent[];
+  assets: {
+    dataDir?: string | null;
+    datasourceRoot?: string | null;
+    archivePath?: string | null;
+    downloaded?: boolean;
+  };
+};
+
+function nlToSqlBenchmarkResponse(params: NlToSqlBenchmarkResponseParams) {
+  return {
+    benchmark: {
+      id: params.benchmarkId,
+      title: params.benchmarkTitle,
+      family: "nl-to-sql",
+      dataset: params.benchmarkDataset,
+      split: params.split,
+    },
+    dataset: params.dataset,
+    versionId: params.versionId,
+    imported: params.imported,
+    benchmarkFile: params.benchmarkFiles[0],
+    benchmarkFiles: params.benchmarkFiles,
+    sourceMetadata: params.sourceMetadata,
+    assets: params.assets,
+    progress: params.progress ?? [],
+    examples: params.examples,
+  };
+}
 
 const importBirdSchema = z.object({
   projectId: z.string().min(1).optional(),
@@ -103,6 +170,155 @@ const importBirdSchema = z.object({
 });
 
 type ImportBirdCommand = z.infer<typeof importBirdSchema>;
+
+const importWikiSqlSchema = z.object({
+  projectId: z.string().min(1).optional(),
+  datasetName: z.string().min(1).optional(),
+  split: z.enum(wikiSqlSplits).optional().default(DEFAULT_WIKISQL_SPLIT),
+  tableId: z.string().min(1).optional(),
+  tableIds: z.array(z.string().min(1)).optional(),
+  limit: z.number().int().positive().optional(),
+  dataDir: z.string().min(1).optional(),
+  downloadUrl: z.string().url().optional(),
+  appendBenchmarkFile: z.boolean().optional(),
+});
+
+type ImportWikiSqlCommand = z.infer<typeof importWikiSqlSchema>;
+
+const importSpiderSchema = z.object({
+  projectId: z.string().min(1).optional(),
+  datasetName: z.string().min(1).optional(),
+  split: z.enum(spiderSplits).optional().default(DEFAULT_SPIDER_SPLIT),
+  databaseId: z.string().min(1).optional(),
+  databaseIds: z.array(z.string().min(1)).optional(),
+  limit: z.number().int().positive().optional(),
+  dataDir: z.string().min(1).optional(),
+  downloadUrl: z.string().url().optional(),
+  appendBenchmarkFile: z.boolean().optional(),
+});
+
+type ImportSpiderCommand = z.infer<typeof importSpiderSchema>;
+
+const importSpider2LiteSchema = z.object({
+  projectId: z.string().min(1).optional(),
+  datasetName: z.string().min(1).optional(),
+  split: z.enum(spider2LiteSplits).optional().default(DEFAULT_SPIDER2_LITE_SPLIT),
+  databaseId: z.string().min(1).optional(),
+  databaseIds: z.array(z.string().min(1)).optional(),
+  limit: z.number().int().positive().optional(),
+  dataDir: z.string().min(1).optional(),
+  dataUrl: z.string().url().optional(),
+  goldSqlBaseUrl: z.string().url().optional(),
+  appendBenchmarkFile: z.boolean().optional(),
+});
+
+type ImportSpider2LiteCommand = z.infer<typeof importSpider2LiteSchema>;
+
+type WikiSqlRawExample = {
+  phase?: unknown;
+  question?: unknown;
+  table_id?: unknown;
+  sql?: {
+    sel?: unknown;
+    agg?: unknown;
+    conds?: unknown;
+  };
+};
+
+type WikiSqlRawTable = {
+  id?: unknown;
+  header?: unknown;
+  types?: unknown;
+  name?: unknown;
+  page_title?: unknown;
+  section_title?: unknown;
+  caption?: unknown;
+  rows?: unknown;
+};
+
+type SpiderRawExample = {
+  db_id?: unknown;
+  question?: unknown;
+  query?: unknown;
+  question_toks?: unknown;
+  query_toks?: unknown;
+};
+
+type SpiderRawTable = {
+  db_id?: unknown;
+  table_names_original?: unknown;
+  table_names?: unknown;
+  column_names_original?: unknown;
+  column_names?: unknown;
+  column_types?: unknown;
+  primary_keys?: unknown;
+  foreign_keys?: unknown;
+};
+
+type Spider2LiteRawExample = {
+  instance_id?: unknown;
+  db_id?: unknown;
+  db?: unknown;
+  db_or_proj?: unknown;
+  question?: unknown;
+  instruction?: unknown;
+  sql?: unknown;
+  query?: unknown;
+  external_knowledge?: unknown;
+  temporal?: unknown;
+};
+
+type BenchmarkProgressEvent = {
+  benchmark: string;
+  label: string;
+  current: number;
+  total: number;
+  percent: number;
+  timestamp: string;
+};
+
+class BenchmarkProgress {
+  private current = 0;
+  private lastRenderedKey = "";
+  readonly events: BenchmarkProgressEvent[] = [];
+
+  constructor(
+    private readonly benchmark: string,
+    private readonly totalSteps: number,
+  ) {}
+
+  step(label: string) {
+    this.current += 1;
+    this.render(label, this.current, this.totalSteps);
+  }
+
+  tick(label: string, current: number, total: number) {
+    this.render(label, current, total);
+  }
+
+  done(label: string) {
+    this.render(label, this.totalSteps, this.totalSteps);
+  }
+
+  private render(label: string, current: number, total: number) {
+    const ratio = total > 0 ? Math.min(1, Math.max(0, current / total)) : 0;
+    const percent = Math.round(ratio * 100);
+    const key =
+      label.startsWith("downloading ")
+        ? `${label}:${Math.floor(percent / 5) * 5}`
+        : `${label}:${percent}`;
+    if (key === this.lastRenderedKey) return;
+    this.lastRenderedKey = key;
+    this.events.push({
+      benchmark: this.benchmark,
+      label,
+      current,
+      total,
+      percent,
+      timestamp: new Date().toISOString(),
+    });
+  }
+}
 
 function shouldRetry(status: number | undefined): boolean {
   return status === 408 || status === 429 || (status != null && status >= 500);
@@ -233,10 +449,19 @@ function googleDriveConfirmUrl(html: string): string | null {
   return url.toString();
 }
 
-async function downloadFile(url: string, path: string): Promise<void> {
+async function downloadFile(
+  url: string,
+  path: string,
+  options: {
+    label?: string;
+    progress?: BenchmarkProgress;
+  } = {},
+): Promise<void> {
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`BIRD datasource download returned ${response.status}`);
+    throw new Error(
+      `${options.label ?? "Benchmark datasource"} download returned ${response.status}`,
+    );
   }
 
   const contentType = response.headers.get("content-type") ?? "";
@@ -244,13 +469,35 @@ async function downloadFile(url: string, path: string): Promise<void> {
     const html = await response.text();
     const confirmed = googleDriveConfirmUrl(html);
     if (confirmed && confirmed !== url) {
-      return downloadFile(confirmed, path);
+      return downloadFile(confirmed, path, options);
     }
-    throw new Error("BIRD datasource download returned an HTML page instead of a zip file.");
+    throw new Error(
+      `${options.label ?? "Benchmark datasource"} download returned an HTML page instead of an archive.`,
+    );
   }
 
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, Buffer.from(await response.arrayBuffer()));
+  const contentLength = Number(response.headers.get("content-length"));
+  if (!response.body || !Number.isFinite(contentLength) || contentLength <= 0) {
+    await writeFile(path, Buffer.from(await response.arrayBuffer()));
+    options.progress?.tick(`downloaded ${options.label ?? "benchmark datasource"}`, 1, 1);
+    return;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    chunks.push(value);
+    received += value.byteLength;
+    options.progress?.tick(`downloading ${options.label ?? "benchmark datasource"}`, received, contentLength);
+  }
+
+  await writeFile(path, Buffer.concat(chunks));
 }
 
 async function extractZip(zipPath: string, destination: string): Promise<void> {
@@ -294,6 +541,35 @@ async function extractZip(zipPath: string, destination: string): Promise<void> {
   });
 }
 
+async function extractTarBz2(archivePath: string, destination: string): Promise<void> {
+  await mkdir(destination, { recursive: true });
+
+  await new Promise<void>((resolvePromise, reject) => {
+    let output = "";
+    const child = spawn("tar", ["-xjf", archivePath, "-C", destination], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout.on("data", (chunk) => {
+      output += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      output += String(chunk);
+    });
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      if (code === 0) {
+        resolvePromise();
+        return;
+      }
+      reject(
+        new Error(
+          `Failed to extract WikiSQL data.tar.bz2 with exit code ${code}. ${output.trim()}`,
+        ),
+      );
+    });
+  });
+}
+
 async function ensureBirdDatasource(params: {
   datasourceRoot: string | null;
   tasks: Iterable<string>;
@@ -307,7 +583,9 @@ async function ensureBirdDatasource(params: {
 
   const packageRoot = datasourcePackageRoot(params.datasourceRoot);
   const zipPath = resolve(packageRoot, `minidev_0703-${Date.now()}.zip`);
-  await downloadFile(BIRD_MINIDEV_DOWNLOAD_URL, zipPath);
+  await downloadFile(BIRD_MINIDEV_DOWNLOAD_URL, zipPath, {
+    label: "BIRD datasource",
+  });
   await extractZip(zipPath, packageRoot);
   await rm(zipPath, { force: true });
 
@@ -331,7 +609,7 @@ function parseBirdRow(params: {
   split: string;
   config: string;
   datasourceRoot: string | null;
-}): BirdImportRow | null {
+}): BenchmarkImportRow | null {
   const row = params.raw.row;
   if (!row) return null;
   if (typeof row.db_id !== "string") return null;
@@ -383,7 +661,7 @@ function parseBirdRow(params: {
 }
 
 async function loadBirdRows(command: ImportBirdCommand): Promise<{
-  rows: BirdImportRow[];
+  rows: BenchmarkImportRow[];
   split: string;
   config: string;
   tasks: string[];
@@ -402,7 +680,7 @@ async function loadBirdRows(command: ImportBirdCommand): Promise<{
   });
   const datasourceRoot = datasource.datasourceRoot;
 
-  const rows: BirdImportRow[] = [];
+  const rows: BenchmarkImportRow[] = [];
   let offset = 0;
   let totalRows: number | null = null;
 
@@ -465,6 +743,737 @@ async function loadBirdRows(command: ImportBirdCommand): Promise<{
   };
 }
 
+function defaultWikiSqlRoot(): string {
+  return resolve(dirname(getDataFilePath("benchmark.json")), "wikisql");
+}
+
+function resolveWikiSqlDataDir(command: ImportWikiSqlCommand): string {
+  const configured =
+    command.dataDir ??
+    process.env["WIKISQL_DATA_DIR"] ??
+    process.env["WIKISQL_ROOT"] ??
+    defaultWikiSqlRoot();
+  const direct = resolve(configured);
+  const nested = resolve(direct, "data");
+
+  if (existsSync(resolve(direct, `${command.split}.jsonl`))) return direct;
+  if (existsSync(resolve(nested, `${command.split}.jsonl`))) return nested;
+  return direct;
+}
+
+function hasWikiSqlData(dataDir: string, split: WikiSqlSplit): boolean {
+  return (
+    existsSync(resolve(dataDir, `${split}.jsonl`)) &&
+    existsSync(resolve(dataDir, `${split}.tables.jsonl`))
+  );
+}
+
+async function ensureWikiSqlData(params: {
+  command: ImportWikiSqlCommand;
+  progress: BenchmarkProgress;
+}): Promise<{ dataDir: string; downloaded: boolean; archivePath: string | null }> {
+  const dataDir = resolveWikiSqlDataDir(params.command);
+  if (hasWikiSqlData(dataDir, params.command.split)) {
+    params.progress.step(`found WikiSQL ${params.command.split} files`);
+    return { dataDir, downloaded: false, archivePath: null };
+  }
+
+  const root = params.command.dataDir ? resolve(params.command.dataDir) : defaultWikiSqlRoot();
+  const archivePath = resolve(root, "data.tar.bz2");
+  params.progress.step("downloading WikiSQL archive");
+  await downloadFile(params.command.downloadUrl ?? WIKISQL_DOWNLOAD_URL, archivePath, {
+    label: "WikiSQL datasource",
+    progress: params.progress,
+  });
+
+  params.progress.step("extracting WikiSQL archive");
+  await extractTarBz2(archivePath, root);
+
+  const extractedDataDir = resolveWikiSqlDataDir({ ...params.command, dataDir: root });
+  if (!hasWikiSqlData(extractedDataDir, params.command.split)) {
+    throw new Error(
+      `WikiSQL archive was extracted, but ${params.command.split}.jsonl and ${params.command.split}.tables.jsonl were not found under ${root}.`,
+    );
+  }
+
+  return { dataDir: extractedDataDir, downloaded: true, archivePath };
+}
+
+async function readJsonl<T>(path: string): Promise<T[]> {
+  const raw = await readFile(path, "utf8");
+  return raw
+    .split(/\r?\n/g)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as T);
+}
+
+function quoteSqlIdentifier(value: string): string {
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+function sqlValue(value: unknown): string {
+  if (value === null || value === undefined) return "NULL";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "NULL";
+  if (typeof value === "boolean") return value ? "1" : "0";
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+function wikiSqlTableFromRaw(raw: WikiSqlRawTable): {
+  id: string;
+  header: string[];
+  types?: string[];
+  name?: string;
+  pageTitle?: string;
+  sectionTitle?: string;
+  caption?: string;
+} | null {
+  if (typeof raw.id !== "string") return null;
+  if (!Array.isArray(raw.header) || !raw.header.every((value) => typeof value === "string")) {
+    return null;
+  }
+
+  return {
+    id: raw.id,
+    header: raw.header,
+    ...(Array.isArray(raw.types) && raw.types.every((value) => typeof value === "string")
+      ? { types: raw.types }
+      : {}),
+    ...(typeof raw.name === "string" ? { name: raw.name } : {}),
+    ...(typeof raw.page_title === "string" ? { pageTitle: raw.page_title } : {}),
+    ...(typeof raw.section_title === "string" ? { sectionTitle: raw.section_title } : {}),
+    ...(typeof raw.caption === "string" ? { caption: raw.caption } : {}),
+  };
+}
+
+function wikiSqlConditions(raw: unknown): Array<{
+  columnIndex: number;
+  operator: string;
+  value: unknown;
+}> {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((condition) => {
+    if (!Array.isArray(condition) || condition.length < 3) return [];
+    const [columnIndex, operatorIndex, value] = condition;
+    if (typeof columnIndex !== "number") return [];
+    return [
+      {
+        columnIndex,
+        operator:
+          wikiSqlOperators[typeof operatorIndex === "number" ? operatorIndex : 3] ??
+          "OP",
+        value,
+      },
+    ];
+  });
+}
+
+function buildWikiSqlGoldenSql(params: {
+  tableId: string;
+  header: string[];
+  selectColumnIndex: number;
+  aggregatorIndex: number;
+  conditions: Array<{ columnIndex: number; operator: string; value: unknown }>;
+}) {
+  const selectColumn =
+    params.header[params.selectColumnIndex] ?? `col${params.selectColumnIndex}`;
+  const aggregator = wikiSqlAggregators[params.aggregatorIndex] ?? "";
+  const selectExpression = aggregator
+    ? `${aggregator}(${quoteSqlIdentifier(selectColumn)})`
+    : quoteSqlIdentifier(selectColumn);
+  const where = params.conditions
+    .map((condition) => {
+      const column = params.header[condition.columnIndex] ?? `col${condition.columnIndex}`;
+      return `${quoteSqlIdentifier(column)} ${condition.operator} ${sqlValue(condition.value)}`;
+    })
+    .join(" AND ");
+
+  return `SELECT ${selectExpression} FROM ${quoteSqlIdentifier(params.tableId)}${
+    where ? ` WHERE ${where}` : ""
+  }`;
+}
+
+function parseWikiSqlRow(params: {
+  raw: WikiSqlRawExample;
+  index: number;
+  split: WikiSqlSplit;
+  table: ReturnType<typeof wikiSqlTableFromRaw> | undefined;
+  dataDir: string;
+}): BenchmarkImportRow | null {
+  if (typeof params.raw.question !== "string") return null;
+  if (typeof params.raw.table_id !== "string") return null;
+  if (!params.raw.sql || typeof params.raw.sql.sel !== "number") return null;
+
+  const aggregatorIndex =
+    typeof params.raw.sql.agg === "number" ? params.raw.sql.agg : 0;
+  const conditions = wikiSqlConditions(params.raw.sql.conds);
+  const header = params.table?.header ?? [];
+  const goldenSql = buildWikiSqlGoldenSql({
+    tableId: params.raw.table_id,
+    header,
+    selectColumnIndex: params.raw.sql.sel,
+    aggregatorIndex,
+    conditions,
+  });
+  const sqlitePath = resolve(params.dataDir, `${params.split}.db`);
+
+  return {
+    input: params.raw.question,
+    output: null,
+    groundTruth: goldenSql,
+    metadata: {
+      caseId: `wikisql:${params.split}:${params.raw.table_id}:${params.index}`,
+      benchmarkId: "wikisql",
+      benchmarkName: "wikisql",
+      benchmarkTitle: "WikiSQL",
+      benchmarkDataset: WIKISQL_DATASET,
+      benchmarkSplit: params.split,
+      benchmarkTask: params.raw.table_id,
+      datasourceKind: "benchmark",
+      datasourceBenchmark: "wikisql",
+      datasourcePath: sqlitePath,
+      datasourceRoot: params.dataDir,
+      sqlitePath,
+      sqliteExists: existsSync(sqlitePath),
+      wikiSqlTableId: params.raw.table_id,
+      wikiSqlQuestion: params.raw.question,
+      wikiSqlGoldenSql: goldenSql,
+      wikiSqlSelectColumnIndex: params.raw.sql.sel,
+      wikiSqlSelectColumn: header[params.raw.sql.sel] ?? `col${params.raw.sql.sel}`,
+      wikiSqlAggregator: wikiSqlAggregators[aggregatorIndex] || "NONE",
+      wikiSqlConditions: conditions,
+      wikiSqlTableHeader: header,
+      wikiSqlTableTypes: params.table?.types,
+      wikiSqlTableName: params.table?.name,
+      wikiSqlPageTitle: params.table?.pageTitle,
+      rawBenchmarkRow: params.raw,
+    },
+  };
+}
+
+async function loadWikiSqlRows(params: {
+  command: ImportWikiSqlCommand;
+  progress: BenchmarkProgress;
+}): Promise<{
+  rows: BenchmarkImportRow[];
+  split: WikiSqlSplit;
+  dataDir: string;
+  tasks: string[];
+  datasourceDownloaded: boolean;
+  archivePath: string | null;
+}> {
+  const { dataDir, downloaded, archivePath } = await ensureWikiSqlData(params);
+  const split = params.command.split;
+  const tableFilterValues = params.command.tableIds ?? (params.command.tableId ? [params.command.tableId] : []);
+  const tableFilter = tableFilterValues.length > 0 ? new Set(tableFilterValues) : null;
+
+  params.progress.step("loading WikiSQL tables");
+  const tables = new Map(
+    (await readJsonl<WikiSqlRawTable>(resolve(dataDir, `${split}.tables.jsonl`)))
+      .flatMap((raw) => {
+        const table = wikiSqlTableFromRaw(raw);
+        return table ? [[table.id, table] as const] : [];
+      }),
+  );
+
+  params.progress.step("loading WikiSQL questions and goldens");
+  const rawRows = await readJsonl<WikiSqlRawExample>(resolve(dataDir, `${split}.jsonl`));
+  const rows: BenchmarkImportRow[] = [];
+
+  for (const [index, raw] of rawRows.entries()) {
+    if (typeof raw.table_id !== "string") continue;
+    if (tableFilter && !tableFilter.has(raw.table_id)) continue;
+    const row = parseWikiSqlRow({
+      raw,
+      index,
+      split,
+      table: tables.get(raw.table_id),
+      dataDir,
+    });
+    if (!row) continue;
+    rows.push(row);
+    if (rows.length % 1000 === 0) {
+      params.progress.tick(`parsed ${rows.length} WikiSQL rows`, index + 1, rawRows.length);
+    }
+    if (params.command.limit != null && rows.length >= params.command.limit) break;
+  }
+
+  if (rows.length === 0) {
+    throw new Error(`No WikiSQL rows matched the requested filters for split "${split}".`);
+  }
+
+  params.progress.step(`prepared ${rows.length} WikiSQL rows`);
+
+  return {
+    rows,
+    split,
+    dataDir,
+    tasks: tableFilter ? Array.from(tableFilter) : ["all"],
+    datasourceDownloaded: downloaded,
+    archivePath,
+  };
+}
+
+function defaultSpiderRoot(): string {
+  return resolve(dirname(getDataFilePath("benchmark.json")), "spider");
+}
+
+function spiderSplitFile(split: SpiderSplit): string {
+  if (split === "train") return "train_spider.json";
+  if (split === "dev") return "dev.json";
+  return "train_others.json";
+}
+
+function spiderSplitFiles(split: SpiderSplit): Array<{ split: string; file: string }> {
+  if (split === "all") {
+    return [
+      { split: "dev", file: "dev.json" },
+      { split: "train", file: "train_spider.json" },
+      { split: "train_others", file: "train_others.json" },
+    ];
+  }
+  return [{ split, file: spiderSplitFile(split) }];
+}
+
+function resolveSpiderDataDir(command: ImportSpiderCommand): string {
+  const configured =
+    command.dataDir ??
+    process.env["SPIDER_DATA_DIR"] ??
+    process.env["SPIDER_ROOT"] ??
+    defaultSpiderRoot();
+  const direct = resolve(configured);
+  const nestedSpider = resolve(direct, "spider");
+  const nestedData = resolve(direct, "data");
+
+  if (existsSync(resolve(direct, "tables.json"))) return direct;
+  if (existsSync(resolve(nestedSpider, "tables.json"))) return nestedSpider;
+  if (existsSync(resolve(nestedData, "tables.json"))) return nestedData;
+  return direct;
+}
+
+function hasSpiderData(dataDir: string, split: SpiderSplit): boolean {
+  if (split === "all") {
+    return (
+      spiderSplitFiles(split).every((entry) => existsSync(resolve(dataDir, entry.file))) &&
+      existsSync(resolve(dataDir, "tables.json")) &&
+      existsSync(resolve(dataDir, "database"))
+    );
+  }
+  return (
+    existsSync(resolve(dataDir, spiderSplitFile(split))) &&
+    existsSync(resolve(dataDir, "tables.json")) &&
+    existsSync(resolve(dataDir, "database"))
+  );
+}
+
+async function ensureSpiderData(params: {
+  command: ImportSpiderCommand;
+  progress: BenchmarkProgress;
+}): Promise<{ dataDir: string; downloaded: boolean; archivePath: string | null }> {
+  const dataDir = resolveSpiderDataDir(params.command);
+  if (hasSpiderData(dataDir, params.command.split)) {
+    params.progress.step(`found Spider ${params.command.split} files`);
+    return { dataDir, downloaded: false, archivePath: null };
+  }
+
+  const root = params.command.dataDir ? resolve(params.command.dataDir) : defaultSpiderRoot();
+  const archivePath = resolve(root, "spider.zip");
+  params.progress.step("downloading Spider archive");
+  await downloadFile(params.command.downloadUrl ?? SPIDER_DOWNLOAD_URL, archivePath, {
+    label: "Spider datasource",
+    progress: params.progress,
+  });
+
+  params.progress.step("extracting Spider archive");
+  await extractZip(archivePath, root);
+
+  const extractedDataDir = resolveSpiderDataDir({ ...params.command, dataDir: root });
+  if (!hasSpiderData(extractedDataDir, params.command.split)) {
+    throw new Error(
+      `Spider archive was extracted, but ${spiderSplitFile(params.command.split)}, tables.json, and database/ were not found under ${root}.`,
+    );
+  }
+
+  return { dataDir: extractedDataDir, downloaded: true, archivePath };
+}
+
+async function readJsonFile<T>(path: string): Promise<T> {
+  return JSON.parse(await readFile(path, "utf8")) as T;
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function spiderTableFromRaw(raw: SpiderRawTable): {
+  dbId: string;
+  tableNamesOriginal: string[];
+  tableNames: string[];
+  columnNamesOriginal: Array<[number, string]>;
+  columnNames: Array<[number, string]>;
+  columnTypes: string[];
+  primaryKeys: unknown;
+  foreignKeys: unknown;
+} | null {
+  if (typeof raw.db_id !== "string") return null;
+  if (!isStringArray(raw.table_names_original)) return null;
+
+  return {
+    dbId: raw.db_id,
+    tableNamesOriginal: raw.table_names_original,
+    tableNames: isStringArray(raw.table_names) ? raw.table_names : raw.table_names_original,
+    columnNamesOriginal: Array.isArray(raw.column_names_original)
+      ? (raw.column_names_original as Array<[number, string]>)
+      : [],
+    columnNames: Array.isArray(raw.column_names)
+      ? (raw.column_names as Array<[number, string]>)
+      : [],
+    columnTypes: isStringArray(raw.column_types) ? raw.column_types : [],
+    primaryKeys: raw.primary_keys,
+    foreignKeys: raw.foreign_keys,
+  };
+}
+
+function spiderSchemaSummary(
+  table: ReturnType<typeof spiderTableFromRaw> | undefined,
+): string | undefined {
+  if (!table) return undefined;
+  const tableNames = table.tableNamesOriginal.join(", ");
+  const columns = table.columnNamesOriginal
+    .filter(([tableIndex]) => tableIndex >= 0)
+    .slice(0, 80)
+    .map(([tableIndex, column]) => {
+      const tableName = table.tableNamesOriginal[tableIndex] ?? `table_${tableIndex}`;
+      return `${tableName}.${column}`;
+    })
+    .join(", ");
+  return `Tables: ${tableNames}\nColumns: ${columns}`;
+}
+
+function parseSpiderRow(params: {
+  raw: SpiderRawExample;
+  index: number;
+  split: SpiderSplit;
+  sourceSplit?: string;
+  table: ReturnType<typeof spiderTableFromRaw> | undefined;
+  dataDir: string;
+}): BenchmarkImportRow | null {
+  if (typeof params.raw.db_id !== "string") return null;
+  if (typeof params.raw.question !== "string") return null;
+  if (typeof params.raw.query !== "string") return null;
+
+  const sqlitePath = resolve(
+    params.dataDir,
+    "database",
+    params.raw.db_id,
+    `${params.raw.db_id}.sqlite`,
+  );
+  const context = spiderSchemaSummary(params.table);
+
+  return {
+    input: params.raw.question,
+    output: null,
+    groundTruth: params.raw.query,
+    metadata: {
+      caseId: `spider:${params.split}:${params.raw.db_id}:${params.index}`,
+      benchmarkId: "spider",
+      benchmarkName: "spider",
+      benchmarkTitle: "Spider",
+      benchmarkDataset: SPIDER_DATASET,
+      benchmarkSplit: params.split,
+      benchmarkTask: params.raw.db_id,
+      datasourceKind: "benchmark",
+      datasourceBenchmark: "spider",
+      datasourcePath: sqlitePath,
+      datasourceRoot: params.dataDir,
+      sqlitePath,
+      sqliteExists: existsSync(sqlitePath),
+      spiderDbId: params.raw.db_id,
+      spiderSourceSplit: params.sourceSplit ?? params.split,
+      spiderQuestion: params.raw.question,
+      spiderGoldenSql: params.raw.query,
+      spiderQuestionTokens: params.raw.question_toks,
+      spiderQueryTokens: params.raw.query_toks,
+      spiderTables: params.table?.tableNamesOriginal,
+      spiderColumns: params.table?.columnNamesOriginal,
+      spiderColumnTypes: params.table?.columnTypes,
+      spiderPrimaryKeys: params.table?.primaryKeys,
+      spiderForeignKeys: params.table?.foreignKeys,
+      ...(context ? { schemaContext: context } : {}),
+      rawBenchmarkRow: params.raw,
+    },
+  };
+}
+
+async function loadSpiderRows(params: {
+  command: ImportSpiderCommand;
+  progress: BenchmarkProgress;
+}): Promise<{
+  rows: BenchmarkImportRow[];
+  split: SpiderSplit;
+  dataDir: string;
+  tasks: string[];
+  datasourceDownloaded: boolean;
+  archivePath: string | null;
+}> {
+  const { dataDir, downloaded, archivePath } = await ensureSpiderData(params);
+  const split = params.command.split;
+  const databaseFilterValues =
+    params.command.databaseIds ?? (params.command.databaseId ? [params.command.databaseId] : []);
+  const databaseFilter =
+    databaseFilterValues.length > 0 ? new Set(databaseFilterValues) : null;
+
+  params.progress.step("loading Spider schemas");
+  const tables = new Map(
+    (await readJsonFile<SpiderRawTable[]>(resolve(dataDir, "tables.json"))).flatMap((raw) => {
+      const table = spiderTableFromRaw(raw);
+      return table ? [[table.dbId, table] as const] : [];
+    }),
+  );
+
+  params.progress.step("loading Spider questions and goldens");
+  const rows: BenchmarkImportRow[] = [];
+  const splitFiles = spiderSplitFiles(split);
+  const totalRawRows = (
+    await Promise.all(
+      splitFiles.map(async (entry) =>
+        readJsonFile<SpiderRawExample[]>(resolve(dataDir, entry.file)),
+      ),
+    )
+  ).reduce((sum, rawRows) => sum + rawRows.length, 0);
+  let visitedRows = 0;
+
+  for (const entry of splitFiles) {
+    const rawRows = await readJsonFile<SpiderRawExample[]>(resolve(dataDir, entry.file));
+    for (const [index, raw] of rawRows.entries()) {
+      visitedRows += 1;
+      if (typeof raw.db_id !== "string") continue;
+      if (databaseFilter && !databaseFilter.has(raw.db_id)) continue;
+      const row = parseSpiderRow({
+        raw,
+        index,
+        split,
+        sourceSplit: entry.split,
+        table: tables.get(raw.db_id),
+        dataDir,
+      });
+      if (!row) continue;
+      rows.push(row);
+      if (rows.length % 500 === 0) {
+        params.progress.tick(
+          `parsed ${rows.length} Spider rows`,
+          visitedRows,
+          totalRawRows,
+        );
+      }
+      if (params.command.limit != null && rows.length >= params.command.limit) break;
+    }
+    if (params.command.limit != null && rows.length >= params.command.limit) break;
+  }
+
+  if (rows.length === 0) {
+    throw new Error(`No Spider rows matched the requested filters for split "${split}".`);
+  }
+
+  params.progress.step(`prepared ${rows.length} Spider rows`);
+
+  return {
+    rows,
+    split,
+    dataDir,
+    tasks: databaseFilter ? Array.from(databaseFilter) : ["all"],
+    datasourceDownloaded: downloaded,
+    archivePath,
+  };
+}
+
+function defaultSpider2LiteRoot(): string {
+  return resolve(dirname(getDataFilePath("benchmark.json")), "spider2-lite");
+}
+
+function resolveSpider2LiteDataDir(command: ImportSpider2LiteCommand): string {
+  const configured =
+    command.dataDir ??
+    process.env["SPIDER2_LITE_DATA_DIR"] ??
+    process.env["SPIDER2_DATA_DIR"] ??
+    defaultSpider2LiteRoot();
+  return resolve(configured);
+}
+
+async function ensureSpider2LiteData(params: {
+  command: ImportSpider2LiteCommand;
+  progress: BenchmarkProgress;
+}): Promise<{ dataDir: string; downloaded: boolean; dataPath: string }> {
+  const dataDir = resolveSpider2LiteDataDir(params.command);
+  const dataPath = resolve(dataDir, "spider2-lite.jsonl");
+  if (existsSync(dataPath)) {
+    params.progress.step("found Spider 2.0 Lite JSONL");
+    return { dataDir, downloaded: false, dataPath };
+  }
+
+  params.progress.step("downloading Spider 2.0 Lite JSONL");
+  await downloadFile(params.command.dataUrl ?? SPIDER2_LITE_JSONL_URL, dataPath, {
+    label: "Spider 2.0 Lite datasource",
+    progress: params.progress,
+  });
+
+  return { dataDir, downloaded: true, dataPath };
+}
+
+function stringFromFirst(raw: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = raw[key];
+    if (typeof value === "string" && value.trim().length > 0) return value.trim();
+  }
+  return undefined;
+}
+
+async function fetchTextIfOk(url: string): Promise<string | null> {
+  const response = await fetch(url);
+  if (!response.ok) return null;
+  return (await response.text()).trim();
+}
+
+async function spider2LiteGoldSql(params: {
+  dataDir: string;
+  instanceId: string;
+  command: ImportSpider2LiteCommand;
+}): Promise<string | null> {
+  const goldDir = resolve(params.dataDir, "gold_sql");
+  const localPath = resolve(goldDir, `${params.instanceId}.sql`);
+  if (existsSync(localPath)) {
+    const local = (await readFile(localPath, "utf8")).trim();
+    return local.length > 0 ? local : null;
+  }
+
+  const baseUrl = params.command.goldSqlBaseUrl ?? SPIDER2_LITE_GOLD_SQL_BASE_URL;
+  const url = `${baseUrl.replace(/\/$/, "")}/${encodeURIComponent(params.instanceId)}.sql`;
+  const sql = await fetchTextIfOk(url);
+  if (!sql) return null;
+
+  await mkdir(goldDir, { recursive: true });
+  await writeFile(localPath, sql, "utf8");
+  return sql;
+}
+
+function parseSpider2LiteRow(params: {
+  raw: Spider2LiteRawExample;
+  index: number;
+  split: Spider2LiteSplit;
+  goldSql: string;
+}): BenchmarkImportRow | null {
+  const rawRecord = params.raw as Record<string, unknown>;
+  const instanceId =
+    stringFromFirst(rawRecord, ["instance_id", "instanceId", "id"]) ??
+    `row-${params.index}`;
+  const databaseId =
+    stringFromFirst(rawRecord, ["db", "db_id", "dbId", "database_id", "db_or_proj"]) ??
+    "unknown";
+  const question = stringFromFirst(rawRecord, ["question", "instruction", "query"]);
+  if (!question) return null;
+
+  return {
+    input: question,
+    output: null,
+    groundTruth: params.goldSql,
+    metadata: {
+      caseId: `spider2-lite:${params.split}:${databaseId}:${instanceId}`,
+      benchmarkId: "spider2-lite",
+      benchmarkName: "spider2-lite",
+      benchmarkTitle: "Spider 2.0 Lite",
+      benchmarkDataset: SPIDER2_LITE_DATASET,
+      benchmarkSplit: params.split,
+      benchmarkTask: databaseId,
+      datasourceKind: "benchmark-cloud",
+      datasourceBenchmark: "spider2-lite",
+      spider2LiteInstanceId: instanceId,
+      spider2LiteDb: databaseId,
+      spider2LiteQuestion: question,
+      spider2LiteGoldenSql: params.goldSql,
+      spider2LiteExternalKnowledge: params.raw.external_knowledge,
+      spider2LiteTemporal: params.raw.temporal,
+      rawBenchmarkRow: params.raw,
+    },
+  };
+}
+
+async function loadSpider2LiteRows(params: {
+  command: ImportSpider2LiteCommand;
+  progress: BenchmarkProgress;
+}): Promise<{
+  rows: BenchmarkImportRow[];
+  split: Spider2LiteSplit;
+  dataDir: string;
+  tasks: string[];
+  datasourceDownloaded: boolean;
+  dataPath: string;
+  skippedMissingGolden: number;
+}> {
+  const { dataDir, downloaded, dataPath } = await ensureSpider2LiteData(params);
+  const split = params.command.split;
+  const databaseFilterValues =
+    params.command.databaseIds ?? (params.command.databaseId ? [params.command.databaseId] : []);
+  const databaseFilter =
+    databaseFilterValues.length > 0 ? new Set(databaseFilterValues) : null;
+
+  params.progress.step("loading Spider 2.0 Lite questions");
+  const rawRows = await readJsonl<Spider2LiteRawExample>(dataPath);
+  const rows: BenchmarkImportRow[] = [];
+  let skippedMissingGolden = 0;
+
+  for (const [index, raw] of rawRows.entries()) {
+    const rawRecord = raw as Record<string, unknown>;
+    const instanceId =
+      stringFromFirst(rawRecord, ["instance_id", "instanceId", "id"]) ??
+      `row-${index}`;
+    const databaseId =
+      stringFromFirst(rawRecord, ["db", "db_id", "dbId", "database_id", "db_or_proj"]) ??
+      "unknown";
+    if (databaseFilter && !databaseFilter.has(databaseId)) continue;
+
+    const embeddedSql = stringFromFirst(rawRecord, ["sql", "gold_sql", "query"]);
+    const goldSql =
+      embeddedSql ??
+      (await spider2LiteGoldSql({
+        dataDir,
+        instanceId,
+        command: params.command,
+      }));
+    if (!goldSql) {
+      skippedMissingGolden += 1;
+      continue;
+    }
+
+    const row = parseSpider2LiteRow({ raw, index, split, goldSql });
+    if (!row) continue;
+    rows.push(row);
+    if (rows.length % 100 === 0) {
+      params.progress.tick(
+        `parsed ${rows.length} Spider 2.0 Lite rows`,
+        index + 1,
+        rawRows.length,
+      );
+    }
+    if (params.command.limit != null && rows.length >= params.command.limit) break;
+  }
+
+  if (rows.length === 0) {
+    throw new Error(`No Spider 2.0 Lite rows matched the requested filters for split "${split}".`);
+  }
+
+  params.progress.step(`prepared ${rows.length} Spider 2.0 Lite rows`);
+
+  return {
+    rows,
+    split,
+    dataDir,
+    tasks: databaseFilter ? Array.from(databaseFilter) : ["all"],
+    datasourceDownloaded: downloaded,
+    dataPath,
+    skippedMissingGolden,
+  };
+}
+
 async function findOrCreateBenchmarkDataset(params: {
   useCases: DatasourceUseCases;
   projectId?: string;
@@ -484,7 +1493,7 @@ async function findOrCreateBenchmarkDataset(params: {
   });
 }
 
-function rowKey(row: BirdImportRow): string {
+function rowKey(row: BenchmarkImportRow): string {
   const caseId = row.metadata["caseId"];
   return typeof caseId === "string" ? caseId : `${row.input}\u0000${row.groundTruth}`;
 }
@@ -493,7 +1502,7 @@ async function readBenchmarkJson(path: string): Promise<BenchmarkJsonArtifact | 
   if (!existsSync(path)) return null;
   try {
     const raw = JSON.parse(await readFile(path, "utf8")) as BenchmarkJsonArtifact & {
-      rows?: BirdImportRow[];
+      rows?: BenchmarkImportRow[];
     };
     return {
       ...raw,
@@ -529,8 +1538,8 @@ function mergeBenchmarkArtifacts(
   };
 }
 
-function rowsByTask(rows: BirdImportRow[]): Map<string, BirdImportRow[]> {
-  const grouped = new Map<string, BirdImportRow[]>();
+function rowsByTask(rows: BenchmarkImportRow[]): Map<string, BenchmarkImportRow[]> {
+  const grouped = new Map<string, BenchmarkImportRow[]>();
   for (const row of rows) {
     const task =
       typeof row.metadata["benchmarkTask"] === "string"
@@ -562,6 +1571,99 @@ async function writeBenchmarkTaskFiles(
   return paths;
 }
 
+function benchmarkFilters(id: string): BenchmarkFilterDefinition[] {
+  if (id === "bird") {
+    return [
+      {
+        id: "split",
+        label: "Split",
+        type: "select",
+        requestKey: "split",
+        options: [DEFAULT_BIRD_SPLIT],
+        defaultValue: DEFAULT_BIRD_SPLIT,
+      },
+      {
+        id: "task",
+        label: "Database",
+        type: "select",
+        requestKey: "tasks",
+        options: birdTasks,
+        placeholder: "All databases",
+      },
+      {
+        id: "difficulty",
+        label: "Difficulty",
+        type: "select",
+        requestKey: "difficulty",
+        options: birdDifficulties,
+        placeholder: "All difficulties",
+      },
+    ];
+  }
+
+  if (id === "wikisql") {
+    return [
+      {
+        id: "split",
+        label: "Split",
+        type: "select",
+        requestKey: "split",
+        options: wikiSqlSplits,
+        defaultValue: DEFAULT_WIKISQL_SPLIT,
+      },
+      {
+        id: "tableIds",
+        label: "Table IDs",
+        type: "text",
+        requestKey: "tableIds",
+        placeholder: "Optional comma-separated table IDs",
+      },
+    ];
+  }
+
+  if (id === "spider") {
+    return [
+      {
+        id: "split",
+        label: "Split",
+        type: "select",
+        requestKey: "split",
+        options: spiderSplits,
+        defaultValue: DEFAULT_SPIDER_SPLIT,
+      },
+      {
+        id: "databaseIds",
+        label: "Database IDs",
+        type: "text",
+        requestKey: "databaseIds",
+        placeholder: "Optional comma-separated database IDs",
+      },
+    ];
+  }
+
+  if (id === "spider2-lite") {
+    return [
+      {
+        id: "split",
+        label: "Split",
+        type: "select",
+        requestKey: "split",
+        options: spider2LiteSplits,
+        defaultValue: DEFAULT_SPIDER2_LITE_SPLIT,
+      },
+      {
+        id: "databaseIds",
+        label: "Database IDs",
+        type: "text",
+        requestKey: "databaseIds",
+        placeholder: "Optional comma-separated database IDs",
+      },
+    ];
+  }
+
+  return [];
+}
+
 export function createDatasourceRoutes(useCases: DatasourceUseCases) {
   const app = new Hono();
 
@@ -575,6 +1677,37 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
           defaultSplit: DEFAULT_BIRD_SPLIT,
           tasks: birdTasks,
           difficulty: birdDifficulties,
+          filters: benchmarkFilters("bird"),
+        },
+        {
+          id: "wikisql",
+          name: "WikiSQL",
+          dataset: WIKISQL_DATASET,
+          defaultSplit: DEFAULT_WIKISQL_SPLIT,
+          splits: wikiSqlSplits,
+          tasks: [],
+          difficulty: [],
+          filters: benchmarkFilters("wikisql"),
+        },
+        {
+          id: "spider",
+          name: "Spider",
+          dataset: SPIDER_DATASET,
+          defaultSplit: DEFAULT_SPIDER_SPLIT,
+          splits: spiderSplits,
+          tasks: [],
+          difficulty: [],
+          filters: benchmarkFilters("spider"),
+        },
+        {
+          id: "spider2-lite",
+          name: "Spider 2.0 Lite",
+          dataset: SPIDER2_LITE_DATASET,
+          defaultSplit: DEFAULT_SPIDER2_LITE_SPLIT,
+          splits: spider2LiteSplits,
+          tasks: [],
+          difficulty: [],
+          filters: benchmarkFilters("spider2-lite"),
         },
       ],
     }),
@@ -589,8 +1722,83 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
         defaultSplit: DEFAULT_BIRD_SPLIT,
         tasks: birdTasks,
         difficulty: birdDifficulties,
+        filters: benchmarkFilters("bird"),
         importPath: "/datasource/benchmark/bird",
         method: "POST",
+      },
+    }),
+  );
+
+  app.get("/benchmark/wikisql", (c) =>
+    c.json({
+      benchmark: {
+        id: "wikisql",
+        name: "WikiSQL",
+        dataset: WIKISQL_DATASET,
+        defaultSplit: DEFAULT_WIKISQL_SPLIT,
+        splits: wikiSqlSplits,
+        tasks: [],
+        difficulty: [],
+        filters: benchmarkFilters("wikisql"),
+        importPath: "/datasource/benchmark/wikisql",
+        method: "POST",
+        assetRequirements: {
+          archive: "data.tar.bz2",
+          files: [
+            "{split}.jsonl",
+            "{split}.tables.jsonl",
+            "{split}.db",
+          ],
+        },
+      },
+    }),
+  );
+
+  app.get("/benchmark/spider", (c) =>
+    c.json({
+      benchmark: {
+        id: "spider",
+        name: "Spider",
+        dataset: SPIDER_DATASET,
+        defaultSplit: DEFAULT_SPIDER_SPLIT,
+        splits: spiderSplits,
+        tasks: [],
+        difficulty: [],
+        filters: benchmarkFilters("spider"),
+        importPath: "/datasource/benchmark/spider",
+        method: "POST",
+        assetRequirements: {
+          archive: "spider.zip",
+          files: [
+            "tables.json",
+            "train_spider.json",
+            "dev.json",
+            "database/{db_id}/{db_id}.sqlite",
+          ],
+        },
+      },
+    }),
+  );
+
+  app.get("/benchmark/spider2-lite", (c) =>
+    c.json({
+      benchmark: {
+        id: "spider2-lite",
+        name: "Spider 2.0 Lite",
+        dataset: SPIDER2_LITE_DATASET,
+        defaultSplit: DEFAULT_SPIDER2_LITE_SPLIT,
+        splits: spider2LiteSplits,
+        tasks: [],
+        difficulty: [],
+        filters: benchmarkFilters("spider2-lite"),
+        importPath: "/datasource/benchmark/spider2-lite",
+        method: "POST",
+        assetRequirements: {
+          files: [
+            "spider2-lite.jsonl",
+            "gold_sql/{instance_id}.sql",
+          ],
+        },
       },
     }),
   );
@@ -648,15 +1856,290 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
       }, { append: body.appendBenchmarkFile });
 
       return c.json(
-        {
+        nlToSqlBenchmarkResponse({
+          benchmarkId: "bird",
+          benchmarkTitle: "BIRD mini dev",
+          benchmarkDataset: BIRD_DATASET,
+          split: loaded.split,
           dataset,
           versionId,
           imported: examples.length,
-          benchmarkFile: benchmarkFiles[0],
           benchmarkFiles,
           sourceMetadata,
           examples,
-        },
+          assets: {
+            datasourceRoot: loaded.datasourceRoot,
+            downloaded: loaded.datasourceDownloaded,
+          },
+        }),
+        201,
+      );
+    } catch (error) {
+      return c.json(
+        { error: error instanceof Error ? error.message : "Internal error" },
+        500,
+      );
+    }
+  });
+
+  app.post("/benchmark/wikisql", zValidator("json", importWikiSqlSchema), async (c) => {
+    const body = c.req.valid("json");
+    const progress = new BenchmarkProgress("wikisql", 8);
+    try {
+      const loaded = await loadWikiSqlRows({ command: body, progress });
+      const datasetName =
+        body.datasetName ??
+        `benchmark-wikisql-${loaded.split}-${loaded.tasks.join("-")}`;
+      const sourceMetadata = {
+        benchmarkId: "wikisql",
+        benchmarkName: "wikisql",
+        benchmarkTitle: "WikiSQL",
+        benchmarkDataset: WIKISQL_DATASET,
+        benchmarkSplit: loaded.split,
+        benchmarkTasks: loaded.tasks,
+        datasourceRoot: loaded.dataDir,
+        datasourceDownloaded: loaded.datasourceDownloaded,
+        archivePath: loaded.archivePath,
+        rowCount: loaded.rows.length,
+      };
+
+      progress.step("creating or reusing WikiSQL dataset");
+      const dataset = await findOrCreateBenchmarkDataset({
+        useCases,
+        projectId: body.projectId,
+        datasetName,
+        sourceMetadata,
+      });
+      const versionId = `benchmark:wikisql:${loaded.split}:${loaded.tasks.join(",")}`;
+
+      progress.step("uploading WikiSQL examples");
+      const examples = await useCases.uploadExamples.execute({
+        datasetId: dataset.id as DatasetId,
+        examples: loaded.rows.map((row) => ({
+          versionId,
+          input: row.input,
+          output: null,
+          goldenOutput: row.groundTruth,
+          metadata: {
+            ...row.metadata,
+            datasetName,
+            datasetSourceType: "benchmark",
+            datasetVersionId: versionId,
+          },
+        })),
+      });
+
+      progress.step("writing WikiSQL benchmark task files");
+      const benchmarkFiles = await writeBenchmarkTaskFiles({
+        name: "wikisql",
+        loadedAt: new Date().toISOString(),
+        datasetName,
+        datasetId: dataset.id,
+        versionId,
+        sourceMetadata,
+        examples: loaded.rows,
+      }, { append: body.appendBenchmarkFile });
+
+      progress.done(`imported ${examples.length} WikiSQL examples`);
+
+      return c.json(
+        nlToSqlBenchmarkResponse({
+          benchmarkId: "wikisql",
+          benchmarkTitle: "WikiSQL",
+          benchmarkDataset: WIKISQL_DATASET,
+          split: loaded.split,
+          dataset,
+          versionId,
+          imported: examples.length,
+          benchmarkFiles,
+          sourceMetadata,
+          examples,
+          progress: progress.events,
+          assets: {
+            dataDir: loaded.dataDir,
+            archivePath: loaded.archivePath,
+            downloaded: loaded.datasourceDownloaded,
+          },
+        }),
+        201,
+      );
+    } catch (error) {
+      return c.json(
+        { error: error instanceof Error ? error.message : "Internal error" },
+        500,
+      );
+    }
+  });
+
+  app.post("/benchmark/spider", zValidator("json", importSpiderSchema), async (c) => {
+    const body = c.req.valid("json");
+    const progress = new BenchmarkProgress("spider", 8);
+    try {
+      const loaded = await loadSpiderRows({ command: body, progress });
+      const datasetName =
+        body.datasetName ??
+        `benchmark-spider-${loaded.split}-${loaded.tasks.join("-")}`;
+      const sourceMetadata = {
+        benchmarkId: "spider",
+        benchmarkName: "spider",
+        benchmarkTitle: "Spider",
+        benchmarkDataset: SPIDER_DATASET,
+        benchmarkSplit: loaded.split,
+        benchmarkTasks: loaded.tasks,
+        datasourceRoot: loaded.dataDir,
+        datasourceDownloaded: loaded.datasourceDownloaded,
+        archivePath: loaded.archivePath,
+        rowCount: loaded.rows.length,
+      };
+
+      progress.step("creating or reusing Spider dataset");
+      const dataset = await findOrCreateBenchmarkDataset({
+        useCases,
+        projectId: body.projectId,
+        datasetName,
+        sourceMetadata,
+      });
+      const versionId = `benchmark:spider:${loaded.split}:${loaded.tasks.join(",")}`;
+
+      progress.step("uploading Spider examples");
+      const examples = await useCases.uploadExamples.execute({
+        datasetId: dataset.id as DatasetId,
+        examples: loaded.rows.map((row) => ({
+          versionId,
+          input: row.input,
+          output: null,
+          goldenOutput: row.groundTruth,
+          metadata: {
+            ...row.metadata,
+            datasetName,
+            datasetSourceType: "benchmark",
+            datasetVersionId: versionId,
+          },
+        })),
+      });
+
+      progress.step("writing Spider benchmark task files");
+      const benchmarkFiles = await writeBenchmarkTaskFiles({
+        name: "spider",
+        loadedAt: new Date().toISOString(),
+        datasetName,
+        datasetId: dataset.id,
+        versionId,
+        sourceMetadata,
+        examples: loaded.rows,
+      }, { append: body.appendBenchmarkFile });
+
+      progress.done(`imported ${examples.length} Spider examples`);
+
+      return c.json(
+        nlToSqlBenchmarkResponse({
+          benchmarkId: "spider",
+          benchmarkTitle: "Spider",
+          benchmarkDataset: SPIDER_DATASET,
+          split: loaded.split,
+          dataset,
+          versionId,
+          imported: examples.length,
+          benchmarkFiles,
+          sourceMetadata,
+          examples,
+          progress: progress.events,
+          assets: {
+            dataDir: loaded.dataDir,
+            archivePath: loaded.archivePath,
+            downloaded: loaded.datasourceDownloaded,
+          },
+        }),
+        201,
+      );
+    } catch (error) {
+      return c.json(
+        { error: error instanceof Error ? error.message : "Internal error" },
+        500,
+      );
+    }
+  });
+
+  app.post("/benchmark/spider2-lite", zValidator("json", importSpider2LiteSchema), async (c) => {
+    const body = c.req.valid("json");
+    const progress = new BenchmarkProgress("spider2-lite", 8);
+    try {
+      const loaded = await loadSpider2LiteRows({ command: body, progress });
+      const datasetName =
+        body.datasetName ??
+        `benchmark-spider2-lite-${loaded.split}-${loaded.tasks.join("-")}`;
+      const sourceMetadata = {
+        benchmarkId: "spider2-lite",
+        benchmarkName: "spider2-lite",
+        benchmarkTitle: "Spider 2.0 Lite",
+        benchmarkDataset: SPIDER2_LITE_DATASET,
+        benchmarkSplit: loaded.split,
+        benchmarkTasks: loaded.tasks,
+        datasourceRoot: loaded.dataDir,
+        datasourceDownloaded: loaded.datasourceDownloaded,
+        dataPath: loaded.dataPath,
+        rowCount: loaded.rows.length,
+        skippedMissingGoldenGlobal: loaded.skippedMissingGolden,
+      };
+
+      progress.step("creating or reusing Spider 2.0 Lite dataset");
+      const dataset = await findOrCreateBenchmarkDataset({
+        useCases,
+        projectId: body.projectId,
+        datasetName,
+        sourceMetadata,
+      });
+      const versionId = `benchmark:spider2-lite:${loaded.split}:${loaded.tasks.join(",")}`;
+
+      progress.step("uploading Spider 2.0 Lite examples");
+      const examples = await useCases.uploadExamples.execute({
+        datasetId: dataset.id as DatasetId,
+        examples: loaded.rows.map((row) => ({
+          versionId,
+          input: row.input,
+          output: null,
+          goldenOutput: row.groundTruth,
+          metadata: {
+            ...row.metadata,
+            datasetName,
+            datasetSourceType: "benchmark",
+            datasetVersionId: versionId,
+          },
+        })),
+      });
+
+      progress.step("writing Spider 2.0 Lite benchmark task files");
+      const benchmarkFiles = await writeBenchmarkTaskFiles({
+        name: "spider2-lite",
+        loadedAt: new Date().toISOString(),
+        datasetName,
+        datasetId: dataset.id,
+        versionId,
+        sourceMetadata,
+        examples: loaded.rows,
+      }, { append: body.appendBenchmarkFile });
+
+      progress.done(`imported ${examples.length} Spider 2.0 Lite examples`);
+
+      return c.json(
+        nlToSqlBenchmarkResponse({
+          benchmarkId: "spider2-lite",
+          benchmarkTitle: "Spider 2.0 Lite",
+          benchmarkDataset: SPIDER2_LITE_DATASET,
+          split: loaded.split,
+          dataset,
+          versionId,
+          imported: examples.length,
+          benchmarkFiles,
+          sourceMetadata,
+          examples,
+          progress: progress.events,
+          assets: {
+            dataDir: loaded.dataDir,
+            archivePath: loaded.dataPath,
+            downloaded: loaded.datasourceDownloaded,
+          },
+        }),
         201,
       );
     } catch (error) {

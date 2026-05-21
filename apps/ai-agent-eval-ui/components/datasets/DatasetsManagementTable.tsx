@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 export type DatasetManagerRow = {
@@ -10,6 +11,7 @@ export type DatasetManagerRow = {
   name: string;
   projectCount: number;
   rowCount: number;
+  status?: "imported" | "not-imported";
   createdBy: {
     name: string;
     email: string;
@@ -64,6 +66,7 @@ export function DatasetsManagementTable({
 }: DatasetsManagementTableProps) {
   const router = useRouter();
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
+  const hasStatus = rows.some((row) => row.status);
 
   const orderedRows = useMemo(() => {
     return [...rows].sort((left, right) => {
@@ -88,6 +91,11 @@ export function DatasetsManagementTable({
               <th className="border-b border-gray-200 px-5 py-4 text-left text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-500">
                 Dataset Name
               </th>
+              {hasStatus ? (
+                <th className="border-b border-gray-200 px-4 py-4 text-left text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-500">
+                  Status
+                </th>
+              ) : null}
               <th className="border-b border-gray-200 px-4 py-4 text-center text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-500">
                 Projects
               </th>
@@ -116,6 +124,11 @@ export function DatasetsManagementTable({
             {orderedRows.length > 0 ? (
               orderedRows.map((row) => {
                 const creatorInitial = row.createdBy.name.charAt(0).toUpperCase() || "W";
+                const statusLabel = row.status === "imported" ? "Imported" : "Not imported";
+                const statusClassName =
+                  row.status === "imported"
+                    ? "rounded-full bg-emerald-100 text-emerald-700"
+                    : "rounded-full bg-slate-100 text-slate-700";
 
                 return (
                   <tr
@@ -130,6 +143,15 @@ export function DatasetsManagementTable({
                         </p>
                       </div>
                     </td>
+                    {hasStatus ? (
+                      <td className="border-b border-gray-100 px-4 py-4">
+                        {row.status ? (
+                          <Badge className={statusClassName}>{statusLabel}</Badge>
+                        ) : (
+                          <span className="text-sm text-gray-500">-</span>
+                        )}
+                      </td>
+                    ) : null}
                     <td className="border-b border-gray-100 px-4 py-4 text-center">
                       <span className="inline-flex min-w-[36px] items-center justify-center rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">
                         {row.projectCount}
@@ -164,7 +186,7 @@ export function DatasetsManagementTable({
               })
             ) : (
               <tr>
-                <td colSpan={6} className="px-5 py-12 text-center text-sm text-gray-500">
+                <td colSpan={hasStatus ? 7 : 6} className="px-5 py-12 text-center text-sm text-gray-500">
                   {emptyMessage}
                 </td>
               </tr>

@@ -14,6 +14,7 @@ import {
   fetchConversationDatasetWithExamples,
   fetchEvalDatasetWithExamples,
   fetchEvalDatasets,
+  isBenchmarkDataset,
   isBirdBenchmarkDataset,
 } from "@/lib/api/evaluation";
 
@@ -145,25 +146,35 @@ export default async function DatasetDetailPage({
     );
   }
 
-  if (params.datasetId !== "bird") {
-    notFound();
-  }
-
-  const birdDatasets = (await fetchEvalDatasets()).filter(
-    isBirdBenchmarkDataset,
-  );
-  const latestBirdDataset = [...birdDatasets].sort(
+  const benchmarkDatasets = (await fetchEvalDatasets()).filter(isBenchmarkDataset);
+  const matchingBenchmarkDatasets = benchmarkDatasets.filter((dataset) => {
+    const benchmarkId = dataset.sourceMetadata?.["benchmarkId"];
+    if (typeof benchmarkId === "string") {
+      return benchmarkId === params.datasetId;
+    }
+    return params.datasetId === "bird" && isBirdBenchmarkDataset(dataset);
+  });
+  const latestBenchmarkDataset = [...matchingBenchmarkDatasets].sort(
     (left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
   )[0];
+
+  if (!latestBenchmarkDataset) {
+    notFound();
+  }
 
   let examples: Awaited<
     ReturnType<typeof fetchEvalDatasetWithExamples>
   >["examples"] = [];
 
-  if (latestBirdDataset) {
-    const detail = await fetchEvalDatasetWithExamples(latestBirdDataset.id);
+  if (latestBenchmarkDataset) {
+    const detail = await fetchEvalDatasetWithExamples(latestBenchmarkDataset.id);
     examples = detail.examples;
   }
+
+  const benchmarkTitle =
+    typeof latestBenchmarkDataset.sourceMetadata?.["benchmarkTitle"] === "string"
+      ? latestBenchmarkDataset.sourceMetadata["benchmarkTitle"]
+      : params.datasetId;
 
   return (
     <div className="space-y-5">
@@ -179,25 +190,29 @@ export default async function DatasetDetailPage({
           Benchmark
         </div>
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold text-gray-900">BIRD</h1>
+          <h1 className="text-2xl font-semibold text-gray-900">
+            {benchmarkTitle}
+          </h1>
           <p className="mt-1 text-sm text-gray-600">
-            Benchmark examples from the latest BIRD dataset available in the
+            Benchmark examples from the latest imported dataset available in the
             eval backend.
           </p>
           <p className="mt-2 text-sm text-gray-500">
-            Source dataset: {latestBirdDataset?.name ?? "No BIRD dataset found"}{" "}
+            Source dataset: {latestBenchmarkDataset.name}{" "}
             · Updated:{" "}
-            {latestBirdDataset
-              ? formatTimestamp(latestBirdDataset.updatedAt)
-              : "-"}
+            {formatTimestamp(latestBenchmarkDataset.updatedAt)}
           </p>
         </div>
       </header>
 
-      <BirdBenchmarkTable
-        datasetName={latestBirdDataset?.name ?? "BIRD"}
-        examples={examples}
-      />
+      {params.datasetId === "bird" ? (
+        <BirdBenchmarkTable
+          datasetName={latestBenchmarkDataset.name}
+          examples={examples}
+        />
+      ) : (
+        <SingleTurnExamplesTable title="Benchmark examples" examples={examples} />
+      )}
     </div>
   );
 }

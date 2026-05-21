@@ -4,6 +4,20 @@ import {
   DatasetExample,
   EvalDataset,
 } from "@/types/evaluation";
+import type {
+  CreateEvalConnectorInput,
+  CreateEvalPipelineInput,
+  EvalConnector,
+  EvalPipeline,
+  EvalPipelineRunRecord,
+  RunEvalPipelineInput,
+  RunEvalPipelineResult,
+  TestEvalPipelineInput,
+  TestEvalPipelineResult,
+  TestEvalConnectorInput,
+  TestEvalConnectorResult,
+  UpdateEvalConnectorInput,
+} from "@/types/nocode-pipeline";
 
 const DEFAULT_API_BASE_URL = "http://localhost:4097";
 
@@ -39,6 +53,10 @@ function buildEvaluationApiUrl(
   return url.toString();
 }
 
+function buildDatasourceApiUrl(path: string) {
+  return new URL(`/datasource${path}`, `${getApiBaseUrl()}/`).toString();
+}
+
 async function fetchEvaluationJson<T>(
   path: string,
   query?: Record<string, string | number | undefined>,
@@ -51,6 +69,71 @@ async function fetchEvaluationJson<T>(
     const message = await response.text();
     throw new Error(
       `Evaluation API request failed (${response.status}): ${message}`,
+    );
+  }
+
+  return (await response.json()) as T;
+}
+
+async function sendEvaluationJson<T>(
+  path: string,
+  options: {
+    method: "POST" | "PATCH";
+    body: unknown;
+  },
+) {
+  const response = await fetch(buildEvaluationApiUrl(path), {
+    method: options.method,
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(options.body),
+  });
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(
+      `Evaluation API request failed (${response.status}): ${message}`,
+    );
+  }
+
+  return (await response.json()) as T;
+}
+
+async function fetchDatasourceJson<T>(path: string) {
+  const response = await fetch(buildDatasourceApiUrl(path), {
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(
+      `Datasource API request failed (${response.status}): ${message}`,
+    );
+  }
+
+  return (await response.json()) as T;
+}
+
+async function sendDatasourceJson<T>(
+  path: string,
+  options: {
+    method: "POST";
+    body: unknown;
+  },
+) {
+  const response = await fetch(buildDatasourceApiUrl(path), {
+    method: options.method,
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(options.body),
+  });
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(
+      `Datasource API request failed (${response.status}): ${message}`,
     );
   }
 
@@ -152,6 +235,67 @@ export function isBirdBenchmarkDataset(dataset: EvalDataset) {
   return /bird/i.test(dataset.name) || /bird/i.test(dataset.description);
 }
 
+export function isBenchmarkDataset(dataset: EvalDataset) {
+  return (
+    dataset.sourceType === "benchmark" ||
+    typeof dataset.sourceMetadata?.["benchmarkId"] === "string" ||
+    /^benchmark[-_]/i.test(dataset.name) ||
+    isBirdBenchmarkDataset(dataset)
+  );
+}
+
+export type EvalBenchmarkDefinition = {
+  id: string;
+  name: string;
+  dataset: string;
+  defaultSplit: string;
+  splits?: string[];
+  tasks: string[];
+  difficulty: string[];
+  filters?: Array<{
+    id: string;
+    label: string;
+    type: "select" | "multiselect" | "text";
+    requestKey: string;
+    options?: string[];
+    defaultValue?: string;
+    placeholder?: string;
+  }>;
+};
+
+export async function fetchEvalBenchmarks() {
+  const data = await fetchDatasourceJson<{
+    benchmarks: EvalBenchmarkDefinition[];
+  }>("/benchmark");
+
+  return data.benchmarks;
+}
+
+export async function importEvalBenchmark(
+  benchmarkId: string,
+  input: {
+  projectId?: string;
+  datasetName?: string;
+  split?: string;
+  task?: string;
+  tasks?: string[];
+  tableIds?: string[];
+  databaseIds?: string[];
+  difficulty?: string | string[];
+  limit?: number;
+  appendBenchmarkFile?: boolean;
+  },
+) {
+  return sendDatasourceJson<{
+    dataset: EvalDataset;
+    imported: number;
+    sourceMetadata: Record<string, unknown>;
+  }>(`/benchmark/${encodeURIComponent(benchmarkId)}`, {
+    method: "POST",
+    body: input,
+  });
+}
+
 export async function fetchEvalDatasets(projectId?: string) {
   const data = await fetchEvaluationJson<{ datasets: EvalDataset[] }>(
     "/datasets",
@@ -200,4 +344,107 @@ export async function fetchConversationDatasetWithExamples(id: string) {
       .map((example) => normalizeConversationExample(example))
       .filter((example): example is ConversationExample => example !== null),
   };
+}
+
+export async function fetchEvalConnectors(projectId?: string) {
+  const data = await fetchEvaluationJson<{ connectors: EvalConnector[] }>(
+    "/connectors",
+    {
+      projectId,
+    },
+  );
+
+  return data.connectors;
+}
+
+export async function createEvalConnector(input: CreateEvalConnectorInput) {
+  return sendEvaluationJson<EvalConnector>("/connectors", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function updateEvalConnector(
+  connectorId: string,
+  input: UpdateEvalConnectorInput,
+) {
+  return sendEvaluationJson<EvalConnector>(
+    `/connectors/${encodeURIComponent(connectorId)}`,
+    {
+      method: "PATCH",
+      body: input,
+    },
+  );
+}
+
+export async function testEvalConnector(
+  connectorId: string,
+  input: TestEvalConnectorInput,
+) {
+  return sendEvaluationJson<TestEvalConnectorResult>(
+    `/connectors/${encodeURIComponent(connectorId)}/test`,
+    {
+      method: "POST",
+      body: input,
+    },
+  );
+}
+
+export async function fetchEvalPipelines(projectId?: string) {
+  const data = await fetchEvaluationJson<{ pipelines: EvalPipeline[] }>(
+    "/pipelines",
+    {
+      projectId,
+    },
+  );
+
+  return data.pipelines;
+}
+
+export async function createEvalPipeline(input: CreateEvalPipelineInput) {
+  return sendEvaluationJson<EvalPipeline>("/pipelines", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function fetchEvalPipeline(id: string) {
+  return fetchEvaluationJson<{
+    pipeline: EvalPipeline;
+    runs: EvalPipelineRunRecord[];
+  }>(`/pipelines/${encodeURIComponent(id)}`);
+}
+
+export async function runEvalPipeline(
+  pipelineId: string,
+  input: RunEvalPipelineInput,
+  options?: { signal?: AbortSignal },
+) {
+  const response = await fetch(
+    buildEvaluationApiUrl(`/pipelines/${encodeURIComponent(pipelineId)}/run`),
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+      signal: options?.signal,
+    },
+  );
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(
+      `Evaluation API request failed (${response.status}): ${message}`,
+    );
+  }
+
+  return (await response.json()) as RunEvalPipelineResult;
+}
+
+export async function testEvalPipeline(input: TestEvalPipelineInput) {
+  return sendEvaluationJson<TestEvalPipelineResult>("/pipelines/test", {
+    method: "POST",
+    body: input,
+  });
 }
