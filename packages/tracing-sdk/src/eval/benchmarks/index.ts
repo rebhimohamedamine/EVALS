@@ -1,4 +1,11 @@
 export { BirdBenchmark } from './bird/bird-benchmark';
+export { loadBenchmark } from './benchmark-loader';
+export {
+  loadWikiSqlBenchmarkFromDisk,
+  loadWikiSqlDatasetRows,
+  loadWikiSqlExamples,
+  wikiSqlExampleToDatasetRow,
+} from './wikisql/wikisql-loader';
 export {
   birdExampleToDatasetRow,
   loadBirdDatasetRows,
@@ -15,6 +22,29 @@ export type {
   BirdMetricResult,
   BirdSplit,
 } from './bird/types';
+export type {
+  BenchmarkName,
+  BenchmarkProgressEvent,
+  LoadedBenchmark,
+  LoadedBenchmarkDataset,
+  LoadBenchmarkOptions,
+  LoadBirdBenchmarkOptions,
+  LoadSpider2LiteBenchmarkOptions,
+  LoadSpiderBenchmarkOptions,
+  LoadWikiSqlBenchmarkOptions,
+  Spider2LiteSplit,
+  SpiderSplit,
+} from './benchmark-loader';
+export type {
+  LoadedWikiSqlBenchmark,
+  WikiSqlAggregator,
+  WikiSqlBenchmarkOptions,
+  WikiSqlCondition,
+  WikiSqlConditionOperator,
+  WikiSqlExample,
+  WikiSqlSplit,
+  WikiSqlTable,
+} from './wikisql/types';
 export type {
   SyntheticBenchmarkCase,
   SyntheticBenchmarkDataset,

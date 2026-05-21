@@ -231,7 +231,15 @@ export class EvalClient {
       `/evaluation/datasets${qp}`,
     );
     const existing = datasets.find((d) => d.name === name);
-    if (existing) return existing.id;
+    if (existing) {
+      if (sourceMetadata && Object.keys(sourceMetadata).length > 0) {
+        await this.patch<EvalDatasetRow>(
+          `/evaluation/datasets/${existing.id}/source-metadata`,
+          { sourceMetadata },
+        ).catch(() => existing);
+      }
+      return existing.id;
+    }
 
     const created = await this.post<EvalDatasetRow>("/evaluation/datasets", {
       name,
@@ -763,6 +771,10 @@ export class EvalClient {
       agentOutput: output.generatedOutput,
       actualTools: output.actualTools,
       metadata: output.metadata,
+      durationMs: output.durationMs,
+      tokenUsage: output.tokenUsage,
+      costUsd: output.costUsd,
+      sqlExecutionTimeMs: output.sqlExecutionTimeMs,
       customMetrics: output.customMetrics ?? [],
       trace: output.trace,
       session: output.session,

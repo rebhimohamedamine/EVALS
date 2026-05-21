@@ -3,12 +3,18 @@
 export { EvalClient, EvalClientError } from "./eval-client";
 export { evalSuite } from "./eval-runner";
 export { evalConversation } from "./conversation-runner";
+export { defineSuiteRegistry, experiment } from "./experiment";
 export {
   BirdBenchmark,
   BirdTask,
   birdExampleToDatasetRow,
+  loadBenchmark,
   loadBirdDatasetRows,
   loadBirdExamples,
+  loadWikiSqlBenchmarkFromDisk,
+  loadWikiSqlDatasetRows,
+  loadWikiSqlExamples,
+  wikiSqlExampleToDatasetRow,
 } from "./benchmarks";
 export {
   createSyntheticMultiTurnDatasetFromInput,
@@ -78,6 +84,17 @@ export type {
   BenchmarkRunMeta,
 } from "./types";
 export type {
+  ExperimentDefinition,
+  ExperimentGitVariant,
+  ExperimentGuardrail,
+  ExperimentMetricDirection,
+  ExperimentPrimaryMetric,
+  ExperimentSuiteDefinition,
+  ExperimentSuiteRegistry,
+  GitCompareEndpoint,
+  GitCompareExperimentInput,
+} from "./experiment";
+export type {
   Golden,
   DatasetRow,
   ConversationGolden,
@@ -96,6 +113,25 @@ export type {
   BirdExample,
   BirdMetricResult,
   BirdSplit,
+  BenchmarkName,
+  BenchmarkProgressEvent,
+  LoadedBenchmark,
+  LoadedBenchmarkDataset,
+  LoadBenchmarkOptions,
+  LoadBirdBenchmarkOptions,
+  LoadSpider2LiteBenchmarkOptions,
+  LoadSpiderBenchmarkOptions,
+  LoadWikiSqlBenchmarkOptions,
+  Spider2LiteSplit,
+  SpiderSplit,
+  LoadedWikiSqlBenchmark,
+  WikiSqlAggregator,
+  WikiSqlBenchmarkOptions,
+  WikiSqlCondition,
+  WikiSqlConditionOperator,
+  WikiSqlExample,
+  WikiSqlSplit,
+  WikiSqlTable,
   SyntheticBenchmarkCase,
   SyntheticBenchmarkDataset,
   SyntheticBenchmarkDatasource,

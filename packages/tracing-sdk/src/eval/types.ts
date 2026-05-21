@@ -441,6 +441,10 @@ export type InlineOutput = {
 
   actualTools?: ExpectedToolCall[];
   metadata?: FreeformMetadata;
+  durationMs?: number;
+  tokenUsage?: EvalTokenUsage;
+  costUsd?: number;
+  sqlExecutionTimeMs?: number;
 
   customMetrics?: {
     name: string;

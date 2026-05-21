@@ -312,6 +312,29 @@ function parseStructuredAgentOutput(output: string): StructuredAgentOutput | nul
   }
 }
 
+function buildExperimentBenchmarkMeta(
+  suiteName: string,
+  benchmarkMeta: EvalSuiteOptions['benchmarkMeta'],
+): EvalSuiteOptions['benchmarkMeta'] {
+  const experimentId = process.env['EXPERIMENT_ID']?.trim();
+  const experimentRunId = process.env['EXPERIMENT_RUN_ID']?.trim();
+  const variantId = process.env['VARIANT_ID']?.trim();
+  const gitSha = process.env['GIT_SHA']?.trim();
+
+  if (!experimentId && !experimentRunId && !variantId && !gitSha) {
+    return benchmarkMeta;
+  }
+
+  return {
+    benchmarkId: benchmarkMeta?.benchmarkId ?? suiteName,
+    ...(benchmarkMeta ?? {}),
+    experimentId,
+    experimentRunId,
+    variantId,
+    gitSha,
+  };
+}
+
 
 function printSummary(result: EvalSuiteResult): void {
   const { total, passed, failed, avgScore, tokenUsage, sqlExecution } = result.summary;
@@ -481,12 +504,16 @@ export async function evalSuite(
   );
 
   // 3 — Start an evaluation run
-  const runId = benchmarkMeta
+  const effectiveBenchmarkMeta = buildExperimentBenchmarkMeta(
+    suiteName,
+    benchmarkMeta,
+  );
+  const runId = effectiveBenchmarkMeta
     ? await client.startBenchmarkRun({
         datasetId,
         agentVersion,
         metrics,
-        benchmarkMeta,
+        benchmarkMeta: effectiveBenchmarkMeta,
       })
     : await client.startRun({ datasetId, agentVersion, metrics });
   console.log(dim(`  Run ${runId} started`));
@@ -553,10 +580,23 @@ export async function evalSuite(
       const trace = await resolveEvidence(c.trace, agentResult.output, c.input);
       const session = await resolveEvidence(c.session, agentResult.output, c.input);
       const actualTools = normalizeActualTools(structuredOutput?.toolCalls);
+      const tokenUsage = normalizeTokenUsage(structuredOutput?.usage);
 
       return {
         exampleId,
         generatedOutput: finalOutputForBackend,
+        durationMs: agentResult.durationMs,
+        metadata: {
+          caseId: c.id,
+          ...(c.metadata ?? {}),
+        },
+        ...(tokenUsage ? { tokenUsage } : {}),
+        ...(tokenUsage?.costInCredits !== undefined
+          ? { costUsd: tokenUsage.costInCredits }
+          : {}),
+        ...(typeof structuredOutput?.sqlExecutionTimeMs === 'number' && Number.isFinite(structuredOutput.sqlExecutionTimeMs)
+          ? { sqlExecutionTimeMs: structuredOutput.sqlExecutionTimeMs }
+          : {}),
         customMetrics: customScores,
         ...(actualTools ? { actualTools } : {}),
         ...(trace ? { trace } : {}),
