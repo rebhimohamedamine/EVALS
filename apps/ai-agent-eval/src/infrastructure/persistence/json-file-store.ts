@@ -30,6 +30,10 @@ const COLLECTION_PATHS: Record<string, string> = {
   "prompts.json": "prompts/prompts.json",
   "prompt-versions.json": "prompts/prompt-versions.json",
   "eval-run-prompts.json": "prompts/eval-run-prompts.json",
+  "repository-experiment-runs.json": "experiments/repository-experiment-runs.json",
+  "eval-connectors.json": "pipelines/connectors.json",
+  "eval-pipelines.json": "pipelines/pipelines.json",
+  "eval-pipeline-runs.json": "pipelines/runs.json",
 };
 
 export function getDataFilePath(filename: string): string {

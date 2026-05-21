@@ -28,6 +28,16 @@ type PromptRepo = PostgresPromptRepository | JsonFilePromptRepository;
 export type InlineOutput = {
   exampleId: string;
   generatedOutput: string;
+  metadata?: Record<string, unknown>;
+  durationMs?: number;
+  tokenUsage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    costInCredits?: number;
+  };
+  costUsd?: number;
+  sqlExecutionTimeMs?: number;
   actualTools?: Array<
     | string
     | {
@@ -162,6 +172,17 @@ export class ExecuteEvaluationInlineUseCase {
         exampleId: output.exampleId as DatasetExampleId,
         agentOutput: generatedOutput,
         metrics: allMetrics,
+        metadata: {
+          ...(output.metadata ?? {}),
+          ...(typeof output.durationMs === "number"
+            ? { durationMs: output.durationMs }
+            : {}),
+          ...(output.tokenUsage ? { tokenUsage: output.tokenUsage } : {}),
+          ...(typeof output.costUsd === "number" ? { costUsd: output.costUsd } : {}),
+          ...(typeof output.sqlExecutionTimeMs === "number"
+            ? { sqlExecutionTimeMs: output.sqlExecutionTimeMs }
+            : {}),
+        },
         createdAt: new Date(),
       };
       await this.evalRepo.saveResult(evalResult);

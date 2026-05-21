@@ -39,6 +39,7 @@ type ResultRow = {
     passed: boolean;
     detail?: string;
   }>;
+  metadata: Record<string, unknown> | null;
   created_at: Date;
 };
 
@@ -127,6 +128,7 @@ function rowToResult(row: ResultRow): EvaluationResult {
     metrics: (Array.isArray(row.metrics) ? row.metrics : [])
       .map(parseMetricResult)
       .filter((m): m is MetricResult => m !== null),
+    metadata: row.metadata ?? {},
     createdAt: row.created_at,
   };
 }
@@ -184,9 +186,9 @@ export class PostgresEvaluationRepository implements EvaluationRepository {
   async saveResult(result: EvaluationResult): Promise<void> {
     await withDbRetry("saving eval result", async () => {
       await this.sql`
-        INSERT INTO eval_results (id, run_id, example_id, agent_output, metrics, created_at)
+        INSERT INTO eval_results (id, run_id, example_id, agent_output, metrics, metadata, created_at)
         VALUES (${result.id}, ${result.runId}, ${result.exampleId}, ${result.agentOutput},
-          ${this.sql.json(result.metrics)}, ${result.createdAt})
+          ${this.sql.json(result.metrics)}, ${this.sql.json((result.metadata ?? {}) as any)}, ${result.createdAt})
       `;
     });
   }

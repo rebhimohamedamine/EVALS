@@ -28,6 +28,7 @@ function reviveRun(raw: EvaluationRun): EvaluationRun {
 function reviveResult(raw: EvaluationResult): EvaluationResult {
   return {
     ...raw,
+    metadata: raw.metadata ?? {},
     createdAt: new Date(raw.createdAt as unknown as string),
   };
 }

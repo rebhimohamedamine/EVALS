@@ -3,6 +3,7 @@ import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import type postgres from "postgres";
 import type { CreateDatasetUseCase } from "../../application/use-cases/create-dataset.use-case";
+import type { UpdateDatasetSourceMetadataUseCase } from "../../application/use-cases/update-dataset-source-metadata.use-case";
 import type { UploadExamplesUseCase } from "../../application/use-cases/upload-examples.use-case";
 import type { ListDatasetsUseCase } from "../../application/use-cases/list-datasets.use-case";
 import type { GetDatasetUseCase } from "../../application/use-cases/get-dataset.use-case";
@@ -83,6 +84,10 @@ const createDatasetSchema = z.object({
   sourceType: z.enum(["manual", "synthetic", "benchmark"]).optional(),
   sourceMetadata: z.record(z.string(), z.unknown()).optional(),
   currentVersionId: z.string().min(1).nullable().optional(),
+});
+
+const updateDatasetSourceMetadataSchema = z.object({
+  sourceMetadata: z.record(z.string(), z.unknown()),
 });
 
 const expectedToolSchema = z.union([
@@ -586,6 +591,7 @@ type EvalUseCases = {
   createDatasetFromTraces: CreateDatasetFromTracesUseCase;
   evaluateTracesDirectly: EvaluateTracesDirectlyUseCase;
   createDataset: CreateDatasetUseCase;
+  updateDatasetSourceMetadata: UpdateDatasetSourceMetadataUseCase;
   uploadExamples: UploadExamplesUseCase;
   listDatasets: ListDatasetsUseCase;
   getDataset: GetDatasetUseCase;
@@ -1687,6 +1693,26 @@ export function createEvaluationRoutes(
     }
   });
 
+  app.patch(
+    "/datasets/:datasetId/source-metadata",
+    zValidator("json", updateDatasetSourceMetadataSchema),
+    async (c) => {
+      const id = c.req.param("datasetId") as DatasetId;
+      const body = c.req.valid("json");
+      try {
+        const dataset = await useCases.updateDatasetSourceMetadata.execute({
+          datasetId: id,
+          sourceMetadata: body.sourceMetadata,
+        });
+        return c.json(dataset);
+      } catch (err) {
+        if (err instanceof DatasetNotFoundError)
+          return c.json({ error: err.message }, 404);
+        throw err;
+      }
+    },
+  );
+
   app.delete("/datasets", async (c) => {
     const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
     const providedKey = c.req.header("x-dashboard-api-key") ?? "";
@@ -2024,6 +2050,17 @@ export function createEvaluationRoutes(
           agentOutput: z.string().optional(),
           actualTools: z.array(expectedToolSchema).optional(),
           metadata: z.record(z.string(), z.unknown()).optional(),
+          durationMs: z.number().nonnegative().optional(),
+          tokenUsage: z
+            .object({
+              inputTokens: z.number().nonnegative(),
+              outputTokens: z.number().nonnegative(),
+              totalTokens: z.number().nonnegative(),
+              costInCredits: z.number().nonnegative().optional(),
+            })
+            .optional(),
+          costUsd: z.number().nonnegative().optional(),
+          sqlExecutionTimeMs: z.number().nonnegative().optional(),
           customMetrics: z
             .array(
               z.object({
@@ -2054,6 +2091,11 @@ export function createEvaluationRoutes(
           outputs: body.outputs.map((output) => ({
             exampleId: output.exampleId,
             generatedOutput: output.generatedOutput ?? output.agentOutput ?? "",
+            metadata: output.metadata,
+            durationMs: output.durationMs,
+            tokenUsage: output.tokenUsage,
+            costUsd: output.costUsd,
+            sqlExecutionTimeMs: output.sqlExecutionTimeMs,
             actualTools: output.actualTools,
             customMetrics: output.customMetrics,
             trace: output.trace,

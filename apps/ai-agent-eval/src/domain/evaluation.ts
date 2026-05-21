@@ -371,6 +371,7 @@ export type EvaluationResult = {
   readonly exampleId: DatasetExampleId;
   readonly agentOutput: string;
   readonly metrics: MetricResult[];
+  readonly metadata?: Record<string, unknown>;
   readonly createdAt: Date;
 };
 

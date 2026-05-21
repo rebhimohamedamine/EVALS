@@ -148,8 +148,10 @@ CREATE TABLE IF NOT EXISTS eval_results (
   example_id   TEXT        NOT NULL REFERENCES eval_dataset_examples(id),
   agent_output TEXT        NOT NULL,
   metrics      JSONB       NOT NULL DEFAULT '[]',
+  metadata     JSONB       NOT NULL DEFAULT '{}',
   created_at   TIMESTAMPTZ NOT NULL
 );
+ALTER TABLE eval_results ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}';
 
 CREATE INDEX IF NOT EXISTS idx_eval_results_run_id ON eval_results (run_id);
 

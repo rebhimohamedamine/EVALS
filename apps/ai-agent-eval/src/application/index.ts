@@ -8,6 +8,7 @@ export { TraceNotFoundError, TraceAccessDeniedError } from "./errors";
 
 // ─── Evaluation ───────────────────────────────────────────────────────────────
 export { CreateDatasetUseCase } from "./use-cases/create-dataset.use-case";
+export { UpdateDatasetSourceMetadataUseCase } from "./use-cases/update-dataset-source-metadata.use-case";
 export { UploadExamplesUseCase } from "./use-cases/upload-examples.use-case";
 export { ListDatasetsUseCase } from "./use-cases/list-datasets.use-case";
 export { GetDatasetUseCase } from "./use-cases/get-dataset.use-case";
