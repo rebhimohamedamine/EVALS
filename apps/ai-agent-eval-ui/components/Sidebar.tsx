@@ -9,10 +9,12 @@ import {
   Database,
   Folder,
   FolderKanban,
+  GitBranch,
   LayoutDashboard,
   Home,
   LineChart,
   MessageSquareText,
+  PlugZap,
   Sparkles,
 } from "lucide-react";
 
@@ -32,6 +34,8 @@ const primaryNav: NavItem[] = [
 ];
 
 const secondaryNav: NavItem[] = [
+  { label: "Connectors", icon: PlugZap, href: "/dashboard/connectors" },
+  { label: "Pipelines", icon: GitBranch, href: "/dashboard/pipelines" },
   { label: "Datasets", icon: Database, href: "/dashboard/datasets" },
   { label: "Prompts", icon: MessageSquareText, href: "/dashboard/prompts" },
   { label: "Metrics", icon: LineChart, href: "/dashboard/metrics" },
