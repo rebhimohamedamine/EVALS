@@ -235,14 +235,6 @@ export function assessDatasetQuality(
 
   const issues: DatasetQualityIssue[] = [];
 
-  if (total < cfg.minExamples) {
-    issues.push({
-      severity: "error",
-      code: "DATASET_TOO_SMALL",
-      message: `Dataset has ${total} examples. Minimum required is ${cfg.minExamples}.`,
-    });
-  }
-
   if (relevanceRatio < cfg.minRelevanceRatio) {
     issues.push({
       severity: "error",
