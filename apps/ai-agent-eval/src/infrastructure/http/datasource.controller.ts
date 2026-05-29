@@ -1598,6 +1598,13 @@ function benchmarkFilters(id: string): BenchmarkFilterDefinition[] {
         options: birdDifficulties,
         placeholder: "All difficulties",
       },
+      {
+        id: "limit",
+        label: "Limit",
+        type: "text",
+        requestKey: "limit",
+        placeholder: "Optional row limit",
+      },
     ];
   }
 
