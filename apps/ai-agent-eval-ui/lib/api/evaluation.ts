@@ -17,6 +17,7 @@ import type {
   TestEvalConnectorInput,
   TestEvalConnectorResult,
   UpdateEvalConnectorInput,
+  UpdateEvalPipelineInput,
 } from "@/types/nocode-pipeline";
 
 const DEFAULT_API_BASE_URL = "http://localhost:4097";
@@ -408,11 +409,30 @@ export async function createEvalPipeline(input: CreateEvalPipelineInput) {
   });
 }
 
+export async function updateEvalPipeline(
+  id: string,
+  input: UpdateEvalPipelineInput,
+) {
+  return sendEvaluationJson<EvalPipeline>(`/pipelines/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: input,
+  });
+}
+
 export async function fetchEvalPipeline(id: string) {
   return fetchEvaluationJson<{
     pipeline: EvalPipeline;
     runs: EvalPipelineRunRecord[];
   }>(`/pipelines/${encodeURIComponent(id)}`);
+}
+
+export async function fetchEvalPipelineRuns(pipelineId?: string) {
+  const data = await fetchEvaluationJson<{ runs: EvalPipelineRunRecord[] }>(
+    "/pipeline-runs",
+    { pipelineId },
+  );
+
+  return data.runs;
 }
 
 export async function runEvalPipeline(
@@ -440,6 +460,88 @@ export async function runEvalPipeline(
   }
 
   return (await response.json()) as RunEvalPipelineResult;
+}
+
+export type RunEvalPipelineStreamEvent =
+  | {
+      type: "node";
+      nodeId: string;
+      status: "running" | "success" | "error";
+      port?: "default" | "loop" | "done";
+      output?: unknown;
+      exampleId?: string;
+      iteration?: {
+        index: number;
+        total: number;
+        caseId?: string;
+      };
+      error?: string;
+    }
+  | { type: "result"; result: RunEvalPipelineResult }
+  | { type: "error"; error: string; status?: number }
+  | { type: "heartbeat"; at: string }
+  | { type: "stopped"; processed: number };
+
+export async function runEvalPipelineStream(
+  pipelineId: string,
+  input: RunEvalPipelineInput,
+  onEvent: (event: RunEvalPipelineStreamEvent) => void,
+  options?: { signal?: AbortSignal },
+) {
+  const response = await fetch(
+    buildEvaluationApiUrl(`/pipelines/${encodeURIComponent(pipelineId)}/run`, {
+      stream: "1",
+    }),
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+      signal: options?.signal,
+    },
+  );
+
+  if (!response.ok || !response.body) {
+    const message = await response.text();
+    throw new Error(
+      `Evaluation API request failed (${response.status}): ${message}`,
+    );
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResult: RunEvalPipelineResult | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const event = JSON.parse(trimmed) as RunEvalPipelineStreamEvent;
+      onEvent(event);
+      if (event.type === "result") finalResult = event.result;
+      if (event.type === "error") {
+        throw new Error(event.error);
+      }
+    }
+  }
+
+  const trailing = buffer.trim();
+  if (trailing) {
+    const event = JSON.parse(trailing) as RunEvalPipelineStreamEvent;
+    onEvent(event);
+    if (event.type === "result") finalResult = event.result;
+    if (event.type === "error") throw new Error(event.error);
+  }
+
+  if (!finalResult) throw new Error("Workflow stream ended without a result.");
+  return finalResult;
 }
 
 export async function testEvalPipeline(input: TestEvalPipelineInput) {

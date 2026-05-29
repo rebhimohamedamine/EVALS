@@ -19,8 +19,10 @@ export type EvalConnector = {
 };
 
 export type EvalPipelineNodeType =
+  | "trigger"
   | "dataset"
   | "benchmark"
+  | "loop"
   | "code"
   | "connector"
   | "evaluator"
@@ -31,12 +33,16 @@ export type EvalPipelineNode = {
   type: EvalPipelineNodeType;
   label?: string;
   config: Record<string, unknown>;
+  x?: number;
+  y?: number;
 };
 
 export type EvalPipelineEdge = {
   id?: string;
   from: string;
   to: string;
+  fromPort?: "default" | "loop" | "done";
+  toPort?: "default";
 };
 
 export type EvalPipeline = {
@@ -56,6 +62,12 @@ export type EvalPipelineRunRecord = {
   connectorId: string;
   datasetId: string;
   projectId: string;
+  status?: "success" | "error";
+  total?: number;
+  passed?: number;
+  failed?: number;
+  avgScore?: number;
+  pipelineSnapshot?: EvalPipeline;
   createdAt: string;
 };
 
@@ -66,6 +78,8 @@ export type CreateEvalPipelineInput = {
   nodes: EvalPipelineNode[];
   edges: EvalPipelineEdge[];
 };
+
+export type UpdateEvalPipelineInput = Partial<CreateEvalPipelineInput>;
 
 export type RunEvalPipelineInput = {
   datasetId?: string;

@@ -1,19 +1,28 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import type { ComponentType, DragEvent } from "react";
+import type { ComponentType, DragEvent, MouseEvent } from "react";
 import {
   BarChart3,
   BrainCircuit,
   CheckCircle2,
   Database,
+  FlaskConical,
   GitBranch,
+  IterationCw,
+  LoaderCircle,
+  MousePointerClick,
+  Maximize2,
+  PanelRight,
   Play,
   PlugZap,
+  Plus,
   Save,
+  Search,
   Trash2,
   Code2,
   Square,
+  X,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -21,9 +30,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   createEvalPipeline,
+  fetchEvalPipelineRuns,
   importEvalBenchmark,
-  runEvalPipeline,
+  runEvalPipelineStream,
   testEvalPipeline,
+  updateEvalPipeline,
 } from "@/lib/api/evaluation";
 import type { EvalBenchmarkDefinition } from "@/lib/api/evaluation";
 import { cn } from "@/lib/utils";
@@ -32,6 +43,7 @@ import type {
   EvalConnector,
   EvalPipeline,
   EvalPipelineEdge,
+  EvalPipelineRunRecord,
   EvalPipelineNodeType,
   RunEvalPipelineResult,
   TestEvalPipelineResult,
@@ -73,6 +85,33 @@ type NodeTestState = {
   latencyMs: number;
 };
 
+type WorkflowNodeState = {
+  status: "running" | "success" | "error";
+  output?: unknown;
+  outputs?: Partial<Record<"default" | "loop" | "done", unknown>>;
+  error?: string;
+  exampleId?: string;
+  iteration?: {
+    index: number;
+    total: number;
+    caseId?: string;
+  };
+};
+
+type WorkflowIterationState = WorkflowNodeState & {
+  iteration: NonNullable<WorkflowNodeState["iteration"]>;
+};
+
+type ExecutionLog = {
+  id: string;
+  at: string;
+  level: "info" | "success" | "error";
+  message: string;
+};
+
+type DataViewMode = "json" | "table" | "schema";
+type PipelineWorkspaceView = "list" | "editor" | "executions";
+
 type PipelineBuilderProps = {
   connectors: EvalConnector[];
   datasets: EvalDataset[];
@@ -88,8 +127,10 @@ type PaletteItem = {
 };
 
 const PALETTE: PaletteItem[] = [
+  { type: "trigger", label: "Trigger workflow", icon: MousePointerClick },
   { type: "dataset", label: "Dataset", icon: Database },
   { type: "benchmark", label: "Benchmark", icon: Database },
+  { type: "loop", label: "Loop over items", icon: IterationCw },
   { type: "code", label: "Code", icon: Code2 },
   { type: "connector", label: "AI Connector", icon: PlugZap },
   { type: "evaluator", label: "Evaluator", icon: BrainCircuit },
@@ -105,66 +146,50 @@ const OVERALL_METRICS = [
   { id: "step_efficiency", label: "Step efficiency" },
 ];
 
-const DEFAULT_BIRD_PAYLOAD = JSON.stringify(
+const EVALUATOR_METRIC_GROUPS = [
   {
-    question: "{{benchmark.question}}",
-    datasources: "{{code.datasources}}",
-    model: "ollama-cloud/gemma4:31b-cloud",
-    metadata: {
-      webSearch: false,
-      agentVersion: "bird-pipeline",
-      benchmarkId: "{{benchmark.id}}",
-      benchmarkSplit: "{{benchmark.split}}",
-      birdDbId: "{{benchmark.databaseId}}",
-      birdDifficulty: "{{benchmark.difficulty}}",
-      evidence: "{{benchmark.evidence}}",
-      goldenSql: "{{benchmark.goldenSql}}",
-    },
+    id: "overall",
+    label: "Overall",
+    metrics: OVERALL_METRICS,
   },
-  null,
-  2,
-);
+  {
+    id: "sql",
+    label: "SQL",
+    metrics: [
+      { id: "sql_exact_match", label: "SQL exact match" },
+      { id: "sql_normalized_match", label: "SQL normalized match" },
+      { id: "sql_syntax_valid", label: "SQL syntax valid" },
+      { id: "sql_columns_match", label: "SQL columns match" },
+    ],
+  },
+  {
+    id: "trace",
+    label: "BIRD / Trace",
+    metrics: [
+      { id: "bird_execution_accuracy", label: "Execution Accuracy (EX)" },
+      { id: "bird_valid_efficiency_score", label: "Valid Efficiency Score (VES)" },
+      { id: "bird_soft_f1", label: "Soft F1-score" },
+      { id: "bird_success_rate", label: "Success Rate (SR)" },
+      { id: "execution_accuracy", label: "Execution accuracy" },
+      { id: "valid_sql_rate", label: "Valid SQL rate" },
+      { id: "soft_f1", label: "Soft F1" },
+      { id: "exact_match", label: "Trace exact match" },
+    ],
+  },
+] as const;
+const DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS = 180000;
 
-const DEFAULT_CODE_NODE_SCRIPT = `const sqlitePath = context.benchmark?.sqlitePath;
-const databaseId = context.benchmark?.databaseId ?? "bird";
-const outDir = helpers.path.join(helpers.outputDir, "bird-duckdb");
-await helpers.fs.mkdir(outDir, { recursive: true });
-
-const duckdbPath = helpers.path.join(outDir, String(databaseId) + ".duckdb");
-
-const duckdb = await helpers.buildDuckDbFromSQLite(
-  sqlitePath,
-  String(databaseId),
-  duckdbPath
-);
-
-return {
-  sqlitePath,
-  duckdbPath: duckdb.duckdbPath,
-  tableCount: duckdb.tableCount,
-  rowCount: duckdb.rowCount,
-  relationshipCount: duckdb.relationshipCount,
-  tables: duckdb.tables,
-  datasources: [
-    {
-      name: "BIRD " + databaseId,
-      provider: "duckdb",
-      driver: "duckdb",
-      kind: "embedded",
-      config: {
-        database: duckdb.duckdbPath
-      }
-    }
-  ]
-};`;
+type EvaluatorMetricCategory = (typeof EVALUATOR_METRIC_GROUPS)[number]["id"];
 
 function nodeIcon(type: EvalPipelineNodeType) {
   return PALETTE.find((item) => item.type === type)?.icon ?? GitBranch;
 }
 
 function nextLabel(type: EvalPipelineNodeType) {
+  if (type === "trigger") return "Trigger workflow";
   if (type === "dataset") return "Dataset";
   if (type === "benchmark") return "BIRD benchmark";
+  if (type === "loop") return "Loop over items";
   if (type === "code") return "Code transform";
   if (type === "connector") return "AI connector";
   if (type === "evaluator") return "Evaluator";
@@ -176,8 +201,15 @@ function defaultConfig(type: EvalPipelineNodeType): Record<string, unknown> {
     return {
       agentVersion: "visual-pipeline-v1",
       metrics: {
-        overall: ["exact_match", "string_similarity"],
+        trace: [
+          "bird_execution_accuracy",
+          "bird_valid_efficiency_score",
+          "bird_soft_f1",
+          "bird_success_rate",
+        ],
       },
+      groundTruthPath: "case.groundTruth",
+      outputPath: "",
     };
   }
   if (type === "aggregator") {
@@ -187,9 +219,14 @@ function defaultConfig(type: EvalPipelineNodeType): Record<string, unknown> {
   }
   if (type === "code") {
     return {
-      mode: "custom_javascript",
-      namePrefix: "BIRD",
-      code: DEFAULT_CODE_NODE_SCRIPT,
+      language: "javascript",
+      code: "",
+    };
+  }
+  if (type === "loop") {
+    return {
+      itemsPath: "input.cases",
+      maxItems: 0,
     };
   }
   return {};
@@ -200,18 +237,137 @@ function connectorLabel(connector?: EvalConnector) {
   return `${connector.config.method} ${connector.config.url}`;
 }
 
-function asMetrics(config: Record<string, unknown>) {
+function asMetricsByCategory(config: Record<string, unknown>) {
   const metrics = config["metrics"];
+  const empty = Object.fromEntries(
+    EVALUATOR_METRIC_GROUPS.map((group) => [group.id, [] as string[]]),
+  ) as Record<EvaluatorMetricCategory, string[]>;
   if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) {
-    return [];
+    return empty;
   }
-  const overall = (metrics as Record<string, unknown>)["overall"];
-  return Array.isArray(overall)
-    ? overall.filter((metric): metric is string => typeof metric === "string")
-    : [];
+  const record = metrics as Record<string, unknown>;
+  return Object.fromEntries(
+    EVALUATOR_METRIC_GROUPS.map((group) => {
+      const values = record[group.id];
+      return [
+        group.id,
+        Array.isArray(values)
+          ? values.filter((metric): metric is string => typeof metric === "string")
+          : [],
+      ];
+    }),
+  ) as Record<EvaluatorMetricCategory, string[]>;
 }
 
-function updateMetrics(config: Record<string, unknown>, metrics: string[]) {
+function asMetrics(config: Record<string, unknown>) {
+  return asMetricsByCategory(config).overall;
+}
+
+function evaluatorMetricCount(config: Record<string, unknown>) {
+  return Object.values(asMetricsByCategory(config)).reduce(
+    (sum, values) => sum + values.length,
+    0,
+  );
+}
+
+function triggerReachableNodes(
+  nodeList: CanvasNode[],
+  edgeList: EvalPipelineEdge[],
+) {
+  const outgoing = new Map<string, string[]>();
+  for (const edge of edgeList) {
+    outgoing.set(edge.from, [...(outgoing.get(edge.from) ?? []), edge.to]);
+  }
+
+  const reachable = new Set<string>();
+  const walk = (nodeId: string) => {
+    if (reachable.has(nodeId)) return;
+    reachable.add(nodeId);
+    for (const next of outgoing.get(nodeId) ?? []) {
+      walk(next);
+    }
+  };
+
+  for (const node of nodeList) {
+    if (node.type === "trigger") walk(node.id);
+  }
+
+  return nodeList.filter((node) => reachable.has(node.id));
+}
+
+function triggerRunnableNodes(
+  nodeList: CanvasNode[],
+  edgeList: EvalPipelineEdge[],
+) {
+  const reachableNodes = triggerReachableNodes(nodeList, edgeList);
+  if (reachableNodes.length === 0) return [];
+
+  const reachableIds = new Set(reachableNodes.map((node) => node.id));
+  const incoming = new Map<string, string[]>();
+  for (const edge of edgeList) {
+    if (!reachableIds.has(edge.from) || !reachableIds.has(edge.to)) continue;
+    incoming.set(edge.to, [...(incoming.get(edge.to) ?? []), edge.from]);
+  }
+
+  const nodeById = new Map(reachableNodes.map((node) => [node.id, node]));
+  const visited = new Set<string>();
+  const order: CanvasNode[] = [];
+  const visit = (nodeId: string) => {
+    if (visited.has(nodeId)) return;
+    visited.add(nodeId);
+    for (const previous of incoming.get(nodeId) ?? []) {
+      visit(previous);
+    }
+    const node = nodeById.get(nodeId);
+    if (node) order.push(node);
+  };
+
+  for (const node of reachableNodes) {
+    visit(node.id);
+  }
+  return order;
+}
+
+function loopBodyNodeIds(
+  nodeList: CanvasNode[],
+  edgeList: EvalPipelineEdge[],
+) {
+  const outgoing = new Map<string, EvalPipelineEdge[]>();
+  for (const edge of edgeList) {
+    outgoing.set(edge.from, [...(outgoing.get(edge.from) ?? []), edge]);
+  }
+
+  const ids = new Set<string>();
+  const visit = (nodeId: string) => {
+    for (const edge of outgoing.get(nodeId) ?? []) {
+      if (ids.has(edge.to)) continue;
+      ids.add(edge.to);
+      visit(edge.to);
+    }
+  };
+
+  for (const node of nodeList) {
+    if (node.type !== "loop") continue;
+    for (const edge of outgoing.get(node.id) ?? []) {
+      if (edge.fromPort !== "loop") continue;
+      if (ids.has(edge.to)) continue;
+      ids.add(edge.to);
+      visit(edge.to);
+    }
+  }
+
+  for (const node of nodeList) {
+    if (node.type === "loop") ids.delete(node.id);
+  }
+
+  return ids;
+}
+
+function updateMetrics(
+  config: Record<string, unknown>,
+  category: EvaluatorMetricCategory,
+  metrics: string[],
+) {
   return {
     ...config,
     metrics: {
@@ -220,7 +376,7 @@ function updateMetrics(config: Record<string, unknown>, metrics: string[]) {
       !Array.isArray(config["metrics"])
         ? (config["metrics"] as Record<string, unknown>)
         : {}),
-      overall: metrics,
+      [category]: metrics,
     },
   };
 }
@@ -247,14 +403,603 @@ function payloadTextFromNode(node: CanvasNode, connector?: EvalConnector) {
   return payloadTextFromConnector(connector);
 }
 
+function pipelineToCanvasNodes(pipeline: EvalPipeline): CanvasNode[] {
+  return pipeline.nodes.map((node, index) => {
+    const config = { ...node.config };
+    if (
+      node.type === "connector" &&
+      config["payloadTemplateText"] === undefined &&
+      config["payloadTemplate"] !== undefined
+    ) {
+      config["payloadTemplateText"] = JSON.stringify(
+        config["payloadTemplate"],
+        null,
+        2,
+      );
+    }
+    return {
+      id: node.id,
+      type: node.type,
+      label: node.label ?? nextLabel(node.type),
+      x: typeof node.x === "number" ? node.x : 96 + index * 240,
+      y: typeof node.y === "number" ? node.y : 180 + (index % 3) * 110,
+      config,
+    };
+  });
+}
+
+function ReadOnlyPipelineCanvas({ pipeline }: { pipeline: EvalPipeline }) {
+  const nodes = pipelineToCanvasNodes(pipeline);
+  const minX = Math.min(...nodes.map((node) => node.x), 0);
+  const minY = Math.min(...nodes.map((node) => node.y), 0);
+  const normalizedNodes = nodes.map((node) => ({
+    ...node,
+    x: node.x - minX + 28,
+    y: node.y - minY + 28,
+  }));
+  const width =
+    Math.max(...normalizedNodes.map((node) => node.x + 190), 420);
+  const height =
+    Math.max(...normalizedNodes.map((node) => node.y + 92), 220);
+
+  return (
+    <div className="overflow-auto rounded-md border border-gray-200 bg-gray-50">
+      <div className="relative" style={{ width, height }}>
+        <svg className="absolute inset-0 h-full w-full">
+          {pipeline.edges.map((edge) => {
+            const from = normalizedNodes.find((node) => node.id === edge.from);
+            const to = normalizedNodes.find((node) => node.id === edge.to);
+            if (!from || !to) return null;
+            const x1 = from.x + 170;
+            const y1 = from.y + 32;
+            const x2 = to.x;
+            const y2 = to.y + 32;
+            const mid = Math.max(36, Math.abs(x2 - x1) / 2);
+            return (
+              <path
+                key={edge.id ?? `${edge.from}-${edge.to}`}
+                d={`M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`}
+                fill="none"
+                stroke="#111827"
+                strokeLinecap="round"
+                strokeWidth="2"
+              />
+            );
+          })}
+        </svg>
+        {normalizedNodes.map((node) => {
+          const Icon = nodeIcon(node.type);
+          return (
+            <div
+              key={node.id}
+              className="absolute w-[170px] rounded-md border border-gray-200 bg-white p-3 shadow-sm"
+              style={{ left: node.x, top: node.y }}
+            >
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-gray-100 text-gray-700">
+                  <Icon className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-gray-950">
+                    {node.label}
+                  </p>
+                  <p className="text-xs text-gray-500">{node.type}</p>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function previewJson(value: unknown) {
   if (value === undefined) return "";
-  if (typeof value === "string") return value;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (
+      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))
+    ) {
+      try {
+        return JSON.stringify(JSON.parse(trimmed), null, 2);
+      } catch {
+        return value;
+      }
+    }
+    return value;
+  }
   try {
     return JSON.stringify(value, null, 2);
   } catch {
     return String(value);
   }
+}
+
+function normalizeJsonValue(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+function objectRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function firstDefined(...values: unknown[]): unknown {
+  return values.find((value) => value !== undefined && value !== null);
+}
+
+function normalizeNodeInputPreview(value: unknown): unknown {
+  const record = objectRecord(normalizeJsonValue(value));
+  if (!record) return value;
+
+  const item = objectRecord(record["item"]);
+  const example = objectRecord(record["example"]);
+  const source = item ?? example ?? record;
+  const metadata = objectRecord(source["metadata"]) ?? objectRecord(record["metadata"]);
+  const benchmark =
+    objectRecord(source["benchmark"]) ?? objectRecord(record["benchmark"]);
+
+  const databaseId = firstDefined(
+    benchmark?.["databaseId"],
+    benchmark?.["id"],
+    metadata?.["birdDbId"],
+    metadata?.["spiderDbId"],
+    metadata?.["databaseId"],
+    record["databaseId"],
+    source["databaseId"],
+  );
+  const question = firstDefined(
+    benchmark?.["question"],
+    metadata?.["birdQuestion"],
+    metadata?.["spiderQuestion"],
+    source["question"],
+    source["input"],
+    record["question"],
+  );
+  const groundTruth = firstDefined(
+    source["groundTruth"],
+    source["goldenOutput"],
+    benchmark?.["goldenSql"],
+    benchmark?.["groundTruth"],
+    metadata?.["birdGroundTruthSql"],
+    metadata?.["birdGoldenSql"],
+    metadata?.["spiderGroundTruthSql"],
+    record["groundTruth"],
+  );
+  const sqlitePath = firstDefined(
+    benchmark?.["sqlitePath"],
+    benchmark?.["datasourcePath"],
+    metadata?.["sqlitePath"],
+    metadata?.["datasourcePath"],
+    source["sqlitePath"],
+    source["datasourcePath"],
+    record["sqlitePath"],
+    record["datasourcePath"],
+  );
+  const datasourcePath = firstDefined(
+    benchmark?.["datasourcePath"],
+    metadata?.["datasourcePath"],
+    source["datasourcePath"],
+    record["datasourcePath"],
+    sqlitePath,
+  );
+  const evidence = firstDefined(
+    benchmark?.["evidence"],
+    metadata?.["birdEvidence"],
+    metadata?.["evidence"],
+    source["evidence"],
+    record["evidence"],
+  );
+  const difficulty = firstDefined(
+    benchmark?.["difficulty"],
+    metadata?.["birdDifficulty"],
+    metadata?.["difficulty"],
+    source["difficulty"],
+    record["difficulty"],
+  );
+
+  return {
+    ...record,
+    ...(metadata ? { metadata } : {}),
+    ...(benchmark ? { benchmark } : {}),
+    ...(source["id"] !== undefined ? { id: source["id"] } : {}),
+    ...(question !== undefined ? { question } : {}),
+    ...(groundTruth !== undefined ? { groundTruth } : {}),
+    ...(databaseId !== undefined ? { databaseId } : {}),
+    ...(sqlitePath !== undefined ? { sqlitePath } : {}),
+    ...(datasourcePath !== undefined ? { datasourcePath } : {}),
+    ...(evidence !== undefined ? { evidence } : {}),
+    ...(difficulty !== undefined ? { difficulty } : {}),
+  };
+}
+
+function templateVariables(value: string) {
+  return Array.from(value.matchAll(/\{\{\s*([^}]+?)\s*\}\}/g))
+    .map((match) => match[1]?.trim())
+    .filter((item): item is string => Boolean(item));
+}
+
+function jsonType(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return `array[${value.length}]`;
+  return typeof value;
+}
+
+function schemaRows(value: unknown, prefix = "", limit = 80) {
+  const rows: Array<{ field: string; type: string }> = [];
+  const visit = (current: unknown, path: string, depth: number) => {
+    if (rows.length >= limit || depth > 5) return;
+    if (path) rows.push({ field: path, type: jsonType(current) });
+    if (current === null || typeof current !== "object") return;
+    if (Array.isArray(current)) {
+      if (current.length > 0) visit(current[0], path ? `${path}.0` : "0", depth + 1);
+      return;
+    }
+    for (const [key, next] of Object.entries(current as Record<string, unknown>)) {
+      visit(next, path ? `${path}.${key}` : key, depth + 1);
+    }
+  };
+  visit(normalizeJsonValue(value), prefix, 0);
+  if (rows.length === 0) {
+    rows.push({ field: "value", type: jsonType(normalizeJsonValue(value)) });
+  }
+  return rows;
+}
+
+function tableRows(value: unknown) {
+  const normalized = normalizeJsonValue(value);
+  if (Array.isArray(normalized)) {
+    const objectRows = normalized.filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === "object" && !Array.isArray(item),
+    );
+    if (objectRows.length > 0) {
+      const columns = Array.from(
+        new Set(objectRows.flatMap((row) => Object.keys(row))),
+      ).slice(0, 8);
+      return {
+        columns,
+        rows: objectRows.slice(0, 50).map((row) =>
+          Object.fromEntries(columns.map((column) => [column, row[column]])),
+        ),
+      };
+    }
+  }
+  if (normalized && typeof normalized === "object") {
+    return {
+      columns: ["field", "value"],
+      rows: Object.entries(normalized as Record<string, unknown>)
+        .slice(0, 80)
+        .map(([field, rowValue]) => ({ field, value: rowValue })),
+    };
+  }
+  return {
+    columns: ["value"],
+    rows: [{ value: normalized }],
+  };
+}
+
+function compactCell(value: unknown) {
+  const normalized = normalizeJsonValue(value);
+  if (normalized === null) return "null";
+  if (normalized === undefined) return "";
+  if (typeof normalized === "object") return previewJson(normalized);
+  return String(normalized);
+}
+
+function itemCountLabel(value: unknown): string | null {
+  const normalized = normalizeJsonValue(value);
+  if (Array.isArray(normalized)) return `${normalized.length} items total`;
+  if (!normalized || typeof normalized !== "object") return null;
+  const record = normalized as Record<string, unknown>;
+  if (
+    record["item"] &&
+    typeof record["index"] === "number" &&
+    typeof record["total"] === "number"
+  ) {
+    return `${record["index"] + 1}/${record["total"]} item`;
+  }
+  if (record["item"] && typeof record["index"] === "number") return "1 item";
+  if (Array.isArray(record["cases"])) return `${record["cases"].length} items total`;
+  if (Array.isArray(record["results"])) return `${record["results"].length} items total`;
+  if (typeof record["total"] === "number") {
+    return record["total"] === 1 ? "1 item total" : `${record["total"]} items total`;
+  }
+  return null;
+}
+
+function isEvaluationOutput(value: unknown): value is {
+  score: number;
+  passed: boolean;
+  metrics?: unknown[];
+  caseId?: string;
+} {
+  const record = objectRecord(normalizeJsonValue(value));
+  return (
+    Boolean(record) &&
+    typeof record?.["score"] === "number" &&
+    typeof record?.["passed"] === "boolean"
+  );
+}
+
+function draggableVariableProps(path?: string) {
+  if (!path) return {};
+  return {
+    draggable: true,
+    onDragStart: (event: DragEvent<HTMLElement>) => {
+      event.dataTransfer.setData("text/plain", `{{${path}}}`);
+      event.dataTransfer.effectAllowed = "copy";
+    },
+    title: `Drag {{${path}}} into a payload value`,
+  };
+}
+
+function JsonTree({
+  value,
+  depth = 0,
+  path,
+}: {
+  value: unknown;
+  depth?: number;
+  path?: string;
+}) {
+  const normalized = normalizeJsonValue(value);
+  if (normalized === null) {
+    return <span className="text-gray-500">null</span>;
+  }
+  if (typeof normalized === "string") {
+    return <span className="text-emerald-700">{JSON.stringify(normalized)}</span>;
+  }
+  if (typeof normalized === "number" || typeof normalized === "boolean") {
+    return <span className="text-blue-700">{String(normalized)}</span>;
+  }
+  if (Array.isArray(normalized)) {
+    if (normalized.length === 0) return <span className="text-gray-500">[]</span>;
+    return (
+      <div className="space-y-1">
+        <span className="text-gray-500">array[{normalized.length}]</span>
+        <div className="space-y-1 border-l border-gray-200 pl-3">
+          {normalized.slice(0, 30).map((item, index) => (
+            <div key={index} className="grid grid-cols-[34px_minmax(0,1fr)] gap-2">
+              <span
+                className={cn(
+                  "text-right text-gray-400",
+                  path && "cursor-grab hover:text-gray-950",
+                )}
+                {...draggableVariableProps(path ? `${path}.${index}` : undefined)}
+              >
+                {index}
+              </span>
+              <JsonTree
+                value={item}
+                depth={depth + 1}
+                path={path ? `${path}.${index}` : undefined}
+              />
+            </div>
+          ))}
+          {normalized.length > 30 ? (
+            <span className="text-gray-400">+ {normalized.length - 30} more</span>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+  if (normalized && typeof normalized === "object") {
+    const entries = Object.entries(normalized as Record<string, unknown>);
+    if (entries.length === 0) return <span className="text-gray-500">{"{}"}</span>;
+    return (
+      <div className="space-y-1">
+        {entries.slice(0, 60).map(([key, item]) => (
+          <div
+            key={`${depth}-${key}`}
+            className="grid grid-cols-[minmax(92px,34%)_minmax(0,1fr)] gap-3 rounded border border-transparent px-2 py-1 hover:border-gray-200 hover:bg-white"
+          >
+            <span
+              className={cn(
+                "truncate font-semibold text-gray-700",
+                path && "cursor-grab hover:text-gray-950",
+              )}
+              {...draggableVariableProps(path ? `${path}.${key}` : undefined)}
+            >
+              {key}
+            </span>
+            <JsonTree
+              value={item}
+              depth={depth + 1}
+              path={path ? `${path}.${key}` : undefined}
+            />
+          </div>
+        ))}
+        {entries.length > 60 ? (
+          <span className="text-gray-400">+ {entries.length - 60} more fields</span>
+        ) : null}
+      </div>
+    );
+  }
+  return <span>{String(normalized)}</span>;
+}
+
+function DataViewer({
+  value,
+  variablePrefix,
+  error,
+}: {
+  value: unknown;
+  variablePrefix?: string;
+  error?: string;
+}) {
+  const [mode, setMode] = useState<DataViewMode>("json");
+  const normalized = normalizeJsonValue(value);
+  const table = tableRows(normalized);
+  const schema = schemaRows(normalized);
+
+  if (error) {
+    return (
+      <pre className="h-full overflow-auto whitespace-pre-wrap break-words p-4 text-xs leading-5 text-red-700">
+        {error}
+      </pre>
+    );
+  }
+
+  return (
+    <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]">
+      <div className="space-y-3 border-b border-gray-200 bg-white p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-md border border-gray-200 bg-gray-50 p-0.5">
+            {(["json", "table", "schema"] as DataViewMode[]).map((item) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => setMode(item)}
+                className={cn(
+                  "rounded px-2.5 py-1 text-xs font-semibold capitalize",
+                  mode === item
+                    ? "bg-gray-950 text-white"
+                    : "text-gray-600 hover:bg-white hover:text-gray-950",
+                )}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+          <span className="rounded bg-gray-100 px-2 py-1 font-mono text-[11px] text-gray-600">
+            {jsonType(normalized)}
+          </span>
+        </div>
+      </div>
+      <div className="min-h-0 overflow-auto bg-gray-50 p-3 text-left text-xs leading-5 text-gray-800">
+        {mode === "json" ? (
+          <JsonTree value={normalized} path={variablePrefix} />
+        ) : null}
+        {mode === "table" ? (
+          <table className="w-full table-fixed border-separate border-spacing-0 overflow-hidden rounded-md border border-gray-200 bg-white">
+            <thead>
+              <tr>
+                {table.columns.map((column) => (
+                  <th
+                    key={column}
+                    className={cn(
+                      "border-b border-gray-200 bg-gray-100 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500",
+                      variablePrefix && "cursor-grab hover:text-gray-950",
+                    )}
+                    {...draggableVariableProps(
+                      variablePrefix ? `${variablePrefix}.${column}` : undefined,
+                    )}
+                  >
+                    {column}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {table.rows.map((row, index) => (
+                <tr key={index} className="align-top">
+                  {table.columns.map((column) => (
+                    <td
+                      key={column}
+                      className="border-b border-gray-100 px-3 py-2 font-mono text-[11px] text-gray-700"
+                    >
+                      <div className="max-h-28 overflow-auto whitespace-pre-wrap break-words">
+                        {compactCell((row as Record<string, unknown>)[column])}
+                      </div>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
+        {mode === "schema" ? (
+          <table className="w-full table-fixed border-separate border-spacing-0 overflow-hidden rounded-md border border-gray-200 bg-white">
+            <thead>
+              <tr>
+                <th className="w-[68%] border-b border-gray-200 bg-gray-100 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                  Field
+                </th>
+                <th className="border-b border-gray-200 bg-gray-100 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                  Type
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {schema.map((row) => (
+                <tr key={row.field}>
+                  <td
+                    className={cn(
+                      "border-b border-gray-100 px-3 py-2 font-mono text-[11px] text-gray-800",
+                      variablePrefix && "cursor-grab hover:text-gray-950",
+                    )}
+                    {...draggableVariableProps(
+                      variablePrefix ? `${variablePrefix}.${row.field}` : undefined,
+                    )}
+                  >
+                    {row.field}
+                  </td>
+                  <td className="border-b border-gray-100 px-3 py-2 font-mono text-[11px] text-gray-500">
+                    {row.type}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function templateRoot(variable: string) {
+  return variable.split(/[.[\s]/)[0] ?? variable;
+}
+
+function flattenJsonPaths(
+  value: unknown,
+  prefix: string,
+  limit = 28,
+): string[] {
+  const paths: string[] = [];
+  const visit = (current: unknown, path: string, depth: number) => {
+    if (paths.length >= limit || depth > 4) return;
+    if (current === null || current === undefined) return;
+    if (typeof current !== "object") {
+      paths.push(path);
+      return;
+    }
+    if (Array.isArray(current)) {
+      if (current.length === 0) {
+        paths.push(path);
+        return;
+      }
+      visit(current[0], `${path}.0`, depth + 1);
+      return;
+    }
+    const entries = Object.entries(current as Record<string, unknown>);
+    if (entries.length === 0) {
+      paths.push(path);
+      return;
+    }
+    for (const [key, next] of entries) {
+      if (!/^[A-Za-z_$][\w$]*$/.test(key)) continue;
+      visit(next, `${path}.${key}`, depth + 1);
+    }
+  };
+  visit(value, prefix, 0);
+  return paths;
 }
 
 function numberMetadata(
@@ -330,6 +1075,13 @@ export function PipelineBuilder({
 }: PipelineBuilderProps) {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const panRef = useRef<{
+    active: boolean;
+    x: number;
+    y: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
   const datasetOptions = useMemo<DatasetOption[]>(
     () => [
       ...datasets.map((dataset) => datasetOption(dataset, "dataset")),
@@ -341,10 +1093,16 @@ export function PipelineBuilder({
 
   const [pipelineName, setPipelineName] = useState("Untitled pipeline");
   const [projectId, setProjectId] = useState("qwery-core");
+  const [canvasZoom, setCanvasZoom] = useState(1);
   const [nodes, setNodes] = useState<CanvasNode[]>([]);
   const [edges, setEdges] = useState<EvalPipelineEdge[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [connectingFromId, setConnectingFromId] = useState<string | null>(null);
+  const [connectingFromPort, setConnectingFromPort] =
+    useState<EvalPipelineEdge["fromPort"]>("default");
+  const [selectedOutputPorts, setSelectedOutputPorts] = useState<
+    Partial<Record<string, "default" | "loop" | "done">>
+  >({});
   const [createdPipeline, setCreatedPipeline] = useState<EvalPipeline | null>(
     null,
   );
@@ -355,10 +1113,295 @@ export function PipelineBuilder({
   const [running, setRunning] = useState(false);
   const [testingNodeId, setTestingNodeId] = useState<string | null>(null);
   const [nodeTestStates, setNodeTestStates] = useState<
-    Record<string, NodeTestState>
+    Partial<Record<string, NodeTestState>>
   >({});
+  const [workflowNodeStates, setWorkflowNodeStates] = useState<
+    Partial<Record<string, WorkflowNodeState>>
+  >({});
+  const [workflowIterationStates, setWorkflowIterationStates] = useState<
+    Partial<Record<string, WorkflowIterationState[]>>
+  >({});
+  const [selectedIterationIndexes, setSelectedIterationIndexes] = useState<
+    Partial<Record<string, number>>
+  >({});
+  const [logsOpen, setLogsOpen] = useState(true);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [executionLogs, setExecutionLogs] = useState<ExecutionLog[]>([]);
+  const [workspaceView, setWorkspaceView] =
+    useState<PipelineWorkspaceView>("list");
+  const [executionRows, setExecutionRows] = useState<EvalPipelineRunRecord[]>(
+    [],
+  );
+  const [selectedExecutionRunId, setSelectedExecutionRunId] = useState<
+    string | null
+  >(null);
+  const [loadingExecutions, setLoadingExecutions] = useState(false);
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null;
+  const loopBodyIds = useMemo(() => loopBodyNodeIds(nodes, edges), [edges, nodes]);
+  const failedWorkflowNodeIds = new Set(
+    Object.entries(workflowNodeStates)
+      .filter(([, state]) => state?.status === "error")
+      .map(([nodeId]) => nodeId),
+  );
+  const pipelineNameById = useMemo(
+    () => new Map(pipelines.map((pipeline) => [pipeline.id, pipeline.name])),
+    [pipelines],
+  );
+
+  async function createWorkflow() {
+    const name = "Untitled workflow";
+    const triggerNode: CanvasNode = {
+      id: `trigger-${Date.now()}`,
+      type: "trigger",
+      label: "Trigger workflow",
+      x: 120,
+      y: 160,
+      config: {},
+    };
+    setSaving(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const pipeline = await createEvalPipeline({
+        projectId: "qwery-core",
+        name,
+        description: "No-code visual pipeline created from the qwery-eval canvas.",
+        nodes: [triggerNode],
+        edges: [],
+      });
+      setPipelineName(pipeline.name);
+      setProjectId(pipeline.projectId);
+      setNodes(pipelineToCanvasNodes(pipeline));
+      setEdges(pipeline.edges);
+      setSelectedNodeId(pipeline.nodes[0]?.id ?? null);
+      setConnectingFromId(null);
+      setCreatedPipeline(pipeline);
+      setRunResult(null);
+      setStatus("Workflow created.");
+      setError(null);
+      setNodeTestStates({});
+      setWorkflowNodeStates({});
+      setWorkflowIterationStates({});
+      setSelectedIterationIndexes({});
+      setExecutionLogs([]);
+      setWorkspaceView("editor");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create workflow.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function resetEditor() {
+    setPipelineName("Untitled workflow");
+    setProjectId("qwery-core");
+    setNodes([]);
+    setEdges([]);
+    setSelectedNodeId(null);
+    setConnectingFromId(null);
+    setConnectingFromPort("default");
+    setCreatedPipeline(null);
+    setRunResult(null);
+    setStatus(null);
+    setError(null);
+    setNodeTestStates({});
+    setWorkflowNodeStates({});
+    setWorkflowIterationStates({});
+    setSelectedIterationIndexes({});
+    setExecutionLogs([]);
+    setWorkspaceView("editor");
+  }
+
+  function openPipeline(pipeline: EvalPipeline) {
+    setPipelineName(pipeline.name);
+    setProjectId(pipeline.projectId);
+    setNodes(pipelineToCanvasNodes(pipeline));
+    setEdges(pipeline.edges);
+    setSelectedNodeId(null);
+    setConnectingFromId(null);
+    setCreatedPipeline(pipeline);
+    setRunResult(null);
+    setStatus(null);
+    setError(null);
+    setNodeTestStates({});
+    setWorkflowNodeStates({});
+    setWorkflowIterationStates({});
+    setSelectedIterationIndexes({});
+    setExecutionLogs([]);
+    setWorkspaceView("editor");
+  }
+
+  async function openExecutions(pipeline?: EvalPipeline) {
+    if (pipeline) {
+      openPipeline(pipeline);
+    }
+    setWorkspaceView("executions");
+    setLoadingExecutions(true);
+    setError(null);
+    try {
+      const rows = await fetchEvalPipelineRuns(pipeline?.id);
+      setExecutionRows(rows);
+      setSelectedExecutionRunId((current) =>
+        current && rows.some((row) => row.runId === current)
+          ? current
+          : rows[0]?.runId ?? null,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load executions.");
+      setExecutionRows([]);
+      setSelectedExecutionRunId(null);
+    } finally {
+      setLoadingExecutions(false);
+    }
+  }
+
+  function appendLog(message: string, level: ExecutionLog["level"] = "info") {
+    setExecutionLogs((current) => [
+      ...current,
+      {
+        id: `${Date.now()}-${current.length}`,
+        at: new Date().toLocaleTimeString(),
+        level,
+        message,
+      },
+    ]);
+  }
+
+  function setWorkflowNodeState(nodeId: string, state: WorkflowNodeState) {
+    setWorkflowNodeStates((current) => ({
+      ...current,
+      [nodeId]: {
+        ...current[nodeId],
+        ...state,
+        outputs: {
+          ...current[nodeId]?.outputs,
+          ...state.outputs,
+        },
+      },
+    }));
+  }
+
+  function setWorkflowIterationState(
+    nodeId: string,
+    state: WorkflowIterationState,
+  ) {
+    setWorkflowIterationStates((current) => {
+      const currentRows = current[nodeId] ?? [];
+      const existing = currentRows.find(
+        (row) => row.iteration.index === state.iteration.index,
+      );
+      const nextRow: WorkflowIterationState = {
+        ...existing,
+        ...state,
+        outputs: {
+          ...existing?.outputs,
+          ...state.outputs,
+        },
+      };
+      const nextRows = [
+        ...currentRows.filter(
+          (row) => row.iteration.index !== state.iteration.index,
+        ),
+        nextRow,
+      ].sort((a, b) => a.iteration.index - b.iteration.index);
+      return {
+        ...current,
+        [nodeId]: nextRows,
+      };
+    });
+    setSelectedIterationIndexes((current) =>
+      current[nodeId] === undefined
+        ? { ...current, [nodeId]: state.iteration.index }
+        : current,
+    );
+  }
+
+  function markWorkflowNodeFailed(
+    nodeId: string,
+    errorMessage: string,
+  ) {
+    setWorkflowNodeStates((current) => {
+      return {
+        ...current,
+        [nodeId]: {
+          ...current[nodeId],
+          status: "error",
+          error: errorMessage,
+        },
+      };
+    });
+  }
+
+  function upstreamNodeOutputs(nodeId: string) {
+    return edges
+      .filter((edge) => edge.to === nodeId)
+      .map((edge) => {
+        const node = nodes.find((item) => item.id === edge.from);
+        const state = workflowNodeStates[edge.from] ?? nodeTestStates[edge.from];
+        const output =
+          workflowNodeStates[edge.from]?.outputs?.[edge.fromPort ?? "default"] ??
+          state?.output;
+        return {
+          edgeId: edge.id,
+          node,
+          state: state
+            ? {
+                ...state,
+                ...(output !== undefined
+                  ? { output: normalizeNodeInputPreview(output) }
+                  : {}),
+              }
+            : state,
+        };
+      });
+  }
+
+  function evaluationOutputs() {
+    const rows: Array<{
+      id: string;
+      label: string;
+      output: {
+        score: number;
+        passed: boolean;
+        metrics?: unknown[];
+        caseId?: string;
+      };
+    }> = [];
+
+    for (const node of nodes) {
+      const state = workflowNodeStates[node.id];
+      const candidates = [
+        state?.output,
+        state?.outputs?.default,
+        state?.outputs?.done,
+        state?.outputs?.loop,
+      ];
+      for (const candidate of candidates) {
+        if (isEvaluationOutput(candidate)) {
+          rows.push({
+            id: `${node.id}-${rows.length}`,
+            label: node.label,
+            output: candidate,
+          });
+        }
+        const record = objectRecord(normalizeJsonValue(candidate));
+        const results = record?.["results"];
+        if (Array.isArray(results)) {
+          results.forEach((result, index) => {
+            if (!isEvaluationOutput(result)) return;
+            rows.push({
+              id: `${node.id}-${index}-${rows.length}`,
+              label: node.label,
+              output: result,
+            });
+          });
+        }
+      }
+    }
+
+    return rows;
+  }
 
   function selectedBenchmarkDefinition(node: CanvasNode) {
     const benchmarkId = node.config["benchmarkId"];
@@ -393,6 +1436,14 @@ export function PipelineBuilder({
       if (filter.id === "split") continue;
       const value = node.config[filter.id];
       if (filter.type === "text") {
+        if (filter.requestKey === "limit") {
+          const limit = Number(value);
+          if (Number.isFinite(limit) && limit > 0) {
+            requestBody[filter.requestKey] = Math.floor(limit);
+            labelParts.push(`limit-${Math.floor(limit)}`);
+          }
+          continue;
+        }
         const values = csvValues(value);
         if (values.length === 0) continue;
         requestBody[filter.requestKey] = values;
@@ -413,6 +1464,16 @@ export function PipelineBuilder({
     return { split, requestBody, labelParts };
   }
 
+  function benchmarkImportRequestIsCurrent(
+    node: CanvasNode,
+    benchmark: EvalBenchmarkDefinition,
+  ) {
+    return (
+      JSON.stringify(node.config["importRequest"] ?? null) ===
+      JSON.stringify(benchmarkImportFilters(node, benchmark).requestBody)
+    );
+  }
+
   async function importBackendBenchmarkDataset(
     nodeList: CanvasNode[],
     benchmarkNode: CanvasNode,
@@ -425,12 +1486,17 @@ export function PipelineBuilder({
     const filters = benchmarkImportFilters(benchmarkNode, benchmark);
     const datasetName = `benchmark-${benchmark.id}-${filters.labelParts.join("-")}`;
     setStatus(`Importing ${benchmark.name} benchmark...`);
+    appendLog(`Importing ${benchmark.name} into ${datasetName}.`);
     const imported = await importEvalBenchmark(benchmark.id, {
       projectId: projectId.trim() || "qwery-core",
       datasetName,
       appendBenchmarkFile: true,
       ...filters.requestBody,
     });
+    appendLog(
+      `Imported ${imported.imported} rows from ${benchmark.name}.`,
+      "success",
+    );
 
     const nextNodes = nodeList.map((node) =>
       node.id === benchmarkNode.id
@@ -442,12 +1508,12 @@ export function PipelineBuilder({
               datasetId: imported.dataset.id,
               importedDatasetName: imported.dataset.name,
               importedRows: imported.imported,
+              importRequest: filters.requestBody,
             },
           }
         : node,
     );
     setNodes(nextNodes);
-    setCreatedPipeline(null);
     return { nodes: nextNodes, datasetId: imported.dataset.id };
   }
 
@@ -463,9 +1529,7 @@ export function PipelineBuilder({
     };
     setNodes((current) => [...current, node]);
     setSelectedNodeId(id);
-    setCreatedPipeline(null);
     setRunResult(null);
-    setNodeTestStates({});
   }
 
   function onPaletteDragStart(event: DragEvent, type: EvalPipelineNodeType) {
@@ -474,15 +1538,31 @@ export function PipelineBuilder({
 
   function onCanvasDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
+    const connectionFromId = event.dataTransfer.getData(
+      "application/qwery-connection-from",
+    );
+    if (connectionFromId) {
+      setConnectingFromId(null);
+      setConnectingFromPort("default");
+      return;
+    }
     const existingNodeId = event.dataTransfer.getData(
       "application/qwery-existing-node",
     );
     const rect = canvasRef.current?.getBoundingClientRect();
-    const x = Math.max(16, event.clientX - (rect?.left ?? 0) - 96);
-    const y = Math.max(16, event.clientY - (rect?.top ?? 0) - 32);
+    const scrollLeft = canvasRef.current?.scrollLeft ?? 0;
+    const scrollTop = canvasRef.current?.scrollTop ?? 0;
+    const x = Math.max(
+      16,
+      (event.clientX - (rect?.left ?? 0) + scrollLeft) / canvasZoom - 96,
+    );
+    const y = Math.max(
+      16,
+      (event.clientY - (rect?.top ?? 0) + scrollTop) / canvasZoom - 32,
+    );
 
     if (existingNodeId) {
-      updateNode(existingNodeId, { x, y });
+      moveNode(existingNodeId, x, y);
       return;
     }
 
@@ -499,9 +1579,19 @@ export function PipelineBuilder({
         node.id === nodeId ? { ...node, ...patch } : node,
       ),
     );
-    setCreatedPipeline(null);
     setRunResult(null);
-    setNodeTestStates({});
+    setNodeTestStates((current) => {
+      const { [nodeId]: _removed, ...rest } = current;
+      return rest;
+    });
+  }
+
+  function moveNode(nodeId: string, x: number, y: number) {
+    setNodes((current) =>
+      current.map((node) =>
+        node.id === nodeId ? { ...node, x, y } : node,
+      ),
+    );
   }
 
   function updateNodeConfig(nodeId: string, config: Record<string, unknown>) {
@@ -510,9 +1600,11 @@ export function PipelineBuilder({
         node.id === nodeId ? { ...node, config } : node,
       ),
     );
-    setCreatedPipeline(null);
     setRunResult(null);
-    setNodeTestStates({});
+    setNodeTestStates((current) => {
+      const { [nodeId]: _removed, ...rest } = current;
+      return rest;
+    });
   }
 
   function deleteNode(nodeId: string) {
@@ -522,12 +1614,48 @@ export function PipelineBuilder({
     );
     setSelectedNodeId((current) => (current === nodeId ? null : current));
     setConnectingFromId((current) => (current === nodeId ? null : current));
-    setCreatedPipeline(null);
+    setConnectingFromPort("default");
+    setNodeTestStates((current) => {
+      const { [nodeId]: _removed, ...rest } = current;
+      return rest;
+    });
     setRunResult(null);
   }
 
-  function startConnection(nodeId: string) {
+  function startConnection(
+    nodeId: string,
+    fromPort: EvalPipelineEdge["fromPort"] = "default",
+  ) {
     setConnectingFromId((current) => (current === nodeId ? null : nodeId));
+    setConnectingFromPort(fromPort);
+  }
+
+  function addEdge(
+    from: string,
+    to: string,
+    fromPort: EvalPipelineEdge["fromPort"] = "default",
+  ) {
+    if (!from || from === to) return;
+    const id = `${from}-${fromPort ?? "default"}-${to}`;
+    setEdges((current) =>
+      current.some(
+        (edge) =>
+          edge.from === from &&
+          edge.to === to &&
+          (edge.fromPort ?? "default") === (fromPort ?? "default"),
+      )
+        ? current
+        : [
+            ...current,
+            {
+              id,
+              from,
+              to,
+              fromPort: fromPort ?? "default",
+            },
+          ],
+    );
+    setRunResult(null);
   }
 
   function finishConnection(nodeId: string) {
@@ -535,52 +1663,93 @@ export function PipelineBuilder({
       setConnectingFromId(null);
       return;
     }
-    const id = `${connectingFromId}-${nodeId}`;
-    setEdges((current) =>
-      current.some((edge) => edge.from === connectingFromId && edge.to === nodeId)
-        ? current
-        : [...current, { id, from: connectingFromId, to: nodeId }],
-    );
+    addEdge(connectingFromId, nodeId, connectingFromPort ?? "default");
     setConnectingFromId(null);
-    setCreatedPipeline(null);
-    setRunResult(null);
+    setConnectingFromPort("default");
   }
 
   function removeEdge(edgeId: string | undefined) {
     setEdges((current) => current.filter((edge) => edge.id !== edgeId));
-    setCreatedPipeline(null);
     setRunResult(null);
   }
 
-  function validateGraph(nodeList = nodes) {
-    const datasetNode =
-      nodeList.find((node) => node.type === "dataset") ??
-      nodeList.find((node) => node.type === "benchmark");
-    const connectorNode = nodeList.find((node) => node.type === "connector");
-    const codeNode = nodeList.find((node) => node.type === "code");
-    const evaluatorNode = nodeList.find((node) => node.type === "evaluator");
-    const aggregatorNode = nodeList.find((node) => node.type === "aggregator");
+  function startCanvasPan(event: MouseEvent<HTMLDivElement>) {
+    if (event.button !== 0 || event.target !== event.currentTarget) return;
+    panRef.current = {
+      active: true,
+      x: event.clientX,
+      y: event.clientY,
+      scrollLeft: event.currentTarget.scrollLeft,
+      scrollTop: event.currentTarget.scrollTop,
+    };
+    event.currentTarget.style.cursor = "grabbing";
+  }
 
-    if (!datasetNode) throw new Error("Drop a dataset or benchmark node.");
-    if (!connectorNode) throw new Error("Drop an AI connector node.");
-    if (!evaluatorNode) throw new Error("Drop an evaluator node.");
-    if (!aggregatorNode) throw new Error("Drop an aggregator node.");
+  function moveCanvasPan(event: MouseEvent<HTMLDivElement>) {
+    const pan = panRef.current;
+    if (!pan?.active || !canvasRef.current) return;
+    canvasRef.current.scrollLeft = pan.scrollLeft - (event.clientX - pan.x);
+    canvasRef.current.scrollTop = pan.scrollTop - (event.clientY - pan.y);
+  }
+
+  function stopCanvasPan(event?: MouseEvent<HTMLDivElement>) {
+    panRef.current = null;
+    if (event?.currentTarget) {
+      event.currentTarget.style.cursor = "";
+    }
+  }
+
+  function validateGraph(nodeList = nodes) {
+    if (nodeList.length === 0) throw new Error("Create a workflow first.");
+    const runnableNodes = triggerReachableNodes(nodeList, edges);
+    if (runnableNodes.length === 0) {
+      throw new Error("Connect nodes to a Trigger workflow node before executing.");
+    }
+    const datasetNode =
+      runnableNodes.find((node) => node.type === "dataset") ??
+      runnableNodes.find((node) => node.type === "benchmark");
+    const connectorNode = runnableNodes.find((node) => node.type === "connector");
+    const evaluatorNode = runnableNodes.find((node) => node.type === "evaluator");
+    const aggregatorNode = runnableNodes.find((node) => node.type === "aggregator");
+
     const hasDatasetId =
+      datasetNode &&
       typeof datasetNode.config["datasetId"] === "string" &&
       datasetNode.config["datasetId"].length > 0;
     const hasBackendBenchmark =
-      datasetNode.type === "benchmark" &&
+      datasetNode?.type === "benchmark" &&
       typeof datasetNode.config["benchmarkId"] === "string";
-    if (!hasDatasetId && !hasBackendBenchmark) {
+    if (datasetNode && !hasDatasetId && !hasBackendBenchmark) {
       throw new Error("Configure the dataset or benchmark node.");
     }
-    if (typeof connectorNode.config["connectorId"] !== "string") {
+    if (connectorNode && typeof connectorNode.config["connectorId"] !== "string") {
       throw new Error("Configure the connector node.");
     }
-    if (!codeNode) {
-      throw new Error("Drop a Code node to transform benchmark data.");
+    if (connectorNode) {
+      const connector = connectors.find(
+        (item) => item.id === connectorNode.config["connectorId"],
+      );
+      const payloadVariables = templateVariables(
+        payloadTextFromNode(connectorNode, connector),
+      );
+      const invalidVariables = payloadVariables.filter(
+        (variable) => !["input", "inputs"].includes(templateRoot(variable)),
+      );
+      if (invalidVariables.length > 0) {
+        throw new Error(
+          `Connector payload can only use connected input variables: ${invalidVariables
+            .map((variable) => `{{${variable}}}`)
+            .join(", ")}.`,
+        );
+      }
+      const hasIncomingConnection = edges.some((edge) => edge.to === connectorNode.id);
+      if (payloadVariables.length > 0 && !hasIncomingConnection) {
+        throw new Error(
+          "Connect a previous node before using input variables in the connector payload.",
+        );
+      }
     }
-    if (asMetrics(evaluatorNode.config).length === 0) {
+    if (evaluatorNode && evaluatorMetricCount(evaluatorNode.config) === 0) {
       throw new Error("Configure at least one evaluator metric.");
     }
 
@@ -599,6 +1768,8 @@ export function PipelineBuilder({
           id: node.id,
           type: node.type,
           label: node.label,
+          x: node.x,
+          y: node.y,
           config: node.config,
         };
       }
@@ -617,6 +1788,8 @@ export function PipelineBuilder({
         id: node.id,
         type: node.type,
         label: node.label,
+        x: node.x,
+        y: node.y,
         config: {
           ...config,
           payloadTemplate,
@@ -642,14 +1815,23 @@ export function PipelineBuilder({
     setSaving(true);
     setError(null);
     setStatus(null);
+    appendLog(createdPipeline ? "Saving pipeline definition." : "Creating pipeline definition.");
     try {
       const { graph: _graph, ...input } = buildPipelineInput();
-      const pipeline = await createEvalPipeline(input);
+      const pipeline = createdPipeline
+        ? await updateEvalPipeline(createdPipeline.id, input)
+        : await createEvalPipeline(input);
       setCreatedPipeline(pipeline);
-      setStatus("Pipeline created.");
+      setStatus(createdPipeline ? "Pipeline saved." : "Pipeline created.");
+      appendLog(
+        `${createdPipeline ? "Saved" : "Created"} pipeline: ${pipeline.name}.`,
+        "success",
+      );
       return pipeline;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create pipeline.");
+      const message = err instanceof Error ? err.message : "Failed to create pipeline.";
+      setError(message);
+      appendLog(message, "error");
       return null;
     } finally {
       setSaving(false);
@@ -658,19 +1840,43 @@ export function PipelineBuilder({
 
   async function prepareNodesForRun() {
     const graph = validateGraph();
-    const existingDatasetId = graph.datasetNode.config["datasetId"];
-    if (typeof existingDatasetId === "string" && existingDatasetId.length > 0) {
+    const existingDatasetId = graph.datasetNode?.config["datasetId"];
+    const benchmark =
+      graph.datasetNode?.type === "benchmark"
+        ? selectedBenchmarkDefinition(graph.datasetNode)
+        : undefined;
+    const importedBenchmarkIsCurrent =
+      graph.datasetNode?.type !== "benchmark" ||
+      !benchmark ||
+      benchmarkImportRequestIsCurrent(graph.datasetNode, benchmark);
+    if (
+      typeof existingDatasetId === "string" &&
+      existingDatasetId.length > 0 &&
+      importedBenchmarkIsCurrent
+    ) {
       return { nodes, datasetId: existingDatasetId, graph };
     }
 
     if (
+      !graph.datasetNode ||
       graph.datasetNode.type !== "benchmark" ||
       typeof graph.datasetNode.config["benchmarkId"] !== "string"
     ) {
-      throw new Error("Configure the benchmark node.");
+      return { nodes, datasetId: undefined, graph };
     }
 
+    setWorkflowNodeState(graph.datasetNode.id, { status: "running" });
+    appendLog(`Running node "${graph.datasetNode.label}".`);
     const imported = await importBackendBenchmarkDataset(nodes, graph.datasetNode);
+    setWorkflowNodeState(graph.datasetNode.id, {
+      status: "success",
+      output: {
+        datasetId: imported.datasetId,
+        datasetName:
+          imported.nodes.find((node) => node.id === graph.datasetNode?.id)
+            ?.config["importedDatasetName"] ?? graph.datasetNode.label,
+      },
+    });
     const nextNodes = imported.nodes;
     return {
       nodes: nextNodes,
@@ -684,7 +1890,13 @@ export function PipelineBuilder({
     benchmarkNode: CanvasNode,
   ) {
     const existingDatasetId = benchmarkNode.config["datasetId"];
-    if (typeof existingDatasetId === "string" && existingDatasetId.length > 0) {
+    const benchmark = selectedBenchmarkDefinition(benchmarkNode);
+    if (
+      typeof existingDatasetId === "string" &&
+      existingDatasetId.length > 0 &&
+      benchmark &&
+      benchmarkImportRequestIsCurrent(benchmarkNode, benchmark)
+    ) {
       return { nodes: nodeList, datasetId: existingDatasetId };
     }
 
@@ -700,6 +1912,7 @@ export function PipelineBuilder({
     setTestingNodeId(selectedNode.id);
     setError(null);
     setStatus(null);
+    appendLog(`Testing node "${selectedNode.label}".`);
     try {
       let testNodes = nodes;
       let datasetId =
@@ -742,6 +1955,12 @@ export function PipelineBuilder({
           ? "Node test completed."
           : "Node test failed.",
       );
+      appendLog(
+        result.status === "success"
+          ? `Node "${selectedNode.label}" test completed.`
+          : `Node "${selectedNode.label}" test failed.`,
+        result.status === "success" ? "success" : "error",
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : "Node test failed.";
       setNodeTestStates((current) => ({
@@ -753,6 +1972,7 @@ export function PipelineBuilder({
         },
       }));
       setError(message);
+      appendLog(message, "error");
     } finally {
       setTestingNodeId(null);
     }
@@ -761,37 +1981,154 @@ export function PipelineBuilder({
   async function saveAndRunPipeline() {
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
+    let runnableNodes: CanvasNode[] = [];
+    let currentRunningNodeId: string | null = null;
     setRunning(true);
     setError(null);
     setStatus(null);
     setRunResult(null);
+    setWorkflowNodeStates({});
+    setWorkflowIterationStates({});
+    setSelectedIterationIndexes({});
+    appendLog("Starting workflow execution.");
     try {
+      if (!createdPipeline) {
+        throw new Error("Create workflow before executing it.");
+      }
+      runnableNodes = triggerRunnableNodes(nodes, edges);
+      if (runnableNodes.length > 0) {
+        currentRunningNodeId = runnableNodes[0].id;
+        setWorkflowNodeState(runnableNodes[0].id, { status: "running" });
+        appendLog(`Running node "${runnableNodes[0].label}".`);
+        if (runnableNodes[0].type === "trigger") {
+          setWorkflowNodeState(runnableNodes[0].id, {
+            status: "success",
+            output: {
+              workflowId: createdPipeline.id,
+              workflowName: createdPipeline.name,
+              triggeredAt: new Date().toISOString(),
+            },
+          });
+          currentRunningNodeId = null;
+        }
+      }
       const prepared = await prepareNodesForRun();
+      runnableNodes = triggerRunnableNodes(prepared.nodes, edges);
+      if (runnableNodes.length === 0) {
+        throw new Error("Connect nodes to a Trigger workflow node before executing.");
+      }
+      appendLog("Prepared workflow execution.");
       const graph = prepared.graph;
       const { graph: _graph, ...input } = buildPipelineInput(prepared.nodes);
-      const pipeline =
-        createdPipeline && prepared.nodes === nodes
-          ? createdPipeline
-          : await createEvalPipeline(input);
+      const pipeline = await updateEvalPipeline(createdPipeline.id, input);
       if (!pipeline) return;
-      const result = await runEvalPipeline(pipeline.id, {
-        datasetId: prepared.datasetId,
-        connectorId: String(graph.connectorNode.config["connectorId"]),
+      setCreatedPipeline(pipeline);
+      appendLog(`Running pipeline "${pipeline.name}".`);
+      const result = await runEvalPipelineStream(pipeline.id, {
+        ...(prepared.datasetId ? { datasetId: prepared.datasetId } : {}),
+        ...(typeof graph.connectorNode?.config["connectorId"] === "string"
+          ? { connectorId: graph.connectorNode.config["connectorId"] }
+          : {}),
         agentVersion:
-          typeof graph.evaluatorNode.config["agentVersion"] === "string"
+          typeof graph.evaluatorNode?.config["agentVersion"] === "string"
             ? graph.evaluatorNode.config["agentVersion"]
             : "visual-pipeline-v1",
-        metrics: {
-          overall: asMetrics(graph.evaluatorNode.config),
-        },
+        metrics: graph.evaluatorNode
+          ? asMetricsByCategory(graph.evaluatorNode.config)
+          : { overall: ["task_completion"] },
+      }, (event) => {
+        if (event.type === "node") {
+          const node = runnableNodes.find((item) => item.id === event.nodeId);
+          currentRunningNodeId =
+            event.status === "running" ? event.nodeId : currentRunningNodeId;
+          setWorkflowNodeState(event.nodeId, {
+            status: event.status,
+            error: event.error,
+            ...(event.output !== undefined ? { output: event.output } : {}),
+            ...(event.output !== undefined
+              ? {
+                  outputs: {
+                    [event.port ?? "default"]: event.output,
+                  },
+                }
+              : {}),
+            ...(event.exampleId ? { exampleId: event.exampleId } : {}),
+            ...(event.iteration ? { iteration: event.iteration } : {}),
+          });
+          if (event.iteration) {
+            setWorkflowIterationState(event.nodeId, {
+              status: event.status,
+              error: event.error,
+              iteration: event.iteration,
+              ...(event.output !== undefined ? { output: event.output } : {}),
+              ...(event.output !== undefined
+                ? {
+                    outputs: {
+                      [event.port ?? "default"]: event.output,
+                    },
+                  }
+                : {}),
+              ...(event.exampleId ? { exampleId: event.exampleId } : {}),
+            });
+          }
+          if (event.status !== "running" && currentRunningNodeId === event.nodeId) {
+            currentRunningNodeId = null;
+          }
+          appendLog(
+            event.status === "running"
+              ? `Running node "${node?.label ?? event.nodeId}"${
+                  event.iteration
+                    ? ` (${event.iteration.index + 1}/${event.iteration.total})`
+                    : ""
+                }.`
+              : event.status === "success"
+                ? `Node "${node?.label ?? event.nodeId}" succeeded${
+                    event.iteration
+                      ? ` (${event.iteration.index + 1}/${event.iteration.total})`
+                      : ""
+                  }.`
+                : `Node "${node?.label ?? event.nodeId}" failed: ${event.error ?? "Unknown error"}.`,
+            event.status === "error" ? "error" : "info",
+          );
+          if (event.status === "error") {
+            markWorkflowNodeFailed(
+              event.nodeId,
+              event.error ?? "Workflow node failed.",
+            );
+          }
+        }
       }, { signal: abortController.signal });
       setRunResult(result);
-      setStatus("Pipeline run completed.");
+      setWorkflowNodeStates((current) => {
+        const next = { ...current };
+        for (const node of runnableNodes) {
+          if (!next[node.id]) {
+            next[node.id] = { status: "success" };
+          }
+        }
+        return next;
+      });
+      if (result.execution.failed > 0) {
+        setStatus(null);
+        setError(`Pipeline run failed: ${result.execution.failed} node error(s).`);
+      } else {
+        setStatus("Pipeline run completed.");
+      }
+      appendLog(
+        `Workflow completed: ${result.execution.passed} passed, ${result.execution.failed} failed.`,
+        result.execution.failed > 0 ? "error" : "success",
+      );
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         setStatus("Pipeline run stopped.");
+        appendLog("Workflow run stopped.", "info");
       } else {
-        setError(err instanceof Error ? err.message : "Pipeline run failed.");
+        const message = err instanceof Error ? err.message : "Pipeline run failed.";
+        if (currentRunningNodeId) {
+          markWorkflowNodeFailed(currentRunningNodeId, message);
+        }
+        setError(message);
+        appendLog(message, "error");
       }
     } finally {
       if (abortControllerRef.current === abortController) {
@@ -804,6 +2141,7 @@ export function PipelineBuilder({
   function stopPipelineRun() {
     abortControllerRef.current?.abort();
     setStatus("Stopping pipeline run...");
+    appendLog("Stopping workflow run.");
   }
 
   function renderNodeConfig() {
@@ -916,6 +2254,10 @@ export function PipelineBuilder({
                             config: {
                               ...selectedNode.config,
                               [filter.id]: event.target.value,
+                              datasetId: undefined,
+                              importedDatasetName: undefined,
+                              importedRows: undefined,
+                              importRequest: undefined,
                             },
                           })
                         }
@@ -935,6 +2277,10 @@ export function PipelineBuilder({
                           config: {
                             ...selectedNode.config,
                             [filter.id]: event.target.value,
+                            datasetId: undefined,
+                            importedDatasetName: undefined,
+                            importedRows: undefined,
+                            importRequest: undefined,
                           },
                         })
                       }
@@ -1000,11 +2346,83 @@ export function PipelineBuilder({
       );
     }
 
+    if (selectedNode.type === "trigger") {
+      return (
+        <div className="space-y-4">
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-gray-700">Name</span>
+            <Input
+              value={selectedNode.label}
+              onChange={(event) =>
+                updateNode(selectedNode.id, { label: event.target.value })
+              }
+            />
+          </label>
+          <div className="rounded-md border border-gray-200 bg-gray-50 p-3 text-sm text-gray-600">
+            Trigger nodes start workflow execution and provide a small trigger
+            payload to connected nodes.
+          </div>
+        </div>
+      );
+    }
+
+    if (selectedNode.type === "loop") {
+      return (
+        <div className="space-y-4">
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-gray-700">Name</span>
+            <Input
+              value={selectedNode.label}
+              onChange={(event) =>
+                updateNode(selectedNode.id, { label: event.target.value })
+              }
+            />
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-gray-700">Items path</span>
+            <Input
+              value={String(selectedNode.config["itemsPath"] ?? "input.cases")}
+              onChange={(event) =>
+                updateNodeConfig(selectedNode.id, {
+                  ...selectedNode.config,
+                  itemsPath: event.target.value,
+                })
+              }
+              placeholder="input.cases"
+            />
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-gray-700">
+              Max items
+            </span>
+            <Input
+              type="number"
+              min={0}
+              value={String(selectedNode.config["maxItems"] ?? 0)}
+              onChange={(event) =>
+                updateNodeConfig(selectedNode.id, {
+                  ...selectedNode.config,
+                  maxItems: Number(event.target.value),
+                })
+              }
+            />
+          </label>
+          <div className="rounded-md border border-gray-200 bg-gray-50 p-3 text-sm text-gray-600">
+            Use the loop output for per-case nodes and the done output for
+            aggregation.
+          </div>
+        </div>
+      );
+    }
+
     if (selectedNode.type === "connector") {
       const connector = connectors.find(
         (item) => item.id === selectedNode.config["connectorId"],
       );
       const payloadTemplateText = payloadTextFromNode(selectedNode, connector);
+      const invalidTemplateVariables = templateVariables(payloadTemplateText).filter(
+        (variable) => !["input", "inputs"].includes(templateRoot(variable)),
+      );
       return (
         <div className="space-y-4">
           <label className="space-y-1.5">
@@ -1032,7 +2450,10 @@ export function PipelineBuilder({
                     ...selectedNode.config,
                     connectorId: event.target.value,
                     responsePath: next?.config.responsePath ?? null,
-                    timeoutMs: next?.config.timeoutMs,
+                    timeoutMs: Math.max(
+                      next?.config.timeoutMs ?? 0,
+                      DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS,
+                    ),
                     retries: next?.config.retries,
                     payloadTemplateText:
                       selectedNode.config["payloadTemplateText"] ??
@@ -1072,25 +2493,56 @@ export function PipelineBuilder({
               placeholder="results.0.answer"
             />
           </label>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1.5">
               <span className="text-sm font-medium text-gray-700">
-                Payload template
+                Timeout ms
               </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() =>
+              <Input
+                type="number"
+                min={1000}
+                max={900000}
+                value={String(
+                  selectedNode.config["timeoutMs"] ??
+                    Math.max(
+                      connector?.config.timeoutMs ?? 0,
+                      DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS,
+                    ),
+                )}
+                onChange={(event) =>
                   updateNodeConfig(selectedNode.id, {
                     ...selectedNode.config,
-                    payloadTemplateText: DEFAULT_BIRD_PAYLOAD,
+                    timeoutMs: Number(event.target.value),
                   })
                 }
-              >
-                BIRD mapping
-              </Button>
-            </div>
+              />
+            </label>
+            <label className="space-y-1.5">
+              <span className="text-sm font-medium text-gray-700">
+                Retries
+              </span>
+              <Input
+                type="number"
+                min={0}
+                max={5}
+                value={String(
+                  selectedNode.config["retries"] ??
+                    connector?.config.retries ??
+                    0,
+                )}
+                onChange={(event) =>
+                  updateNodeConfig(selectedNode.id, {
+                    ...selectedNode.config,
+                    retries: Number(event.target.value),
+                  })
+                }
+              />
+            </label>
+          </div>
+          <div className="space-y-2">
+            <span className="text-sm font-medium text-gray-700">
+              Payload template
+            </span>
             <textarea
               value={payloadTemplateText}
               onChange={(event) =>
@@ -1099,35 +2551,53 @@ export function PipelineBuilder({
                   payloadTemplateText: event.target.value,
                 })
               }
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                const token = event.dataTransfer.getData("text/plain");
+                if (!token) return;
+                const target = event.currentTarget;
+                const start = target.selectionStart;
+                const end = target.selectionEnd;
+                updateNodeConfig(selectedNode.id, {
+                  ...selectedNode.config,
+                  payloadTemplateText:
+                    payloadTemplateText.slice(0, start) +
+                    token +
+                    payloadTemplateText.slice(end),
+                });
+              }}
               spellCheck={false}
-              className="min-h-[260px] w-full resize-y rounded-md border border-gray-300 bg-white px-3 py-2 font-mono text-xs leading-5 text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+              className={cn(
+                "min-h-[300px] w-full resize-y rounded-md border bg-white px-3 py-2 font-mono text-xs leading-5 text-gray-900 focus-visible:outline-none focus-visible:ring-2",
+                invalidTemplateVariables.length > 0
+                  ? "border-red-300 focus-visible:ring-red-200"
+                  : "border-gray-300 focus-visible:ring-gray-300",
+              )}
             />
-            <div className="rounded-md border border-blue-100 bg-blue-50 p-3 text-xs leading-5 text-blue-900">
-              Available row variables include{" "}
-              <code>{"{{benchmark.question}}"}</code>,{" "}
-              <code>{"{{benchmark.databaseId}}"}</code>,{" "}
-              <code>{"{{benchmark.sqlitePath}}"}</code>,{" "}
-              <code>{"{{benchmark.split}}"}</code>,{" "}
-              <code>{"{{benchmark.evidence}}"}</code>,{" "}
-              <code>{"{{benchmark.goldenSql}}"}</code>,{" "}
-              <code>{"{{code.datasources}}"}</code>,{" "}
-              <code>{"{{code.datasource}}"}</code>,{" "}
-              <code>{"{{input.question}}"}</code>, and{" "}
-              <code>{"{{metadata.birdDbId}}"}</code>.
-            </div>
+            {invalidTemplateVariables.length > 0 ? (
+              <div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs leading-5 text-red-700">
+                Connector templates can only use connected input variables. Remove{" "}
+                {invalidTemplateVariables.map((variable, index) => (
+                  <span key={variable}>
+                    {index > 0 ? ", " : ""}
+                    <code>{`{{${variable}}}`}</code>
+                  </span>
+                ))}
+                .
+              </div>
+            ) : null}
           </div>
         </div>
       );
     }
 
     if (selectedNode.type === "code") {
-      const codeMode = String(
-        selectedNode.config["mode"] ?? "custom_javascript",
-      );
+      const language = String(selectedNode.config["language"] ?? "javascript");
       return (
         <div className="space-y-4">
           <label className="space-y-1.5">
-            <span className="text-sm font-medium text-gray-700">Label</span>
+            <span className="text-sm font-medium text-gray-700">Name</span>
             <Input
               value={selectedNode.label}
               onChange={(event) =>
@@ -1137,79 +2607,43 @@ export function PipelineBuilder({
           </label>
           <label className="space-y-1.5">
             <span className="text-sm font-medium text-gray-700">
-              Transform
+              Language
             </span>
             <select
-              value={codeMode}
+              value={language}
+              onChange={(event) => {
+                const nextLanguage = event.target.value;
+                updateNodeConfig(selectedNode.id, {
+                  ...selectedNode.config,
+                  language: nextLanguage,
+                });
+              }}
+              className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+            >
+              <option value="javascript">JavaScript</option>
+              <option value="python">Python</option>
+            </select>
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-gray-700">Code</span>
+            <textarea
+              value={String(selectedNode.config["code"] ?? "")}
               onChange={(event) =>
                 updateNodeConfig(selectedNode.id, {
                   ...selectedNode.config,
-                  mode: event.target.value,
-                  ...(event.target.value === "custom_javascript" &&
-                  typeof selectedNode.config["code"] !== "string"
-                    ? { code: DEFAULT_CODE_NODE_SCRIPT }
-                    : {}),
+                  code: event.target.value,
                 })
               }
-              className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
-            >
-              <option value="custom_javascript">
-                Custom JavaScript transform
-              </option>
-              <option value="bird_sqlite_to_qwery_duckdb">
-                BIRD SQLite path descriptor
-              </option>
-            </select>
+              spellCheck={false}
+              className="min-h-[360px] w-full resize-y rounded-md border border-gray-300 bg-white px-3 py-2 font-mono text-xs leading-5 text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+            />
           </label>
-          {codeMode === "custom_javascript" ? (
-            <label className="space-y-1.5">
-              <span className="text-sm font-medium text-gray-700">
-                Code
-              </span>
-              <textarea
-                value={String(
-                  selectedNode.config["code"] ?? DEFAULT_CODE_NODE_SCRIPT,
-                )}
-                onChange={(event) =>
-                  updateNodeConfig(selectedNode.id, {
-                    ...selectedNode.config,
-                    code: event.target.value,
-                  })
-                }
-                spellCheck={false}
-                className="min-h-[360px] w-full resize-y rounded-md border border-gray-300 bg-white px-3 py-2 font-mono text-xs leading-5 text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
-              />
-            </label>
-          ) : (
-            <label className="space-y-1.5">
-              <span className="text-sm font-medium text-gray-700">
-                Datasource name prefix
-              </span>
-              <Input
-                value={String(selectedNode.config["namePrefix"] ?? "BIRD")}
-                onChange={(event) =>
-                  updateNodeConfig(selectedNode.id, {
-                    ...selectedNode.config,
-                    namePrefix: event.target.value,
-                  })
-                }
-              />
-            </label>
-          )}
-          <div className="rounded-md border border-blue-100 bg-blue-50 p-3 text-xs leading-5 text-blue-900">
-            Use <code>context.benchmark.sqlitePath</code> as the input path.
-            Call <code>helpers.buildDuckDbFromSQLite</code> to copy schema,
-            rows, and foreign keys into DuckDB. Return an object such as{" "}
-            <code>{"{ duckdbPath, datasources }"}</code>;
-            returned fields become <code>{"{{code.duckdbPath}}"}</code> and{" "}
-            <code>{"{{code.datasources}}"}</code>.
-          </div>
         </div>
       );
     }
 
     if (selectedNode.type === "evaluator") {
-      const metrics = asMetrics(selectedNode.config);
+      const metricsByCategory = asMetricsByCategory(selectedNode.config);
       return (
         <div className="space-y-4">
           <label className="space-y-1.5">
@@ -1223,49 +2657,79 @@ export function PipelineBuilder({
           </label>
           <label className="space-y-1.5">
             <span className="text-sm font-medium text-gray-700">
-              Agent version
+              Generated output path
             </span>
             <Input
-              value={String(
-                selectedNode.config["agentVersion"] ?? "visual-pipeline-v1",
-              )}
+              value={String(selectedNode.config["outputPath"] ?? "")}
               onChange={(event) =>
                 updateNodeConfig(selectedNode.id, {
                   ...selectedNode.config,
-                  agentVersion: event.target.value,
+                  outputPath: event.target.value,
                 })
               }
+              placeholder="input.answer"
             />
           </label>
-          <div className="grid gap-2">
-            {OVERALL_METRICS.map((metric) => {
-              const checked = metrics.includes(metric.id);
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-gray-700">
+              Golden path
+            </span>
+            <Input
+              value={String(selectedNode.config["groundTruthPath"] ?? "case.groundTruth")}
+              onChange={(event) =>
+                updateNodeConfig(selectedNode.id, {
+                  ...selectedNode.config,
+                  groundTruthPath: event.target.value,
+                })
+              }
+              placeholder="case.groundTruth"
+            />
+          </label>
+          <div className="space-y-4">
+            {EVALUATOR_METRIC_GROUPS.map((group) => {
+              const selected = metricsByCategory[group.id];
               return (
-                <label
-                  key={metric.id}
-                  className={cn(
-                    "flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm",
-                    checked
-                      ? "border-gray-900 bg-gray-50 text-gray-950"
-                      : "border-gray-200 bg-white text-gray-700",
-                  )}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => {
-                      const nextMetrics = checked
-                        ? metrics.filter((item) => item !== metric.id)
-                        : [...metrics, metric.id];
-                      updateNodeConfig(
-                        selectedNode.id,
-                        updateMetrics(selectedNode.config, nextMetrics),
+                <section key={group.id} className="space-y-2">
+                  <p className="text-sm font-semibold text-gray-800">
+                    {group.label}
+                  </p>
+                  <div className="grid gap-2">
+                    {group.metrics.map((metric) => {
+                      const checked = selected.includes(metric.id);
+                      return (
+                        <label
+                          key={`${group.id}-${metric.id}`}
+                          className={cn(
+                            "flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm",
+                            checked
+                              ? "border-gray-900 bg-gray-50 text-gray-950"
+                              : "border-gray-200 bg-white text-gray-700",
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              const nextMetrics = checked
+                                ? selected.filter((item) => item !== metric.id)
+                                : [...selected, metric.id];
+                              updateNodeConfig(
+                                selectedNode.id,
+                                updateMetrics(
+                                  selectedNode.config,
+                                  group.id,
+                                  nextMetrics,
+                                ),
+                              );
+                            }}
+                            className="h-4 w-4 rounded border-gray-300"
+                          />
+                          <span>{metric.label}</span>
+                        </label>
                       );
-                    }}
-                    className="h-4 w-4 rounded border-gray-300"
-                  />
-                  <span>{metric.label}</span>
-                </label>
+                    })}
+                  </div>
+                </section>
               );
             })}
           </div>
@@ -1291,37 +2755,310 @@ export function PipelineBuilder({
     );
   }
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium uppercase tracking-wide text-gray-500">
-            Evaluation Pipelines
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold text-gray-950">
-            Pipeline Canvas
-          </h1>
+  if (workspaceView === "list") {
+    return (
+      <div className="mx-auto flex min-h-[70vh] max-w-xl flex-col justify-center space-y-6">
+        <div className="text-center">
+          <div>
+            <p className="text-sm font-medium uppercase tracking-wide text-gray-500">
+              Pipelines
+            </p>
+            <h1 className="mt-1 text-2xl font-semibold text-gray-950">
+              Saved workflows
+            </h1>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={savePipeline} disabled={saving}>
-            <Save className="mr-2 h-4 w-4" />
-            {saving ? "Saving" : "Create"}
+        <div className="flex justify-center">
+          <Button
+            onClick={createWorkflow}
+            disabled={saving}
+            className="bg-gray-950 text-white hover:bg-gray-800"
+          >
+            <Plus className="mr-2 h-4 w-4" />
+            {saving ? "Creating" : "Create workflow"}
           </Button>
-          <Button onClick={saveAndRunPipeline} disabled={saving || running}>
-            <Play className="mr-2 h-4 w-4" />
-            {running ? "Running" : "Create And Run"}
-          </Button>
-          {running ? (
-            <Button variant="destructive" onClick={stopPipelineRun}>
-              <Square className="mr-2 h-4 w-4" />
-              Stop
+        </div>
+
+        {pipelines.length === 0 ? (
+          <section className="rounded-md border border-dashed border-gray-300 bg-white p-10 text-center">
+            <GitBranch className="mx-auto h-9 w-9 text-gray-400" />
+            <p className="mt-4 text-lg font-semibold text-gray-950">
+              No pipelines yet
+            </p>
+            <p className="mt-1 text-sm text-gray-500">
+              Create a workflow, run it, then return here to open it again.
+            </p>
+          </section>
+        ) : (
+          <div className="grid gap-2">
+            {pipelines.map((pipeline) => (
+              <button
+                key={pipeline.id}
+                type="button"
+                onClick={() => openPipeline(pipeline)}
+                className="rounded-md border border-gray-200 bg-white px-5 py-4 text-center text-base font-semibold text-gray-950 shadow-sm transition hover:border-gray-300 hover:bg-gray-50"
+              >
+                {pipeline.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (workspaceView === "executions") {
+    const visibleRuns = createdPipeline
+      ? executionRows.filter((row) => row.pipelineId === createdPipeline.id)
+      : executionRows;
+    const selectedRun =
+      visibleRuns.find((run) => run.runId === selectedExecutionRunId) ??
+      visibleRuns[0] ??
+      null;
+    const selectedSnapshot =
+      selectedRun?.pipelineSnapshot ??
+      pipelines.find((pipeline) => pipeline.id === selectedRun?.pipelineId);
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-medium uppercase tracking-wide text-gray-500">
+              Executions
+            </p>
+            <h1 className="mt-1 text-2xl font-semibold text-gray-950">
+              {createdPipeline ? createdPipeline.name : "Pipeline runs"}
+            </h1>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setWorkspaceView("list")}>
+              All pipelines
             </Button>
-          ) : null}
+            {createdPipeline ? (
+              <Button
+                onClick={() => setWorkspaceView("editor")}
+                className="bg-gray-950 text-white hover:bg-gray-800"
+              >
+                Return to editor
+              </Button>
+            ) : null}
+          </div>
         </div>
+
+        <section className="grid min-h-[620px] grid-cols-[320px_minmax(0,1fr)] overflow-hidden rounded-md border border-gray-200 bg-white">
+          <aside className="border-r border-gray-200 bg-gray-50">
+            <div className="border-b border-gray-200 px-4 py-3">
+              <p className="text-sm font-semibold text-gray-950">
+                Saved executions
+              </p>
+            </div>
+            {loadingExecutions ? (
+              <p className="p-4 text-sm text-gray-500">Loading executions...</p>
+            ) : visibleRuns.length === 0 ? (
+              <p className="p-4 text-sm text-gray-500">No executions saved yet.</p>
+            ) : (
+              <div className="max-h-[568px] space-y-2 overflow-auto p-3">
+                {visibleRuns.map((run) => {
+                  const snapshot =
+                    run.pipelineSnapshot ??
+                    pipelines.find((pipeline) => pipeline.id === run.pipelineId);
+                  const failed = run.status === "error" || (run.failed ?? 0) > 0;
+                  const selected = selectedRun?.runId === run.runId;
+                  return (
+                    <button
+                      key={`${run.pipelineId}-${run.runId}`}
+                      type="button"
+                      onClick={() => setSelectedExecutionRunId(run.runId)}
+                      className={cn(
+                        "w-full rounded-md border px-3 py-3 text-left transition",
+                        failed
+                          ? "border-red-200 bg-red-50 text-red-900 hover:bg-red-100"
+                          : "border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100",
+                        selected && "ring-2 ring-gray-900",
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-sm font-semibold">
+                          {snapshot?.name ??
+                            pipelineNameById.get(run.pipelineId) ??
+                            run.pipelineId}
+                        </p>
+                        <span className="rounded bg-white/70 px-2 py-0.5 text-[11px] font-semibold">
+                          {failed ? "failed" : "success"}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs opacity-80">
+                        {new Date(run.createdAt).toLocaleString()}
+                      </p>
+                      <p className="mt-1 truncate font-mono text-[11px] opacity-70">
+                        {run.runId}
+                      </p>
+                      {run.total !== undefined ? (
+                        <p className="mt-2 text-xs font-medium opacity-90">
+                          Total {run.total} · Passed {run.passed ?? 0} · Failed{" "}
+                          {run.failed ?? 0}
+                        </p>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </aside>
+
+          <main className="min-w-0 bg-white p-5">
+            {selectedRun ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-lg font-semibold text-gray-950">
+                      {selectedSnapshot?.name ??
+                        pipelineNameById.get(selectedRun.pipelineId) ??
+                        selectedRun.pipelineId}
+                    </p>
+                    <p className="mt-1 text-xs text-gray-500">
+                      {new Date(selectedRun.createdAt).toLocaleString()} · Run{" "}
+                      <code>{selectedRun.runId}</code>
+                    </p>
+                  </div>
+                  <a
+                    href={resultHref(selectedRun.runId)}
+                    className="rounded-md border border-gray-200 px-3 py-2 text-sm font-medium text-gray-950 hover:bg-gray-50"
+                  >
+                    Open result
+                  </a>
+                </div>
+                {selectedSnapshot ? (
+                  <ReadOnlyPipelineCanvas pipeline={selectedSnapshot} />
+                ) : (
+                  <div className="rounded-md border border-dashed border-gray-300 p-10 text-center text-sm text-gray-500">
+                    Pipeline snapshot unavailable.
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex h-full items-center justify-center text-sm text-gray-500">
+                Select an execution to preview its pipeline.
+              </div>
+            )}
+          </main>
+        </section>
+        {error ? (
+          <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            {error}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative h-[calc(100vh-104px)] min-h-[760px] overflow-hidden rounded-md border border-gray-200 bg-gray-50 text-gray-950 shadow-xl">
+      <div className="absolute left-1/2 top-0 z-30 flex -translate-x-1/2 overflow-hidden rounded-b-md border border-t-0 border-gray-200 bg-white text-sm font-semibold shadow-sm">
+        <button className="bg-gray-950 px-5 py-2 text-white">Editor</button>
+        <button
+          type="button"
+          onClick={() => openExecutions(createdPipeline ?? undefined)}
+          className="px-5 py-2 text-gray-600 hover:bg-gray-100"
+        >
+          Executions
+        </button>
+        <button
+          type="button"
+          onClick={() => setWorkspaceView("list")}
+          className="px-5 py-2 text-gray-600 hover:bg-gray-100"
+        >
+          Pipelines
+        </button>
       </div>
 
-      <div className="grid min-h-[720px] gap-4 xl:grid-cols-[230px_minmax(0,1fr)_340px]">
-        <aside className="rounded-md border border-gray-200 bg-white">
+      <div className="absolute left-4 top-4 z-20 flex max-w-[560px] items-center gap-3">
+        <Input
+          value={pipelineName}
+          onChange={(event) => {
+            setPipelineName(event.target.value);
+          }}
+          className="h-9 w-[260px] border-gray-200 bg-white text-gray-950 shadow-sm"
+        />
+        <Input
+          value={projectId}
+          onChange={(event) => {
+            setProjectId(event.target.value);
+          }}
+          className="h-9 w-[170px] border-gray-200 bg-white text-gray-950 shadow-sm"
+        />
+        {connectingFromId ? (
+          <Badge className="bg-amber-100 text-amber-800">
+            Connecting from {nodes.find((node) => node.id === connectingFromId)?.label}
+          </Badge>
+        ) : null}
+      </div>
+
+      <div className="absolute right-5 top-5 z-30 flex flex-col gap-2">
+        <button
+          type="button"
+          onClick={() => setPaletteOpen((value) => !value)}
+          className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-gray-200 bg-white text-gray-700 shadow-lg transition hover:bg-gray-100"
+          title="Add node"
+        >
+          <Plus className="h-5 w-5" />
+        </button>
+        <button
+          type="button"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-gray-200 bg-white text-gray-700 shadow-lg transition hover:bg-gray-100"
+          title="Search"
+        >
+          <Search className="h-5 w-5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setLogsOpen((value) => !value)}
+          className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-gray-200 bg-white text-gray-700 shadow-lg transition hover:bg-gray-100"
+          title="Toggle logs"
+        >
+          <PanelRight className="h-5 w-5" />
+        </button>
+      </div>
+
+      {paletteOpen ? (
+        <div className="absolute right-20 top-5 z-40 w-64 rounded-md border border-gray-200 bg-white p-3 shadow-2xl">
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-sm font-semibold text-gray-950">Add node</p>
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(false)}
+              className="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-950"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="space-y-2">
+            {PALETTE.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.type}
+                  draggable
+                  type="button"
+                  onDragStart={(event) => onPaletteDragStart(event, item.type)}
+                  onClick={() => {
+                    addNode(item.type, 460 + nodes.length * 28, 170 + nodes.length * 74);
+                    setPaletteOpen(false);
+                  }}
+                  className="flex w-full items-center gap-3 rounded-md border border-gray-200 bg-white px-3 py-3 text-left text-sm text-gray-800 transition hover:border-gray-300 hover:bg-gray-50"
+                >
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-gray-100 text-gray-800">
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="relative h-full">
+        <aside className="hidden">
           <div className="border-b border-gray-200 px-4 py-3">
             <p className="text-sm font-semibold text-gray-900">Nodes</p>
           </div>
@@ -1368,13 +3105,12 @@ export function PipelineBuilder({
           </div>
         </aside>
 
-        <section className="overflow-hidden rounded-md border border-gray-200 bg-white">
-          <div className="flex flex-wrap items-center gap-3 border-b border-gray-200 px-4 py-3">
+        <section className="absolute inset-0 overflow-hidden">
+          <div className="hidden flex-wrap items-center gap-3 border-b border-gray-200 px-4 py-3">
             <Input
               value={pipelineName}
               onChange={(event) => {
                 setPipelineName(event.target.value);
-                setCreatedPipeline(null);
               }}
               className="max-w-[280px]"
             />
@@ -1382,13 +3118,16 @@ export function PipelineBuilder({
               value={projectId}
               onChange={(event) => {
                 setProjectId(event.target.value);
-                setCreatedPipeline(null);
               }}
               className="max-w-[180px]"
             />
             {connectingFromId ? (
               <Badge className="bg-amber-100 text-amber-800">
-                Connecting from {nodes.find((node) => node.id === connectingFromId)?.label}
+                Connecting from{" "}
+                {nodes.find((node) => node.id === connectingFromId)?.label}
+                {connectingFromPort && connectingFromPort !== "default"
+                  ? `:${connectingFromPort}`
+                  : ""}
               </Badge>
             ) : null}
           </div>
@@ -1396,12 +3135,57 @@ export function PipelineBuilder({
             ref={canvasRef}
             onDragOver={(event) => event.preventDefault()}
             onDrop={onCanvasDrop}
-            className="relative h-[650px] overflow-auto bg-[linear-gradient(#f1f5f9_1px,transparent_1px),linear-gradient(90deg,#f1f5f9_1px,transparent_1px)] bg-[size:24px_24px]"
+            onMouseDown={startCanvasPan}
+            onMouseMove={moveCanvasPan}
+            onMouseUp={stopCanvasPan}
+            onMouseLeave={stopCanvasPan}
+            className="relative h-full cursor-grab overflow-auto bg-[radial-gradient(circle_at_1px_1px,#cbd5e1_1px,transparent_0)] bg-[size:22px_22px]"
           >
+            <div className="absolute right-4 top-4 z-40 flex items-center gap-2 rounded-md border border-gray-200 bg-white/95 p-1 shadow-sm">
+              <button
+                type="button"
+                onClick={() =>
+                  setCanvasZoom((current) => Math.max(0.5, current - 0.1))
+                }
+                className="inline-flex h-8 w-8 items-center justify-center rounded text-gray-600 hover:bg-gray-100 hover:text-gray-950"
+                title="Zoom out"
+              >
+                -
+              </button>
+              <span className="min-w-12 text-center text-xs font-semibold text-gray-600">
+                {Math.round(canvasZoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setCanvasZoom((current) => Math.min(1.8, current + 0.1))
+                }
+                className="inline-flex h-8 w-8 items-center justify-center rounded text-gray-600 hover:bg-gray-100 hover:text-gray-950"
+                title="Zoom in"
+              >
+                +
+              </button>
+              <button
+                type="button"
+                onClick={() => setCanvasZoom(1)}
+                className="rounded px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-gray-100 hover:text-gray-950"
+                title="Reset zoom"
+              >
+                100
+              </button>
+            </div>
+            <div
+              className="relative min-h-[2400px] min-w-[3600px] origin-top-left"
+              style={{
+                transform: `scale(${canvasZoom})`,
+                width: `${100 / canvasZoom}%`,
+                height: `${100 / canvasZoom}%`,
+              }}
+            >
             {nodes.length === 0 ? (
-              <div className="absolute left-1/2 top-1/2 w-[340px] -translate-x-1/2 -translate-y-1/2 rounded-md border border-dashed border-gray-300 bg-white/90 p-6 text-center">
-                <GitBranch className="mx-auto h-8 w-8 text-gray-400" />
-                <p className="mt-3 text-sm font-medium text-gray-900">
+              <div className="absolute left-1/2 top-1/2 w-[340px] -translate-x-1/2 -translate-y-1/2 rounded-md border border-dashed border-gray-300 bg-white/95 p-6 text-center shadow-xl">
+                <GitBranch className="mx-auto h-8 w-8 text-gray-600" />
+                <p className="mt-3 text-sm font-medium text-gray-950">
                   Blank pipeline
                 </p>
                 <p className="mt-1 text-sm text-gray-500">
@@ -1411,37 +3195,145 @@ export function PipelineBuilder({
             ) : null}
 
             <svg className="pointer-events-none absolute inset-0 h-full w-full">
-              {edges.map((edge) => {
+              {edges.map((edge, edgeIndex) => {
                 const from = nodes.find((node) => node.id === edge.from);
                 const to = nodes.find((node) => node.id === edge.to);
                 if (!from || !to) return null;
                 const x1 = from.x + 192;
-                const y1 = from.y + 36;
+                const y1 =
+                  from.type === "loop" && edge.fromPort === "done"
+                    ? from.y + 30
+                    : from.type === "loop" && edge.fromPort === "loop"
+                      ? from.y + 58
+                      : from.y + 36;
                 const x2 = to.x;
                 const y2 = to.y + 36;
-                const mid = Math.max(40, Math.abs(x2 - x1) / 2);
+                const edgeHasError =
+                  failedWorkflowNodeIds.has(edge.from) ||
+                  failedWorkflowNodeIds.has(edge.to);
+                const returnsToLoop = to.type === "loop" && x2 < x1;
+                const lane = 34 + (edgeIndex % 5) * 18;
+                const mid = Math.max(48, Math.abs(x2 - x1) / 2);
+                const path = returnsToLoop
+                  ? `M ${x1} ${y1} C ${x1 + lane} ${y1}, ${x1 + lane} ${Math.max(from.y, to.y) + 116 + lane}, ${x1 + lane} ${Math.max(from.y, to.y) + 116 + lane} L ${x2 - lane} ${Math.max(from.y, to.y) + 116 + lane} C ${x2 - lane} ${Math.max(from.y, to.y) + 116 + lane}, ${x2 - lane} ${y2}, ${x2} ${y2}`
+                  : x2 < x1
+                    ? `M ${x1} ${y1} C ${x1 + lane} ${y1}, ${x1 + lane} ${Math.max(from.y, to.y) + 96 + lane}, ${x1 + lane} ${Math.max(from.y, to.y) + 96 + lane} L ${x2 - lane} ${Math.max(from.y, to.y) + 96 + lane} C ${x2 - lane} ${Math.max(from.y, to.y) + 96 + lane}, ${x2 - lane} ${y2}, ${x2} ${y2}`
+                    : `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`;
                 return (
-                  <path
-                    key={edge.id}
-                    d={`M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`}
-                    fill="none"
-                    stroke="#64748b"
-                    strokeWidth="2"
-                  />
+                  <g key={edge.id}>
+                    <path
+                      d={path}
+                      fill="none"
+                      stroke={edgeHasError ? "#fecaca" : "#cbd5e1"}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      strokeWidth="7"
+                    />
+                    <path
+                      d={path}
+                      fill="none"
+                      stroke={edgeHasError ? "#dc2626" : "#111827"}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      strokeWidth="2.5"
+                    />
+                  </g>
                 );
               })}
             </svg>
+
+            {edges.map((edge, edgeIndex) => {
+              const from = nodes.find((node) => node.id === edge.from);
+              const to = nodes.find((node) => node.id === edge.to);
+              if (!from || !to) return null;
+              const y1 =
+                from.type === "loop" && edge.fromPort === "done"
+                  ? from.y + 30
+                  : from.type === "loop" && edge.fromPort === "loop"
+                    ? from.y + 58
+                    : from.y + 36;
+              const x1 = from.x + 192;
+              const x2 = to.x;
+              const y2 = to.y + 36;
+              const lane = 34 + (edgeIndex % 5) * 18;
+              const returnsToLoop = to.type === "loop" && x2 < x1;
+              const x = x2 < x1
+                ? (x1 + lane + x2 - lane) / 2
+                : (x1 + x2) / 2;
+              const y = x2 < x1
+                ? Math.max(from.y, to.y) + (returnsToLoop ? 116 : 96) + lane
+                : (y1 + y2) / 2;
+              const sourceState = workflowNodeStates[edge.from];
+              const sourceOutput =
+                sourceState?.outputs?.[edge.fromPort ?? "default"] ??
+                sourceState?.output ??
+                nodeTestStates[edge.from]?.output;
+              const label = itemCountLabel(sourceOutput);
+              return (
+                <div
+                  key={`edge-ui-${edge.id}`}
+                  className="group absolute z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2"
+                  style={{ left: x, top: y }}
+                >
+                  {label ? (
+                    <span className="rounded bg-white/90 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700 shadow-sm">
+                      {label}
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      removeEdge(edge.id);
+                    }}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 shadow-sm transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                    title="Delete connection"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
 
             {nodes.map((node) => {
               const Icon = nodeIcon(node.type);
               const selected = selectedNodeId === node.id;
               const testState = nodeTestStates[node.id];
+              const workflowState = workflowNodeStates[node.id];
+              const displayStatus:
+                | WorkflowNodeState["status"]
+                | NodeTestState["status"]
+                | undefined = workflowState?.status ?? testState?.status;
               return (
                 <div
                   key={node.id}
                   role="button"
                   tabIndex={0}
                   draggable
+                  onDragOver={(event) => {
+                    if (
+                      event.dataTransfer.types.includes(
+                        "application/qwery-connection-from",
+                      )
+                    ) {
+                      event.preventDefault();
+                    }
+                  }}
+                  onDrop={(event) => {
+                    const from = event.dataTransfer.getData(
+                      "application/qwery-connection-from",
+                    );
+                    if (!from) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const port =
+                      (event.dataTransfer.getData(
+                        "application/qwery-connection-port",
+                      ) as EvalPipelineEdge["fromPort"]) || "default";
+                    addEdge(from, node.id, port);
+                    setConnectingFromId(null);
+                    setConnectingFromPort("default");
+                  }}
                   onDragStart={(event) => {
                     event.dataTransfer.setData(
                       "application/qwery-existing-node",
@@ -1453,16 +3345,18 @@ export function PipelineBuilder({
                     if (event.key === "Enter") setSelectedNodeId(node.id);
                   }}
                   className={cn(
-                    "absolute w-48 rounded-md border bg-white p-3 shadow-sm transition",
-                    testState?.status === "success" &&
+                    "absolute w-[210px] rounded-[18px] border border-gray-200 bg-white p-4 text-gray-900 shadow-[0_18px_50px_rgba(15,23,42,0.16)] transition hover:border-gray-300",
+                    displayStatus === "running" &&
+                      "border-gray-950 bg-gray-100 ring-4 ring-gray-300",
+                    displayStatus === "success" &&
                       "border-emerald-400 bg-emerald-50 ring-2 ring-emerald-100",
-                    testState?.status === "error" &&
+                    displayStatus === "error" &&
                       "border-red-400 bg-red-50 ring-2 ring-red-100",
-                    testState?.status === "skipped" &&
+                    displayStatus === "skipped" &&
                       "border-gray-300 bg-gray-50 opacity-75",
-                    !testState && selected
-                      ? "border-gray-900 ring-2 ring-gray-200"
-                      : !testState
+                    !displayStatus && selected
+                      ? "border-gray-950 ring-4 ring-gray-300"
+                      : !displayStatus
                         ? "border-gray-200 hover:border-gray-300"
                         : "",
                   )}
@@ -1472,12 +3366,24 @@ export function PipelineBuilder({
                     type="button"
                     aria-label={`Connect into ${node.label}`}
                     title="Connect input"
-                    onClick={(event) => {
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={(event) => {
+                      const from = event.dataTransfer.getData(
+                        "application/qwery-connection-from",
+                      );
+                      if (!from) return;
+                      event.preventDefault();
                       event.stopPropagation();
-                      finishConnection(node.id);
+                      const port =
+                        (event.dataTransfer.getData(
+                          "application/qwery-connection-port",
+                        ) as EvalPipelineEdge["fromPort"]) || "default";
+                      addEdge(from, node.id, port);
+                      setConnectingFromId(null);
+                      setConnectingFromPort("default");
                     }}
                     className={cn(
-                      "absolute left-[-7px] top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full border-2 border-white shadow-sm transition",
+                      "absolute left-[-9px] top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white shadow-sm transition",
                       connectingFromId && connectingFromId !== node.id
                         ? "bg-emerald-500 hover:bg-emerald-600"
                         : "bg-gray-300 hover:bg-gray-400",
@@ -1487,40 +3393,115 @@ export function PipelineBuilder({
                     type="button"
                     aria-label={`Connect from ${node.label}`}
                     title="Connect output"
-                    onClick={(event) => {
+                    draggable
+                    onDragStart={(event) => {
                       event.stopPropagation();
+                      event.dataTransfer.setData(
+                        "application/qwery-connection-from",
+                        node.id,
+                      );
+                      event.dataTransfer.setData(
+                        "application/qwery-connection-port",
+                        "default",
+                      );
+                      event.dataTransfer.effectAllowed = "link";
                       startConnection(node.id);
                     }}
+                    onDragEnd={() => {
+                      setConnectingFromId(null);
+                      setConnectingFromPort("default");
+                    }}
                     className={cn(
-                      "absolute right-[-7px] top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full border-2 border-white shadow-sm transition",
+                      "absolute right-[-9px] top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white shadow-sm transition",
+                      node.type === "loop" && "hidden",
                       connectingFromId === node.id
-                        ? "bg-amber-500 ring-2 ring-amber-200"
-                        : "bg-gray-900 hover:bg-gray-700",
+                        ? "bg-gray-950 ring-2 ring-gray-300"
+                      : "bg-gray-500 hover:bg-gray-950",
                     )}
                   />
+                  {node.type === "loop" ? (
+                    <div className="absolute right-[-74px] top-[18px] z-20 flex flex-col gap-2">
+                      {(["done", "loop"] as const).map((port) => (
+                        <div key={port} className="flex items-center gap-1">
+                          <span className="rounded bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-gray-600 shadow-sm">
+                            {port}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Connect ${port} output from ${node.label}`}
+                            draggable
+                            onDragStart={(event) => {
+                              event.stopPropagation();
+                              event.dataTransfer.setData(
+                                "application/qwery-connection-from",
+                                node.id,
+                              );
+                              event.dataTransfer.setData(
+                                "application/qwery-connection-port",
+                                port,
+                              );
+                              event.dataTransfer.effectAllowed = "link";
+                              startConnection(node.id, port);
+                            }}
+                            onDragEnd={() => {
+                              setConnectingFromId(null);
+                              setConnectingFromPort("default");
+                            }}
+                            className={cn(
+                              "h-5 w-5 rounded-full border-2 border-white bg-gray-500 shadow-sm transition hover:bg-gray-950",
+                              connectingFromId === node.id &&
+                                connectingFromPort === port &&
+                                "bg-gray-950 ring-2 ring-gray-300",
+                            )}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                   <div className="flex items-center gap-2">
-                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-gray-900 text-white">
-                      <Icon className="h-4 w-4" />
+                    <span
+                      className={cn(
+                        "inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gray-100 text-gray-800",
+                        displayStatus === "running" &&
+                          "bg-gray-950 text-white",
+                        displayStatus === "success" &&
+                          "bg-emerald-100 text-emerald-700",
+                        displayStatus === "error" &&
+                          "bg-red-100 text-red-700",
+                      )}
+                    >
+                      {displayStatus === "running" ? (
+                        <LoaderCircle className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Icon className="h-4 w-4" />
+                      )}
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-gray-900">
+                      <p className="truncate text-sm font-semibold text-gray-950">
                         {node.label}
                       </p>
                       <p className="text-xs text-gray-500">{node.type}</p>
                     </div>
                   </div>
                   <div className="mt-3 flex items-center justify-between">
-                    {testState ? (
+                    {displayStatus ? (
                       <Badge
                         className={
-                          testState.status === "success"
+                          displayStatus === "running"
+                            ? "bg-gray-950 text-white"
+                            : displayStatus === "success"
                             ? "bg-emerald-100 text-emerald-700"
-                            : testState.status === "error"
+                            : displayStatus === "error"
                               ? "bg-red-100 text-red-700"
                               : "bg-gray-100 text-gray-600"
                         }
                       >
-                        {testState.status}
+                        <span className="inline-flex items-center gap-1">
+                          {displayStatus === "running" ? (
+                            <LoaderCircle className="h-3 w-3 animate-spin" />
+                          ) : null}
+                          {displayStatus}
+                        </span>
                       </Badge>
                     ) : (
                       <span />
@@ -1539,15 +3520,28 @@ export function PipelineBuilder({
                 </div>
               );
             })}
+            </div>
           </div>
         </section>
 
-        <aside className="space-y-4">
-          <section className="rounded-md border border-gray-200 bg-white">
-            <div className="border-b border-gray-200 px-4 py-3">
-              <p className="text-sm font-semibold text-gray-900">Config</p>
+        <aside
+          className={cn(
+            "hidden",
+            selectedNode ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-6 opacity-0",
+          )}
+        >
+          <section>
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#4a4a4a] bg-[#2b2b2b] px-4 py-3">
+              <p className="text-sm font-semibold text-white">Config</p>
+              <button
+                type="button"
+                onClick={() => setSelectedNodeId(null)}
+                className="rounded p-1 text-gray-400 hover:bg-[#303030] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <div className="space-y-4 p-4">
+            <div className="space-y-4 p-4 text-gray-200 [&_label>span]:text-gray-200 [&_select]:border-[#3a3a3a] [&_select]:bg-[#151515] [&_select]:text-gray-100 [&_textarea]:border-[#3a3a3a] [&_textarea]:bg-[#151515] [&_textarea]:text-gray-100 [&_input]:border-[#3a3a3a] [&_input]:bg-[#151515] [&_input]:text-gray-100">
               {renderNodeConfig()}
               {selectedNode ? (
                 <div className="border-t border-gray-200 pt-4">
@@ -1583,9 +3577,11 @@ export function PipelineBuilder({
                         </pre>
                       ) : null}
                       {nodeTestStates[selectedNode.id]?.output !== undefined ? (
-                        <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-words">
-                          {previewJson(nodeTestStates[selectedNode.id]?.output)}
-                        </pre>
+                        <div className="mt-2 h-72 overflow-hidden rounded border border-gray-200 bg-white text-gray-900">
+                          <DataViewer
+                            value={nodeTestStates[selectedNode.id]?.output}
+                          />
+                        </div>
                       ) : null}
                     </div>
                   ) : null}
@@ -1594,7 +3590,7 @@ export function PipelineBuilder({
             </div>
           </section>
 
-          <section className="rounded-md border border-gray-200 bg-white">
+          <section className="hidden rounded-md border border-gray-200 bg-white">
             <div className="border-b border-gray-200 px-4 py-3">
               <p className="text-sm font-semibold text-gray-900">Wires</p>
             </div>
@@ -1696,6 +3692,404 @@ export function PipelineBuilder({
             </section>
           ) : null}
         </aside>
+
+        {selectedNode ? (
+          <section className="fixed left-1/2 top-1/2 z-50 grid h-[82vh] w-[min(1500px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 grid-rows-[52px_minmax(0,1fr)] overflow-hidden rounded-md border border-gray-200 bg-white text-gray-950 shadow-2xl">
+            {(() => {
+              const upstreamOutputs = upstreamNodeOutputs(selectedNode.id);
+              const readyUpstreamOutputs = upstreamOutputs.filter(
+                (item) => item.state?.output !== undefined || item.state?.error,
+              );
+              const selectedState =
+                workflowNodeStates[selectedNode.id] ??
+                nodeTestStates[selectedNode.id];
+              const selectedIsLoopBodyNode = loopBodyIds.has(selectedNode.id);
+              const selectedIterationRows = selectedIsLoopBodyNode
+                ? workflowIterationStates[selectedNode.id] ?? []
+                : [];
+              const selectedIterationIndex =
+                selectedIterationIndexes[selectedNode.id] ??
+                selectedIterationRows.at(-1)?.iteration.index;
+              const selectedIterationState =
+                selectedIterationRows.find(
+                  (row) => row.iteration.index === selectedIterationIndex,
+                ) ?? null;
+              const displayedState = selectedIterationState ?? selectedState;
+              const selectedOutputPort =
+                selectedOutputPorts[selectedNode.id] ??
+                (selectedNode.type === "loop" ? "done" : "default");
+              const selectedOutput =
+                selectedNode.type === "loop" &&
+                "outputs" in (displayedState ?? {}) &&
+                (displayedState as WorkflowNodeState | undefined)?.outputs
+                  ? (displayedState as WorkflowNodeState).outputs?.[
+                      selectedOutputPort
+                    ]
+                  : displayedState?.output;
+              const selectedError = displayedState?.error;
+
+              return (
+                <>
+            <header className="flex items-center justify-between border-b border-gray-200 bg-white px-5">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-gray-100 text-gray-800">
+                  {(() => {
+                    const Icon = nodeIcon(selectedNode.type);
+                    return <Icon className="h-4 w-4" />;
+                  })()}
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-gray-950">
+                    {selectedNode.label}
+                  </p>
+                  <p className="text-xs text-gray-500">{selectedNode.type}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <Button
+                  onClick={testSelectedNode}
+                  disabled={testingNodeId !== null}
+                  className="bg-gray-950 text-white hover:bg-gray-800"
+                >
+                  <FlaskConical className="mr-2 h-4 w-4" />
+                  {testingNodeId === selectedNode.id ? "Executing" : "Execute step"}
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedNodeId(null)}
+                  className="rounded-md p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-950"
+                  title="Close"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </header>
+
+            <div className="grid min-h-0 grid-cols-[minmax(260px,36%)_minmax(360px,28%)_minmax(260px,36%)] bg-gray-50">
+              <section className="grid min-h-0 grid-rows-[57px_minmax(0,1fr)] border-r border-gray-200 bg-white">
+                <div className="border-b border-gray-100 px-5 py-4">
+                  <p className="text-xs font-semibold uppercase tracking-[0.22em] text-gray-500">
+                    Input
+                  </p>
+                </div>
+                <div className="min-h-0 overflow-hidden p-6">
+                  {readyUpstreamOutputs.length > 0 ? (
+                    <div className="flex h-full min-h-0 flex-col gap-3 overflow-auto">
+                      {readyUpstreamOutputs.map((item, index) => (
+                        <section
+                          key={item.edgeId}
+                          className="grid min-h-[260px] grid-rows-[41px_minmax(0,1fr)] overflow-hidden rounded-md border border-gray-200 bg-gray-50"
+                        >
+                          <div className="flex items-center justify-between border-b border-gray-200 px-3 py-2">
+                            <p className="truncate text-xs font-semibold text-gray-700">
+                              {item.node?.label ?? item.edgeId}
+                            </p>
+                            <Badge
+                              className={
+                                item.state?.status === "error"
+                                  ? "bg-red-100 text-red-700"
+                                  : "bg-gray-100 text-gray-700"
+                              }
+                            >
+                              {item.state?.status ?? "input"}
+                            </Badge>
+                          </div>
+                          <div className="min-h-0">
+                            <DataViewer
+                              value={item.state?.output}
+                              error={item.state?.error}
+                              variablePrefix={
+                                readyUpstreamOutputs.length === 1
+                                  ? "input"
+                                  : `inputs.${index}`
+                              }
+                            />
+                          </div>
+                        </section>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-center">
+                      <div>
+                        <GitBranch className="mx-auto h-7 w-7 text-gray-400" />
+                        <p className="mt-5 text-lg font-semibold text-gray-800">
+                          No input data
+                        </p>
+                        <Button
+                          type="button"
+                          onClick={testSelectedNode}
+                          disabled={testingNodeId !== null}
+                          className="mt-5 bg-gray-950 text-white hover:bg-gray-800"
+                        >
+                          Execute previous nodes
+                        </Button>
+                        <p className="mt-5 text-sm text-gray-500">
+                          {upstreamOutputs.length > 0
+                            ? "to view connected node output"
+                            : "to view input data"}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              <section className="min-h-0 overflow-auto border-r border-gray-200 bg-gray-50">
+                <div className="sticky top-0 z-10 border-b border-gray-200 bg-gray-50">
+                  <div className="flex items-center justify-between px-5">
+                    <div className="flex gap-5">
+                      <button className="border-b-2 border-gray-950 py-4 text-sm font-semibold text-gray-950">
+                        Parameters
+                      </button>
+                      <button className="py-4 text-sm font-semibold text-gray-500">
+                        Settings
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div className="space-y-4 p-5 [&_label>span]:text-gray-700">
+                  {renderNodeConfig()}
+                  {displayedState ? (
+                    <div
+                      className={cn(
+                        "rounded-md border p-3 text-xs leading-5",
+                        displayedState.status === "success"
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                          : displayedState.status === "running"
+                            ? "border-gray-300 bg-gray-100 text-gray-900"
+                            : "border-red-200 bg-red-50 text-red-900",
+                      )}
+                    >
+                      <p className="font-semibold">
+                        {displayedState.status}
+                        {"latencyMs" in displayedState && displayedState.latencyMs
+                          ? ` in ${displayedState.latencyMs}ms`
+                          : ""}
+                        {"exampleId" in displayedState && displayedState.exampleId
+                          ? ` for ${displayedState.exampleId}`
+                          : ""}
+                        {"iteration" in displayedState && displayedState.iteration
+                          ? ` (${displayedState.iteration.index + 1}/${displayedState.iteration.total})`
+                          : ""}
+                      </p>
+                      {displayedState.error ? (
+                        <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-words">
+                          {displayedState.error}
+                        </pre>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              </section>
+
+              <section className="grid min-h-0 grid-rows-[57px_minmax(0,1fr)] bg-white">
+                <div className="flex items-center justify-between gap-3 border-b border-gray-100 px-5 py-4">
+                  <p className="text-xs font-semibold uppercase tracking-[0.22em] text-gray-500">
+                    Output
+                  </p>
+                  <div className="flex items-center gap-2">
+                  {selectedIterationRows.length > 0 ? (
+                    <select
+                      value={String(
+                        selectedIterationIndex ??
+                          selectedIterationRows.at(-1)?.iteration.index ??
+                          0,
+                      )}
+                      onChange={(event) =>
+                        setSelectedIterationIndexes((current) => ({
+                          ...current,
+                          [selectedNode.id]: Number(event.target.value),
+                        }))
+                      }
+                      className="h-8 rounded-md border border-gray-200 bg-white px-2 text-xs font-medium text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+                    >
+                      {selectedIterationRows.map((row) => (
+                        <option
+                          key={row.iteration.index}
+                          value={row.iteration.index}
+                        >
+                          {`Iteration ${row.iteration.index + 1}/${row.iteration.total}`}
+                          {row.iteration.caseId ? ` - ${row.iteration.caseId}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                  {selectedNode.type === "loop" ? (
+                    <div className="inline-flex rounded-md border border-gray-200 bg-gray-50 p-0.5">
+                      {(["loop", "done"] as const).map((port) => (
+                        <button
+                          key={port}
+                          type="button"
+                          onClick={() =>
+                            setSelectedOutputPorts((current) => ({
+                              ...current,
+                              [selectedNode.id]: port,
+                            }))
+                          }
+                          className={cn(
+                            "rounded px-2.5 py-1 text-xs font-semibold",
+                            selectedOutputPort === port
+                              ? "bg-gray-950 text-white"
+                              : "text-gray-600 hover:bg-white hover:text-gray-950",
+                          )}
+                        >
+                          {port}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  </div>
+                </div>
+                <div className="min-h-0 overflow-hidden p-6 text-center">
+                  {selectedOutput !== undefined || selectedError ? (
+                    <div className="h-full w-full overflow-hidden rounded-md border border-gray-200 bg-gray-50">
+                      <DataViewer value={selectedOutput} error={selectedError} />
+                    </div>
+                  ) : (
+                    <div className="flex h-full items-center justify-center">
+                      <div>
+                      <GitBranch className="mx-auto h-7 w-7 text-gray-400" />
+                      <p className="mt-5 text-lg font-semibold text-gray-800">
+                        No output data
+                      </p>
+                      <Button
+                        type="button"
+                        onClick={testSelectedNode}
+                        disabled={testingNodeId !== null}
+                        className="mt-5 bg-gray-950 text-white hover:bg-gray-800"
+                      >
+                        Execute step
+                      </Button>
+                      <p className="mt-5 text-sm text-gray-500">
+                        to view output data
+                      </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+                </>
+              );
+            })()}
+          </section>
+        ) : null}
+
+        <section
+          className={cn(
+            "absolute inset-x-0 bottom-0 z-30 border-t border-gray-200 bg-white transition-all",
+            logsOpen ? "h-[280px]" : "h-12",
+          )}
+        >
+          <div className="flex h-12 items-center justify-between border-b border-gray-200 px-4">
+            <div className="flex items-center gap-3">
+              <p className="text-sm font-semibold text-gray-950">Logs</p>
+              {running ? (
+                <Badge className="bg-gray-100 text-gray-700">
+                  running
+                </Badge>
+              ) : status ? (
+                <Badge className="bg-emerald-100 text-emerald-700">
+                  {status}
+                </Badge>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                onClick={saveAndRunPipeline}
+                disabled={saving || running}
+                className="h-9 bg-gray-950 text-white hover:bg-gray-800"
+              >
+                <FlaskConical className="mr-2 h-4 w-4" />
+                {running ? "Running workflow" : "Execute workflow"}
+              </Button>
+              {running ? (
+                <Button variant="destructive" onClick={stopPipelineRun} className="h-9">
+                  <Square className="mr-2 h-4 w-4" />
+                  Stop
+                </Button>
+              ) : null}
+              <Button
+                variant="outline"
+                onClick={savePipeline}
+                disabled={saving}
+                className="h-9 border-gray-200 bg-white text-gray-800 hover:bg-gray-50"
+              >
+                <Save className="mr-2 h-4 w-4" />
+                {saving ? "Saving" : createdPipeline ? "Save" : "Create pipeline"}
+              </Button>
+              <button
+                type="button"
+                onClick={() => setExecutionLogs([])}
+                className="inline-flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 hover:text-gray-950"
+              >
+                <Trash2 className="h-4 w-4" />
+                Clear execution
+              </button>
+              <button
+                type="button"
+                onClick={() => setLogsOpen((value) => !value)}
+                className="rounded-md p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-950"
+              >
+                <Maximize2 className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+          {logsOpen ? (
+            <div className="h-[228px] overflow-auto px-6 py-4">
+              {executionLogs.length === 0 ? (
+                <div className="flex h-full items-center justify-center text-center">
+                  <p className="max-w-[360px] text-sm font-medium text-gray-600">
+                    Nothing to display yet. Execute the workflow to see execution logs.
+                  </p>
+                </div>
+              ) : (
+                <div className="mx-auto max-w-5xl space-y-2 font-mono text-xs">
+                  {executionLogs.map((log) => (
+                    <div
+                      key={log.id}
+                      className={cn(
+                        "rounded-md border px-3 py-2",
+                        log.level === "success" &&
+                          "border-emerald-200 bg-emerald-50 text-emerald-900",
+                        log.level === "error" &&
+                          "border-red-200 bg-red-50 text-red-900",
+                        log.level === "info" &&
+                          "border-gray-200 bg-gray-50 text-gray-800",
+                      )}
+                    >
+                      <span className="mr-3 text-gray-400">{log.at}</span>
+                      <span>{log.message}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {error ? (
+                <div className="mx-auto mt-3 max-w-5xl rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                  {error}
+                </div>
+              ) : null}
+              {runResult ? (
+                <div className="mx-auto mt-3 max-w-5xl rounded-md border border-gray-200 bg-gray-50 p-3 text-sm text-gray-800">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span>
+                      Total {runResult.execution.total} · Passed{" "}
+                      {runResult.execution.passed} · Failed{" "}
+                      {runResult.execution.failed} · Avg{" "}
+                      {runResult.execution.avgScore}
+                    </span>
+                    <a
+                      href={resultHref(runResult.run.id)}
+                      className="font-medium text-gray-950 hover:text-gray-700"
+                    >
+                      Open result
+                    </a>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
       </div>
     </div>
   );
