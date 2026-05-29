@@ -26,8 +26,10 @@ export type EvalConnector = {
 };
 
 export type EvalPipelineNodeType =
+  | "trigger"
   | "dataset"
   | "benchmark"
+  | "loop"
   | "code"
   | "connector"
   | "evaluator"
@@ -38,12 +40,16 @@ export type EvalPipelineNode = {
   readonly type: EvalPipelineNodeType;
   readonly label?: string;
   readonly config: Record<string, unknown>;
+  readonly x?: number;
+  readonly y?: number;
 };
 
 export type EvalPipelineEdge = {
   readonly id?: string;
   readonly from: string;
   readonly to: string;
+  readonly fromPort?: "default" | "loop" | "done";
+  readonly toPort?: "default";
 };
 
 export type EvalPipeline = {
@@ -63,6 +69,12 @@ export type EvalPipelineRunRecord = {
   readonly connectorId: EvalConnectorId;
   readonly datasetId: string;
   readonly projectId: string;
+  readonly status?: "success" | "error";
+  readonly total?: number;
+  readonly passed?: number;
+  readonly failed?: number;
+  readonly avgScore?: number;
+  readonly pipelineSnapshot?: EvalPipeline;
   readonly createdAt: Date;
 };
 

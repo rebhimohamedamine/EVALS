@@ -3,13 +3,22 @@ import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import type {
   DatasetId,
+  EvaluationRunId,
   EvaluationMetricsConfig,
+  MetricResult,
+} from "../../domain/evaluation";
+import {
+  computeAllMetrics,
+  PASS_THRESHOLD,
 } from "../../domain/evaluation";
 import type { EvalTraceEvidence } from "../../domain/evaluation";
 import type {
@@ -73,8 +82,10 @@ const testConnectorSchema = z.object({
 });
 
 const pipelineNodeTypeSchema = z.enum([
+  "trigger",
   "dataset",
   "benchmark",
+  "loop",
   "code",
   "connector",
   "evaluator",
@@ -86,12 +97,16 @@ const pipelineNodeSchema = z.object({
   type: pipelineNodeTypeSchema,
   label: z.string().optional(),
   config: z.record(z.string(), z.unknown()).optional().default({}),
+  x: z.number().optional(),
+  y: z.number().optional(),
 });
 
 const pipelineEdgeSchema = z.object({
   id: z.string().optional(),
   from: z.string().min(1),
   to: z.string().min(1),
+  fromPort: z.enum(["default", "loop", "done"]).optional(),
+  toPort: z.enum(["default"]).optional(),
 });
 
 const createPipelineSchema = z.object({
@@ -141,6 +156,7 @@ type ConnectorExecutionResult = {
     method: EvalHttpMethod;
     headers: Record<string, string>;
     body: unknown;
+    timeoutMs: number;
   };
   response: {
     status: number;
@@ -161,9 +177,35 @@ type PipelineNodeTestResult = {
   latencyMs: number;
 };
 
-const DEFAULT_METRICS: Partial<EvaluationMetricsConfig> = {
-  overall: ["exact_match", "string_similarity"],
+type PipelineInlineOutput = {
+  exampleId: string;
+  generatedOutput: string;
+  groundTruth?: string;
+  customMetrics?: Array<{
+    name: string;
+    score: number;
+    passed: boolean;
+    detail?: string;
+  }>;
+  metadata?: Record<string, unknown>;
 };
+
+const DEFAULT_METRICS: Partial<EvaluationMetricsConfig> = {
+  trace: [
+    "bird_execution_accuracy" as never,
+    "bird_valid_efficiency_score" as never,
+    "bird_soft_f1" as never,
+    "bird_success_rate" as never,
+  ],
+};
+const DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS = 180_000;
+
+const BIRD_METRIC_NAMES = new Set([
+  "bird_execution_accuracy",
+  "bird_valid_efficiency_score",
+  "bird_soft_f1",
+  "bird_success_rate",
+]);
 
 type CodeNodeHelpers = {
   existsSync: typeof existsSync;
@@ -183,6 +225,8 @@ type CodeNodeHelpers = {
   outputDir: string;
   buildDuckDbFromSQLite: typeof buildDuckDbFromSQLite;
 };
+
+const execFileAsync = promisify(execFile);
 
 type DuckDbQueryResult = {
   getRowObjectsJS: () => Promise<Array<Record<string, unknown>>>;
@@ -508,77 +552,32 @@ function pipelineDatasetId(pipeline: EvalPipeline): string | undefined {
   return node ? stringConfigValue(node.config, "datasetId") : undefined;
 }
 
-async function executeCodeNode(
-  node: EvalPipelineNode,
-  context: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-  const mode =
-    typeof node.config["mode"] === "string"
-      ? node.config["mode"]
-      : "bird_sqlite_to_qwery_duckdb";
-
-  if (mode === "custom_javascript") {
-    return executeCustomCodeNode(node, context);
-  }
-
-  if (mode !== "bird_sqlite_to_qwery_duckdb") {
-    return {};
-  }
-
-  const benchmark = context["benchmark"];
-  const benchmarkRecord =
-    benchmark && typeof benchmark === "object" && !Array.isArray(benchmark)
-      ? (benchmark as Record<string, unknown>)
-      : {};
-  const rawSqlitePath =
-    typeof benchmarkRecord["sqlitePath"] === "string"
-      ? benchmarkRecord["sqlitePath"]
-      : "";
-  const databaseId =
-    typeof benchmarkRecord["databaseId"] === "string"
-      ? benchmarkRecord["databaseId"]
-      : "bird";
-  const namePrefix =
-    typeof node.config["namePrefix"] === "string"
-      ? node.config["namePrefix"]
-      : "BIRD";
-
-  const sqlitePath = resolveBirdSqlitePath({
-    rawSqlitePath,
-    databaseId,
-  });
-  const conversion = await buildDuckDbFromSQLite(sqlitePath, databaseId);
-  const datasource = {
-    name: `${namePrefix} ${databaseId}`,
-    provider: "duckdb",
-    driver: "duckdb",
-    kind: "embedded",
-    config: {
-      database: conversion.duckdbPath,
-      databaseId,
-    },
-  };
-
-  return {
-    datasources: [datasource],
-    datasource,
-    datasourceProvider: "duckdb",
-    datasourceDriver: "duckdb",
-    sqliteExists: sqlitePath ? existsSync(sqlitePath) : false,
-    rawSqlitePath,
-    sqlitePath,
-    duckdbPath: conversion.duckdbPath,
-    tableCount: conversion.tableCount,
-    rowCount: conversion.rowCount,
-    relationshipCount: conversion.relationshipCount,
-    tables: conversion.tables,
-    databaseId,
-  };
+function triggerNodes(pipeline: EvalPipeline): EvalPipelineNode[] {
+  return pipeline.nodes.filter((node) => node.type === "trigger");
 }
 
-async function executeCustomCodeNode(
+async function executeCodeNode(
   node: EvalPipelineNode,
-  context: Record<string, unknown>,
+  input: unknown,
+): Promise<Record<string, unknown>> {
+  const language =
+    typeof node.config["language"] === "string"
+      ? node.config["language"]
+      : typeof node.config["mode"] === "string" &&
+          node.config["mode"] === "custom_python"
+        ? "python"
+        : "javascript";
+
+  if (language === "python") {
+    return executePythonCodeNode(node, input);
+  }
+
+  return executeJavaScriptCodeNode(node, input);
+}
+
+async function executeJavaScriptCodeNode(
+  node: EvalPipelineNode,
+  input: unknown,
 ): Promise<Record<string, unknown>> {
   const code = typeof node.config["code"] === "string" ? node.config["code"] : "";
   if (code.trim().length === 0) {
@@ -588,39 +587,67 @@ async function executeCustomCodeNode(
   const AsyncFunction = Object.getPrototypeOf(async function () {})
     .constructor as {
     new (...args: string[]): (
-      context: Record<string, unknown>,
-      helpers: CodeNodeHelpers,
+      input: unknown,
+      tools: {
+        convertSqliteToDuckDb: typeof buildDuckDbFromSQLite;
+      },
     ) => Promise<unknown>;
   };
-  const helpers: CodeNodeHelpers = {
-    existsSync,
-    fs: {
-      copyFile,
-      mkdir,
-      readFile,
-      rm,
-      writeFile,
-    },
-    path: {
-      dirname,
-      join,
-      resolve,
-    },
-    tmpdir,
-    outputDir: resolve(tmpdir(), "qwery-eval-code-node"),
-    buildDuckDbFromSQLite,
-  };
-
-  const result = await new AsyncFunction("context", "helpers", code)(
-    context,
-    helpers,
-  );
+  const result = await new AsyncFunction("input", "tools", code)(input, {
+    convertSqliteToDuckDb: buildDuckDbFromSQLite,
+  });
 
   if (!result || typeof result !== "object" || Array.isArray(result)) {
     return { output: result };
   }
 
   return result as Record<string, unknown>;
+}
+
+async function executePythonCodeNode(
+  node: EvalPipelineNode,
+  input: unknown,
+): Promise<Record<string, unknown>> {
+  const code = typeof node.config["code"] === "string" ? node.config["code"] : "";
+  if (code.trim().length === 0) {
+    return {};
+  }
+
+  const scriptPath = join(
+    tmpdir(),
+    `qwery-eval-code-node-${Date.now()}-${Math.random()
+      .toString(16)
+      .slice(2)}.py`,
+  );
+  const wrappedCode = [
+    "import json",
+    "import os",
+    "input = json.loads(os.environ.get('QWERY_CODE_INPUT_JSON', '{}'))",
+    "output = None",
+    code,
+    "print(json.dumps(output))",
+    "",
+  ].join("\n");
+
+  await writeFile(scriptPath, wrappedCode, "utf8");
+  try {
+    const { stdout } = await execFileAsync("python", [scriptPath], {
+      env: {
+        ...process.env,
+        QWERY_CODE_INPUT_JSON: JSON.stringify(input ?? {}),
+      },
+      timeout: 30_000,
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    const trimmed = stdout.trim();
+    const result = trimmed ? JSON.parse(trimmed) : null;
+    if (!result || typeof result !== "object" || Array.isArray(result)) {
+      return { output: result };
+    }
+    return result as Record<string, unknown>;
+  } finally {
+    await rm(scriptPath, { force: true });
+  }
 }
 
 function resolveBirdSqlitePath(params: {
@@ -635,6 +662,34 @@ function resolveBirdSqlitePath(params: {
   ].filter(Boolean);
 
   return candidates.find((candidate) => existsSync(candidate)) ?? params.rawSqlitePath;
+}
+
+function recordsFromValue(value: unknown, depth = 0): Record<string, unknown>[] {
+  if (depth > 4) return [];
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => recordsFromValue(item, depth + 1));
+  }
+
+  const record = objectRecord(value);
+  if (!record) return [];
+
+  const nested = ["input", "item", "example", "benchmark", "metadata"]
+    .flatMap((key) => recordsFromValue(record[key], depth + 1));
+  return [record, ...nested];
+}
+
+function firstRecordValue(
+  records: Record<string, unknown>[],
+  keys: string[],
+): unknown {
+  for (const record of records) {
+    for (const key of keys) {
+      if (record[key] !== undefined && record[key] !== null) {
+        return record[key];
+      }
+    }
+  }
+  return undefined;
 }
 
 function birdDatasourceRoots(): string[] {
@@ -684,24 +739,21 @@ function birdDatasourceRoots(): string[] {
 
 async function applyCodeNodes(
   pipeline: EvalPipeline,
-  context: Record<string, unknown>,
+  outputsByNodeId: Map<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const mergedCodeOutput: Record<string, unknown> = {};
 
-  for (const node of codeNodes(pipeline)) {
-    Object.assign(
-      mergedCodeOutput,
-      await executeCodeNode(node, {
-        ...context,
-        code: mergedCodeOutput,
-      }),
+  for (const node of testNodeOrder(pipeline.nodes, pipeline.edges)) {
+    if (node.type !== "code") continue;
+    const output = await executeCodeNode(
+      node,
+      connectedNodeInput(pipeline.edges, node.id, outputsByNodeId),
     );
+    Object.assign(mergedCodeOutput, output);
+    outputsByNodeId.set(node.id, output);
   }
 
-  return {
-    ...context,
-    code: mergedCodeOutput,
-  };
+  return mergedCodeOutput;
 }
 
 function pipelineConnectorId(pipeline: EvalPipeline): string | undefined {
@@ -728,6 +780,10 @@ function mergeConnectorWithNodeConfig(
     typeof config["timeoutMs"] === "number" && Number.isFinite(config["timeoutMs"])
       ? config["timeoutMs"]
       : undefined;
+  const effectiveTimeoutMs = Math.max(
+    timeoutMs ?? connector.config.timeoutMs,
+    DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS,
+  );
   const retries =
     typeof config["retries"] === "number" && Number.isFinite(config["retries"])
       ? config["retries"]
@@ -755,7 +811,7 @@ function mergeConnectorWithNodeConfig(
         ? { payloadTemplate: config["payloadTemplate"] }
         : {}),
       ...(responsePath !== undefined ? { responsePath } : {}),
-      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      timeoutMs: effectiveTimeoutMs,
       ...(retries !== undefined ? { retries } : {}),
     },
   };
@@ -767,6 +823,167 @@ function parseInput(input: string): unknown {
   } catch {
     return { question: input, value: input };
   }
+}
+
+function objectRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function firstDefined(...values: unknown[]): unknown {
+  return values.find((value) => value !== undefined && value !== null);
+}
+
+function normalizeNodeInput(value: unknown): unknown {
+  const record = objectRecord(value);
+  if (!record) return value;
+
+  const item = objectRecord(record["item"]);
+  const example = objectRecord(record["example"]);
+  const source = item ?? example ?? record;
+  const sourceMetadata = objectRecord(source["metadata"]);
+  const recordMetadata = objectRecord(record["metadata"]);
+  const metadata = sourceMetadata ?? recordMetadata;
+  const sourceBenchmark = objectRecord(source["benchmark"]);
+  const recordBenchmark = objectRecord(record["benchmark"]);
+  const benchmark = sourceBenchmark ?? recordBenchmark;
+
+  const databaseId = firstDefined(
+    benchmark?.["databaseId"],
+    benchmark?.["id"],
+    metadata?.["birdDbId"],
+    metadata?.["spiderDbId"],
+    metadata?.["databaseId"],
+    record["databaseId"],
+    source["databaseId"],
+  );
+  const question = firstDefined(
+    benchmark?.["question"],
+    metadata?.["birdQuestion"],
+    metadata?.["spiderQuestion"],
+    source["question"],
+    source["input"],
+    record["question"],
+  );
+  const groundTruth = firstDefined(
+    source["groundTruth"],
+    source["goldenOutput"],
+    benchmark?.["goldenSql"],
+    benchmark?.["groundTruth"],
+    metadata?.["birdGroundTruthSql"],
+    metadata?.["birdGoldenSql"],
+    metadata?.["spiderGroundTruthSql"],
+    record["groundTruth"],
+  );
+  const sqlitePath = firstDefined(
+    benchmark?.["sqlitePath"],
+    benchmark?.["datasourcePath"],
+    metadata?.["sqlitePath"],
+    metadata?.["datasourcePath"],
+    source["sqlitePath"],
+    source["datasourcePath"],
+    record["sqlitePath"],
+    record["datasourcePath"],
+  );
+  const datasourcePath = firstDefined(
+    benchmark?.["datasourcePath"],
+    metadata?.["datasourcePath"],
+    source["datasourcePath"],
+    record["datasourcePath"],
+    sqlitePath,
+  );
+  const evidence = firstDefined(
+    benchmark?.["evidence"],
+    metadata?.["birdEvidence"],
+    metadata?.["evidence"],
+    source["evidence"],
+    record["evidence"],
+  );
+  const difficulty = firstDefined(
+    benchmark?.["difficulty"],
+    metadata?.["birdDifficulty"],
+    metadata?.["difficulty"],
+    source["difficulty"],
+    record["difficulty"],
+  );
+  const databaseDescriptionPath = firstDefined(
+    benchmark?.["databaseDescriptionPath"],
+    metadata?.["databaseDescriptionPath"],
+    source["databaseDescriptionPath"],
+    record["databaseDescriptionPath"],
+  );
+
+  return {
+    ...record,
+    ...(item ? { item } : {}),
+    ...(example ? { example } : {}),
+    ...(metadata ? { metadata } : {}),
+    ...(benchmark ? { benchmark } : {}),
+    ...(source["id"] !== undefined ? { id: source["id"] } : {}),
+    ...(question !== undefined ? { question } : {}),
+    ...(groundTruth !== undefined ? { groundTruth } : {}),
+    ...(databaseId !== undefined ? { databaseId } : {}),
+    ...(sqlitePath !== undefined ? { sqlitePath } : {}),
+    ...(datasourcePath !== undefined ? { datasourcePath } : {}),
+    ...(evidence !== undefined ? { evidence } : {}),
+    ...(difficulty !== undefined ? { difficulty } : {}),
+    ...(databaseDescriptionPath !== undefined ? { databaseDescriptionPath } : {}),
+  };
+}
+
+function benchmarkOutputForExample(params: {
+  dataset: { id: string; name: string; projectId: string };
+  example: {
+    id: string;
+    input: string;
+    goldenOutput: string;
+    metadata: Record<string, unknown>;
+  };
+  includeDataset?: boolean;
+}) {
+  const context = templateContext({
+    input: parseInput(params.example.input),
+    rawInput: params.example.input,
+    groundTruth: params.example.goldenOutput,
+    metadata: params.example.metadata,
+    exampleId: params.example.id,
+  }) as Record<string, unknown>;
+
+  const item = {
+    id: params.example.id,
+    input: params.example.input,
+    groundTruth: params.example.goldenOutput,
+    metadata: params.example.metadata,
+    benchmark: context["benchmark"],
+  };
+
+  return params.includeDataset
+    ? {
+        dataset: params.dataset,
+        example: item,
+        benchmark: context["benchmark"],
+      }
+    : item;
+}
+
+function summarizeLoopResult(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  const item =
+    record["item"] && typeof record["item"] === "object"
+      ? (record["item"] as Record<string, unknown>)
+      : undefined;
+  return {
+    ...(record["caseId"] ? { caseId: record["caseId"] } : {}),
+    ...(record["passed"] !== undefined ? { passed: record["passed"] } : {}),
+    ...(record["score"] !== undefined ? { score: record["score"] } : {}),
+    ...(record["generatedOutput"] !== undefined
+      ? { generatedOutput: record["generatedOutput"] }
+      : {}),
+    ...(item?.["id"] ? { caseId: item["id"] } : {}),
+    ...(item?.["input"] ? { input: item["input"] } : {}),
+  };
 }
 
 function testNodeOrder(
@@ -808,6 +1025,601 @@ function testNodeOrder(
     visit(node.id);
   }
   return order;
+}
+
+function triggerNodeOrder(
+  nodes: EvalPipelineNode[],
+  edges: Array<{ from: string; to: string }>,
+): EvalPipelineNode[] {
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const outgoing = new Map<string, string[]>();
+  for (const edge of edges) {
+    outgoing.set(edge.from, [...(outgoing.get(edge.from) ?? []), edge.to]);
+  }
+
+  const reachable = new Set<string>();
+  const walk = (nodeId: string) => {
+    if (reachable.has(nodeId)) return;
+    reachable.add(nodeId);
+    for (const next of outgoing.get(nodeId) ?? []) {
+      walk(next);
+    }
+  };
+
+  for (const node of nodes) {
+    if (node.type === "trigger") walk(node.id);
+  }
+
+  if (reachable.size === 0) return [];
+  return testNodeOrder(
+    nodes.filter((node) => reachable.has(node.id)),
+    edges.filter((edge) => reachable.has(edge.from) && reachable.has(edge.to)),
+  ).filter((node) => nodeById.has(node.id));
+}
+
+function reachableFromPort(
+  startNodeId: string,
+  fromPort: "loop" | "done",
+  edges: Array<{ from: string; to: string; fromPort?: string }>,
+): Set<string> {
+  const outgoing = new Map<string, Array<{ to: string; fromPort?: string }>>();
+  for (const edge of edges) {
+    outgoing.set(edge.from, [
+      ...(outgoing.get(edge.from) ?? []),
+      { to: edge.to, fromPort: edge.fromPort },
+    ]);
+  }
+
+  const visited = new Set<string>();
+  const walk = (nodeId: string) => {
+    for (const edge of outgoing.get(nodeId) ?? []) {
+      if (nodeId === startNodeId && edge.fromPort !== fromPort) continue;
+      if (edge.to === startNodeId || visited.has(edge.to)) continue;
+      visited.add(edge.to);
+      walk(edge.to);
+    }
+  };
+  walk(startNodeId);
+  return visited;
+}
+
+function edgeOutputKey(edge: { from: string; fromPort?: string }): string {
+  return edge.fromPort && edge.fromPort !== "default"
+    ? `${edge.from}:${edge.fromPort}`
+    : edge.from;
+}
+
+function incomingOutputKeys(
+  edges: Array<{ from: string; to: string; fromPort?: string }>,
+  nodeId: string,
+): string[] {
+  return edges.filter((edge) => edge.to === nodeId).map(edgeOutputKey);
+}
+
+function connectedInputContext(
+  edges: Array<{ from: string; to: string; fromPort?: string }>,
+  nodeId: string,
+  outputsByNodeId: Map<string, unknown>,
+): Record<string, unknown> {
+  const inputs = incomingOutputKeys(edges, nodeId)
+    .map((key) => outputsByNodeId.get(key))
+    .map(normalizeNodeInput)
+    .filter((value) => value !== undefined);
+
+  if (inputs.length === 0) return {};
+  if (inputs.length === 1) return { input: inputs[0] };
+  return { input: inputs[0], inputs };
+}
+
+function connectedNodeInput(
+  edges: Array<{ from: string; to: string; fromPort?: string }>,
+  nodeId: string,
+  outputsByNodeId: Map<string, unknown>,
+): unknown {
+  const inputs = incomingOutputKeys(edges, nodeId)
+    .map((key) => outputsByNodeId.get(key))
+    .map(normalizeNodeInput)
+    .filter((value) => value !== undefined);
+
+  if (inputs.length === 0) return {};
+  if (inputs.length === 1) return inputs[0];
+  return inputs;
+}
+
+function stringArrayConfig(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+function completeMetricsConfig(input: unknown): EvaluationMetricsConfig {
+  const config = objectRecord(input) ?? {};
+  return {
+    sql: stringArrayConfig(config["sql"]) as EvaluationMetricsConfig["sql"],
+    chart: stringArrayConfig(config["chart"]) as EvaluationMetricsConfig["chart"],
+    tool: stringArrayConfig(config["tool"]) as EvaluationMetricsConfig["tool"],
+    overall: stringArrayConfig(config["overall"]) as EvaluationMetricsConfig["overall"],
+    span: stringArrayConfig(config["span"]) as EvaluationMetricsConfig["span"],
+    trace: stringArrayConfig(config["trace"]) as EvaluationMetricsConfig["trace"],
+    session: stringArrayConfig(config["session"]) as EvaluationMetricsConfig["session"],
+  };
+}
+
+function defaultCandidateOutput(input: unknown): unknown {
+  const record = objectRecord(input);
+  if (!record) return input;
+  return firstDefined(
+    record["predictedSql"],
+    record["generatedSql"],
+    record["generatedOutput"],
+    record["answer"],
+    record["output"],
+    record["sql"],
+    record["query"],
+    valueAtPath(record, "results.0.answer"),
+    valueAtPath(record, "results.0.output"),
+    valueAtPath(record, "result.answer"),
+    valueAtPath(record, "result.output"),
+    input,
+  );
+}
+
+function selectedMetricNames(config: EvaluationMetricsConfig): string[] {
+  return [
+    ...config.sql,
+    ...config.chart,
+    ...config.tool,
+    ...config.overall,
+    ...config.span,
+    ...config.trace,
+    ...config.session,
+  ];
+}
+
+function metricIsSelected(config: EvaluationMetricsConfig, metricName: string): boolean {
+  return selectedMetricNames(config).includes(metricName);
+}
+
+function extractSqlCandidate(value: unknown): string {
+  if (typeof value === "string") return value;
+  const record = objectRecord(value);
+  if (!record) return stringifyOutput(value);
+  const candidate = firstDefined(
+    record["predictedSql"],
+    record["generatedSql"],
+    record["sql"],
+    record["query"],
+    record["generatedOutput"],
+    record["output"],
+    record["answer"],
+  );
+  return stringifyOutput(candidate);
+}
+
+function scalarFingerprint(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return String(value).trim().toLowerCase();
+}
+
+function rowFingerprint(row: Record<string, unknown>): string {
+  const values = Object.values(row).map(scalarFingerprint).sort();
+  return JSON.stringify(values);
+}
+
+function tableFingerprint(rows: Array<Record<string, unknown>>): string[] {
+  return rows.map(rowFingerprint).sort();
+}
+
+function exactResultSetMatch(
+  left: Array<Record<string, unknown>>,
+  right: Array<Record<string, unknown>>,
+): boolean {
+  const leftRows = tableFingerprint(left);
+  const rightRows = tableFingerprint(right);
+  if (leftRows.length !== rightRows.length) return false;
+  return leftRows.every((row, index) => row === rightRows[index]);
+}
+
+function tableCellCounts(rows: Array<Record<string, unknown>>): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    for (const value of Object.values(row)) {
+      const key = scalarFingerprint(value);
+      if (!key) continue;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function softTableF1(
+  predictedRows: Array<Record<string, unknown>>,
+  expectedRows: Array<Record<string, unknown>>,
+): number {
+  const predicted = tableCellCounts(predictedRows);
+  const expected = tableCellCounts(expectedRows);
+  const predictedTotal = Array.from(predicted.values()).reduce((sum, value) => sum + value, 0);
+  const expectedTotal = Array.from(expected.values()).reduce((sum, value) => sum + value, 0);
+  if (predictedTotal === 0 && expectedTotal === 0) return 1;
+  if (predictedTotal === 0 || expectedTotal === 0) return 0;
+
+  let overlap = 0;
+  for (const [key, expectedCount] of expected.entries()) {
+    overlap += Math.min(expectedCount, predicted.get(key) ?? 0);
+  }
+
+  const precision = overlap / predictedTotal;
+  const recall = overlap / expectedTotal;
+  return precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
+}
+
+async function executeSqlForBird(params: {
+  sql: string;
+  sqlitePath: string;
+  databaseId: string;
+}): Promise<{ rows: Array<Record<string, unknown>>; durationMs: number; databasePath: string }> {
+  const databasePath = resolve(params.sqlitePath);
+  if (!databasePath.toLowerCase().endsWith(".duckdb")) {
+    const sqlite = await import("bun:sqlite");
+    const database = new sqlite.Database(databasePath, { readonly: true });
+    const started = performance.now();
+    try {
+      const rows = database.query(params.sql).all() as Array<Record<string, unknown>>;
+      return {
+        rows,
+        durationMs: Math.max(0, performance.now() - started),
+        databasePath,
+      };
+    } finally {
+      database.close();
+    }
+  }
+
+  const duckdb = await importDuckDb();
+  const instance = await duckdb.DuckDBInstance.create(databasePath);
+  const connection = await instance.connect();
+  const started = performance.now();
+  try {
+    const result = await connection.run(params.sql);
+    const rows = await result.getRowObjectsJS();
+    return {
+      rows,
+      durationMs: Math.max(0, performance.now() - started),
+      databasePath,
+    };
+  } finally {
+    connection.closeSync();
+    instance.closeSync();
+  }
+}
+
+function resolveBirdMetricInput(params: {
+  candidate: unknown;
+  normalizedInput: unknown;
+  normalizedCase: unknown;
+  expectedOutput: string;
+}): {
+  predictedSql: string;
+  groundTruthSql: string;
+  question: string;
+  databaseId: string;
+  sqlitePath: string;
+} {
+  const inputRecords = recordsFromValue(params.normalizedInput);
+  const caseRecords = recordsFromValue(params.normalizedCase);
+  const records = [...inputRecords, ...caseRecords];
+
+  const predictedSql = extractSqlCandidate(params.candidate);
+  const groundTruthSql = stringifyOutput(
+    firstDefined(
+      firstRecordValue(inputRecords, ["groundTruth"]),
+      firstRecordValue(caseRecords, ["groundTruth"]),
+      firstRecordValue(records, [
+        "goldenSql",
+        "groundTruth",
+        "birdGroundTruthSql",
+        "birdGoldenSql",
+      ]),
+      params.expectedOutput,
+    ),
+  );
+  const question = stringifyOutput(
+    firstDefined(
+      firstRecordValue(inputRecords, ["question"]),
+      firstRecordValue(caseRecords, ["question"]),
+      firstRecordValue(records, ["question", "birdQuestion"]),
+      "",
+    ),
+  );
+  const databaseId = stringifyOutput(
+    firstDefined(
+      firstRecordValue(inputRecords, ["databaseId"]),
+      firstRecordValue(caseRecords, ["databaseId"]),
+      firstRecordValue(records, ["databaseId", "birdDbId", "benchmarkTask", "db_id"]),
+      "bird",
+    ),
+  );
+  const rawSqlitePath = stringifyOutput(
+    firstDefined(
+      firstRecordValue(inputRecords, ["sqlitePath", "datasourcePath"]),
+      firstRecordValue(caseRecords, ["sqlitePath", "datasourcePath"]),
+      firstRecordValue(records, ["sqlitePath", "datasourcePath"]),
+      "",
+    ),
+  );
+
+  return {
+    predictedSql,
+    groundTruthSql,
+    question,
+    databaseId,
+    sqlitePath: resolveBirdSqlitePath({ rawSqlitePath, databaseId }),
+  };
+}
+
+function birdFailureMetrics(
+  config: EvaluationMetricsConfig,
+  detail: string,
+): MetricResult[] {
+  return selectedMetricNames(config)
+    .filter((metric) => BIRD_METRIC_NAMES.has(metric))
+    .map((metric) => ({
+      metric: metric as never,
+      category: "trace",
+      score: 0,
+      passed: false,
+      detail,
+    }));
+}
+
+function evaluatorCustomMetrics(value: unknown):
+  | Array<{ name: string; score: number; passed: boolean; detail?: string }>
+  | undefined {
+  const record = objectRecord(value);
+  const rawMetrics = Array.isArray(record?.["metrics"]) ? record["metrics"] : [];
+  const metrics = rawMetrics.flatMap((metric) => {
+    const item = objectRecord(metric);
+    if (!item || typeof item["score"] !== "number") return [];
+    const name =
+      typeof item["metric"] === "string"
+        ? item["metric"]
+        : typeof item["name"] === "string"
+          ? item["name"]
+          : "";
+    if (!name) return [];
+    return [
+      {
+        name,
+        score: Math.max(0, Math.min(1, item["score"])),
+        passed:
+          typeof item["passed"] === "boolean"
+            ? item["passed"]
+            : item["score"] >= PASS_THRESHOLD,
+        ...(typeof item["detail"] === "string" ? { detail: item["detail"] } : {}),
+      },
+    ];
+  });
+  return metrics.length > 0 ? metrics : undefined;
+}
+
+function evaluatorScore(value: unknown): { score: number; passed: boolean } | null {
+  const record = objectRecord(value);
+  if (!record || typeof record["score"] !== "number") return null;
+  return {
+    score: Math.max(0, Math.min(1, record["score"])),
+    passed:
+      typeof record["passed"] === "boolean"
+        ? record["passed"]
+        : record["score"] >= PASS_THRESHOLD,
+  };
+}
+
+async function computeBirdMetrics(params: {
+  config: EvaluationMetricsConfig;
+  candidate: unknown;
+  normalizedInput: unknown;
+  normalizedCase: unknown;
+  expectedOutput: string;
+}): Promise<{ metrics: MetricResult[]; context: Record<string, unknown> }> {
+  const birdInput = resolveBirdMetricInput(params);
+  const metrics = selectedMetricNames(params.config).filter((metric) =>
+    BIRD_METRIC_NAMES.has(metric),
+  );
+  if (metrics.length === 0) return { metrics: [], context: birdInput };
+
+  if (!birdInput.predictedSql.trim()) {
+    return {
+      metrics: birdFailureMetrics(params.config, "Missing predicted SQL."),
+      context: birdInput,
+    };
+  }
+  if (!birdInput.groundTruthSql.trim()) {
+    return {
+      metrics: birdFailureMetrics(params.config, "Missing ground-truth SQL."),
+      context: birdInput,
+    };
+  }
+  if (!birdInput.sqlitePath || !existsSync(birdInput.sqlitePath)) {
+    return {
+      metrics: birdFailureMetrics(
+        params.config,
+        `Missing BIRD database for ${birdInput.databaseId}.`,
+      ),
+      context: birdInput,
+    };
+  }
+
+  try {
+    const [predicted, expected] = await Promise.all([
+      executeSqlForBird({
+        sql: birdInput.predictedSql,
+        sqlitePath: birdInput.sqlitePath,
+        databaseId: birdInput.databaseId,
+      }),
+      executeSqlForBird({
+        sql: birdInput.groundTruthSql,
+        sqlitePath: birdInput.sqlitePath,
+        databaseId: birdInput.databaseId,
+      }),
+    ]);
+    const exPassed = exactResultSetMatch(predicted.rows, expected.rows);
+    const softF1 = softTableF1(predicted.rows, expected.rows);
+    const ves = exPassed
+      ? Math.min(
+          1,
+          Math.sqrt(
+            Math.max(1, expected.durationMs) / Math.max(1, predicted.durationMs),
+          ),
+        )
+      : 0;
+    const successRate = exPassed ? 1 : 0;
+    const detail = `question="${birdInput.question.slice(0, 120)}", db=${birdInput.databaseId}, predictedRows=${predicted.rows.length}, expectedRows=${expected.rows.length}, predictedMs=${predicted.durationMs.toFixed(2)}, expectedMs=${expected.durationMs.toFixed(2)}`;
+
+    return {
+      context: {
+        ...birdInput,
+        databasePath: predicted.databasePath,
+        predictedRows: predicted.rows.length,
+        expectedRows: expected.rows.length,
+        predictedExecutionMs: predicted.durationMs,
+        groundTruthExecutionMs: expected.durationMs,
+      },
+      metrics: metrics.map((metric) => {
+        if (metric === "bird_execution_accuracy") {
+          return {
+            metric: metric as never,
+            category: "trace",
+            score: exPassed ? 1 : 0,
+            passed: exPassed,
+            detail,
+            kind: "score",
+            value: exPassed,
+            unit: "ratio",
+          };
+        }
+        if (metric === "bird_valid_efficiency_score") {
+          return {
+            metric: metric as never,
+            category: "trace",
+            score: ves,
+            passed: ves >= PASS_THRESHOLD,
+            detail,
+            kind: "score",
+            value: ves,
+            unit: "ratio",
+          };
+        }
+        if (metric === "bird_soft_f1") {
+          return {
+            metric: metric as never,
+            category: "trace",
+            score: softF1,
+            passed: softF1 >= PASS_THRESHOLD,
+            detail,
+            kind: "score",
+            value: softF1,
+            unit: "ratio",
+          };
+        }
+        return {
+          metric: metric as never,
+          category: "trace",
+          score: successRate,
+          passed: successRate >= PASS_THRESHOLD,
+          detail,
+          kind: "score",
+          value: successRate,
+          unit: "ratio",
+        };
+      }),
+    };
+  } catch (error) {
+    return {
+      metrics: birdFailureMetrics(
+        params.config,
+        error instanceof Error ? error.message : String(error),
+      ),
+      context: birdInput,
+    };
+  }
+}
+
+async function evaluatePipelineNode(params: {
+  node: EvalPipelineNode;
+  input: unknown;
+  caseInput?: unknown;
+  exampleGolden?: string;
+}): Promise<Record<string, unknown>> {
+  const normalizedInput = normalizeNodeInput(params.input);
+  const normalizedCase = normalizeNodeInput(params.caseInput ?? {});
+  const context = {
+    input: normalizedInput,
+    case: normalizedCase,
+  };
+  const outputPath =
+    typeof params.node.config["outputPath"] === "string"
+      ? params.node.config["outputPath"]
+      : "";
+  const groundTruthPath =
+    typeof params.node.config["groundTruthPath"] === "string"
+      ? params.node.config["groundTruthPath"]
+      : "case.groundTruth";
+  const candidate = outputPath
+    ? valueAtPath(context, outputPath)
+    : defaultCandidateOutput(normalizedInput);
+  const groundTruth = firstDefined(
+    valueAtPath(context, groundTruthPath),
+    valueAtPath(context, "input.groundTruth"),
+    valueAtPath(context, "case.groundTruth"),
+    params.exampleGolden,
+    "",
+  );
+  const generatedOutput = stringifyOutput(candidate);
+  const expectedOutput = stringifyOutput(groundTruth);
+  const metricsConfig = completeMetricsConfig(
+    params.node.config["metrics"] ?? DEFAULT_METRICS,
+  );
+  const birdMetrics = await computeBirdMetrics({
+    config: metricsConfig,
+    candidate,
+    normalizedInput,
+    normalizedCase,
+    expectedOutput,
+  });
+  const metrics = computeAllMetrics({
+    goldenOutput: expectedOutput,
+    agentOutput: generatedOutput,
+    config: {
+      ...metricsConfig,
+      trace: metricsConfig.trace.filter((metric) => !BIRD_METRIC_NAMES.has(metric)),
+    },
+    trace: {
+      finalOutput: generatedOutput,
+      expectedOutput,
+    },
+  }).filter((metric) => !BIRD_METRIC_NAMES.has(metric.metric));
+  const allMetrics = [...metrics, ...birdMetrics.metrics];
+  const score =
+    allMetrics.length > 0
+      ? allMetrics.reduce((sum, metric) => sum + metric.score, 0) / allMetrics.length
+      : 0;
+  const passed = score >= PASS_THRESHOLD;
+
+  return {
+    score,
+    passed,
+    metricCount: allMetrics.length,
+    passedMetrics: allMetrics.filter((metric) => metric.passed).length,
+    failedMetrics: allMetrics.filter((metric) => !metric.passed).length,
+    metrics: allMetrics,
+    generatedOutput,
+    groundTruth: expectedOutput,
+    metricsConfig,
+    bird: birdMetrics.context,
+    input: normalizedInput,
+  };
 }
 
 function valueAtPath(source: unknown, path: string): unknown {
@@ -864,6 +1676,59 @@ function templateContext(params: {
   };
 }
 
+function templateVariables(template: unknown): string[] {
+  if (typeof template === "string") {
+    return Array.from(template.matchAll(/\{\{\s*([^}]+?)\s*\}\}/g))
+      .map((match) => match[1]?.trim())
+      .filter((item): item is string => Boolean(item));
+  }
+  if (Array.isArray(template)) {
+    return template.flatMap((item) => templateVariables(item));
+  }
+  if (template && typeof template === "object") {
+    return Object.values(template as Record<string, unknown>).flatMap((value) =>
+      templateVariables(value),
+    );
+  }
+  return [];
+}
+
+function templateRoot(variable: string): string {
+  return variable.split(/[.[\s]/)[0] ?? variable;
+}
+
+function assertConnectedInputTemplate(template: unknown): void {
+  const invalid = Array.from(
+    new Set(
+      templateVariables(template).filter(
+        (variable) => !["input", "inputs"].includes(templateRoot(variable)),
+      ),
+    ),
+  );
+  if (invalid.length > 0) {
+    throw new Error(
+      `Connector payload templates can only reference connected input fields. Invalid variables: ${invalid
+        .map((variable) => `{{${variable}}}`)
+        .join(", ")}`,
+    );
+  }
+}
+
+function assertConnectorHasConnectedInput(
+  template: unknown,
+  context: Record<string, unknown>,
+): void {
+  if (
+    templateVariables(template).length > 0 &&
+    !("input" in context) &&
+    !("inputs" in context)
+  ) {
+    throw new Error(
+      "Connector payload uses input variables but no previous node output is connected.",
+    );
+  }
+}
+
 function renderTemplate(template: unknown, context: Record<string, unknown>): unknown {
   if (typeof template === "string") {
     const exact = /^\{\{\s*([^}]+?)\s*\}\}$/.exec(template);
@@ -902,7 +1767,12 @@ async function executeWithRetry(
   connector: EvalConnector,
   context: Record<string, unknown>,
   abortSignal?: AbortSignal,
+  options?: { restrictToConnectedInput?: boolean },
 ): Promise<ConnectorExecutionResult> {
+  if (options?.restrictToConnectedInput) {
+    assertConnectedInputTemplate(connector.config.payloadTemplate);
+    assertConnectorHasConnectedInput(connector.config.payloadTemplate, context);
+  }
   const body = renderTemplate(connector.config.payloadTemplate, context);
   const requestInit: RequestInit = {
     method: connector.config.method,
@@ -916,19 +1786,24 @@ async function executeWithRetry(
     requestInit.body = JSON.stringify(body ?? {});
   }
 
+  const timeoutMs = Math.max(
+    connector.config.timeoutMs,
+    DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS,
+  );
   let lastError: Error | null = null;
   for (let attempt = 0; attempt <= connector.config.retries; attempt++) {
     if (abortSignal?.aborted) {
       throw new Error("Pipeline execution stopped");
     }
     const started = Date.now();
+    let timedOut = false;
     const controller = new AbortController();
     const abortHandler = () => controller.abort();
     abortSignal?.addEventListener("abort", abortHandler, { once: true });
-    const timeout = setTimeout(
-      () => controller.abort(),
-      connector.config.timeoutMs,
-    );
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
 
     try {
       const response = await fetch(connector.config.url, {
@@ -957,6 +1832,7 @@ async function executeWithRetry(
           method: connector.config.method,
           headers: maskHeaders(connector.config.headers),
           body,
+          timeoutMs,
         },
         response: {
           status: response.status,
@@ -967,7 +1843,32 @@ async function executeWithRetry(
         latencyMs: Date.now() - started,
       };
     } catch (err) {
-      lastError = err instanceof Error ? err : new Error(String(err));
+      const baseError = err instanceof Error ? err : new Error(String(err));
+      const elapsedMs = Date.now() - started;
+      const attemptText =
+        connector.config.retries > 0
+          ? `attempt ${attempt + 1}/${connector.config.retries + 1}`
+          : "attempt 1/1";
+      const message =
+        timedOut || baseError.name === "AbortError"
+          ? [
+              `Connector request timed out after ${timeoutMs}ms`,
+              `${connector.config.method} ${connector.config.url}`,
+              attemptText,
+              `elapsed ${elapsedMs}ms`,
+              "Increase the connector timeout if the qwery server finishes successfully after this.",
+            ].join(" - ")
+          : [
+              "Connector request failed",
+              `${connector.config.method} ${connector.config.url}`,
+              attemptText,
+              `elapsed ${elapsedMs}ms`,
+              baseError.name,
+              baseError.message,
+            ]
+              .filter(Boolean)
+              .join(" - ");
+      lastError = new Error(message);
       if (abortSignal?.aborted) {
         throw new Error("Pipeline execution stopped");
       }
@@ -1127,6 +2028,12 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
     return c.json({ pipelines });
   });
 
+  app.get("/pipeline-runs", async (c) => {
+    const pipelineId = c.req.query("pipelineId") as EvalPipelineId | undefined;
+    const runs = await repository.listPipelineRuns(pipelineId);
+    return c.json({ runs });
+  });
+
   app.post(
     "/pipelines",
     zValidator("json", createPipelineSchema),
@@ -1184,6 +2091,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
       );
       const results: PipelineNodeTestResult[] = [];
       const context: Record<string, unknown> = {};
+      const outputsByNodeId = new Map<string, unknown>();
       let failed = false;
 
       for (const node of orderedNodes) {
@@ -1218,6 +2126,11 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
               throw new Error("Dataset has no examples to test.");
             }
             const input = parseInput(example.input);
+            const datasetInfo = {
+              id: dataset.id,
+              name: dataset.name,
+              projectId: dataset.projectId,
+            };
             Object.assign(
               context,
               templateContext({
@@ -1230,19 +2143,66 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
               }),
             );
             const output = {
-              dataset: {
-                id: dataset.id,
-                name: dataset.name,
-                projectId: dataset.projectId,
-              },
-              example: {
-                id: example.id,
-                input: example.input,
-                groundTruth: example.goldenOutput,
-                metadata: example.metadata,
-              },
+              dataset: datasetInfo,
+              example: benchmarkOutputForExample({
+                dataset: datasetInfo,
+                example,
+              }),
               benchmark: context["benchmark"],
+              cases: examples.map((item) =>
+                benchmarkOutputForExample({
+                  dataset: datasetInfo,
+                  example: item,
+                }),
+              ),
             };
+            outputsByNodeId.set(node.id, output);
+            results.push({
+              nodeId: node.id,
+              type: node.type,
+              label: node.label,
+              status: "success",
+              output,
+              latencyMs: Date.now() - started,
+            });
+            continue;
+          }
+
+          if (node.type === "loop") {
+            const loopInput = connectedNodeInput(
+              body.edges,
+              node.id,
+              outputsByNodeId,
+            );
+            const itemsPath =
+              typeof node.config["itemsPath"] === "string"
+                ? node.config["itemsPath"]
+                : "input.cases";
+            const rawItems = valueAtPath({ input: loopInput }, itemsPath);
+            if (!Array.isArray(rawItems)) {
+              throw new Error(
+                `Loop items path "${itemsPath}" did not resolve to an array.`,
+              );
+            }
+            const maxItems =
+              typeof node.config["maxItems"] === "number"
+                ? Math.max(0, Math.floor(node.config["maxItems"]))
+                : 0;
+            const items = maxItems > 0 ? rawItems.slice(0, maxItems) : rawItems;
+            const output = {
+              itemsPath,
+              total: items.length,
+              current: items[0]
+                ? {
+                    index: 0,
+                    total: items.length,
+                    item: items[0],
+                    previousResults: [],
+                  }
+                : null,
+              preview: items.slice(0, 5),
+            };
+            outputsByNodeId.set(node.id, output);
             results.push({
               nodeId: node.id,
               type: node.type,
@@ -1255,7 +2215,10 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
           }
 
           if (node.type === "code") {
-            const output = await executeCodeNode(node, context);
+            const output = await executeCodeNode(
+              node,
+              connectedNodeInput(body.edges, node.id, outputsByNodeId),
+            );
             context["code"] = {
               ...(context["code"] &&
               typeof context["code"] === "object" &&
@@ -1264,6 +2227,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                 : {}),
               ...output,
             };
+            outputsByNodeId.set(node.id, output);
             results.push({
               nodeId: node.id,
               type: node.type,
@@ -1291,12 +2255,19 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
               connector,
               node.config,
             );
+            const connectorContext = connectedInputContext(
+              body.edges,
+              node.id,
+              outputsByNodeId,
+            );
             const output = await executeWithRetry(
               effectiveConnector,
-              context,
+              connectorContext,
               abortSignal,
+              { restrictToConnectedInput: true },
             );
             context["connector"] = output.output;
+            outputsByNodeId.set(node.id, output.output);
             results.push({
               nodeId: node.id,
               type: node.type,
@@ -1309,14 +2280,13 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
           }
 
           if (node.type === "evaluator") {
-            const output = {
-              metrics:
-                node.config["metrics"] ??
-                DEFAULT_METRICS,
-              input: context["input"],
-              output: context["connector"],
-              groundTruth: context["groundTruth"],
-            };
+            const output = await evaluatePipelineNode({
+              node,
+              input: connectedNodeInput(body.edges, node.id, outputsByNodeId),
+              caseInput: context,
+              exampleGolden: stringifyOutput(context["groundTruth"]),
+            });
+            outputsByNodeId.set(node.id, output);
             results.push({
               nodeId: node.id,
               type: node.type,
@@ -1375,56 +2345,586 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
 
       const body = c.req.valid("json");
       const abortSignal = c.req.raw.signal;
-      const datasetId = body.datasetId ?? pipelineDatasetId(pipeline);
-      const connectorId = body.connectorId ?? pipelineConnectorId(pipeline);
-      if (!datasetId) {
-        return c.json({ error: "Pipeline has no dataset node datasetId" }, 400);
-      }
-      if (!connectorId) {
+      const orderedNodes = triggerNodeOrder(pipeline.nodes, pipeline.edges);
+      if (orderedNodes.length === 0) {
         return c.json(
-          { error: "Pipeline has no connector node connectorId" },
+          { error: "Workflow has no Trigger workflow chain to execute." },
           400,
         );
       }
-
-      const connector = await repository.findConnectorById(
-        connectorId as EvalConnectorId,
+      const workflowEdges = pipeline.edges.filter((edge) =>
+        orderedNodes.some((node) => node.id === edge.from) &&
+        orderedNodes.some((node) => node.id === edge.to),
       );
-      if (!connector) return c.json({ error: "Connector not found" }, 404);
-      const connectorNode = findNode(pipeline, "connector");
-      const effectiveConnector = mergeConnectorWithNodeConfig(
-        connector,
-        connectorNode?.config,
+      const datasetNode = orderedNodes.find(
+        (node) => node.type === "dataset" || node.type === "benchmark",
       );
-
-      const evalConfig = evaluatorConfig(pipeline);
+      const datasetId =
+        body.datasetId ??
+        (datasetNode ? stringConfigValue(datasetNode.config, "datasetId") : undefined);
+      const firstConnectorNode = orderedNodes.find((node) => node.type === "connector");
+      const evalConfig = evaluatorConfig({
+        ...pipeline,
+        nodes: orderedNodes,
+        edges: workflowEdges,
+      });
       const metrics = body.metrics ?? evalConfig.metrics ?? DEFAULT_METRICS;
       const agentVersion =
-        body.agentVersion ??
-        evalConfig.agentVersion ??
-        `connector:${effectiveConnector.name}`;
+        body.agentVersion ?? evalConfig.agentVersion ?? `workflow:${pipeline.name}`;
+
+      if (c.req.query("stream") === "1") {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            let closed = false;
+            const heartbeat = setInterval(() => {
+              emit({
+                type: "heartbeat",
+                at: new Date().toISOString(),
+              });
+            }, 5_000);
+            const closeStream = () => {
+              if (closed) return;
+              closed = true;
+              clearInterval(heartbeat);
+              try {
+                controller.close();
+              } catch {
+                // The client may have already closed the stream.
+              }
+            };
+            const emit = (event: Record<string, unknown>) => {
+              if (closed) return;
+              let payload: string;
+              try {
+                payload = JSON.stringify(event);
+              } catch {
+                const safeEvent = {
+                  ...event,
+                  output: "[Unserializable output]",
+                };
+                payload = JSON.stringify(safeEvent);
+              }
+              try {
+                controller.enqueue(encoder.encode(`${payload}\n`));
+              } catch {
+                closed = true;
+                clearInterval(heartbeat);
+              }
+            };
+
+            void (async () => {
+              try {
+                if (abortSignal.aborted) {
+                  emit({ type: "stopped", processed: 0 });
+                  closeStream();
+                  return;
+                }
+
+                const datasetPayload = datasetId
+                  ? await useCases.getDataset.execute(datasetId as DatasetId)
+                  : null;
+                const firstConnectorId =
+                  body.connectorId ??
+                  (firstConnectorNode
+                    ? stringConfigValue(firstConnectorNode.config, "connectorId")
+                    : undefined);
+                const firstConnector = firstConnectorId
+                  ? await repository.findConnectorById(
+                      firstConnectorId as EvalConnectorId,
+                    )
+                  : null;
+                if (firstConnectorId && !firstConnector) {
+                  emit({ type: "error", error: "Connector not found" });
+                  closeStream();
+                  return;
+                }
+
+                const run = {
+                  id: randomUUID() as EvaluationRunId,
+                  datasetId: datasetPayload?.dataset.id ?? "workflow",
+                  agentVersion,
+                  agentUrl: firstConnector?.config.url ?? "local:workflow",
+                  status: "completed",
+                  createdAt: new Date(),
+                };
+
+                const outputs: PipelineInlineOutput[] = [];
+                const examples = [datasetPayload?.examples[0] ?? null];
+                const loopBodyNodeIds = new Set<string>();
+                for (const node of orderedNodes) {
+                  if (node.type !== "loop") continue;
+                  for (const id of reachableFromPort(
+                    node.id,
+                    "loop",
+                    workflowEdges,
+                  )) {
+                    loopBodyNodeIds.add(id);
+                  }
+                }
+                const benchmarkCollectionOutput = datasetPayload
+                  ? {
+                      dataset: {
+                        id: datasetPayload.dataset.id,
+                        name: datasetPayload.dataset.name,
+                        projectId: datasetPayload.dataset.projectId,
+                      },
+                      benchmark:
+                        datasetPayload.examples.length > 0
+                          ? benchmarkOutputForExample({
+                              dataset: {
+                                id: datasetPayload.dataset.id,
+                                name: datasetPayload.dataset.name,
+                                projectId: datasetPayload.dataset.projectId,
+                              },
+                              example: datasetPayload.examples[0],
+                              includeDataset: true,
+                            }).benchmark
+                          : {},
+                      cases: datasetPayload.examples.map((example) =>
+                        benchmarkOutputForExample({
+                          dataset: {
+                            id: datasetPayload.dataset.id,
+                            name: datasetPayload.dataset.name,
+                            projectId: datasetPayload.dataset.projectId,
+                          },
+                          example,
+                        }),
+                      ),
+                    }
+                  : null;
+
+                for (const example of examples) {
+                  if (abortSignal.aborted) {
+                    emit({ type: "stopped", processed: outputs.length });
+                    controller.close();
+                    return;
+                  }
+
+                  const dataset = datasetPayload?.dataset;
+                  const input = example ? parseInput(example.input) : {};
+                  const context = example
+                    ? (templateContext({
+                        input,
+                        rawInput: example.input,
+                        context: example.context,
+                        groundTruth: example.goldenOutput,
+                        metadata: example.metadata,
+                        exampleId: example.id,
+                      }) as Record<string, unknown>)
+                    : {};
+                  const outputsByNodeId = new Map<string, unknown>();
+                  let generatedOutput: unknown = {};
+                  let failed = false;
+
+                  const executeNode = async (
+                    node: EvalPipelineNode,
+                    iteration?: { index: number; total: number; caseId?: string },
+                  ): Promise<unknown> => {
+                    emit({
+                      type: "node",
+                      nodeId: node.id,
+                      status: "running",
+                      ...(iteration ? { iteration } : {}),
+                    });
+
+                    let nodeOutput: unknown;
+                    if (node.type === "trigger") {
+                      nodeOutput = {
+                        triggeredAt: new Date().toISOString(),
+                        workflowId: pipeline.id,
+                        workflowName: pipeline.name,
+                      };
+                    } else if (node.type === "dataset" || node.type === "benchmark") {
+                      if (!dataset || !example) {
+                        throw new Error("Dataset or benchmark node has no datasetId.");
+                      }
+                      nodeOutput =
+                        benchmarkCollectionOutput ?? {
+                          dataset: {
+                            id: dataset.id,
+                            name: dataset.name,
+                            projectId: dataset.projectId,
+                          },
+                          example: {
+                            id: example.id,
+                            input: example.input,
+                            groundTruth: example.goldenOutput,
+                            metadata: example.metadata,
+                          },
+                          benchmark: context["benchmark"],
+                          cases: [],
+                        };
+                    } else if (node.type === "code") {
+                      const output = await executeCodeNode(
+                        node,
+                        connectedNodeInput(workflowEdges, node.id, outputsByNodeId),
+                      );
+                      nodeOutput =
+                        output["output"] ?? output["generatedOutput"] ?? output;
+                    } else if (node.type === "connector") {
+                      const connectorId =
+                        body.connectorId ?? stringConfigValue(node.config, "connectorId");
+                      if (!connectorId) {
+                        throw new Error("Connector node has no connectorId.");
+                      }
+                      const connector = await repository.findConnectorById(
+                        connectorId as EvalConnectorId,
+                      );
+                      if (!connector) throw new Error("Connector not found.");
+                      const effectiveConnector = mergeConnectorWithNodeConfig(
+                        connector,
+                        node.config,
+                      );
+                      const result = await executeWithRetry(
+                        effectiveConnector,
+                        connectedInputContext(workflowEdges, node.id, outputsByNodeId),
+                        abortSignal,
+                        { restrictToConnectedInput: true },
+                      );
+                      nodeOutput = result.output;
+                    } else if (node.type === "evaluator") {
+                      const inputValue = connectedNodeInput(
+                        workflowEdges,
+                        node.id,
+                        outputsByNodeId,
+                      );
+                      const currentCase =
+                        iteration && outputsByNodeId.get(`loop-item:${iteration.index}`);
+                      nodeOutput = {
+                        caseId: iteration?.caseId ?? example?.id ?? "workflow",
+                        ...(await evaluatePipelineNode({
+                          node,
+                          input: inputValue,
+                          caseInput: currentCase,
+                          exampleGolden: example?.goldenOutput ?? "",
+                        })),
+                      };
+                    } else if (node.type === "aggregator") {
+                      const inputValue = connectedNodeInput(
+                        workflowEdges,
+                        node.id,
+                        outputsByNodeId,
+                      );
+                      const record =
+                        inputValue &&
+                        typeof inputValue === "object" &&
+                        !Array.isArray(inputValue)
+                          ? (inputValue as Record<string, unknown>)
+                          : {};
+                      const results = Array.isArray(record["results"])
+                        ? record["results"]
+                        : [];
+                      const passed = results.filter(
+                        (item) =>
+                          item &&
+                          typeof item === "object" &&
+                          (item as Record<string, unknown>)["passed"] === true,
+                      ).length;
+                      nodeOutput = {
+                        total: results.length,
+                        passed,
+                        failed: results.length - passed,
+                        results,
+                      };
+                    } else {
+                      nodeOutput = connectedNodeInput(
+                        workflowEdges,
+                        node.id,
+                        outputsByNodeId,
+                      );
+                    }
+
+                    outputsByNodeId.set(node.id, nodeOutput);
+                    emit({
+                      type: "node",
+                      nodeId: node.id,
+                      status: "success",
+                      output: nodeOutput,
+                      port: "default",
+                      exampleId: iteration?.caseId ?? example?.id ?? "workflow",
+                      ...(iteration ? { iteration } : {}),
+                    });
+                    return nodeOutput;
+                  };
+
+                  for (const node of orderedNodes) {
+                    if (loopBodyNodeIds.has(node.id)) continue;
+
+                    try {
+                      if (node.type === "loop") {
+                        const loopInput = connectedNodeInput(
+                          workflowEdges,
+                          node.id,
+                          outputsByNodeId,
+                        );
+                        const itemsPath =
+                          typeof node.config["itemsPath"] === "string"
+                            ? node.config["itemsPath"]
+                            : "input.cases";
+                        const rawItems = valueAtPath({ input: loopInput }, itemsPath);
+                        const maxItems =
+                          typeof node.config["maxItems"] === "number"
+                            ? Math.max(0, Math.floor(node.config["maxItems"]))
+                            : 0;
+                        const items = Array.isArray(rawItems)
+                          ? maxItems > 0
+                            ? rawItems.slice(0, maxItems)
+                            : rawItems
+                          : null;
+                        if (!items) {
+                          throw new Error(
+                            `Loop items path "${itemsPath}" did not resolve to an array.`,
+                          );
+                        }
+                        const bodyIds = reachableFromPort(
+                          node.id,
+                          "loop",
+                          workflowEdges,
+                        );
+                        const bodyNodes = testNodeOrder(
+                          orderedNodes.filter((item) => bodyIds.has(item.id)),
+                          workflowEdges,
+                        );
+                        const results: unknown[] = [];
+                        for (let index = 0; index < items.length; index++) {
+                          const item = items[index];
+                          const itemRecord =
+                            item && typeof item === "object" && !Array.isArray(item)
+                              ? (item as Record<string, unknown>)
+                              : {};
+                          const caseId =
+                            typeof itemRecord["id"] === "string"
+                              ? itemRecord["id"]
+                              : String(index + 1);
+                          const iteration = {
+                            index,
+                            total: items.length,
+                            caseId,
+                          };
+                          const loopItem = {
+                            index,
+                            total: items.length,
+                            item,
+                            previousResults: results.map(summarizeLoopResult),
+                          };
+                          outputsByNodeId.set(node.id, loopItem);
+                          outputsByNodeId.set(`${node.id}:loop`, loopItem);
+                          outputsByNodeId.set(`loop-item:${index}`, loopItem);
+                          emit({
+                            type: "node",
+                            nodeId: node.id,
+                            status: "running",
+                            output: loopItem,
+                            port: "loop",
+                            iteration,
+                          });
+                          let lastOutput: unknown = loopItem;
+                          for (const bodyNode of bodyNodes) {
+                            if (bodyNode.id === node.id) continue;
+                            lastOutput = await executeNode(bodyNode, iteration);
+                          }
+                          results.push(
+                            bodyNodes.length > 0
+                              ? lastOutput
+                              : {
+                                  index,
+                                  total: items.length,
+                                  item,
+                                },
+                          );
+                        }
+                        const doneOutput = {
+                          total: items.length,
+                          results,
+                        };
+                        outputsByNodeId.set(node.id, doneOutput);
+                        outputsByNodeId.set(`${node.id}:done`, doneOutput);
+                        generatedOutput = doneOutput;
+                        emit({
+                          type: "node",
+                          nodeId: node.id,
+                          status: "success",
+                          output: doneOutput,
+                          port: "done",
+                        });
+                      } else {
+                        generatedOutput = await executeNode(node);
+                      }
+                    } catch (err) {
+                      const error =
+                        err instanceof Error ? err : new Error(String(err));
+                      emit({
+                        type: "node",
+                        nodeId: node.id,
+                        status: "error",
+                        error: error.message,
+                      });
+                      outputs.push({
+                        exampleId: example?.id ?? "workflow",
+                        generatedOutput: "",
+                        metadata: {
+                          pipelineId: pipeline.id,
+                          nodeId: node.id,
+                          error: error.message,
+                        },
+                      });
+                      failed = true;
+                      break;
+                    }
+                  }
+
+                  if (!failed) {
+                    const score = evaluatorScore(generatedOutput);
+                    outputs.push({
+                      exampleId: example?.id ?? "workflow",
+                      generatedOutput: stringifyOutput(generatedOutput),
+                      groundTruth: example?.goldenOutput ?? "",
+                      customMetrics: evaluatorCustomMetrics(generatedOutput),
+                      metadata: {
+                        pipelineId: pipeline.id,
+                        ...(score ? { score: score.score, passed: score.passed } : {}),
+                      },
+                    });
+                  }
+                }
+
+                const execution = {
+                  runId: run.id,
+                  total: outputs.length,
+                  passed: outputs.filter(
+                    (output) =>
+                      output.metadata?.["error"]
+                        ? false
+                        : output.metadata?.["passed"] === false
+                          ? false
+                          : true,
+                  ).length,
+                  failed: outputs.filter(
+                    (output) =>
+                      output.metadata?.["error"] ||
+                      output.metadata?.["passed"] === false,
+                  ).length,
+                  avgScore:
+                    outputs.length > 0
+                      ? outputs.reduce(
+                          (sum, output) =>
+                            sum +
+                            (typeof output.metadata?.["score"] === "number"
+                              ? output.metadata["score"]
+                              : output.metadata?.["error"]
+                                ? 0
+                                : 1),
+                          0,
+                        ) / outputs.length
+                      : 0,
+                  results: outputs.map((output) => ({
+                    exampleId: output.exampleId,
+                    generatedOutput: output.generatedOutput,
+                    groundTruth: output.groundTruth ?? "",
+                    score:
+                      typeof output.metadata?.["score"] === "number"
+                        ? output.metadata["score"]
+                        : output.metadata?.["error"]
+                          ? 0
+                          : 1,
+                    passed:
+                      output.metadata?.["error"]
+                        ? false
+                        : output.metadata?.["passed"] === false
+                          ? false
+                          : true,
+                    ...(output.metadata?.["error"]
+                      ? { error: String(output.metadata["error"]) }
+                      : {}),
+                  })),
+                };
+
+                await repository.savePipelineRun({
+                  pipelineId: pipeline.id,
+                  runId: run.id,
+                  connectorId: firstConnector?.id ?? ("workflow" as EvalConnectorId),
+                  datasetId: datasetPayload?.dataset.id ?? "workflow",
+                  projectId: datasetPayload?.dataset.projectId ?? pipeline.projectId,
+                  status: execution.failed > 0 ? "error" : "success",
+                  total: execution.total,
+                  passed: execution.passed,
+                  failed: execution.failed,
+                  avgScore: execution.avgScore,
+                  pipelineSnapshot: pipeline,
+                  createdAt: new Date(),
+                });
+
+                emit({
+                  type: "result",
+                  result: {
+                    pipelineId: pipeline.id,
+                    run,
+                    execution,
+                  },
+                });
+                closeStream();
+              } catch (err) {
+                const mapped = httpError(err);
+                emit({ type: "error", error: mapped.error, status: mapped.status });
+                closeStream();
+              }
+            })();
+          },
+        });
+
+        return new Response(stream, {
+          headers: {
+            "Content-Type": "application/x-ndjson; charset=utf-8",
+            "Cache-Control": "no-cache",
+          },
+        });
+      }
 
       try {
         if (abortSignal.aborted) {
           return c.json({ stopped: true, processed: 0 });
         }
-        const { dataset, examples } = await useCases.getDataset.execute(
-          datasetId as DatasetId,
-        );
-        const run = await useCases.startEvaluationRun.execute({
-          datasetId: dataset.id,
-          agentVersion,
-          agentUrl: effectiveConnector.config.url,
-          metrics: metrics as Partial<EvaluationMetricsConfig>,
-        });
+        const datasetPayload = datasetId
+          ? await useCases.getDataset.execute(datasetId as DatasetId)
+          : null;
+        const firstConnectorId =
+          body.connectorId ??
+          (firstConnectorNode
+            ? stringConfigValue(firstConnectorNode.config, "connectorId")
+            : undefined);
+        const firstConnector = firstConnectorId
+          ? await repository.findConnectorById(firstConnectorId as EvalConnectorId)
+          : null;
+        if (firstConnectorId && !firstConnector) {
+          return c.json({ error: "Connector not found" }, 404);
+        }
+        const run = datasetPayload
+          ? await useCases.startEvaluationRun.execute({
+              datasetId: datasetPayload.dataset.id,
+              agentVersion,
+              agentUrl: firstConnector?.config.url ?? "local:workflow",
+              metrics: metrics as Partial<EvaluationMetricsConfig>,
+            })
+          : {
+              id: randomUUID() as EvaluationRunId,
+              datasetId: "workflow",
+              agentVersion,
+              agentUrl: firstConnector?.config.url ?? "local:workflow",
+              status: "completed",
+              createdAt: new Date(),
+            };
 
-        const outputs = [];
+        const outputs: PipelineInlineOutput[] = [];
+        const examples = datasetPayload?.examples ?? [null];
         for (const example of examples) {
           if (abortSignal.aborted) {
-            await useCases.executeEvaluationInline.execute({
-              runId: run.id,
-              outputs,
-            });
+            if (datasetPayload) {
+              await useCases.executeEvaluationInline.execute({
+                runId: run.id,
+                outputs,
+              });
+            }
             return c.json(
               {
                 pipelineId: pipeline.id,
@@ -1434,109 +2934,204 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
               },
             );
           }
-          const input = parseInput(example.input);
-          const context = templateContext({
-            input,
-            rawInput: example.input,
-            context: example.context,
-            groundTruth: example.goldenOutput,
-            metadata: example.metadata,
-            exampleId: example.id,
-          }) as Record<string, unknown>;
-          let executionContext: Record<string, unknown>;
-          try {
-            executionContext = await applyCodeNodes(pipeline, context);
-          } catch (err) {
-            const error = err instanceof Error ? err : new Error(String(err));
-            outputs.push({
-              exampleId: example.id,
-              generatedOutput: "",
-              metadata: {
-                pipelineId: pipeline.id,
-                connectorId: effectiveConnector.id,
-                error: error.message,
-                stage: "code",
-              },
-              trace: traceForConnectorCall({ connector: effectiveConnector, error }),
-            });
-            continue;
-          }
-          const codeOutput =
-            executionContext["code"] &&
-            typeof executionContext["code"] === "object" &&
-            !Array.isArray(executionContext["code"])
-              ? (executionContext["code"] as Record<string, unknown>)
-              : {};
-          if (
-            typeof codeOutput["rawSqlitePath"] === "string" &&
-            codeOutput["rawSqlitePath"].length > 0 &&
-            codeOutput["sqliteExists"] === false
-          ) {
-            const errorMessage =
-              `BIRD SQLite datasource is missing for ${codeOutput["databaseId"]}. ` +
-              `Expected ${codeOutput["rawSqlitePath"]}. Re-import BIRD with a valid datasourceRoot or set BIRD_SQLITE_ROOT.`;
-            outputs.push({
-              exampleId: example.id,
-              generatedOutput: "",
-              metadata: {
-                pipelineId: pipeline.id,
-                connectorId: effectiveConnector.id,
-                code: codeOutput,
-                error: errorMessage,
-              },
-              trace: traceForConnectorCall({
-                connector: effectiveConnector,
-                error: new Error(errorMessage),
-              }),
-            });
-            continue;
+          const dataset = datasetPayload?.dataset;
+          const input = example ? parseInput(example.input) : {};
+          const context = example
+            ? (templateContext({
+                input,
+                rawInput: example.input,
+                context: example.context,
+                groundTruth: example.goldenOutput,
+                metadata: example.metadata,
+                exampleId: example.id,
+              }) as Record<string, unknown>)
+            : {};
+          const outputsByNodeId = new Map<string, unknown>();
+          let generatedOutput: unknown = {};
+          let failed = false;
+
+          for (const node of orderedNodes) {
+            if (node.type === "trigger") {
+              const triggerOutput = {
+                triggeredAt: new Date().toISOString(),
+                workflowId: pipeline.id,
+                workflowName: pipeline.name,
+              };
+              outputsByNodeId.set(node.id, triggerOutput);
+              generatedOutput = triggerOutput;
+              continue;
+            }
+
+            if (node.type === "dataset" || node.type === "benchmark") {
+              if (!dataset || !example) {
+                throw new Error("Dataset or benchmark node has no datasetId.");
+              }
+              const benchmarkOutput = {
+                dataset: {
+                  id: dataset.id,
+                  name: dataset.name,
+                  projectId: dataset.projectId,
+                },
+                example: {
+                  id: example.id,
+                  input: example.input,
+                  groundTruth: example.goldenOutput,
+                  metadata: example.metadata,
+                },
+                benchmark: context["benchmark"],
+              };
+              outputsByNodeId.set(node.id, benchmarkOutput);
+              generatedOutput = benchmarkOutput;
+              continue;
+            }
+
+            try {
+              if (node.type === "code") {
+                const output = await executeCodeNode(
+                  node,
+                  connectedNodeInput(workflowEdges, node.id, outputsByNodeId),
+                );
+                outputsByNodeId.set(node.id, output);
+                generatedOutput = output["output"] ?? output["generatedOutput"] ?? output;
+                continue;
+              }
+
+              if (node.type === "connector") {
+                const connectorId =
+                  body.connectorId ?? stringConfigValue(node.config, "connectorId");
+                if (!connectorId) throw new Error("Connector node has no connectorId.");
+                const connector = await repository.findConnectorById(
+                  connectorId as EvalConnectorId,
+                );
+                if (!connector) throw new Error("Connector not found.");
+                const effectiveConnector = mergeConnectorWithNodeConfig(
+                  connector,
+                  node.config,
+                );
+                const result = await executeWithRetry(
+                  effectiveConnector,
+                  connectedInputContext(workflowEdges, node.id, outputsByNodeId),
+                  abortSignal,
+                  { restrictToConnectedInput: true },
+                );
+                outputsByNodeId.set(node.id, result.output);
+                generatedOutput = result.output;
+                continue;
+              }
+
+              if (node.type === "evaluator") {
+                const output = await evaluatePipelineNode({
+                  node,
+                  input: connectedNodeInput(workflowEdges, node.id, outputsByNodeId),
+                  caseInput: context,
+                  exampleGolden: example?.goldenOutput ?? "",
+                });
+                outputsByNodeId.set(node.id, output);
+                generatedOutput = output;
+                continue;
+              }
+
+              const output = connectedNodeInput(workflowEdges, node.id, outputsByNodeId);
+              outputsByNodeId.set(node.id, output);
+              generatedOutput = output;
+            } catch (err) {
+              const error = err instanceof Error ? err : new Error(String(err));
+              outputs.push({
+                exampleId: example?.id ?? "workflow",
+                generatedOutput: "",
+                metadata: {
+                  pipelineId: pipeline.id,
+                  nodeId: node.id,
+                  error: error.message,
+                },
+              });
+              failed = true;
+              break;
+            }
           }
 
-          try {
-            const result = await executeWithRetry(
-              effectiveConnector,
-              executionContext,
-              abortSignal,
-            );
+          if (!failed) {
+            const score = evaluatorScore(generatedOutput);
             outputs.push({
-              exampleId: example.id,
-              generatedOutput: stringifyOutput(result.output),
-              durationMs: result.latencyMs,
+              exampleId: example?.id ?? "workflow",
+              generatedOutput: stringifyOutput(generatedOutput),
+              groundTruth: example?.goldenOutput ?? "",
+              customMetrics: evaluatorCustomMetrics(generatedOutput),
               metadata: {
                 pipelineId: pipeline.id,
-                connectorId: effectiveConnector.id,
-                code: executionContext["code"],
-                request: result.request,
-                response: result.response,
+                ...(score ? { score: score.score, passed: score.passed } : {}),
               },
-              trace: traceForConnectorCall({ connector: effectiveConnector, result }),
-            });
-          } catch (err) {
-            const error = err instanceof Error ? err : new Error(String(err));
-            outputs.push({
-              exampleId: example.id,
-              generatedOutput: "",
-              metadata: {
-                pipelineId: pipeline.id,
-                connectorId: effectiveConnector.id,
-                error: error.message,
-              },
-              trace: traceForConnectorCall({ connector: effectiveConnector, error }),
             });
           }
         }
 
-        const execution = await useCases.executeEvaluationInline.execute({
-          runId: run.id,
-          outputs,
-        });
+        const execution = datasetPayload
+          ? await useCases.executeEvaluationInline.execute({
+              runId: run.id,
+              outputs,
+            })
+          : {
+              runId: run.id,
+              total: outputs.length,
+              passed: outputs.filter((output) =>
+                output.metadata?.["error"]
+                  ? false
+                  : output.metadata?.["passed"] === false
+                    ? false
+                    : true,
+              ).length,
+              failed: outputs.filter(
+                (output) =>
+                  output.metadata?.["error"] ||
+                  output.metadata?.["passed"] === false,
+              ).length,
+              avgScore:
+                outputs.length > 0
+                  ? outputs.reduce(
+                      (sum, output) =>
+                        sum +
+                        (typeof output.metadata?.["score"] === "number"
+                          ? output.metadata["score"]
+                          : output.metadata?.["error"]
+                            ? 0
+                            : 1),
+                      0,
+                    ) / outputs.length
+                  : 0,
+              results: outputs.map((output) => ({
+                exampleId: output.exampleId,
+                generatedOutput: output.generatedOutput,
+                groundTruth: output.groundTruth ?? "",
+                score:
+                  typeof output.metadata?.["score"] === "number"
+                    ? output.metadata["score"]
+                    : output.metadata?.["error"]
+                      ? 0
+                      : 1,
+                passed:
+                  output.metadata?.["error"]
+                    ? false
+                    : output.metadata?.["passed"] === false
+                      ? false
+                      : true,
+                ...(output.metadata?.["error"]
+                  ? { error: String(output.metadata["error"]) }
+                  : {}),
+              })),
+            };
 
         await repository.savePipelineRun({
           pipelineId: pipeline.id,
           runId: run.id,
-          connectorId: connector.id,
-          datasetId: dataset.id,
-          projectId: dataset.projectId,
+          connectorId: firstConnector?.id ?? ("workflow" as EvalConnectorId),
+          datasetId: datasetPayload?.dataset.id ?? "workflow",
+          projectId: datasetPayload?.dataset.projectId ?? pipeline.projectId,
+          status: execution.failed > 0 ? "error" : "success",
+          total: execution.total,
+          passed: execution.passed,
+          failed: execution.failed,
+          avgScore: execution.avgScore,
+          pipelineSnapshot: pipeline,
           createdAt: new Date(),
         });
 
