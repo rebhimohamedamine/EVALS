@@ -5,11 +5,47 @@ import type {
   EvalPipelineId,
   EvalPipelineRunRecord,
 } from "../../domain/nocode-pipeline";
-import { readCollection, writeCollection } from "./json-file-store";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { getDataDir, readCollection, writeCollection } from "./json-file-store";
 
 const CONNECTORS_FILE = "eval-connectors.json";
 const PIPELINES_FILE = "eval-pipelines.json";
 const PIPELINE_RUNS_FILE = "eval-pipeline-runs.json";
+
+function pipelineFilePath(id: string): string {
+  return join(getDataDir(), "pipelines", "pipelines", `${safeFileName(id)}.json`);
+}
+
+function pipelineRunFilePath(id: string): string {
+  return join(getDataDir(), "pipelines", "executions", `${safeFileName(id)}.json`);
+}
+
+function safeFileName(value: string): string {
+  return value.replace(/[^a-zA-Z0-9._-]/g, "_");
+}
+
+async function readJsonFiles<T>(dir: string): Promise<T[]> {
+  if (!existsSync(dir)) return [];
+  const entries = await readdir(dir, { withFileTypes: true });
+  const rows: T[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    try {
+      const raw = await readFile(join(dir, entry.name), "utf8");
+      rows.push(JSON.parse(raw) as T);
+    } catch {
+      // Ignore corrupt individual files; aggregate readers have their own hardening.
+    }
+  }
+  return rows;
+}
+
+async function writeJsonFile<T>(filePath: string, value: T): Promise<void> {
+  await mkdir(dirname(filePath), { recursive: true });
+  await writeFile(filePath, JSON.stringify(value, null, 2), "utf8");
+}
 
 function toDate(value: unknown): Date {
   return value instanceof Date ? value : new Date(String(value));
@@ -34,6 +70,9 @@ function revivePipeline(row: EvalPipeline): EvalPipeline {
 function revivePipelineRun(row: EvalPipelineRunRecord): EvalPipelineRunRecord {
   return {
     ...row,
+    pipelineSnapshot: row.pipelineSnapshot
+      ? revivePipeline(row.pipelineSnapshot)
+      : undefined,
     createdAt: toDate(row.createdAt),
   };
 }
@@ -66,18 +105,22 @@ export class JsonFileNoCodePipelineRepository {
   }
 
   async savePipeline(pipeline: EvalPipeline): Promise<void> {
-    const pipelines = await this.listPipelines();
-    const index = pipelines.findIndex((item) => item.id === pipeline.id);
-    if (index >= 0) {
-      pipelines[index] = pipeline;
-    } else {
-      pipelines.push(pipeline);
-    }
-    await writeCollection(PIPELINES_FILE, pipelines);
+    await writeJsonFile(pipelineFilePath(pipeline.id), pipeline);
   }
 
   async listPipelines(projectId?: string): Promise<EvalPipeline[]> {
-    const pipelines = await readCollection<EvalPipeline>(PIPELINES_FILE);
+    const individualPipelines = await readJsonFiles<EvalPipeline>(
+      join(getDataDir(), "pipelines", "pipelines"),
+    );
+    const legacyPipelines = await readCollection<EvalPipeline>(PIPELINES_FILE);
+    const pipelines = Array.from(
+      new Map(
+        [...legacyPipelines, ...individualPipelines].map((pipeline) => [
+          pipeline.id,
+          pipeline,
+        ]),
+      ).values(),
+    );
     return pipelines
       .map(revivePipeline)
       .filter((pipeline) => !projectId || pipeline.projectId === projectId)
@@ -85,22 +128,37 @@ export class JsonFileNoCodePipelineRepository {
   }
 
   async findPipelineById(id: EvalPipelineId): Promise<EvalPipeline | null> {
-    const pipelines = await this.listPipelines();
-    return pipelines.find((pipeline) => pipeline.id === id) ?? null;
+    const filePath = pipelineFilePath(id);
+    if (existsSync(filePath)) {
+      try {
+        return revivePipeline(
+          JSON.parse(await readFile(filePath, "utf8")) as EvalPipeline,
+        );
+      } catch {
+        return null;
+      }
+    }
+    const pipelines = await readCollection<EvalPipeline>(PIPELINES_FILE);
+    return pipelines.map(revivePipeline).find((pipeline) => pipeline.id === id) ?? null;
   }
 
   async savePipelineRun(record: EvalPipelineRunRecord): Promise<void> {
-    const records = await readCollection<EvalPipelineRunRecord>(
-      PIPELINE_RUNS_FILE,
-    );
-    records.push(record);
-    await writeCollection(PIPELINE_RUNS_FILE, records);
+    await writeJsonFile(pipelineRunFilePath(record.runId), record);
   }
 
   async listPipelineRuns(
     pipelineId?: EvalPipelineId,
   ): Promise<EvalPipelineRunRecord[]> {
-    const rows = await readCollection<EvalPipelineRunRecord>(PIPELINE_RUNS_FILE);
+    const individualRuns = await readJsonFiles<EvalPipelineRunRecord>(
+      join(getDataDir(), "pipelines", "executions"),
+    );
+    const legacyRuns =
+      await readCollection<EvalPipelineRunRecord>(PIPELINE_RUNS_FILE);
+    const rows = Array.from(
+      new Map(
+        [...legacyRuns, ...individualRuns].map((run) => [run.runId, run]),
+      ).values(),
+    );
     return rows
       .map(revivePipelineRun)
       .filter((row) => !pipelineId || row.pipelineId === pipelineId)
