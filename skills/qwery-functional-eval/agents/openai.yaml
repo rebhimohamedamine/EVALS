@@ -1,0 +1,4 @@
+interface:
+  display_name: "Qwery Functional Eval"
+  short_description: "Write Qwery functional eval workflows"
+  default_prompt: "Use $qwery-functional-eval to design Qwery functional evals."

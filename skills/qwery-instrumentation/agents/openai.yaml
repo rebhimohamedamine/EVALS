@@ -1,0 +1,4 @@
+interface:
+  display_name: "Qwery Instrumentation"
+  short_description: "Add Qwery tracing to LLM applications"
+  default_prompt: "Use $qwery-instrumentation to add Qwery tracing to this application."

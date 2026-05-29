@@ -1,0 +1,4 @@
+interface:
+  display_name: "Qwery Evaluator"
+  short_description: "Configure Qwery metrics and evaluators"
+  default_prompt: "Use $qwery-evaluator to configure Qwery evaluators and metrics."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Qwery Trace"
+  short_description: "Inspect and debug Qwery traces"
+  default_prompt: "Use $qwery-trace to inspect and debug Qwery traces."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Qwery Dataset"
+  short_description: "Create and manage Qwery eval datasets"
+  default_prompt: "Use $qwery-dataset to create or manage Qwery eval datasets."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Qwery Benchmark"
+  short_description: "Import and run Qwery benchmarks"
+  default_prompt: "Use $qwery-benchmark to import or run Qwery benchmark datasets."
