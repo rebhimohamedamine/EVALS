@@ -14,6 +14,8 @@ import {
   Home,
   LineChart,
   MessageSquareText,
+  PanelLeftClose,
+  PanelLeftOpen,
   PlugZap,
   Sparkles,
 } from "lucide-react";
@@ -61,6 +63,17 @@ export function Sidebar() {
   const pathname = usePathname();
   const matchedProjectId = pathname.match(/^\/dashboard\/projects\/([^/]+)/)?.[1];
   const [projects, setProjects] = useState<Project[]>([]);
+  const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      "--sidebar-width",
+      collapsed ? "72px" : "240px",
+    );
+    return () => {
+      document.documentElement.style.removeProperty("--sidebar-width");
+    };
+  }, [collapsed]);
 
   useEffect(() => {
     let subscribed = true;
@@ -112,23 +125,49 @@ export function Sidebar() {
   ];
 
   return (
-    <aside className="fixed left-0 top-0 z-20 hidden h-screen w-[240px] border-r border-gray-200 bg-slate-50/95 lg:block">
+    <aside
+      className={cn(
+        "fixed left-0 top-0 z-20 hidden h-screen border-r border-gray-200 bg-slate-50/95 transition-[width] duration-200 lg:block",
+        collapsed ? "w-[72px]" : "w-[240px]",
+      )}
+    >
       <div className="flex h-full flex-col px-3 py-4">
         <div className="px-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-gray-900 text-white">
               <Sparkles className="h-4 w-4" />
             </span>
-            <span className="text-base font-semibold text-gray-900">Evals</span>
+              {collapsed ? null : (
+                <span className="text-base font-semibold text-gray-900">Evals</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setCollapsed((value) => !value)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-950"
+              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </button>
           </div>
-          <p className="mt-2 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+          <p
+            className={cn(
+              "mt-2 text-[11px] font-medium uppercase tracking-wide text-gray-400",
+              collapsed && "sr-only",
+            )}
+          >
             Evaluation Platform
           </p>
         </div>
 
         <div className="mt-6 flex-1 space-y-5 overflow-y-auto px-1 pb-3">
           <section className="space-y-1">
-            <p className="px-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+            <p className={cn("px-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400", collapsed && "sr-only")}>
               Navigation
             </p>
             {primaryNav.map((item) => {
@@ -141,33 +180,47 @@ export function Sidebar() {
                   href={item.href}
                   className={cn(
                     "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors",
+                    collapsed && "justify-center px-2",
                     active
                       ? "bg-white text-gray-900 shadow-sm ring-1 ring-gray-200"
                       : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
                   )}
                 >
                   <Icon className="h-4 w-4" />
-                  <span>{item.label}</span>
+                  {collapsed ? null : <span>{item.label}</span>}
                 </Link>
               );
             })}
           </section>
 
           <section className="space-y-1">
-            <p className="px-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+            <p className={cn("px-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400", collapsed && "sr-only")}>
               Projects
             </p>
             <div className="rounded-lg border border-gray-200 bg-white/80 p-1">
               <Link
                 href={`${projectRoot}/overview`}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-sm text-gray-800 transition-colors hover:bg-gray-100"
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-sm text-gray-800 transition-colors hover:bg-gray-100",
+                  collapsed && "justify-center px-2",
+                )}
+                title={currentProject.name}
               >
                 <Folder className="h-4 w-4" />
-                <span className="flex-1 text-left">{currentProject.name}</span>
-                <ChevronDown className="h-4 w-4 text-gray-400" />
+                {collapsed ? null : (
+                  <>
+                    <span className="flex-1 text-left">{currentProject.name}</span>
+                    <ChevronDown className="h-4 w-4 text-gray-400" />
+                  </>
+                )}
               </Link>
 
-              <div className="mt-1 space-y-0.5 border-l border-gray-200 pl-3">
+              <div
+                className={cn(
+                  "mt-1 space-y-0.5 border-l border-gray-200 pl-3",
+                  collapsed && "border-l-0 pl-0",
+                )}
+              >
                 {projectNav.map((item) => {
                   const Icon = item.icon;
                   const active = isActive(pathname, item);
@@ -178,13 +231,14 @@ export function Sidebar() {
                       href={item.href}
                       className={cn(
                         "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-sm transition-colors",
+                        collapsed && "justify-center px-2",
                         active
                           ? "bg-gray-100 font-medium text-gray-900"
                           : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
                       )}
                     >
                       <Icon className="h-4 w-4" />
-                      <span>{item.label}</span>
+                      {collapsed ? null : <span>{item.label}</span>}
                     </Link>
                   );
                 })}
@@ -193,7 +247,7 @@ export function Sidebar() {
           </section>
 
           <section className="space-y-1">
-            <p className="px-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+            <p className={cn("px-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400", collapsed && "sr-only")}>
               Resources
             </p>
             {secondaryNav.map((item) => {
@@ -206,13 +260,14 @@ export function Sidebar() {
                   href={item.href}
                   className={cn(
                     "flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors",
+                    collapsed && "justify-center px-2",
                     active
                       ? "bg-white font-medium text-gray-900 shadow-sm ring-1 ring-gray-200"
                       : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
                   )}
                 >
                   <Icon className="h-4 w-4" />
-                  <span>{item.label}</span>
+                  {collapsed ? null : <span>{item.label}</span>}
                 </Link>
               );
             })}
@@ -222,10 +277,14 @@ export function Sidebar() {
         <div className="space-y-3 border-t border-gray-200 px-1 pt-4">
           <Link
             href="/dashboard/docs"
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900"
+            className={cn(
+              "flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900",
+              collapsed && "justify-center px-2",
+            )}
+            title="Docs"
           >
             <BookOpen className="h-4 w-4" />
-            <span>Docs</span>
+            {collapsed ? null : <span>Docs</span>}
           </Link>
         </div>
       </div>

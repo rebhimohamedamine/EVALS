@@ -43,6 +43,7 @@ import type {
   EvalConnector,
   EvalPipeline,
   EvalPipelineEdge,
+  EvalPipelineNodeExecution,
   EvalPipelineRunRecord,
   EvalPipelineNodeType,
   RunEvalPipelineResult,
@@ -428,8 +429,33 @@ function pipelineToCanvasNodes(pipeline: EvalPipeline): CanvasNode[] {
   });
 }
 
-function ReadOnlyPipelineCanvas({ pipeline }: { pipeline: EvalPipeline }) {
+function latestExecution(
+  executions: EvalPipelineNodeExecution[],
+): EvalPipelineNodeExecution | undefined {
+  return executions.at(-1);
+}
+
+function nodeExecutionStatus(
+  executions: EvalPipelineNodeExecution[],
+): EvalPipelineNodeExecution["status"] | undefined {
+  if (executions.some((execution) => execution.status === "error")) {
+    return "error";
+  }
+  return latestExecution(executions)?.status;
+}
+
+function ReadOnlyPipelineCanvas({
+  pipeline,
+  nodeExecutions = [],
+}: {
+  pipeline: EvalPipeline;
+  nodeExecutions?: EvalPipelineNodeExecution[];
+}) {
   const nodes = pipelineToCanvasNodes(pipeline);
+  const [selectedNodeId, setSelectedNodeId] = useState(nodes[0]?.id ?? null);
+  const [selectedIterationIndex, setSelectedIterationIndex] = useState<
+    number | null
+  >(null);
   const minX = Math.min(...nodes.map((node) => node.x), 0);
   const minY = Math.min(...nodes.map((node) => node.y), 0);
   const normalizedNodes = nodes.map((node) => ({
@@ -441,55 +467,270 @@ function ReadOnlyPipelineCanvas({ pipeline }: { pipeline: EvalPipeline }) {
     Math.max(...normalizedNodes.map((node) => node.x + 190), 420);
   const height =
     Math.max(...normalizedNodes.map((node) => node.y + 92), 220);
+  const executionsByNode = new Map<string, EvalPipelineNodeExecution[]>();
+  for (const execution of nodeExecutions) {
+    executionsByNode.set(execution.nodeId, [
+      ...(executionsByNode.get(execution.nodeId) ?? []),
+      execution,
+    ]);
+  }
+  const selectedNode =
+    nodes.find((node) => node.id === selectedNodeId) ?? nodes[0] ?? null;
+  const selectedExecutions = selectedNode
+    ? executionsByNode.get(selectedNode.id) ?? []
+    : [];
+  const selectedIterations = Array.from(
+    new Map(
+      selectedExecutions
+        .filter((execution) => execution.iteration)
+        .map((execution) => [execution.iteration?.index, execution]),
+    ).values(),
+  );
+  const selectedExecution =
+    selectedIterationIndex !== null
+      ? selectedIterations.find(
+          (execution) => execution.iteration?.index === selectedIterationIndex,
+        ) ?? latestExecution(selectedExecutions)
+      : latestExecution(selectedExecutions);
+  const selectedStatus = nodeExecutionStatus(selectedExecutions);
+  const selectedInputs = selectedNode
+    ? pipeline.edges
+        .filter((edge) => edge.to === selectedNode.id)
+        .map((edge) => {
+          const sourceNode = nodes.find((node) => node.id === edge.from);
+          const sourceExecutions = executionsByNode.get(edge.from) ?? [];
+          const sourceExecution =
+            edge.fromPort && edge.fromPort !== "default"
+              ? [...sourceExecutions]
+                  .reverse()
+                  .find((execution) => execution.port === edge.fromPort)
+              : latestExecution(sourceExecutions);
+          return {
+            edgeId: edge.id ?? `${edge.from}-${edge.to}`,
+            node: sourceNode,
+            execution: sourceExecution,
+          };
+        })
+    : [];
 
   return (
-    <div className="overflow-auto rounded-md border border-gray-200 bg-gray-50">
-      <div className="relative" style={{ width, height }}>
-        <svg className="absolute inset-0 h-full w-full">
-          {pipeline.edges.map((edge) => {
-            const from = normalizedNodes.find((node) => node.id === edge.from);
-            const to = normalizedNodes.find((node) => node.id === edge.to);
-            if (!from || !to) return null;
-            const x1 = from.x + 170;
-            const y1 = from.y + 32;
-            const x2 = to.x;
-            const y2 = to.y + 32;
-            const mid = Math.max(36, Math.abs(x2 - x1) / 2);
+    <div className="grid min-h-[560px] grid-cols-[minmax(0,1fr)_360px] overflow-hidden rounded-md border border-gray-200 bg-white">
+      <div className="overflow-auto bg-gray-50">
+        <div className="relative" style={{ width, height }}>
+          <svg className="absolute inset-0 h-full w-full">
+            {pipeline.edges.map((edge) => {
+              const from = normalizedNodes.find((node) => node.id === edge.from);
+              const to = normalizedNodes.find((node) => node.id === edge.to);
+              if (!from || !to) return null;
+              const sourceStatus = nodeExecutionStatus(
+                executionsByNode.get(edge.from) ?? [],
+              );
+              const x1 = from.x + 170;
+              const y1 = from.y + 32;
+              const x2 = to.x;
+              const y2 = to.y + 32;
+              const mid = Math.max(36, Math.abs(x2 - x1) / 2);
+              return (
+                <path
+                  key={edge.id ?? `${edge.from}-${edge.to}`}
+                  d={`M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`}
+                  fill="none"
+                  stroke={
+                    sourceStatus === "error"
+                      ? "#dc2626"
+                      : sourceStatus === "success"
+                        ? "#059669"
+                        : "#111827"
+                  }
+                  strokeLinecap="round"
+                  strokeWidth="2"
+                />
+              );
+            })}
+          </svg>
+          {normalizedNodes.map((node) => {
+            const Icon = nodeIcon(node.type);
+            const executions = executionsByNode.get(node.id) ?? [];
+            const status = nodeExecutionStatus(executions);
+            const latest = latestExecution(executions);
+            const selected = selectedNode?.id === node.id;
             return (
-              <path
-                key={edge.id ?? `${edge.from}-${edge.to}`}
-                d={`M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`}
-                fill="none"
-                stroke="#111827"
-                strokeLinecap="round"
-                strokeWidth="2"
-              />
+              <button
+                key={node.id}
+                type="button"
+                onClick={() => {
+                  setSelectedNodeId(node.id);
+                  setSelectedIterationIndex(null);
+                }}
+                className={cn(
+                  "absolute w-[170px] rounded-md border bg-white p-3 text-left shadow-sm transition",
+                  selected && "ring-2 ring-gray-950",
+                  status === "success" && "border-emerald-300 bg-emerald-50",
+                  status === "error" && "border-red-300 bg-red-50",
+                  status === "running" && "border-gray-950 bg-gray-100",
+                  !status && "border-gray-200",
+                )}
+                style={{ left: node.x, top: node.y }}
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      "inline-flex h-8 w-8 items-center justify-center rounded-md bg-gray-100 text-gray-700",
+                      status === "success" && "bg-emerald-100 text-emerald-700",
+                      status === "error" && "bg-red-100 text-red-700",
+                      status === "running" && "bg-gray-950 text-white",
+                    )}
+                  >
+                    {status === "running" ? (
+                      <LoaderCircle className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Icon className="h-4 w-4" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-gray-950">
+                      {node.label}
+                    </p>
+                    <p className="text-xs text-gray-500">{node.type}</p>
+                  </div>
+                </div>
+                <div className="mt-3 flex items-center justify-between gap-2">
+                  <Badge
+                    className={
+                      status === "success"
+                        ? "bg-emerald-100 text-emerald-700"
+                        : status === "error"
+                          ? "bg-red-100 text-red-700"
+                          : status === "running"
+                            ? "bg-gray-950 text-white"
+                            : "bg-gray-100 text-gray-600"
+                    }
+                  >
+                    {status ?? "not run"}
+                  </Badge>
+                  {latest?.iteration ? (
+                    <span className="text-[11px] font-medium text-gray-500">
+                      {latest.iteration.index + 1}/{latest.iteration.total}
+                    </span>
+                  ) : null}
+                </div>
+              </button>
             );
           })}
-        </svg>
-        {normalizedNodes.map((node) => {
-          const Icon = nodeIcon(node.type);
-          return (
-            <div
-              key={node.id}
-              className="absolute w-[170px] rounded-md border border-gray-200 bg-white p-3 shadow-sm"
-              style={{ left: node.x, top: node.y }}
-            >
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-gray-100 text-gray-700">
-                  <Icon className="h-4 w-4" />
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-gray-950">
-                    {node.label}
-                  </p>
-                  <p className="text-xs text-gray-500">{node.type}</p>
-                </div>
-              </div>
-            </div>
-          );
-        })}
+        </div>
       </div>
+
+      <aside className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)] border-l border-gray-200 bg-white">
+        <div className="border-b border-gray-200 p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+            Node details
+          </p>
+          <div className="mt-1 flex items-center justify-between gap-3">
+            <p className="truncate text-base font-semibold text-gray-950">
+              {selectedNode?.label ?? "No node selected"}
+            </p>
+            <Badge
+                className={
+                  selectedStatus === "success"
+                    ? "bg-emerald-100 text-emerald-700"
+                    : selectedStatus === "error"
+                      ? "bg-red-100 text-red-700"
+                      : selectedStatus === "running"
+                        ? "bg-gray-950 text-white"
+                        : "bg-gray-100 text-gray-600"
+                }
+              >
+                {selectedStatus ?? "not run"}
+              </Badge>
+          </div>
+        </div>
+        <div className="min-h-0 space-y-4 overflow-auto p-4">
+          <section className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+              Input
+            </p>
+            {selectedInputs.length > 0 ? (
+              <div className="space-y-3">
+                {selectedInputs.map((input) => (
+                  <div
+                    key={input.edgeId}
+                    className="grid h-52 grid-rows-[36px_minmax(0,1fr)] overflow-hidden rounded-md border border-gray-200 bg-gray-50"
+                  >
+                    <div className="flex items-center justify-between border-b border-gray-200 px-3 py-2">
+                      <p className="truncate text-xs font-semibold text-gray-700">
+                        {input.node?.label ?? input.edgeId}
+                      </p>
+                      <Badge className="bg-gray-100 text-gray-700">
+                        {input.execution?.status ?? "input"}
+                      </Badge>
+                    </div>
+                    <DataViewer
+                      value={input.execution?.output}
+                      error={input.execution?.error}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-md border border-dashed border-gray-300 p-4 text-center text-sm text-gray-500">
+                No recorded input.
+              </div>
+            )}
+          </section>
+
+          <section className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+              Parameters
+            </p>
+            <div className="max-h-64 overflow-auto rounded-md border border-gray-200 bg-gray-50 p-3">
+              <JsonTree value={selectedNode?.config ?? {}} path="config" />
+            </div>
+            {selectedIterations.length > 0 ? (
+              <select
+                value={String(
+                  selectedIterationIndex ??
+                    selectedIterations.at(-1)?.iteration?.index ??
+                    0,
+                )}
+                onChange={(event) =>
+                  setSelectedIterationIndex(Number(event.target.value))
+                }
+                className="h-9 w-full rounded-md border border-gray-200 bg-white px-2 text-xs font-medium text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+              >
+                {selectedIterations.map((execution) => (
+                  <option
+                    key={`${execution.nodeId}-${execution.iteration?.index}-${execution.status}`}
+                    value={execution.iteration?.index ?? 0}
+                  >
+                    {`Iteration ${(execution.iteration?.index ?? 0) + 1}/${execution.iteration?.total ?? 1}`}
+                    {execution.iteration?.caseId
+                      ? ` - ${execution.iteration.caseId}`
+                      : ""}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+          </section>
+
+          <section className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+              Output
+            </p>
+            <div className="h-80 overflow-hidden rounded-md border border-gray-200 bg-gray-50">
+              {selectedExecution?.output !== undefined || selectedExecution?.error ? (
+                <DataViewer
+                  value={selectedExecution.output}
+                  error={selectedExecution.error}
+                />
+              ) : (
+                <div className="flex h-full items-center justify-center text-center text-sm text-gray-500">
+                  No recorded output for this node.
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      </aside>
     </div>
   );
 }
@@ -1674,7 +1915,15 @@ export function PipelineBuilder({
   }
 
   function startCanvasPan(event: MouseEvent<HTMLDivElement>) {
-    if (event.button !== 0 || event.target !== event.currentTarget) return;
+    const target = event.target as HTMLElement;
+    if (
+      event.button !== 0 ||
+      target.closest(
+        "button,a,input,textarea,select,[draggable='true'],[role='button']",
+      )
+    ) {
+      return;
+    }
     panRef.current = {
       active: true,
       x: event.clientX,
@@ -2928,7 +3177,10 @@ export function PipelineBuilder({
                   </a>
                 </div>
                 {selectedSnapshot ? (
-                  <ReadOnlyPipelineCanvas pipeline={selectedSnapshot} />
+                  <ReadOnlyPipelineCanvas
+                    pipeline={selectedSnapshot}
+                    nodeExecutions={selectedRun.nodeExecutions}
+                  />
                 ) : (
                   <div className="rounded-md border border-dashed border-gray-300 p-10 text-center text-sm text-gray-500">
                     Pipeline snapshot unavailable.
@@ -3141,7 +3393,7 @@ export function PipelineBuilder({
             onMouseLeave={stopCanvasPan}
             className="relative h-full cursor-grab overflow-auto bg-[radial-gradient(circle_at_1px_1px,#cbd5e1_1px,transparent_0)] bg-[size:22px_22px]"
           >
-            <div className="absolute right-4 top-4 z-40 flex items-center gap-2 rounded-md border border-gray-200 bg-white/95 p-1 shadow-sm">
+            <div className="absolute left-4 top-4 z-40 flex items-center gap-2 rounded-md border border-gray-200 bg-white/95 p-1 shadow-sm">
               <button
                 type="button"
                 onClick={() =>
