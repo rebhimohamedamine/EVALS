@@ -1,11 +1,11 @@
-import { readFile, writeFile, mkdir, rename } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 // ─── JSON File Store ──────────────────────────────────────────────────────────
 // Flat-file persistence layer. Each collection is stored as a JSON array in
-// its own file under DATA_DIR (default: ./data).  Not designed for high
-// concurrency — suitable for local development until Postgres is available.
+// its own file under DATA_DIR (default: ./data). Suitable for local development;
+// use a database for multi-process or production writes.
 
 export function getDataDir(): string {
   return process.env["DATA_DIR"] ?? join(process.cwd(), "data");
@@ -50,39 +50,91 @@ async function ensureDir(dir: string): Promise<void> {
   }
 }
 
+const collectionLocks = new Map<string, Promise<void>>();
+
+async function withCollectionLock<T>(
+  filename: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const filePath = getDataFilePath(filename);
+  const previous = collectionLocks.get(filePath) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const next = previous.catch(() => void 0).then(() => current);
+  collectionLocks.set(filePath, next);
+
+  await previous.catch(() => void 0);
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (collectionLocks.get(filePath) === next) {
+      collectionLocks.delete(filePath);
+    }
+  }
+}
+
+function parseCollection<T>(filename: string, raw: string): T[] {
+  try {
+    const parsed = JSON.parse(raw) as T[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(`Could not parse JSON collection "${filename}": ${message}`);
+  }
+}
+
 export async function readCollection<T>(filename: string): Promise<T[]> {
   const filePath = getDataFilePath(filename);
   await ensureDir(dirname(filePath));
   const legacyPath = getLegacyDataFilePath(filename);
   if (!existsSync(filePath) && existsSync(legacyPath)) {
     const raw = await readFile(legacyPath, "utf8");
-    try {
-      return JSON.parse(raw) as T[];
-    } catch {
-      return [];
-    }
+    return parseCollection<T>(filename, raw);
   }
   if (!existsSync(filePath)) return [];
   const raw = await readFile(filePath, "utf8");
-  try {
-    return JSON.parse(raw) as T[];
-  } catch (err) {
-    // Local dev hardening: if the process was interrupted mid-write, the JSON can
-    // be truncated. Preserve the corrupt file for debugging and continue with
-    // an empty collection so the server can recover.
-    const suffix = new Date().toISOString().replace(/[:.]/g, "-");
-    const corruptPath = `${filePath}.corrupt.${suffix}`;
-    try {
-      await rename(filePath, corruptPath);
-    } catch {
-      // If rename fails (e.g. file locked), fall through and treat as empty.
-    }
-    return [];
-  }
+  return parseCollection<T>(filename, raw);
 }
 
 export async function writeCollection<T>(filename: string, items: T[]): Promise<void> {
-  const filePath = getDataFilePath(filename);
-  await ensureDir(dirname(filePath));
-  await writeFile(filePath, JSON.stringify(items, null, 2), "utf8");
+  await withCollectionLock(filename, async () => {
+    await writeCollectionUnlocked(getDataFilePath(filename), items);
+  });
+}
+
+export async function updateCollection<T>(
+  filename: string,
+  update: (items: T[]) => T[] | Promise<T[]>,
+): Promise<T[]> {
+  return withCollectionLock(filename, async () => {
+    const current = await readCollection<T>(filename);
+    const next = await update(current);
+    await writeCollectionUnlocked(getDataFilePath(filename), next);
+    return next;
+  });
+}
+
+async function writeCollectionUnlocked<T>(
+  filePath: string,
+  items: T[],
+): Promise<void> {
+  const dir = dirname(filePath);
+  await ensureDir(dir);
+
+  const suffix = `${Date.now()}-${process.pid}-${Math.random()
+    .toString(36)
+    .slice(2)}`;
+  const tmpPath = join(dir, `.${basename(filePath)}.${suffix}.tmp`);
+  const backupPath = join(dir, `${basename(filePath)}.bak.${suffix}`);
+
+  await writeFile(tmpPath, JSON.stringify(items, null, 2), "utf8");
+
+  if (existsSync(filePath)) {
+    await copyFile(filePath, backupPath);
+  }
+
+  await rename(tmpPath, filePath);
 }
