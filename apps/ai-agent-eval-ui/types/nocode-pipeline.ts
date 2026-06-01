@@ -56,6 +56,21 @@ export type EvalPipeline = {
   updatedAt: string;
 };
 
+export type EvalPipelineNodeExecution = {
+  nodeId: string;
+  status: "running" | "success" | "error";
+  port?: "default" | "loop" | "done";
+  output?: unknown;
+  error?: string;
+  exampleId?: string;
+  iteration?: {
+    index: number;
+    total: number;
+    caseId?: string;
+  };
+  recordedAt: string;
+};
+
 export type EvalPipelineRunRecord = {
   pipelineId: string;
   runId: string;
@@ -68,6 +83,7 @@ export type EvalPipelineRunRecord = {
   failed?: number;
   avgScore?: number;
   pipelineSnapshot?: EvalPipeline;
+  nodeExecutions?: EvalPipelineNodeExecution[];
   createdAt: string;
 };
 

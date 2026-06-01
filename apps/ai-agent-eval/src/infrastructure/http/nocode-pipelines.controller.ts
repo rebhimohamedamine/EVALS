@@ -28,6 +28,7 @@ import type {
   EvalPipeline,
   EvalPipelineId,
   EvalPipelineNode,
+  EvalPipelineNodeExecution,
   PipelineEvaluatorConfig,
 } from "../../domain/nocode-pipeline";
 import {
@@ -2356,6 +2357,11 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
         orderedNodes.some((node) => node.id === edge.from) &&
         orderedNodes.some((node) => node.id === edge.to),
       );
+      const executionSnapshot: EvalPipeline = {
+        ...pipeline,
+        nodes: orderedNodes,
+        edges: workflowEdges,
+      };
       const datasetNode = orderedNodes.find(
         (node) => node.type === "dataset" || node.type === "benchmark",
       );
@@ -2450,6 +2456,18 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                 };
 
                 const outputs: PipelineInlineOutput[] = [];
+                const nodeExecutions: EvalPipelineNodeExecution[] = [];
+                const emitNode = (
+                  event: Omit<EvalPipelineNodeExecution, "recordedAt">,
+                ) => {
+                  const recordedAt = new Date();
+                  nodeExecutions.push({ ...event, recordedAt });
+                  emit({
+                    type: "node",
+                    ...event,
+                    recordedAt: recordedAt.toISOString(),
+                  });
+                };
                 const examples = [datasetPayload?.examples[0] ?? null];
                 const loopBodyNodeIds = new Set<string>();
                 for (const node of orderedNodes) {
@@ -2521,8 +2539,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                     node: EvalPipelineNode,
                     iteration?: { index: number; total: number; caseId?: string },
                   ): Promise<unknown> => {
-                    emit({
-                      type: "node",
+                    emitNode({
                       nodeId: node.id,
                       status: "running",
                       ...(iteration ? { iteration } : {}),
@@ -2636,8 +2653,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                     }
 
                     outputsByNodeId.set(node.id, nodeOutput);
-                    emit({
-                      type: "node",
+                    emitNode({
                       nodeId: node.id,
                       status: "success",
                       output: nodeOutput,
@@ -2711,8 +2727,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                           outputsByNodeId.set(node.id, loopItem);
                           outputsByNodeId.set(`${node.id}:loop`, loopItem);
                           outputsByNodeId.set(`loop-item:${index}`, loopItem);
-                          emit({
-                            type: "node",
+                          emitNode({
                             nodeId: node.id,
                             status: "running",
                             output: loopItem,
@@ -2741,8 +2756,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                         outputsByNodeId.set(node.id, doneOutput);
                         outputsByNodeId.set(`${node.id}:done`, doneOutput);
                         generatedOutput = doneOutput;
-                        emit({
-                          type: "node",
+                        emitNode({
                           nodeId: node.id,
                           status: "success",
                           output: doneOutput,
@@ -2754,8 +2768,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                     } catch (err) {
                       const error =
                         err instanceof Error ? err : new Error(String(err));
-                      emit({
-                        type: "node",
+                      emitNode({
                         nodeId: node.id,
                         status: "error",
                         error: error.message,
@@ -2851,7 +2864,8 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                   passed: execution.passed,
                   failed: execution.failed,
                   avgScore: execution.avgScore,
-                  pipelineSnapshot: pipeline,
+                  pipelineSnapshot: executionSnapshot,
+                  nodeExecutions,
                   createdAt: new Date(),
                 });
 
@@ -3131,7 +3145,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
           passed: execution.passed,
           failed: execution.failed,
           avgScore: execution.avgScore,
-          pipelineSnapshot: pipeline,
+          pipelineSnapshot: executionSnapshot,
           createdAt: new Date(),
         });
 

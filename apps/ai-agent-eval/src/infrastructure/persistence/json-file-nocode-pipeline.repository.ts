@@ -73,6 +73,10 @@ function revivePipelineRun(row: EvalPipelineRunRecord): EvalPipelineRunRecord {
     pipelineSnapshot: row.pipelineSnapshot
       ? revivePipeline(row.pipelineSnapshot)
       : undefined,
+    nodeExecutions: row.nodeExecutions?.map((execution) => ({
+      ...execution,
+      recordedAt: toDate(execution.recordedAt),
+    })),
     createdAt: toDate(row.createdAt),
   };
 }

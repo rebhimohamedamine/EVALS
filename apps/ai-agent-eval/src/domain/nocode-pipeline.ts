@@ -63,6 +63,21 @@ export type EvalPipeline = {
   readonly updatedAt: Date;
 };
 
+export type EvalPipelineNodeExecution = {
+  readonly nodeId: string;
+  readonly status: "running" | "success" | "error";
+  readonly port?: "default" | "loop" | "done";
+  readonly output?: unknown;
+  readonly error?: string;
+  readonly exampleId?: string;
+  readonly iteration?: {
+    readonly index: number;
+    readonly total: number;
+    readonly caseId?: string;
+  };
+  readonly recordedAt: Date;
+};
+
 export type EvalPipelineRunRecord = {
   readonly pipelineId: EvalPipelineId;
   readonly runId: string;
@@ -75,6 +90,7 @@ export type EvalPipelineRunRecord = {
   readonly failed?: number;
   readonly avgScore?: number;
   readonly pipelineSnapshot?: EvalPipeline;
+  readonly nodeExecutions?: EvalPipelineNodeExecution[];
   readonly createdAt: Date;
 };
 
