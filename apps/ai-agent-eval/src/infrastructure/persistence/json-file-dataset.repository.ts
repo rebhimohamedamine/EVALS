@@ -59,6 +59,14 @@ export class JsonFileDatasetRepository implements DatasetRepository {
     return ordered.filter((d) => d.projectId === projectId);
   }
 
+  async listExampleCounts(): Promise<Map<DatasetId, number>> {
+    const counts = new Map<DatasetId, number>();
+    for (const example of await this.loadExamples()) {
+      counts.set(example.datasetId, (counts.get(example.datasetId) ?? 0) + 1);
+    }
+    return counts;
+  }
+
   async saveExamples(examples: DatasetExample[]): Promise<void> {
     const all = await this.loadExamples();
     for (const ex of examples) {

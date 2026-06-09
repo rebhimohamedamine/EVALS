@@ -36,6 +36,11 @@ type ExampleRow = {
   created_at: Date;
 };
 
+type ExampleCountRow = {
+  dataset_id: string;
+  example_count: number;
+};
+
 function rowToDataset(row: DatasetRow): Dataset {
   return {
     id: row.id as DatasetId,
@@ -190,6 +195,22 @@ export class PostgresDatasetRepository implements DatasetRepository {
         `;
       }
       return rows.map(rowToDataset);
+    });
+  }
+
+  async listExampleCounts(): Promise<Map<DatasetId, number>> {
+    return withDbRetry("counting dataset examples", async () => {
+      const rows = await this.sql<ExampleCountRow[]>`
+        SELECT dataset_id, COUNT(*)::int AS example_count
+        FROM eval_dataset_examples
+        GROUP BY dataset_id
+      `;
+      return new Map(
+        rows.map((row) => [
+          row.dataset_id as DatasetId,
+          row.example_count,
+        ]),
+      );
     });
   }
 

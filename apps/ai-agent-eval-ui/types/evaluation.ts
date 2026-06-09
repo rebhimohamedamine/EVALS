@@ -6,6 +6,7 @@ export type EvalDataset = {
   sourceType?: "manual" | "synthetic" | "benchmark";
   sourceMetadata?: Record<string, unknown>;
   currentVersionId?: string | null;
+  exampleCount?: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -28,6 +29,7 @@ export type ConversationDataset = {
   projectId: string;
   name: string;
   description: string;
+  exampleCount?: number;
   createdAt: string;
   updatedAt: string;
 };

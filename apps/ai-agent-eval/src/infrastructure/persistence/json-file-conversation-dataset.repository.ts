@@ -89,6 +89,14 @@ export class JsonFileConversationDatasetRepository
     return ordered.filter((d) => d.projectId === projectId);
   }
 
+  async listExampleCounts(): Promise<Map<ConversationDatasetId, number>> {
+    const counts = new Map<ConversationDatasetId, number>();
+    for (const example of await this.loadExamples()) {
+      counts.set(example.datasetId, (counts.get(example.datasetId) ?? 0) + 1);
+    }
+    return counts;
+  }
+
   async saveExamples(examples: ConversationExample[]): Promise<void> {
     const all = await this.loadExamples();
     for (const ex of examples) {

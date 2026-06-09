@@ -34,6 +34,11 @@ type ExampleRow = {
   created_at: Date;
 };
 
+type ExampleCountRow = {
+  dataset_id: string;
+  example_count: number;
+};
+
 function parseTurns(raw: unknown): ConversationTurn[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -190,6 +195,22 @@ export class PostgresConversationDatasetRepository
         `;
       }
       return rows.map(rowToDataset);
+    });
+  }
+
+  async listExampleCounts(): Promise<Map<ConversationDatasetId, number>> {
+    return withDbRetry("counting conversation examples", async () => {
+      const rows = await this.sql<ExampleCountRow[]>`
+        SELECT dataset_id, COUNT(*)::int AS example_count
+        FROM conversation_examples
+        GROUP BY dataset_id
+      `;
+      return new Map(
+        rows.map((row) => [
+          row.dataset_id as ConversationDatasetId,
+          row.example_count,
+        ]),
+      );
     });
   }
 

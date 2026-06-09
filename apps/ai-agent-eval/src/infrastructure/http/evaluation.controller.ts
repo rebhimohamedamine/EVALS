@@ -1410,10 +1410,20 @@ export function createEvaluationRoutes(
       return c.json(conversationEvalUnavailable(), 501);
     }
     const id = c.req.param("datasetId") as ConversationDatasetId;
+    const startedAt = performance.now();
     try {
       const result = await useCases.getConversationDataset.execute(id);
+      console.info("[evaluation] conversation dataset detail loaded", {
+        datasetId: id,
+        exampleCount: result.examples.length,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
       return c.json(result);
     } catch (err) {
+      console.warn("[evaluation] conversation dataset detail failed", {
+        datasetId: id,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
       if (err instanceof ConversationDatasetNotFoundError) {
         return c.json({ error: err.message }, 404);
       }
@@ -1683,10 +1693,20 @@ export function createEvaluationRoutes(
 
   app.get("/datasets/:datasetId", async (c) => {
     const id = c.req.param("datasetId") as DatasetId;
+    const startedAt = performance.now();
     try {
       const result = await useCases.getDataset.execute(id);
+      console.info("[evaluation] dataset detail loaded", {
+        datasetId: id,
+        exampleCount: result.examples.length,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
       return c.json(result);
     } catch (err) {
+      console.warn("[evaluation] dataset detail failed", {
+        datasetId: id,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
       if (err instanceof DatasetNotFoundError)
         return c.json({ error: err.message }, 404);
       throw err;

@@ -1,8 +1,6 @@
 import {
-  fetchConversationDatasetWithExamples,
   fetchConversationDatasets,
   fetchEvalBenchmarks,
-  fetchEvalDatasetWithExamples,
   fetchEvalDatasets,
   isBenchmarkDataset,
   isBirdBenchmarkDataset,
@@ -72,22 +70,11 @@ function inferBenchmarkId(dataset: { name: string; sourceMetadata?: Record<strin
 export async function buildSingleTurnDatasetRows() {
   const datasets = (await fetchEvalDatasets()).filter((dataset) => !isBenchmarkDataset(dataset));
   const sorted = sortByUpdatedAt(datasets);
-  const details = await Promise.all(
-    sorted.map(async (dataset) => {
-      const detail = await fetchEvalDatasetWithExamples(dataset.id);
-
-      return {
-        dataset,
-        rowCount: detail.examples.length,
-      };
-    }),
-  );
-
-  return details.map<DatasetManagerRow>(({ dataset, rowCount }) => ({
+  return sorted.map<DatasetManagerRow>((dataset) => ({
     id: dataset.id,
     name: dataset.name,
     projectCount: dataset.projectId ? 1 : 0,
-    rowCount,
+    rowCount: dataset.exampleCount ?? 0,
     createdBy: buildCreatedBy(dataset.projectId),
     createdAt: dataset.createdAt,
     updatedAt: dataset.updatedAt,
@@ -98,22 +85,11 @@ export async function buildSingleTurnDatasetRows() {
 export async function buildMultiTurnDatasetRows() {
   const datasets = await fetchConversationDatasets();
   const sorted = sortByUpdatedAt(datasets);
-  const details = await Promise.all(
-    sorted.map(async (dataset) => {
-      const detail = await fetchConversationDatasetWithExamples(dataset.id);
-
-      return {
-        dataset,
-        rowCount: detail.examples.length,
-      };
-    }),
-  );
-
-  return details.map<DatasetManagerRow>(({ dataset, rowCount }) => ({
+  return sorted.map<DatasetManagerRow>((dataset) => ({
     id: dataset.id,
     name: dataset.name,
     projectCount: dataset.projectId ? 1 : 0,
-    rowCount,
+    rowCount: dataset.exampleCount ?? 0,
     createdBy: buildCreatedBy(dataset.projectId),
     createdAt: dataset.createdAt,
     updatedAt: dataset.updatedAt,

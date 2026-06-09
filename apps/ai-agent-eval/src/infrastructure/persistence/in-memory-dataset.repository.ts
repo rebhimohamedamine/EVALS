@@ -26,6 +26,14 @@ export class InMemoryDatasetRepository implements DatasetRepository {
     return all.filter((d) => d.projectId === projectId);
   }
 
+  async listExampleCounts(): Promise<Map<DatasetId, number>> {
+    const counts = new Map<DatasetId, number>();
+    for (const example of this.examples.values()) {
+      counts.set(example.datasetId, (counts.get(example.datasetId) ?? 0) + 1);
+    }
+    return counts;
+  }
+
   async saveExamples(examples: DatasetExample[]): Promise<void> {
     for (const ex of examples) this.examples.set(ex.id, ex);
   }
