@@ -3,6 +3,7 @@ import type {
   JudgeResponse,
   LLMJudgeClient,
 } from "../../application/use-cases/judge-interaction.use-case";
+import type { MetricDetailValue } from "../../domain/evaluation";
 
 type JudgeInput = Parameters<LLMJudgeClient["judge"]>[0];
 
@@ -14,7 +15,7 @@ type RemoteJudgeResponse = {
     score: number;
     label?: string | null;
     reason?: string | null;
-    details?: Record<string, unknown>;
+    details?: Record<string, MetricDetailValue>;
   }>;
 };
 

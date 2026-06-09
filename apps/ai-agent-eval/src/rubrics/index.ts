@@ -255,8 +255,12 @@ Output schema:
       "metric_name": "<metric name>",
       "score": <number 0.0..1.0>,
       "label": "pass" | "fail" | "uncertain",
-      "reason": "<one sentence, criterion-linked>",
-      "details": { <any> }
+      "reason": "<one sentence, criterion-linked summary>",
+      "details": {
+        "rationale": "<step-by-step explanation grounded in the supplied trace/session/span evidence>",
+        "evidence": ["<specific supporting observation>"],
+        "missing_info": ["<information that limited confidence>"]
+      }
     }
   ]
 }
@@ -264,7 +268,9 @@ Output schema:
 Bias controls:
 - Ignore information ordering
 - Ignore verbosity (concise correct answers are fine)
-- Do not infer missing context`;
+- Do not infer missing context
+- Put the full explanation in details.rationale; it may contain multiple numbered steps
+- Cite concrete tool calls, outputs, conversation turns, or trace events in details.evidence`;
 
 // ═══════════════════════════════════════════════════════════════════════
 // FAITHFULNESS - Does the output accurately reflect the data/sources?
@@ -453,6 +459,7 @@ export const SPAN_METRICS_RUBRIC: Rubric = {
     const payload = interaction.payload as {
       user_message?: string;
       assistant_message?: string;
+      expected_output?: string;
       tool_calls?: Array<{
         tool_name?: string;
         arguments?: unknown;
@@ -465,13 +472,25 @@ export const SPAN_METRICS_RUBRIC: Rubric = {
 
     const userMessage = payload?.user_message ?? "<empty>";
     const assistantMessage = payload?.assistant_message ?? "<empty>";
+    const expectedOutput = payload?.expected_output ?? "";
     const toolCalls = payload?.tool_calls ?? [];
     const contextUsed = payload?.context_used ?? [];
     const schema = payload?.schema ?? "";
 
-    const toolLines = toolCalls.map((t, i) => 
-      `${i + 1}. ${t.tool_name}: ${JSON.stringify(t.arguments)?.slice(0, 100)}`
-    ).join("\n");
+    const toolLines = toolCalls
+      .map((tool, index) =>
+        [
+          `${index + 1}. ${tool.tool_name ?? "unknown tool"}`,
+          `Arguments: ${JSON.stringify(tool.arguments)?.slice(0, 500) ?? "none"}`,
+          tool.result_summary
+            ? `Result: ${tool.result_summary.slice(0, 1500)}`
+            : "",
+          tool.error ? `Error: ${tool.error.slice(0, 500)}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      )
+      .join("\n\n");
 
     const user = [
       `Task type: span_evaluation`,
@@ -486,6 +505,7 @@ export const SPAN_METRICS_RUBRIC: Rubric = {
       "",
       `Assistant output:`,
       assistantMessage,
+      expectedOutput ? `Expected output:\n${expectedOutput}` : "",
     ].filter(Boolean).join("\n");
 
     return {
@@ -506,14 +526,43 @@ export const TRACE_METRICS_RUBRIC: Rubric = {
     const payload = interaction.payload as {
       user_message?: string;
       assistant_message?: string;
+      expected_output?: string;
       tool_call_sequence?: string[];
       reasoning_chain?: string[];
+      failure_mode?: string;
+      execution_steps?: Array<{
+        name?: string;
+        component?: string;
+        input?: string;
+        output?: string;
+        tool_name?: string;
+        tool_arguments?: unknown;
+        error?: string;
+      }>;
     } | undefined;
 
     const userMessage = payload?.user_message ?? "<empty>";
     const assistantMessage = payload?.assistant_message ?? "<empty>";
+    const expectedOutput = payload?.expected_output ?? "";
+    const failureMode = payload?.failure_mode ?? "none";
     const toolSequence = payload?.tool_call_sequence ?? [];
     const reasoningChain = payload?.reasoning_chain ?? [];
+    const executionSteps = payload?.execution_steps ?? [];
+    const executionText = executionSteps
+      .map((step, index) =>
+        [
+          `${index + 1}. ${step.tool_name ?? step.name ?? "step"} (${step.component ?? "unknown"})`,
+          step.input ? `Input: ${step.input.slice(0, 1500)}` : "",
+          step.tool_arguments !== undefined
+            ? `Arguments: ${JSON.stringify(step.tool_arguments).slice(0, 1500)}`
+            : "",
+          step.output ? `Output: ${step.output.slice(0, 3000)}` : "",
+          step.error ? `Error: ${step.error.slice(0, 1000)}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      )
+      .join("\n\n");
 
     const user = [
       `Task type: trace_evaluation`,
@@ -524,12 +573,19 @@ export const TRACE_METRICS_RUBRIC: Rubric = {
       "",
       `Assistant output:`,
       assistantMessage,
+      expectedOutput ? `Expected output:\n${expectedOutput}` : "",
+      "",
+      `Failure mode:`,
+      failureMode,
       "",
       `Tool call sequence:`,
       toolSequence.join(" → "),
       "",
       `Reasoning chain:`,
       reasoningChain.join("\n"),
+      "",
+      `Execution steps:`,
+      executionText || "none",
     ].filter(Boolean).join("\n");
 
     return {
@@ -555,22 +611,59 @@ export const SESSION_METRICS_RUBRIC: Rubric = {
       user_message?: string;
       assistant_message?: string;
       prior_corrections?: string[];
+      traces?: Array<{
+        traceId?: string;
+        finalOutput?: string;
+        failureMode?: string;
+        spans?: Array<{
+          name?: string;
+          toolName?: string;
+          output?: string;
+          error?: string;
+        }>;
+      }>;
     } | undefined;
 
     const history = payload?.conversation_history ?? [];
     const userMessage = payload?.user_message ?? "<empty>";
     const assistantMessage = payload?.assistant_message ?? "<empty>";
     const priorCorrections = payload?.prior_corrections ?? [];
+    const traces = payload?.traces ?? [];
 
-    const historyText = history.slice(-5).map((h: { role: string; content: string }) =>
+    const historyText = history.slice(-20).map((h: { role: string; content: string }) =>
       `${h.role}: ${h.content.slice(0, 150)}`
     ).join("\n");
+    const traceEvidence = traces
+      .slice(-10)
+      .map((trace, traceIndex) => {
+        const steps = (trace.spans ?? [])
+          .slice(-12)
+          .map((span, spanIndex) =>
+            [
+              `  ${spanIndex + 1}. ${span.toolName ?? span.name ?? "step"}`,
+              span.output ? `Output: ${span.output.slice(0, 1000)}` : "",
+              span.error ? `Error: ${span.error.slice(0, 500)}` : "",
+            ]
+              .filter(Boolean)
+              .join("\n     "),
+          )
+          .join("\n");
+        return [
+          `Trace ${traceIndex + 1}${trace.traceId ? ` (${trace.traceId})` : ""}`,
+          `Failure mode: ${trace.failureMode ?? "none"}`,
+          trace.finalOutput ? `Final output: ${trace.finalOutput.slice(0, 1500)}` : "",
+          steps ? `Execution:\n${steps}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+      })
+      .join("\n\n");
 
     const user = [
       `Task type: session_evaluation`,
       `Metrics: session_satisfaction_proxy, context_retention, user_correction_recovery, consistency`,
       "",
-      `Recent conversation (last 5 turns):`,
+      `Recent conversation (up to 20 messages):`,
       historyText,
       "",
       `Prior corrections addressed: ${priorCorrections.join(", ") || "none"}`,
@@ -580,6 +673,9 @@ export const SESSION_METRICS_RUBRIC: Rubric = {
       "",
       `Current assistant output:`,
       assistantMessage,
+      "",
+      `Trace evidence:`,
+      traceEvidence || "none",
     ].filter(Boolean).join("\n");
 
     return {

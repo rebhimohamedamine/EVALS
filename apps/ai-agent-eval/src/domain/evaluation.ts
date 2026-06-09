@@ -363,7 +363,16 @@ export type MetricResult = {
   readonly value?: number | string | boolean;
   readonly unit?: EvalMetricUnit;
   readonly labels?: Record<string, string>;
+  readonly details?: Record<string, MetricDetailValue>;
 };
+
+export type MetricDetailValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly MetricDetailValue[]
+  | { readonly [key: string]: MetricDetailValue };
 
 export type EvaluationResult = {
   readonly id: EvaluationResultId;

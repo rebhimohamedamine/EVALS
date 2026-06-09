@@ -33,6 +33,9 @@ import {
 } from "../../application/evaluation-errors";
 import {
   computeAllMetrics,
+  computeSessionMetrics,
+  computeSpanMetrics,
+  computeTraceMetrics,
   PASS_THRESHOLD,
   newEvaluationResultId,
 } from "../../domain/evaluation";
@@ -200,6 +203,77 @@ const traceOverallMetricSchema = z.enum([
   "efficiency",
   "safety",
   "tool_usage",
+]);
+
+const observabilitySpanEvidenceSchema = z.object({
+  spanId: z.string().optional(),
+  parentSpanId: z.string().optional(),
+  name: z.string(),
+  component: z.enum(["llm", "code", "system"]),
+  input: z.string().optional(),
+  output: z.string().optional(),
+  expectedOutput: z.string().optional(),
+  toolName: z.string().optional(),
+  toolArguments: z.unknown().optional(),
+  expectedToolName: z.string().optional(),
+  expectedToolArguments: z.unknown().optional(),
+  startedAt: z.string().optional(),
+  endedAt: z.string().optional(),
+  latencyMs: z.number().optional(),
+  runtimeMs: z.number().optional(),
+  retryCount: z.number().optional(),
+  error: z.string().optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+});
+
+const observabilityTraceEvidenceSchema = z.object({
+  traceId: z.string().optional(),
+  spans: z.array(observabilitySpanEvidenceSchema).optional(),
+  totalLatencyMs: z.number().optional(),
+  costUsd: z.number().optional(),
+  finalOutput: z.string().optional(),
+  expectedOutput: z.string().optional(),
+  failureMode: z.string().optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+});
+
+const observabilitySessionEvidenceSchema = z.object({
+  sessionId: z.string().optional(),
+  traces: z.array(observabilityTraceEvidenceSchema).optional(),
+  turnCount: z.number().optional(),
+  totalCostUsd: z.number().optional(),
+  userCorrections: z.number().optional(),
+  completed: z.boolean().optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+});
+
+const computeObservabilityMetricsSchema = z.discriminatedUnion("level", [
+  z.object({
+    level: z.literal("span"),
+    metrics: z.array(spanMetricSchema).min(1),
+    items: z.array(z.object({
+      id: z.string().min(1),
+      spans: z.array(observabilitySpanEvidenceSchema),
+    })).min(1),
+  }),
+  z.object({
+    level: z.literal("trace"),
+    metrics: z.array(traceMetricSchema).min(1),
+    items: z.array(z.object({
+      id: z.string().min(1),
+      goldenOutput: z.string().optional().default(""),
+      agentOutput: z.string().optional().default(""),
+      trace: observabilityTraceEvidenceSchema.optional(),
+    })).min(1),
+  }),
+  z.object({
+    level: z.literal("session"),
+    metrics: z.array(sessionMetricSchema).min(1),
+    items: z.array(z.object({
+      id: z.string().min(1),
+      session: observabilitySessionEvidenceSchema,
+    })).min(1),
+  }),
 ]);
 
 const fromTracesExampleSchema = z.object({
@@ -914,6 +988,67 @@ export function createEvaluationRoutes(
           500,
         );
       }
+    },
+  );
+
+  app.post(
+    "/compute-observability-metrics",
+    zValidator("json", computeObservabilityMetricsSchema),
+    async (c) => {
+      const body = c.req.valid("json");
+      const llmMetrics = new Set([
+        "faithfulness",
+        "relevance",
+        "instruction_adherence",
+        "hallucination_rate",
+        "reasoning_quality",
+        "context_precision",
+        "context_recall",
+        "agentic_planning_quality",
+        "session_satisfaction_proxy",
+        "consistency",
+        "context_retention",
+      ]);
+      if (body.metrics.some((metric) => llmMetrics.has(metric))) {
+        return c.json(
+          {
+            error:
+              "LLM-judged metrics require a configured integration and a confirmed cost estimate.",
+            setupPath: `/dashboard/projects/default/integrations`,
+          },
+          409,
+        );
+      }
+      if (body.level === "span") {
+        return c.json({
+          results: body.items.map((item) => ({
+            id: item.id,
+            metrics: computeSpanMetrics({ spans: item.spans, metrics: body.metrics }),
+          })),
+        });
+      }
+      if (body.level === "trace") {
+        return c.json({
+          results: body.items.map((item) => ({
+            id: item.id,
+            metrics: computeTraceMetrics({
+              goldenOutput: item.goldenOutput,
+              agentOutput: item.agentOutput,
+              trace: item.trace,
+              metrics: body.metrics,
+            }),
+          })),
+        });
+      }
+      return c.json({
+        results: body.items.map((item) => ({
+          id: item.id,
+          metrics: computeSessionMetrics({
+            session: item.session,
+            metrics: body.metrics,
+          }),
+        })),
+      });
     },
   );
 

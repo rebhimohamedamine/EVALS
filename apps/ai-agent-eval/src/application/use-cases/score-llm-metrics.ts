@@ -4,6 +4,7 @@ import {
   type EvalSessionEvidence,
   type EvalTraceEvidence,
   type MetricCategory,
+  type MetricDetailValue,
   type MetricName,
   type MetricResult,
 } from "../../domain/evaluation";
@@ -114,8 +115,12 @@ function buildPayload(params: {
   const { category, example, goldenOutput, agentOutput, trace, session } =
     params;
   const spans = trace?.spans ?? [];
-  const userMessage = example?.input ?? "";
-  const context = example?.context ?? "";
+  const userMessage =
+    example?.input ??
+    safeString(trace?.metadata?.["user_message"] ?? session?.metadata?.["user_message"]);
+  const context =
+    example?.context ??
+    safeString(trace?.metadata?.["context"] ?? session?.metadata?.["context"]);
   const finalOutput = trace?.finalOutput ?? agentOutput;
   const expectedOutput = trace?.expectedOutput ?? goldenOutput;
 
@@ -152,19 +157,43 @@ function buildPayload(params: {
         .filter(Boolean),
       reasoning_chain: arrayFromMetadata(trace?.metadata?.["reasoning_chain"]),
       failure_mode: trace?.failureMode ?? "none",
+      execution_steps: spans.map((span) => ({
+        name: span.name,
+        component: span.component,
+        input: span.input,
+        output: span.output,
+        tool_name: span.toolName,
+        tool_arguments: span.toolArguments,
+        error: span.error,
+      })),
     };
   }
 
   const transcript =
     params.transcript && params.transcript.length > 0
       ? params.transcript
-      : [
-          { role: "user", content: userMessage },
-          { role: "assistant", content: finalOutput },
-        ];
+      : (session?.traces ?? []).flatMap((sessionTrace) => {
+          const traceUserMessage = safeString(
+            sessionTrace.metadata?.["user_message"],
+          );
+          return [
+            ...(traceUserMessage
+              ? [{ role: "user", content: traceUserMessage }]
+              : []),
+            ...(sessionTrace.finalOutput
+              ? [{ role: "assistant", content: sessionTrace.finalOutput }]
+              : []),
+          ];
+        });
 
   return {
-    conversation_history: transcript,
+    conversation_history:
+      transcript.length > 0
+        ? transcript
+        : [
+            { role: "user", content: userMessage },
+            { role: "assistant", content: finalOutput },
+          ],
     user_message: userMessage,
     assistant_message: finalOutput,
     expected_output: expectedOutput,
@@ -183,6 +212,8 @@ function makeJudgeResult(params: {
   reason?: string | null;
   model: string;
   overallConfidence: number | null;
+  details?: Record<string, MetricDetailValue>;
+  rubricVersion: string;
 }): MetricResult {
   const score = clamp01(params.score);
   return {
@@ -197,7 +228,9 @@ function makeJudgeResult(params: {
       ...(params.overallConfidence === null
         ? {}
         : { judge_confidence: String(params.overallConfidence) }),
+      rubric_version: params.rubricVersion,
     },
+    details: params.details,
   };
 }
 
@@ -248,11 +281,19 @@ export async function scoreLlmJudgedMetrics(
       payload,
     };
 
-    const prompt = rubric.buildPrompt(domainInteraction);
+    const basePrompt = rubric.buildPrompt(domainInteraction);
+    const selectedRubric = {
+      ...rubric,
+      metrics: rubric.metrics.filter((metric) => candidateNames.has(metric.name)),
+    };
+    const prompt = {
+      ...basePrompt,
+      user: `${basePrompt.user}\n\nRequested metrics for this run: ${Array.from(candidateNames).join(", ")}.\nReturn exactly these metrics and no others.`,
+    };
 
     try {
       const response = await judgeClient.judge({
-        rubric,
+        rubric: selectedRubric,
         interaction: {
           id: interactionId,
           task_type: RUBRIC_TASK_TYPE[category],
@@ -292,6 +333,8 @@ export async function scoreLlmJudgedMetrics(
           reason: judged.reason,
           model: response.model,
           overallConfidence: response.overallConfidence,
+          details: judged.details,
+          rubricVersion: rubric.version,
         });
       });
     } catch (err) {

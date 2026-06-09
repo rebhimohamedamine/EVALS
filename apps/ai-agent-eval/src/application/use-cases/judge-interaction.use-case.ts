@@ -1,7 +1,7 @@
 import type postgres from "postgres";
 import type { Logger } from "pino";
 import type { InteractionEnv, InteractionId } from "../../domain/interaction";
-import type { MetricResult } from "../../domain/evaluation";
+import type { MetricDetailValue, MetricResult } from "../../domain/evaluation";
 import type { Rubric } from "../../rubrics";
 import { getRubric } from "../../rubrics";
 import { newInteractionEvalId } from "../../domain/interaction";
@@ -33,7 +33,7 @@ export type JudgeMetricInput = {
   score: number;
   label?: string | null;
   reason?: string | null;
-  details?: Record<string, unknown>;
+  details?: Record<string, MetricDetailValue>;
 };
 
 export type JudgeResponse = {
