@@ -4,13 +4,13 @@ import { z } from "zod";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
-import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { pathToFileURL } from "node:url";
 import type {
+  Dataset,
+  DatasetExample,
   DatasetId,
   EvaluationRunId,
   EvaluationMetricsConfig,
@@ -43,6 +43,11 @@ import {
   DatasetQualityGateError,
   EvaluationRunNotFoundError,
 } from "../../application/evaluation-errors";
+import {
+  buildDuckDbFromSQLite,
+  type BuildDuckDbFromSQLiteParams,
+  importDuckDb,
+} from "../duckdb/sqlite-to-duckdb";
 import { JsonFileNoCodePipelineRepository } from "../persistence/json-file-nocode-pipeline.repository";
 
 type NoCodePipelineUseCases = {
@@ -224,40 +229,12 @@ type CodeNodeHelpers = {
   };
   tmpdir: typeof tmpdir;
   outputDir: string;
-  buildDuckDbFromSQLite: typeof buildDuckDbFromSQLite;
+  buildDuckDbFromSQLite: (
+    params: BuildDuckDbFromSQLiteParams,
+  ) => ReturnType<typeof buildDuckDbFromSQLite>;
 };
 
 const execFileAsync = promisify(execFile);
-
-type DuckDbQueryResult = {
-  getRowObjectsJS: () => Promise<Array<Record<string, unknown>>>;
-};
-
-type DuckDbConnection = {
-  run: (sql: string) => Promise<DuckDbQueryResult>;
-  closeSync: () => void;
-};
-
-type DuckDbInstance = {
-  connect: () => Promise<DuckDbConnection>;
-  closeSync: () => void;
-};
-
-type DuckDbModule = {
-  DuckDBInstance: {
-    create: (path?: string) => Promise<DuckDbInstance>;
-  };
-};
-
-type DuckDbConversionSummary = {
-  duckdbPath: string;
-  tableCount: number;
-  rowCount: number;
-  relationshipCount: number;
-  tables: Array<{ name: string; rows: number }>;
-};
-
-const duckDbConversionCache = new Map<string, Promise<DuckDbConversionSummary>>();
 
 function findNode(
   pipeline: EvalPipeline,
@@ -274,263 +251,6 @@ function stringConfigValue(
   return typeof value === "string" && value.trim().length > 0
     ? value
     : undefined;
-}
-
-function quoteIdentifier(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`;
-}
-
-function sqlLiteral(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
-
-async function importDuckDb(): Promise<DuckDbModule> {
-  const dynamicImport = new Function(
-    "modulePath",
-    "return import(modulePath);",
-  ) as (modulePath: string) => Promise<unknown>;
-
-  try {
-    return (await dynamicImport("@duckdb/node-api")) as DuckDbModule;
-  } catch {
-    const require = createRequire(import.meta.url);
-    const searchPaths = [
-      process.cwd(),
-      resolve(process.cwd(), "..", ".."),
-      resolve(process.cwd(), "..", "..", "..", "another-qwery", "qwery-core"),
-      resolve(
-        process.cwd(),
-        "..",
-        "..",
-        "..",
-        "another-qwery",
-        "qwery-core",
-        "packages",
-        "agent-factory-sdk",
-      ),
-      resolve(process.cwd(), "..", "..", "..", "qwery-core"),
-      resolve(
-        process.cwd(),
-        "..",
-        "..",
-        "..",
-        "qwery-core",
-        "packages",
-        "agent-factory-sdk",
-      ),
-    ];
-
-    let lastError: unknown = null;
-    for (const searchPath of searchPaths) {
-      try {
-        const resolvedPath = require.resolve("@duckdb/node-api", {
-          paths: [searchPath],
-        });
-        return (await dynamicImport(pathToFileURL(resolvedPath).href)) as DuckDbModule;
-      } catch (error) {
-        lastError = error;
-      }
-    }
-
-    throw new Error(
-      `Unable to load @duckdb/node-api for SQLite to DuckDB conversion. Install it in qwery-eval or keep a neighboring qwery-core workspace with dependencies installed. Last error: ${
-        lastError instanceof Error ? lastError.message : String(lastError)
-      }`,
-    );
-  }
-}
-
-async function resolveSqliteMasterRef(
-  connection: DuckDbConnection,
-  sqliteCatalog: string,
-): Promise<string> {
-  const quotedCatalog = quoteIdentifier(sqliteCatalog);
-  const candidates = [
-    `${quotedCatalog}.main.sqlite_master`,
-    `${quotedCatalog}.sqlite_master`,
-    "main.sqlite_master",
-    "sqlite_master",
-  ];
-
-  for (const candidate of candidates) {
-    try {
-      const probe = await connection.run(
-        `SELECT 1 FROM ${candidate} WHERE type = 'table' LIMIT 1;`,
-      );
-      await probe.getRowObjectsJS();
-      return candidate;
-    } catch {
-      // Try the next catalog shape.
-    }
-  }
-
-  throw new Error(
-    `Could not resolve sqlite_master for attached SQLite catalog ${sqliteCatalog}.`,
-  );
-}
-
-async function buildDuckDbFromSQLite(
-  sqlitePath: string,
-  databaseId = "bird",
-  outputPath?: string,
-): Promise<DuckDbConversionSummary> {
-  if (!sqlitePath || !existsSync(sqlitePath)) {
-    throw new Error(`SQLite database does not exist: ${sqlitePath}`);
-  }
-
-  const duckdbPath = resolve(
-    outputPath ??
-      join(tmpdir(), "qwery-eval-code-node", "bird-duckdb", `${databaseId}.duckdb`),
-  );
-  const cacheKey = `${sqlitePath}\0${duckdbPath}`;
-  const cached = duckDbConversionCache.get(cacheKey);
-  if (cached) {
-    return cached;
-  }
-
-  const conversion = buildDuckDbFromSQLiteUncached(sqlitePath, duckdbPath);
-  duckDbConversionCache.set(cacheKey, conversion);
-  try {
-    return await conversion;
-  } catch (error) {
-    duckDbConversionCache.delete(cacheKey);
-    throw error;
-  }
-}
-
-async function buildDuckDbFromSQLiteUncached(
-  sqlitePath: string,
-  duckdbPath: string,
-): Promise<DuckDbConversionSummary> {
-  await mkdir(dirname(duckdbPath), { recursive: true });
-  await rm(duckdbPath, { force: true });
-  await rm(`${duckdbPath}.wal`, { force: true });
-
-  const duckdb = await importDuckDb();
-  const instance = await duckdb.DuckDBInstance.create(duckdbPath);
-  const connection = await instance.connect();
-  const sqliteCatalog = "bird_sqlite";
-  const quotedCatalog = quoteIdentifier(sqliteCatalog);
-
-  try {
-    try {
-      await connection.run("INSTALL sqlite;");
-    } catch {
-      // The extension may already be installed or bundled.
-    }
-    await connection.run("LOAD sqlite;");
-    await connection.run(
-      `ATTACH ${sqlLiteral(sqlitePath)} AS ${quotedCatalog} (TYPE SQLITE);`,
-    );
-
-    const sqliteMasterRef = await resolveSqliteMasterRef(
-      connection,
-      sqliteCatalog,
-    );
-    const schemaResult = await connection.run(`
-      SELECT name, sql
-      FROM ${sqliteMasterRef}
-      WHERE type = 'table'
-        AND name NOT LIKE 'sqlite_%'
-        AND sql IS NOT NULL
-      ORDER BY name;
-    `);
-    const schemaRows = (await schemaResult.getRowObjectsJS()).flatMap((row) =>
-      typeof row["name"] === "string" && typeof row["sql"] === "string"
-        ? [{ name: row["name"], sql: row["sql"] }]
-        : [],
-    );
-
-    if (schemaRows.length === 0) {
-      throw new Error(`SQLite database has no user tables: ${sqlitePath}`);
-    }
-
-    let relationshipCount = 0;
-    for (const row of schemaRows) {
-      relationshipCount += (row.sql.match(/FOREIGN\s+KEY/gi) ?? []).length;
-      const createSql = row.sql
-        .replace(/AUTOINCREMENT/gi, "")
-        .replace(/WITHOUT ROWID/gi, "")
-        .replace(/STRICT/gi, "");
-      await connection.run(createSql);
-    }
-
-    const tableSummaries: Array<{ name: string; rows: number }> = [];
-    for (const row of schemaRows) {
-      const tableName = row.name;
-      const sourceTableCandidates = [
-        `${quotedCatalog}.main.${quoteIdentifier(tableName)}`,
-        `${quotedCatalog}.${quoteIdentifier(tableName)}`,
-      ];
-
-      let inserted = false;
-      for (const sourceTableRef of sourceTableCandidates) {
-        try {
-          await connection.run(`
-            INSERT INTO ${quoteIdentifier(tableName)}
-            SELECT *
-            FROM ${sourceTableRef};
-          `);
-          inserted = true;
-          break;
-        } catch {
-          // Try the next source namespace.
-        }
-      }
-
-      if (!inserted) {
-        throw new Error(`Could not copy rows for SQLite table ${tableName}.`);
-      }
-
-      const countResult = await connection.run(
-        `SELECT COUNT(*) AS rows FROM ${quoteIdentifier(tableName)};`,
-      );
-      const countRows = await countResult.getRowObjectsJS();
-      const countValue = countRows[0]?.["rows"];
-      tableSummaries.push({
-        name: tableName,
-        rows:
-          typeof countValue === "number"
-            ? countValue
-            : Number.parseInt(String(countValue ?? "0"), 10),
-      });
-    }
-
-    const indexResult = await connection.run(`
-      SELECT name, sql
-      FROM ${sqliteMasterRef}
-      WHERE type = 'index'
-        AND sql IS NOT NULL
-      ORDER BY name;
-    `);
-    const indexRows = await indexResult.getRowObjectsJS();
-    for (const row of indexRows) {
-      if (typeof row["sql"] !== "string") continue;
-      try {
-        await connection.run(row["sql"]);
-      } catch {
-        // Index syntax differs across engines; data and relationships are the priority.
-      }
-    }
-
-    const rowCount = tableSummaries.reduce((sum, table) => sum + table.rows, 0);
-    if (tableSummaries.length === 0 || rowCount === 0) {
-      throw new Error(
-        `DuckDB conversion produced no rows for ${sqlitePath}. Refusing to use empty database.`,
-      );
-    }
-
-    return {
-      duckdbPath,
-      tableCount: tableSummaries.length,
-      rowCount,
-      relationshipCount,
-      tables: tableSummaries,
-    };
-  } finally {
-    connection.closeSync();
-    instance.closeSync();
-  }
 }
 
 function evaluatorConfig(pipeline: EvalPipeline): PipelineEvaluatorConfig {
@@ -836,6 +556,74 @@ function firstDefined(...values: unknown[]): unknown {
   return values.find((value) => value !== undefined && value !== null);
 }
 
+function existingDuckDbPath(value: unknown): string | undefined {
+  return typeof value === "string" && existsSync(value) ? value : undefined;
+}
+
+function sanitizeDatasourceMetadata(
+  metadata: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const next = { ...(metadata ?? {}) };
+  if (next["duckdbPath"] !== undefined && !existingDuckDbPath(next["duckdbPath"])) {
+    delete next["duckdbPath"];
+  }
+  return next;
+}
+
+function datasourceFieldsFromMetadata(
+  metadata: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const sanitized = sanitizeDatasourceMetadata(metadata);
+  const keys = [
+    "datasourcePath",
+    "datasourceRoot",
+    "sqlitePath",
+    "duckdbPath",
+    "databaseDescriptionPath",
+    "datasourceId",
+    "datasourceName",
+    "datasourceKind",
+    "datasourceDriver",
+    "datasourceProvider",
+  ];
+  const fields = Object.fromEntries(
+    keys
+      .filter((key) => sanitized[key] !== undefined && sanitized[key] !== null)
+      .map((key) => [key, sanitized[key]]),
+  );
+  return fields;
+}
+
+function datasetNodeInfo(dataset: Dataset): {
+  id: Dataset["id"];
+  name: string;
+  projectId: string;
+  sourceMetadata: Record<string, unknown>;
+} & Record<string, unknown> {
+  const sourceMetadata = sanitizeDatasourceMetadata(dataset.sourceMetadata);
+  return {
+    id: dataset.id,
+    name: dataset.name,
+    projectId: dataset.projectId,
+    sourceMetadata,
+    ...datasourceFieldsFromMetadata(sourceMetadata),
+  };
+}
+
+function datasetExampleStableKey(example: DatasetExample): string {
+  const caseId = example.metadata?.["caseId"];
+  if (typeof caseId === "string" && caseId.trim().length > 0) {
+    return `case:${caseId}`;
+  }
+  return `id:${example.id}`;
+}
+
+function uniqueDatasetExamples(examples: DatasetExample[]): DatasetExample[] {
+  return Array.from(
+    new Map(examples.map((example) => [datasetExampleStableKey(example), example])).values(),
+  );
+}
+
 function normalizeNodeInput(value: unknown): unknown {
   const record = objectRecord(value);
   if (!record) return value;
@@ -845,7 +633,7 @@ function normalizeNodeInput(value: unknown): unknown {
   const source = item ?? example ?? record;
   const sourceMetadata = objectRecord(source["metadata"]);
   const recordMetadata = objectRecord(record["metadata"]);
-  const metadata = sourceMetadata ?? recordMetadata;
+  const metadata = sanitizeDatasourceMetadata(sourceMetadata ?? recordMetadata);
   const sourceBenchmark = objectRecord(source["benchmark"]);
   const recordBenchmark = objectRecord(record["benchmark"]);
   const benchmark = sourceBenchmark ?? recordBenchmark;
@@ -887,11 +675,18 @@ function normalizeNodeInput(value: unknown): unknown {
     record["sqlitePath"],
     record["datasourcePath"],
   );
+  const duckdbPath = firstDefined(
+    benchmark?.["duckdbPath"],
+    metadata?.["duckdbPath"],
+    source["duckdbPath"],
+    record["duckdbPath"],
+  );
   const datasourcePath = firstDefined(
     benchmark?.["datasourcePath"],
     metadata?.["datasourcePath"],
     source["datasourcePath"],
     record["datasourcePath"],
+    duckdbPath,
     sqlitePath,
   );
   const evidence = firstDefined(
@@ -926,6 +721,7 @@ function normalizeNodeInput(value: unknown): unknown {
     ...(groundTruth !== undefined ? { groundTruth } : {}),
     ...(databaseId !== undefined ? { databaseId } : {}),
     ...(sqlitePath !== undefined ? { sqlitePath } : {}),
+    ...(duckdbPath !== undefined ? { duckdbPath } : {}),
     ...(datasourcePath !== undefined ? { datasourcePath } : {}),
     ...(evidence !== undefined ? { evidence } : {}),
     ...(difficulty !== undefined ? { difficulty } : {}),
@@ -934,7 +730,7 @@ function normalizeNodeInput(value: unknown): unknown {
 }
 
 function benchmarkOutputForExample(params: {
-  dataset: { id: string; name: string; projectId: string };
+  dataset: { id: string; name: string; projectId: string } & Record<string, unknown>;
   example: {
     id: string;
     input: string;
@@ -943,11 +739,16 @@ function benchmarkOutputForExample(params: {
   };
   includeDataset?: boolean;
 }) {
+  const datasetSourceMetadata = objectRecord(params.dataset["sourceMetadata"]);
+  const metadata = sanitizeDatasourceMetadata({
+    ...sanitizeDatasourceMetadata(datasetSourceMetadata),
+    ...params.example.metadata,
+  });
   const context = templateContext({
     input: parseInput(params.example.input),
     rawInput: params.example.input,
     groundTruth: params.example.goldenOutput,
-    metadata: params.example.metadata,
+    metadata,
     exampleId: params.example.id,
   }) as Record<string, unknown>;
 
@@ -955,8 +756,9 @@ function benchmarkOutputForExample(params: {
     id: params.example.id,
     input: params.example.input,
     groundTruth: params.example.goldenOutput,
-    metadata: params.example.metadata,
+    metadata,
     benchmark: context["benchmark"],
+    ...datasourceFieldsFromMetadata(metadata),
   };
 
   return params.includeDataset
@@ -1649,7 +1451,7 @@ function templateContext(params: {
   metadata?: Record<string, unknown>;
   exampleId?: string;
 }) {
-  const metadata = params.metadata ?? {};
+  const metadata = sanitizeDatasourceMetadata(params.metadata);
   return {
     input: params.input,
     rawInput: params.rawInput ?? stringifyOutput(params.input),
@@ -1665,6 +1467,7 @@ function templateContext(params: {
       datasourcePath: metadata["datasourcePath"] ?? metadata["sqlitePath"],
       datasourceRoot: metadata["datasourceRoot"],
       sqlitePath: metadata["sqlitePath"] ?? metadata["datasourcePath"],
+      duckdbPath: metadata["duckdbPath"],
       databaseDescriptionPath: metadata["databaseDescriptionPath"],
       question: metadata["birdQuestion"],
       evidence: metadata["birdEvidence"],
@@ -2119,19 +1922,16 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
             if (!datasetId) {
               throw new Error("Dataset or benchmark node has no datasetId.");
             }
-            const { dataset, examples } = await useCases.getDataset.execute(
+            const { dataset, examples: loadedExamples } = await useCases.getDataset.execute(
               datasetId as DatasetId,
             );
+            const examples = uniqueDatasetExamples(loadedExamples);
             const example = examples[0];
             if (!example) {
               throw new Error("Dataset has no examples to test.");
             }
             const input = parseInput(example.input);
-            const datasetInfo = {
-              id: dataset.id,
-              name: dataset.name,
-              projectId: dataset.projectId,
-            };
+            const datasetInfo = datasetNodeInfo(dataset);
             Object.assign(
               context,
               templateContext({
@@ -2139,7 +1939,10 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                 rawInput: example.input,
                 context: example.context,
                 groundTruth: example.goldenOutput,
-                metadata: example.metadata,
+                metadata: {
+                  ...datasetInfo.sourceMetadata,
+                  ...example.metadata,
+                },
                 exampleId: example.id,
               }),
             );
@@ -2468,7 +2271,10 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                     recordedAt: recordedAt.toISOString(),
                   });
                 };
-                const examples = [datasetPayload?.examples[0] ?? null];
+                const datasetExamples = datasetPayload
+                  ? uniqueDatasetExamples(datasetPayload.examples)
+                  : [];
+                const examples = [datasetExamples[0] ?? null];
                 const loopBodyNodeIds = new Set<string>();
                 for (const node of orderedNodes) {
                   if (node.type !== "loop") continue;
@@ -2482,30 +2288,18 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                 }
                 const benchmarkCollectionOutput = datasetPayload
                   ? {
-                      dataset: {
-                        id: datasetPayload.dataset.id,
-                        name: datasetPayload.dataset.name,
-                        projectId: datasetPayload.dataset.projectId,
-                      },
+                      dataset: datasetNodeInfo(datasetPayload.dataset),
                       benchmark:
-                        datasetPayload.examples.length > 0
+                        datasetExamples.length > 0
                           ? benchmarkOutputForExample({
-                              dataset: {
-                                id: datasetPayload.dataset.id,
-                                name: datasetPayload.dataset.name,
-                                projectId: datasetPayload.dataset.projectId,
-                              },
-                              example: datasetPayload.examples[0],
+                              dataset: datasetNodeInfo(datasetPayload.dataset),
+                              example: datasetExamples[0]!,
                               includeDataset: true,
                             }).benchmark
                           : {},
-                      cases: datasetPayload.examples.map((example) =>
+                      cases: datasetExamples.map((example) =>
                         benchmarkOutputForExample({
-                          dataset: {
-                            id: datasetPayload.dataset.id,
-                            name: datasetPayload.dataset.name,
-                            projectId: datasetPayload.dataset.projectId,
-                          },
+                          dataset: datasetNodeInfo(datasetPayload.dataset),
                           example,
                         }),
                       ),
@@ -2527,7 +2321,12 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                         rawInput: example.input,
                         context: example.context,
                         groundTruth: example.goldenOutput,
-                        metadata: example.metadata,
+                        metadata: datasetPayload
+                          ? {
+                              ...datasetPayload.dataset.sourceMetadata,
+                              ...example.metadata,
+                            }
+                          : example.metadata,
                         exampleId: example.id,
                       }) as Record<string, unknown>)
                     : {};
@@ -2558,17 +2357,11 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                       }
                       nodeOutput =
                         benchmarkCollectionOutput ?? {
-                          dataset: {
-                            id: dataset.id,
-                            name: dataset.name,
-                            projectId: dataset.projectId,
-                          },
-                          example: {
-                            id: example.id,
-                            input: example.input,
-                            groundTruth: example.goldenOutput,
-                            metadata: example.metadata,
-                          },
+                          dataset: datasetNodeInfo(dataset),
+                          example: benchmarkOutputForExample({
+                            dataset: datasetNodeInfo(dataset),
+                            example,
+                          }),
                           benchmark: context["benchmark"],
                           cases: [],
                         };
@@ -2930,7 +2723,9 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
             };
 
         const outputs: PipelineInlineOutput[] = [];
-        const examples = datasetPayload?.examples ?? [null];
+        const examples = datasetPayload
+          ? uniqueDatasetExamples(datasetPayload.examples)
+          : [null];
         for (const example of examples) {
           if (abortSignal.aborted) {
             if (datasetPayload) {
@@ -2956,7 +2751,12 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                 rawInput: example.input,
                 context: example.context,
                 groundTruth: example.goldenOutput,
-                metadata: example.metadata,
+                metadata: dataset
+                  ? {
+                      ...dataset.sourceMetadata,
+                      ...example.metadata,
+                    }
+                  : example.metadata,
                 exampleId: example.id,
               }) as Record<string, unknown>)
             : {};
@@ -2980,18 +2780,13 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
               if (!dataset || !example) {
                 throw new Error("Dataset or benchmark node has no datasetId.");
               }
+              const datasetInfo = datasetNodeInfo(dataset);
               const benchmarkOutput = {
-                dataset: {
-                  id: dataset.id,
-                  name: dataset.name,
-                  projectId: dataset.projectId,
-                },
-                example: {
-                  id: example.id,
-                  input: example.input,
-                  groundTruth: example.goldenOutput,
-                  metadata: example.metadata,
-                },
+                dataset: datasetInfo,
+                example: benchmarkOutputForExample({
+                  dataset: datasetInfo,
+                  example,
+                }),
                 benchmark: context["benchmark"],
               };
               outputsByNodeId.set(node.id, benchmarkOutput);

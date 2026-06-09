@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
@@ -9,6 +9,7 @@ import type { CreateDatasetUseCase } from "../../application/use-cases/create-da
 import type { ListDatasetsUseCase } from "../../application/use-cases/list-datasets.use-case";
 import type { UploadExamplesUseCase } from "../../application/use-cases/upload-examples.use-case";
 import type { Dataset, DatasetId } from "../../domain/evaluation";
+import { duckdbSiblingPathFromSqlite } from "../duckdb/sqlite-to-duckdb";
 import { getDataFilePath } from "../persistence/json-file-store";
 
 const HF_ROWS_URL = "https://datasets-server.huggingface.co/rows";
@@ -624,6 +625,9 @@ function parseBirdRow(params: {
   if (!questionId) return null;
 
   const datasource = sqlitePathForDb(row.db_id, params.datasourceRoot);
+  const duckdbPath = datasource.sqlitePath
+    ? duckdbSiblingPathFromSqlite(datasource.sqlitePath)
+    : null;
 
   return {
     input: row.question,
@@ -643,6 +647,8 @@ function parseBirdRow(params: {
       datasourcePath: datasource.sqlitePath,
       datasourceRoot: datasource.datasourceRoot,
       sqlitePath: datasource.sqlitePath,
+      ...(duckdbPath && existsSync(duckdbPath) ? { duckdbPath } : {}),
+      duckdbExists: Boolean(duckdbPath && existsSync(duckdbPath)),
       sqliteExists: datasource.sqliteExists,
       databaseDescriptionPath: datasource.databaseDescriptionPath,
       databaseDescriptionExists: datasource.databaseDescriptionExists,
@@ -916,6 +922,7 @@ function parseWikiSqlRow(params: {
     conditions,
   });
   const sqlitePath = resolve(params.dataDir, `${params.split}.db`);
+  const duckdbPath = duckdbSiblingPathFromSqlite(sqlitePath);
 
   return {
     input: params.raw.question,
@@ -934,6 +941,7 @@ function parseWikiSqlRow(params: {
       datasourcePath: sqlitePath,
       datasourceRoot: params.dataDir,
       sqlitePath,
+      duckdbPath,
       sqliteExists: existsSync(sqlitePath),
       wikiSqlTableId: params.raw.table_id,
       wikiSqlQuestion: params.raw.question,
@@ -1168,6 +1176,7 @@ function parseSpiderRow(params: {
     params.raw.db_id,
     `${params.raw.db_id}.sqlite`,
   );
+  const duckdbPath = duckdbSiblingPathFromSqlite(sqlitePath);
   const context = spiderSchemaSummary(params.table);
 
   return {
@@ -1187,6 +1196,7 @@ function parseSpiderRow(params: {
       datasourcePath: sqlitePath,
       datasourceRoot: params.dataDir,
       sqlitePath,
+      duckdbPath,
       sqliteExists: existsSync(sqlitePath),
       spiderDbId: params.raw.db_id,
       spiderSourceSplit: params.sourceSplit ?? params.split,

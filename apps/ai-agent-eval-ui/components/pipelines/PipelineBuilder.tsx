@@ -832,11 +832,18 @@ function normalizeNodeInputPreview(value: unknown): unknown {
     record["sqlitePath"],
     record["datasourcePath"],
   );
+  const duckdbPath = firstDefined(
+    benchmark?.["duckdbPath"],
+    metadata?.["duckdbPath"],
+    source["duckdbPath"],
+    record["duckdbPath"],
+  );
   const datasourcePath = firstDefined(
     benchmark?.["datasourcePath"],
     metadata?.["datasourcePath"],
     source["datasourcePath"],
     record["datasourcePath"],
+    duckdbPath,
     sqlitePath,
   );
   const evidence = firstDefined(
@@ -863,6 +870,7 @@ function normalizeNodeInputPreview(value: unknown): unknown {
     ...(groundTruth !== undefined ? { groundTruth } : {}),
     ...(databaseId !== undefined ? { databaseId } : {}),
     ...(sqlitePath !== undefined ? { sqlitePath } : {}),
+    ...(duckdbPath !== undefined ? { duckdbPath } : {}),
     ...(datasourcePath !== undefined ? { datasourcePath } : {}),
     ...(evidence !== undefined ? { evidence } : {}),
     ...(difficulty !== undefined ? { difficulty } : {}),

@@ -30,6 +30,11 @@
     "dev:backend": "pnpm --filter ai-agent-eval dev",
     "dev:ui": "pnpm --filter ai-agent-eval-ui dev",
     "migrate": "pnpm --filter ai-agent-eval db:migrate",
+    "eval:prepare:bird-duckdb": "bun run scripts/convert-benchmark-sqlite-to-duckdb.ts --benchmark bird",
+    "eval:prepare:wikisql-duckdb": "bun run scripts/convert-benchmark-sqlite-to-duckdb.ts --benchmark wikisql",
+    "eval:prepare:spider-duckdb": "bun run scripts/convert-benchmark-sqlite-to-duckdb.ts --benchmark spider",
+    "eval:prepare:spider2-duckdb": "bun run scripts/convert-benchmark-sqlite-to-duckdb.ts --benchmark spider2-lite",
+    "eval:prepare:benchmarks-duckdb": "bun run scripts/convert-benchmark-sqlite-to-duckdb.ts --benchmark all",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
     "test": "pnpm -r test"
