@@ -8,7 +8,27 @@ import { basename, dirname, join } from "node:path";
 // use a database for multi-process or production writes.
 
 export function getDataDir(): string {
-  return process.env["DATA_DIR"] ?? join(process.cwd(), "data");
+  return runtimeProcess().env?.["DATA_DIR"] ?? join(runtimeProcess().cwd(), "data");
+}
+
+function runtimeProcess(): {
+  env?: Record<string, string | undefined>;
+  cwd: () => string;
+  pid: number;
+} {
+  const runtime = globalThis as typeof globalThis & {
+    process?: {
+      env?: Record<string, string | undefined>;
+      cwd: () => string;
+      pid: number;
+    };
+  };
+  return (
+    runtime.process ?? {
+      cwd: () => ".",
+      pid: 0,
+    }
+  );
 }
 
 const COLLECTION_PATHS: Record<string, string> = {
@@ -35,6 +55,11 @@ const COLLECTION_PATHS: Record<string, string> = {
   "eval-pipelines.json": "pipelines/pipelines.json",
   "eval-pipeline-runs.json": "pipelines/runs.json",
 };
+
+const COLLECTIONS_WITHOUT_BACKUPS = new Set([
+  "evaluation-results.json",
+  "conversation-eval-results.json",
+]);
 
 export function getDataFilePath(filename: string): string {
   return join(getDataDir(), COLLECTION_PATHS[filename] ?? filename);
@@ -101,7 +126,9 @@ export async function readCollection<T>(filename: string): Promise<T[]> {
 
 export async function writeCollection<T>(filename: string, items: T[]): Promise<void> {
   await withCollectionLock(filename, async () => {
-    await writeCollectionUnlocked(getDataFilePath(filename), items);
+    await writeCollectionUnlocked(getDataFilePath(filename), items, {
+      backup: !COLLECTIONS_WITHOUT_BACKUPS.has(filename),
+    });
   });
 }
 
@@ -112,7 +139,9 @@ export async function updateCollection<T>(
   return withCollectionLock(filename, async () => {
     const current = await readCollection<T>(filename);
     const next = await update(current);
-    await writeCollectionUnlocked(getDataFilePath(filename), next);
+    await writeCollectionUnlocked(getDataFilePath(filename), next, {
+      backup: !COLLECTIONS_WITHOUT_BACKUPS.has(filename),
+    });
     return next;
   });
 }
@@ -120,11 +149,12 @@ export async function updateCollection<T>(
 async function writeCollectionUnlocked<T>(
   filePath: string,
   items: T[],
+  options: { backup: boolean },
 ): Promise<void> {
   const dir = dirname(filePath);
   await ensureDir(dir);
 
-  const suffix = `${Date.now()}-${process.pid}-${Math.random()
+  const suffix = `${Date.now()}-${runtimeProcess().pid}-${Math.random()
     .toString(36)
     .slice(2)}`;
   const tmpPath = join(dir, `.${basename(filePath)}.${suffix}.tmp`);
@@ -132,7 +162,7 @@ async function writeCollectionUnlocked<T>(
 
   await writeFile(tmpPath, JSON.stringify(items, null, 2), "utf8");
 
-  if (existsSync(filePath)) {
+  if (options.backup && existsSync(filePath)) {
     await copyFile(filePath, backupPath);
   }
 

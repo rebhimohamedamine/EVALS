@@ -767,14 +767,24 @@ function compareValueArrays(a: number[], b: number[]): number {
   return Math.max(0, 1 - diff / len);
 }
 
-function extractChartType(svg: string): string | null {
-  const lower = svg.toLowerCase();
+function extractChartType(chart: string): string | null {
+  const lower = chart.toLowerCase();
+  try {
+    const parsed = JSON.parse(chart) as { chartType?: unknown };
+    if (typeof parsed.chartType === "string") {
+      return parsed.chartType.toLowerCase();
+    }
+  } catch {
+    // Fall through to text and SVG detection.
+  }
   return (
     CHART_TYPES.find(
       (t) =>
         lower.includes(`chart-type="${t}"`) ||
         lower.includes(`data-type="${t}"`) ||
-        lower.includes(`class="${t}"`),
+        lower.includes(`class="${t}"`) ||
+        lower.includes(`"${t}"`) ||
+        lower.includes(`${t} chart`),
     ) ?? null
   );
 }
@@ -858,6 +868,21 @@ export function computeChartMetrics(
         };
       }
       case "chart_data_present": {
+        try {
+          const parsed = JSON.parse(agentSvg) as { data?: unknown };
+          if (Array.isArray(parsed.data)) {
+            const passed = parsed.data.length > 0;
+            return {
+              metric,
+              category: "chart",
+              score: passed ? 1 : 0,
+              passed,
+              detail: `${parsed.data.length} chart data row(s)`,
+            };
+          }
+        } catch {
+          // Fall through to SVG data-mark detection.
+        }
         // At this point agentSvg is always a real SVG artifact (use-case ensures it).
         // Count elements that carry data: colored fills, meaningful paths, data lines.
         const DATA_TAG_RE =

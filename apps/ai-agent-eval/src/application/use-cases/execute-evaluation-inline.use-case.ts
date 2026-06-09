@@ -1,5 +1,4 @@
 import {
-  computeAllMetrics,
   newEvaluationResultId,
   PASS_THRESHOLD,
 } from "../../domain/evaluation";
@@ -20,8 +19,33 @@ import type { PostgresPromptRepository } from "../../infrastructure/persistence/
 import type { JsonFilePromptRepository } from "../../infrastructure/persistence/json-file-prompt.repository";
 import type { LLMJudgeClient } from "./judge-interaction.use-case";
 import { scoreLlmJudgedMetrics } from "./score-llm-metrics";
+import { resolveRunConfig } from "../config-resolver";
+import { ExtractorRegistry } from "../../domain/registries/extractor.registry";
+import { executeResolvedMetrics } from "../metric-router";
+import type { EvaluationArtifacts } from "../../domain/eval-architecture";
+import {
+  writeEvaluationRunCaseFile,
+  writeEvaluationRunIndexFiles,
+} from "../../infrastructure/persistence/evaluation-run-file-store";
 
 type PromptRepo = PostgresPromptRepository | JsonFilePromptRepository;
+
+function artifactSourceForOutput(output: InlineOutput): string {
+  const connectorResponse = output.metadata?.["connectorResponse"];
+  if (connectorResponse === undefined) {
+    return output.generatedOutput;
+  }
+
+  try {
+    return JSON.stringify({
+      finalAnswer: output.generatedOutput,
+      connectorSelectedOutput: output.metadata?.["connectorSelectedOutput"],
+      connectorResponse,
+    });
+  } catch {
+    return output.generatedOutput;
+  }
+}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -67,6 +91,7 @@ export type InlineCaseResult = {
   exampleId: string;
   generatedOutput: string;
   groundTruth: string;
+  artifacts?: EvaluationArtifacts;
   actualTools?: InlineOutput["actualTools"];
   metrics: MetricResult[];
   score: number;
@@ -115,18 +140,34 @@ export class ExecuteEvaluationInlineUseCase {
     let passedCount = 0;
     let totalScore = 0;
     const resultRows: InlineCaseResult[] = [];
+    const normalizedConfig = resolveRunConfig({
+      legacyMetrics: run.metrics,
+    });
 
     for (const output of outputs) {
       const golden = goldenMap.get(output.exampleId) ?? "";
       const generatedOutput = output.generatedOutput;
+      const artifactSource = artifactSourceForOutput(output);
+      const example = exampleMap.get(output.exampleId);
+      const artifacts: EvaluationArtifacts = {
+        rawResponse: artifactSource,
+      };
+
+      for (const extractorId of normalizedConfig.extractors) {
+        const extractor = ExtractorRegistry.get(extractorId);
+        if (!extractor) continue;
+        Object.assign(artifacts, extractor.extract(artifactSource));
+      }
 
       // Score built-in metrics server-side
       let builtInMetrics: MetricResult[] = [];
       try {
-        builtInMetrics = computeAllMetrics({
+        builtInMetrics = await executeResolvedMetrics({
           goldenOutput: golden,
           agentOutput: generatedOutput,
-          config: run.metrics,
+          legacyConfig: run.metrics,
+          artifacts,
+          example: example!,
           trace: output.trace,
           session: output.session,
         });
@@ -173,6 +214,7 @@ export class ExecuteEvaluationInlineUseCase {
         agentOutput: generatedOutput,
         metrics: allMetrics,
         metadata: {
+          artifacts,
           ...(output.metadata ?? {}),
           ...(typeof output.durationMs === "number"
             ? { durationMs: output.durationMs }
@@ -186,11 +228,19 @@ export class ExecuteEvaluationInlineUseCase {
         createdAt: new Date(),
       };
       await this.evalRepo.saveResult(evalResult);
+      if (example) {
+        await writeEvaluationRunCaseFile({
+          run,
+          example,
+          result: evalResult,
+        });
+      }
 
       resultRows.push({
         exampleId: output.exampleId,
         generatedOutput,
         groundTruth: golden,
+        artifacts,
         ...(output.actualTools ? { actualTools: output.actualTools } : {}),
         metrics: allMetrics,
         score,
@@ -198,8 +248,25 @@ export class ExecuteEvaluationInlineUseCase {
       });
     }
 
-    await this.evalRepo.updateRunStatus(runId, "completed", {
-      completedAt: new Date(),
+    const savedResults = await this.evalRepo.listResults(runId);
+    const completedExampleIds = new Set(
+      savedResults.map((result) => result.exampleId as string),
+    );
+    const hasScoredAllExamples = examples.every((example) =>
+      completedExampleIds.has(example.id),
+    );
+
+    await this.evalRepo.updateRunStatus(
+      runId,
+      hasScoredAllExamples ? "completed" : "running",
+      hasScoredAllExamples ? { completedAt: new Date() } : {},
+    );
+
+    const updatedRun = await this.evalRepo.findRunById(runId);
+    await writeEvaluationRunIndexFiles({
+      run: updatedRun ?? run,
+      examples,
+      results: savedResults,
     });
 
     // Write prompt attribution rows if provided
