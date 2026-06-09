@@ -58,6 +58,7 @@ import {
 } from "../application";
 import { AnnotationService } from "../annotation/annotation.service";
 import { JsonFileNoCodePipelineRepository } from "./persistence/json-file-nocode-pipeline.repository";
+import { LLMJudgeIntegrationStore } from "./persistence/llm-judge-integration.store";
 
 
 // ─── Wire once, reuse everywhere ─────────────────────────────────────────────
@@ -136,6 +137,7 @@ function buildContainer() {
   const llmJudgeClient = isLLMJudgeClientConfigured()
     ? createLLMJudgeClient()
     : undefined;
+  const llmJudgeIntegrationStore = new LLMJudgeIntegrationStore(sql);
 
   if (!databaseUrl) {
     console.warn(
@@ -224,6 +226,7 @@ function buildContainer() {
     },
     annotationService,
     promptRepository,
+    llmJudgeIntegrationStore,
   };
 }
 

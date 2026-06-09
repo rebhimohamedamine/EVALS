@@ -79,7 +79,7 @@ async function fetchEvaluationJson<T>(
 async function sendEvaluationJson<T>(
   path: string,
   options: {
-    method: "POST" | "PATCH";
+    method: "POST" | "PATCH" | "DELETE";
     body: unknown;
   },
 ) {
@@ -99,6 +99,168 @@ async function sendEvaluationJson<T>(
   }
 
   return (await response.json()) as T;
+}
+
+export type LLMJudgeProvider =
+  | "openai"
+  | "anthropic"
+  | "gemini"
+  | "vertex"
+  | "azure_openai"
+  | "ollama"
+  | "openai_compatible";
+
+export type LLMJudgeIntegration = {
+  id: string;
+  projectId: string;
+  name: string;
+  provider: LLMJudgeProvider;
+  config: {
+    endpoint?: string;
+    model: string;
+    organization?: string;
+    openaiProject?: string;
+    apiVersion?: string;
+    deployment?: string;
+    googleProject?: string;
+    location?: string;
+    authMode?: "api_key" | "service_account" | "adc";
+    headers?: Record<string, string>;
+  };
+  enabled: boolean;
+  isDefault: boolean;
+  hasApiKey: boolean;
+  hasServiceAccount: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type LLMMetricRunInput = {
+  projectId: string;
+  integrationId?: string;
+  model?: string;
+  level: "span" | "trace" | "session";
+  metrics: string[];
+  items: Array<{
+    id: string;
+    spans?: Array<Record<string, unknown>>;
+    goldenOutput?: string;
+    agentOutput?: string;
+    trace?: Record<string, unknown>;
+    session?: Record<string, unknown>;
+  }>;
+};
+
+export type LLMMetricEvaluationRun = {
+  id: string;
+  projectId: string;
+  integrationId: string;
+  provider: LLMJudgeProvider;
+  model: string;
+  level: "span" | "trace" | "session";
+  metrics: string[];
+  status:
+    | "queued"
+    | "running"
+    | "completed"
+    | "partially_completed"
+    | "failed"
+    | "cancelled";
+  totalItems: number;
+  completedItems: number;
+  failedItems: number;
+  estimatedCostUsd: number;
+  actualCostUsd: number;
+  items: Array<{
+    id: string;
+    status: "queued" | "running" | "completed" | "failed";
+    metrics: ObservabilityMetricResult[];
+    error?: string;
+  }>;
+};
+
+export async function fetchLLMJudgeIntegrations(projectId: string) {
+  const data = await fetchEvaluationJson<{ integrations: LLMJudgeIntegration[] }>(
+    "/llm-judge/integrations",
+    { projectId },
+  );
+  return data.integrations;
+}
+
+export async function saveLLMJudgeIntegration(
+  input: {
+    projectId: string;
+    name: string;
+    provider: LLMJudgeProvider;
+    config: LLMJudgeIntegration["config"];
+    credentials?: { apiKey?: string; serviceAccountJson?: string };
+    enabled?: boolean;
+    isDefault?: boolean;
+  },
+  id?: string,
+) {
+  return sendEvaluationJson<LLMJudgeIntegration>(
+    id
+      ? `/llm-judge/integrations/${encodeURIComponent(id)}`
+      : "/llm-judge/integrations",
+    { method: id ? "PATCH" : "POST", body: input },
+  );
+}
+
+export async function deleteLLMJudgeIntegration(id: string) {
+  return sendEvaluationJson<{ deleted: boolean }>(
+    `/llm-judge/integrations/${encodeURIComponent(id)}`,
+    { method: "DELETE", body: {} },
+  );
+}
+
+export async function setDefaultLLMJudgeIntegration(id: string) {
+  return sendEvaluationJson<{ updated: boolean }>(
+    `/llm-judge/integrations/${encodeURIComponent(id)}/default`,
+    { method: "POST", body: {} },
+  );
+}
+
+export async function testLLMJudgeIntegration(id: string) {
+  return sendEvaluationJson<{ ok: boolean; model: string }>(
+    `/llm-judge/integrations/${encodeURIComponent(id)}/test`,
+    { method: "POST", body: {} },
+  );
+}
+
+export async function fetchLLMJudgeModels(id: string) {
+  const data = await fetchEvaluationJson<{ models: string[] }>(
+    `/llm-judge/integrations/${encodeURIComponent(id)}/models`,
+  );
+  return data.models;
+}
+
+export async function estimateLLMMetricRun(input: LLMMetricRunInput) {
+  return sendEvaluationJson<{
+    estimateId: string;
+    integrationId: string;
+    model: string;
+    calls: number;
+    estimatedPromptTokens: number;
+    estimatedCompletionTokens: number;
+    estimatedCostUsd: number;
+    expiresAt: string;
+  }>("/llm-judge/metric-runs/estimate", { method: "POST", body: input });
+}
+
+export async function createLLMMetricRun(
+  input: LLMMetricRunInput & { estimateId: string },
+) {
+  return sendEvaluationJson<LLMMetricEvaluationRun>("/llm-judge/metric-runs", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function fetchLLMMetricRun(id: string) {
+  return fetchEvaluationJson<LLMMetricEvaluationRun>(
+    `/llm-judge/metric-runs/${encodeURIComponent(id)}`,
+  );
 }
 
 async function fetchDatasourceJson<T>(path: string) {
@@ -306,6 +468,122 @@ export async function fetchEvalDatasets(projectId?: string) {
   );
 
   return data.datasets;
+}
+
+export async function createEvalDataset(input: {
+  projectId?: string;
+  name: string;
+  description?: string;
+}) {
+  return sendEvaluationJson<EvalDataset>("/datasets", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function addExamplesToDataset(
+  datasetId: string,
+  examples: Array<{
+    input: string;
+    output?: unknown;
+    context?: string;
+    goldenOutput: string;
+    metadata?: Record<string, unknown>;
+  }>,
+) {
+  return sendEvaluationJson<{
+    count: number;
+    examples: DatasetExample[];
+  }>(`/datasets/${encodeURIComponent(datasetId)}/examples`, {
+    method: "POST",
+    body: { examples },
+  });
+}
+
+export async function createDatasetFromTraces(input: {
+  projectId?: string;
+  name: string;
+  description?: string;
+  examples: Array<{
+    traceId: string;
+    goldenOutput: string;
+    metadata?: Record<string, string>;
+  }>;
+}) {
+  return sendEvaluationJson<{
+    dataset: EvalDataset;
+    exampleCount: number;
+  }>("/datasets/from-traces", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function evaluateTraces(input: {
+  items: Array<{ traceId: string; goldenOutput?: string }>;
+  metrics?: {
+    overall: Array<"correctness" | "reasoning" | "efficiency" | "safety" | "tool_usage">;
+  };
+}) {
+  return sendEvaluationJson<{
+    results: Array<{
+      traceId: string;
+      score: number;
+      passed: boolean;
+      metrics: Array<{
+        metric: "correctness" | "reasoning" | "efficiency" | "safety" | "tool_usage";
+        score: number;
+        passed: boolean;
+        detail?: string;
+      }>;
+    }>;
+    summary: { total: number; passed: number; avgScore: number };
+  }>("/evaluate-traces", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export type ObservabilityMetricResult = {
+  metric: string;
+  score: number;
+  passed: boolean;
+  value?: number | string | boolean;
+  unit?: "ms" | "usd" | "count" | "ratio" | "label";
+  kind?: "score" | "measurement" | "classification";
+  detail?: string;
+  labels?: Record<string, string>;
+  details?: Record<string, unknown>;
+};
+
+export async function computeObservabilityMetrics(input:
+  | {
+      level: "span";
+      metrics: string[];
+      items: Array<{ id: string; spans: Array<Record<string, unknown>> }>;
+    }
+  | {
+      level: "trace";
+      metrics: string[];
+      items: Array<{
+        id: string;
+        goldenOutput?: string;
+        agentOutput?: string;
+        trace?: Record<string, unknown>;
+      }>;
+    }
+  | {
+      level: "session";
+      metrics: string[];
+      items: Array<{ id: string; session: Record<string, unknown> }>;
+    }
+) {
+  return sendEvaluationJson<{
+    results: Array<{ id: string; metrics: ObservabilityMetricResult[] }>;
+  }>("/compute-observability-metrics", {
+    method: "POST",
+    body: input,
+  });
 }
 
 export async function fetchEvalDatasetWithExamples(id: string) {

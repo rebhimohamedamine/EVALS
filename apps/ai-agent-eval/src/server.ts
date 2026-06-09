@@ -9,6 +9,7 @@ import { createDatasourceRoutes } from "./infrastructure/http/datasource.control
 import { createInteractionIngestRoutes } from "./infrastructure/http/interaction-ingest.controller";
 import { createPromptStudioRoutes } from "./infrastructure/http/prompt-studio.controller";
 import { createRepositoryExperimentRoutes } from "./infrastructure/http/repository-experiments.controller";
+import { createLLMJudgeIntegrationRoutes } from "./infrastructure/http/llm-judge-integrations.controller";
 import {
   createAnnotationRoutes,
   createTraceAnnotationRoutes,
@@ -73,7 +74,7 @@ export function createApp() {
 
   app.get("/health", (c) => c.json({ status: "ok", service: "ai-agent-eval" }));
 
-  const { useCases, sql, annotationService } = getContainer();
+  const { useCases, sql, annotationService, llmJudgeIntegrationStore } = getContainer();
 
   app.get("/health/db", async (c) => {
     if (!sql) {
@@ -177,6 +178,7 @@ export function createApp() {
   // Evaluation API
   app.route("/evaluation", createEvaluationRoutes(useCases, sql));
   app.route("/evaluation", createNoCodePipelineRoutes(useCases));
+  app.route("/evaluation/llm-judge", createLLMJudgeIntegrationRoutes(llmJudgeIntegrationStore));
 
   // Datasource benchmark imports
   app.route("/datasource", createDatasourceRoutes(useCases));

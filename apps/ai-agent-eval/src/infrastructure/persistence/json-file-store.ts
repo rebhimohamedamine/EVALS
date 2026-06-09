@@ -54,6 +54,8 @@ const COLLECTION_PATHS: Record<string, string> = {
   "eval-connectors.json": "pipelines/connectors.json",
   "eval-pipelines.json": "pipelines/pipelines.json",
   "eval-pipeline-runs.json": "pipelines/runs.json",
+  "llm-judge-integrations.json": "llm-judge/integrations.json",
+  "llm-metric-evaluation-runs.json": "llm-judge/runs.json",
 };
 
 const COLLECTIONS_WITHOUT_BACKUPS = new Set([

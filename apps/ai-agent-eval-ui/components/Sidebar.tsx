@@ -17,6 +17,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   PlugZap,
+  Settings,
   Sparkles,
 } from "lucide-react";
 
@@ -122,6 +123,7 @@ export function Sidebar() {
     { label: "Dashboard", icon: LayoutDashboard, href: `${projectRoot}/dashboard` },
     { label: "Experiments", icon: Sparkles, href: `${projectRoot}/experiments` },
     { label: "Annotations", icon: LineChart, href: `${projectRoot}/annotations` },
+    { label: "LLM Integrations", icon: Settings, href: `${projectRoot}/integrations` },
   ];
 
   return (
