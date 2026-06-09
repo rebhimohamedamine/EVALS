@@ -13,6 +13,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import type { MetricResultColumn, MetricResultValues } from "./metric-results";
+import { MetricResultCell } from "./MetricResultCell";
 
 const PAGE_SIZE = 10;
 
@@ -34,6 +36,10 @@ type SpanExecutionsTableProps = {
   streamId: string;
   initialTraceFilter?: string;
   hiddenColumns?: string[];
+  selectedRowIds?: ReadonlySet<string>;
+  onSelectionChange?: (selectedIds: Set<string>) => void;
+  metricColumns?: MetricResultColumn[];
+  metricValues?: MetricResultValues;
   onSelectSpan?: (row: SpanExecutionRow) => void;
 };
 
@@ -140,6 +146,10 @@ export function SpanExecutionsTable({
   streamId: _streamId,
   initialTraceFilter,
   hiddenColumns = [],
+  selectedRowIds = new Set<string>(),
+  onSelectionChange,
+  metricColumns = [],
+  metricValues = {},
   onSelectSpan,
 }: SpanExecutionsTableProps) {
   const initialState = getInitialSpanFilterState(initialTraceFilter);
@@ -176,8 +186,25 @@ export function SpanExecutionsTable({
   const pageRows = useMemo(() => {
     return filteredRows.slice(startIndex, startIndex + PAGE_SIZE);
   }, [filteredRows, startIndex]);
+  const allPageRowsSelected = pageRows.length > 0 && pageRows.every((row) => selectedRowIds.has(row.id));
+  const somePageRowsSelected = pageRows.some((row) => selectedRowIds.has(row.id));
+
+  function toggleRow(rowId: string) {
+    const next = new Set(selectedRowIds);
+    if (next.has(rowId)) next.delete(rowId);
+    else next.add(rowId);
+    onSelectionChange?.(next);
+  }
+
+  function togglePage() {
+    const next = new Set(selectedRowIds);
+    if (allPageRowsSelected) pageRows.forEach((row) => next.delete(row.id));
+    else pageRows.forEach((row) => next.add(row.id));
+    onSelectionChange?.(next);
+  }
 
   const visibleColumnCount = [
+    true,
     !hidden.has("index"),
     !hidden.has("time"),
     !hidden.has("traceId"),
@@ -187,6 +214,7 @@ export function SpanExecutionsTable({
     !hidden.has("duration"),
     !hidden.has("status"),
     !hidden.has("details"),
+    ...metricColumns.map(() => true),
   ].filter(Boolean).length;
 
   return (
@@ -222,9 +250,21 @@ export function SpanExecutionsTable({
       </div>
 
       <div className="overflow-x-auto">
-        <Table className="min-w-[1520px]">
+        <Table style={{ minWidth: 1520 + metricColumns.length * 150 }}>
           <TableHeader>
             <TableRow className="hover:bg-white">
+              <TableHead className="w-12">
+                <input
+                  type="checkbox"
+                  checked={allPageRowsSelected}
+                  ref={(element) => {
+                    if (element) element.indeterminate = somePageRowsSelected && !allPageRowsSelected;
+                  }}
+                  onChange={togglePage}
+                  aria-label="Select all spans on this page"
+                  className="h-4 w-4 rounded border-gray-300 accent-gray-900"
+                />
+              </TableHead>
               {!hidden.has("index") ? <TableHead>#</TableHead> : null}
               {!hidden.has("time") ? <TableHead>Time</TableHead> : null}
               {!hidden.has("traceId") ? <TableHead>Trace</TableHead> : null}
@@ -234,6 +274,9 @@ export function SpanExecutionsTable({
               {!hidden.has("duration") ? <TableHead>Duration</TableHead> : null}
               {!hidden.has("status") ? <TableHead>Status</TableHead> : null}
               {!hidden.has("details") ? <TableHead>Execution Details</TableHead> : null}
+              {metricColumns.map((metric) => (
+                <TableHead key={metric.key}>{metric.label}</TableHead>
+              ))}
             </TableRow>
           </TableHeader>
 
@@ -242,9 +285,18 @@ export function SpanExecutionsTable({
               pageRows.map((row, index) => (
                 <TableRow
                   key={row.id}
-                  className="cursor-pointer"
+                  className={selectedRowIds.has(row.id) ? "cursor-pointer bg-gray-50" : "cursor-pointer"}
                   onClick={() => onSelectSpan?.(row)}
                 >
+                  <TableCell onClick={(event) => event.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selectedRowIds.has(row.id)}
+                      onChange={() => toggleRow(row.id)}
+                      aria-label={`Select span ${row.spanId}`}
+                      className="h-4 w-4 rounded border-gray-300 accent-gray-900"
+                    />
+                  </TableCell>
                   {!hidden.has("index") ? (
                     <TableCell className="font-medium text-gray-800">{startIndex + index + 1}</TableCell>
                   ) : null}
@@ -292,6 +344,11 @@ export function SpanExecutionsTable({
                       {truncateText(row.details)}
                     </TableCell>
                   ) : null}
+                  {metricColumns.map((metric) => (
+                    <TableCell key={metric.key} className="whitespace-nowrap font-semibold tabular-nums text-gray-800">
+                      <MetricResultCell value={metricValues[row.id]?.[metric.key]} />
+                    </TableCell>
+                  ))}
                 </TableRow>
               ))
             ) : (

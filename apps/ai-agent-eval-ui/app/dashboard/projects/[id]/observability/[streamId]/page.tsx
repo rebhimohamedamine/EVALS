@@ -2,11 +2,20 @@
 
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Maximize2, Minimize2, Moon, Sun, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { LogsToolbar } from "@/components/observability/LogsToolbar";
+import {
+  LogsToolbar,
+  type ExportColumnOption,
+  type ExportFormat,
+  type ObservabilityMetricName,
+} from "@/components/observability/LogsToolbar";
+import type {
+  MetricResultColumn,
+  MetricResultValues,
+} from "@/components/observability/metric-results";
 import { ObservabilityTabs } from "@/components/observability/ObservabilityTabs";
 import { SessionsTable } from "@/components/observability/SessionsTable";
 import {
@@ -21,8 +30,21 @@ import {
   filterTracesByStream,
   getProjectNameFromId,
 } from "@/lib/api/dashboard";
+import {
+  addExamplesToDataset,
+  computeObservabilityMetrics,
+  createLLMMetricRun,
+  createEvalDataset,
+  estimateLLMMetricRun,
+  fetchEvalDatasets,
+  fetchLLMJudgeIntegrations,
+  fetchLLMMetricRun,
+  type LLMJudgeIntegration,
+  type LLMMetricRunInput,
+} from "@/lib/api/evaluation";
 import { TraceSessionInspector } from "@/components/observability/TraceSessionInspector";
 import { DashboardSpan, TraceDetailMetrics, type DashboardTraceDetail } from "@/types/observability";
+import type { EvalDataset } from "@/types/evaluation";
 
 type TimeRange = "1h" | "24h" | "7d" | "30d" | "all";
 type ViewMode = "all" | "high-span" | "tool-errors";
@@ -309,6 +331,7 @@ function inferSpanTime(span: DashboardSpan, traceCreatedAt: string) {
 
 export default function ObservabilityLogsPage() {
   const params = useParams<{ id: string; streamId: string }>();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const logsViewParam = parseLogsView(searchParams.get("logsView"));
   const viewModeParam = parseViewMode(searchParams.get("viewMode"));
@@ -398,6 +421,24 @@ export default function ObservabilityLogsPage() {
   const [inspectorExpanded, setInspectorExpanded] = useState(false);
   const [inspectorWidth, setInspectorWidth] = useState(1240);
   const [inspectorTheme, setInspectorTheme] = useState<InspectorTheme>("light");
+  const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(new Set());
+  const [selectedTraceIds, setSelectedTraceIds] = useState<Set<string>>(new Set());
+  const [selectedSpanIds, setSelectedSpanIds] = useState<Set<string>>(new Set());
+  const [selectionAction, setSelectionAction] = useState<"dataset" | "export" | "evaluate" | null>(
+    null,
+  );
+  const [selectionMessage, setSelectionMessage] = useState<string | null>(null);
+  const [datasets, setDatasets] = useState<EvalDataset[]>([]);
+  const [datasetsLoading, setDatasetsLoading] = useState(false);
+  const [datasetsLoaded, setDatasetsLoaded] = useState(false);
+  const [metricsComputing, setMetricsComputing] = useState(false);
+  const [llmIntegrations, setLlmIntegrations] = useState<LLMJudgeIntegration[]>([]);
+  const [metricColumnsByView, setMetricColumnsByView] = useState<
+    Record<LogsView, MetricResultColumn[]>
+  >({ sessions: [], traces: [], spans: [] });
+  const [metricValuesByView, setMetricValuesByView] = useState<
+    Record<LogsView, MetricResultValues>
+  >({ sessions: {}, traces: {}, spans: {} });
 
   useEffect(() => {
     const nextLogsView = parseLogsView(searchParams.get("logsView"));
@@ -413,6 +454,27 @@ export default function ObservabilityLogsPage() {
   useEffect(() => {
     setSearchColumn((current) => normalizeSearchColumnForView(current, activeLogsView));
   }, [activeLogsView]);
+
+  useEffect(() => {
+    let active = true;
+    fetchLLMJudgeIntegrations(params.id)
+      .then((rows) => {
+        if (active) setLlmIntegrations(rows);
+      })
+      .catch(() => {
+        if (active) setLlmIntegrations([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [params.id]);
+
+  const activeSelection =
+    activeLogsView === "sessions"
+      ? selectedSessionIds
+      : activeLogsView === "traces"
+        ? selectedTraceIds
+        : selectedSpanIds;
 
   const filteredByRangeAndView = useMemo(() => {
     const now = Date.now();
@@ -762,6 +824,608 @@ export default function ObservabilityLogsPage() {
     });
   }, [searchColumn, searchQuery, spanRowsBase]);
 
+  const selectedRows = useMemo(() => {
+    if (activeLogsView === "sessions") {
+      return sessionRowsBase.filter((row) => selectedSessionIds.has(row.sessionId));
+    }
+
+    if (activeLogsView === "traces") {
+      return orderedTracesBase.filter((row) => selectedTraceIds.has(row.traceId));
+    }
+
+    return spanRowsBase.filter((row) => selectedSpanIds.has(row.id));
+  }, [
+    activeLogsView,
+    orderedTracesBase,
+    sessionRowsBase,
+    selectedSessionIds,
+    selectedSpanIds,
+    selectedTraceIds,
+    spanRowsBase,
+  ]);
+
+  const selectedActionTraces = useMemo(() => {
+    const traceIds = new Set<string>();
+
+    if (activeLogsView === "sessions") {
+      for (const trace of traces) {
+        const sessionId = detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId;
+        if (selectedSessionIds.has(sessionId)) traceIds.add(trace.traceId);
+      }
+    } else if (activeLogsView === "traces") {
+      selectedTraceIds.forEach((traceId) => traceIds.add(traceId));
+    } else {
+      for (const span of spanRowsBase) {
+        if (selectedSpanIds.has(span.id)) traceIds.add(span.traceId);
+      }
+    }
+
+    return traces.filter((trace) => traceIds.has(trace.traceId));
+  }, [
+    activeLogsView,
+    detailMetricsByTraceId,
+    selectedSessionIds,
+    selectedSpanIds,
+    selectedTraceIds,
+    spanRowsBase,
+    traces,
+  ]);
+
+  function clearSelection() {
+    setSelectedSessionIds(new Set());
+    setSelectedTraceIds(new Set());
+    setSelectedSpanIds(new Set());
+    setSelectionMessage(null);
+  }
+
+  function getExportValue(row: unknown, column: string): unknown {
+    const record = row as Record<string, unknown>;
+
+    if (activeLogsView === "traces") {
+      const input = record["input"] as { prompt?: string; context?: string } | undefined;
+      if (column === "input") return input?.prompt ?? "";
+      if (column === "context") return input?.context ?? "";
+      if (column === "sessionId") {
+        const traceId = String(record["traceId"] ?? "");
+        return (
+          detailMetricsByTraceId[traceId]?.sessionId ??
+          record["sessionId"] ??
+          ""
+        );
+      }
+      if (column === "spans") {
+        const traceId = String(record["traceId"] ?? "");
+        return detailMetricsByTraceId[traceId]?.spanCount ?? record["spanCount"] ?? 0;
+      }
+      if (column === "tools") {
+        return Array.isArray(record["toolCalls"]) ? record["toolCalls"].join(", ") : "";
+      }
+      if (column === "time") return record["createdAt"] ?? "";
+      if (column === "duration") return record["durationMs"] ?? 0;
+      if (column === "tokens") return record["totalTokens"] ?? 0;
+    }
+
+    if (activeLogsView === "sessions") {
+      if (column === "duration") return record["durationMs"] ?? 0;
+    }
+
+    if (activeLogsView === "spans") {
+      if (column === "duration") return record["durationMs"] ?? 0;
+    }
+
+    return record[column] ?? "";
+  }
+
+  function csvCell(value: unknown) {
+    const text =
+      typeof value === "string"
+        ? value
+        : value === null || value === undefined
+          ? ""
+          : JSON.stringify(value);
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+
+  function exportSelection(options: {
+    name: string;
+    format: ExportFormat;
+    columns: string[];
+  }) {
+    setSelectionAction("export");
+    try {
+      const records = selectedRows.map((row) =>
+        Object.fromEntries(
+          options.columns.map((column) => [column, getExportValue(row, column)]),
+        ),
+      );
+      const content =
+        options.format === "csv"
+          ? [
+              options.columns.map(csvCell).join(","),
+              ...records.map((record) =>
+                options.columns.map((column) => csvCell(record[column])).join(","),
+              ),
+            ].join("\n")
+          : records.map((record) => JSON.stringify(record)).join("\n");
+      const blob = new Blob([content], {
+        type: options.format === "csv" ? "text/csv;charset=utf-8" : "application/x-ndjson",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      const safeName =
+        options.name.replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-").trim() ||
+        `qwery-${activeLogsView}`;
+      link.download = `${safeName}.${options.format}`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setSelectionMessage(
+        `Exported ${selectedRows.length} selected ${activeLogsView} as ${options.format.toUpperCase()}.`,
+      );
+    } finally {
+      setSelectionAction(null);
+    }
+  }
+
+  function buildDefaultDatasetExamples() {
+    return selectedActionTraces.map((trace) => ({
+      input: trace.input.prompt || "No input recorded",
+      goldenOutput: trace.output || "No golden output recorded",
+      context: trace.input.context || undefined,
+      output: trace.output || undefined,
+      metadata: {
+        source: "observability-logs",
+        selectedView: activeLogsView,
+        traceId: trace.traceId,
+      },
+    }));
+  }
+
+  function openDatasetMapping(dataset: EvalDataset) {
+    const storageKey = `qwery-dataset-mapping-${crypto.randomUUID()}`;
+    sessionStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        dataset,
+        selectedView: activeLogsView,
+        traces: selectedActionTraces.map((trace) => ({
+          ...trace,
+          resolvedSessionId:
+            detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId,
+        })),
+      }),
+    );
+    router.push(
+      `/dashboard/projects/${params.id}/datasets/configure?source=${encodeURIComponent(storageKey)}`,
+    );
+  }
+
+  async function loadDatasets() {
+    if (datasetsLoading || datasetsLoaded) return;
+    setDatasetsLoading(true);
+    try {
+      setDatasets(await fetchEvalDatasets(params.id));
+      setDatasetsLoaded(true);
+    } catch (loadError) {
+      setSelectionMessage(
+        loadError instanceof Error ? loadError.message : "Failed to load datasets.",
+      );
+    } finally {
+      setDatasetsLoading(false);
+    }
+  }
+
+  async function addSelectionToDataset(datasetId: string, configureColumns: boolean) {
+    if (selectedActionTraces.length === 0) return;
+    const dataset = datasets.find((candidate) => candidate.id === datasetId);
+    if (!dataset) return;
+    if (configureColumns) {
+      openDatasetMapping(dataset);
+      return;
+    }
+
+    setSelectionAction("dataset");
+    setSelectionMessage(null);
+    try {
+      const result = await addExamplesToDataset(datasetId, buildDefaultDatasetExamples());
+      clearSelection();
+      setSelectionMessage(
+        `Added ${result.count} example${result.count === 1 ? "" : "s"} to "${dataset?.name ?? "dataset"}".`,
+      );
+    } catch (actionError) {
+      setSelectionMessage(
+        actionError instanceof Error ? actionError.message : "Failed to add examples to the dataset.",
+      );
+    } finally {
+      setSelectionAction(null);
+    }
+  }
+
+  async function createDatasetForSelection(name: string, configureColumns: boolean) {
+    if (selectedActionTraces.length === 0 || !name.trim()) return;
+    setSelectionAction("dataset");
+    setSelectionMessage(null);
+    try {
+      const dataset = await createEvalDataset({
+        projectId: params.id,
+        name: name.trim(),
+        description: `Created from ${activeSelection.size} selected ${activeLogsView}.`,
+      });
+      if (configureColumns) {
+        setDatasets((current) => [{ ...dataset, exampleCount: 0 }, ...current]);
+        openDatasetMapping(dataset);
+        return;
+      }
+
+      const result = await addExamplesToDataset(dataset.id, buildDefaultDatasetExamples());
+      setDatasets((current) => [{ ...dataset, exampleCount: result.count }, ...current]);
+      clearSelection();
+      setSelectionMessage(
+        `Created dataset "${dataset.name}" with ${result.count} example${result.count === 1 ? "" : "s"}.`,
+      );
+    } catch (actionError) {
+      setSelectionMessage(
+        actionError instanceof Error ? actionError.message : "Failed to create the dataset.",
+      );
+    } finally {
+      setSelectionAction(null);
+    }
+  }
+
+  function buildSpanEvidence(traceId: string, spanId: string) {
+    const span = traceDetailsByTraceId[traceId]?.spans.find(
+      (candidate) => candidate.spanId === spanId,
+    );
+    if (!span) return null;
+    const derivedToolName = span.operationName.startsWith("tool.")
+      ? span.operationName.slice("tool.".length)
+      : undefined;
+    return {
+      spanId: span.spanId,
+      parentSpanId: span.parentSpanId ?? undefined,
+      name: span.operationName,
+      component: span.operationName.toLowerCase().includes("llm") ? "llm" : "code",
+      input:
+        span.attributes["input.value"] ??
+        span.attributes["input"] ??
+        span.attributes["llm.input"] ??
+        span.attributes["tool.input"],
+      output:
+        span.attributes["output.value"] ??
+        span.attributes["output"] ??
+        span.attributes["llm.output"] ??
+        span.attributes["tool.output"],
+      toolName:
+        span.attributes["tool.name"] ??
+        span.attributes["toolName"] ??
+        derivedToolName,
+      toolArguments: span.attributes["tool.arguments"] ?? span.attributes["toolArguments"],
+      latencyMs: span.durationMs,
+      runtimeMs: span.durationMs,
+      retryCount: Number(span.attributes["retry.count"] ?? span.attributes["retryCount"] ?? 0),
+      error: span.status === "error" ? span.attributes["error.message"] ?? "Span failed" : undefined,
+      metadata: span.attributes,
+    };
+  }
+
+  function buildTraceEvidence(trace: (typeof traces)[number]) {
+    return {
+      traceId: trace.traceId,
+      spans: (traceDetailsByTraceId[trace.traceId]?.spans ?? [])
+        .map((span) => buildSpanEvidence(trace.traceId, span.spanId))
+        .filter((span): span is NonNullable<typeof span> => span !== null),
+      totalLatencyMs: trace.durationMs,
+      finalOutput: trace.output,
+      failureMode: trace.status === "error" ? "error" : "none",
+      metadata: {
+        model: trace.model,
+        totalTokens: trace.totalTokens,
+        sessionId: detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId,
+        user_message: trace.input.prompt,
+        context: trace.input.context,
+      },
+    };
+  }
+
+  function formatComputedMetric(metric: {
+    score: number;
+    value?: number | string | boolean;
+    unit?: string;
+    kind?: string;
+  }) {
+    if (metric.kind === "measurement" || metric.kind === "classification") {
+      const value = metric.value ?? metric.score;
+      if (metric.unit === "ms" && typeof value === "number") return `${value.toLocaleString()} ms`;
+      if (metric.unit === "usd" && typeof value === "number") return `$${value.toFixed(4)}`;
+      if (metric.unit === "ratio" && typeof value === "number") return `${Math.round(value * 100)}%`;
+      if (metric.unit === "count") return String(value);
+      return String(value);
+    }
+    return `${Math.round(metric.score * 100)}%`;
+  }
+
+  function metricLabel(metric: string) {
+    return metric
+      .split("_")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+  }
+
+  function metricResultValue(
+    metric: {
+      metric: string;
+      score: number;
+      passed: boolean;
+      value?: number | string | boolean;
+      unit?: string;
+      kind?: string;
+      detail?: string;
+      labels?: Record<string, string>;
+      details?: Record<string, unknown>;
+    },
+    level: LogsView,
+  ) {
+    return {
+      display: formatComputedMetric(metric),
+      score: metric.score,
+      passed: metric.passed,
+      detail: metric.detail,
+      labels: metric.labels,
+      details: metric.details,
+      level: level === "sessions" ? "Session" as const : level === "traces" ? "Trace" as const : "Span" as const,
+      metricLabel: metricLabel(metric.metric),
+      version: metric.labels?.rubric_version
+        ? `v${metric.labels.rubric_version}`
+        : undefined,
+    };
+  }
+
+  async function computeMetrics(
+    metrics: ObservabilityMetricName[],
+    integrationId?: string,
+  ) {
+    const sessionTargets =
+      selectedSessionIds.size > 0
+        ? filteredSessionRows.filter((row) => selectedSessionIds.has(row.sessionId))
+        : filteredSessionRows;
+    const traceTargets =
+      selectedTraceIds.size > 0
+        ? filteredTraceRows.filter((trace) => selectedTraceIds.has(trace.traceId))
+        : filteredTraceRows;
+    const spanTargets =
+      selectedSpanIds.size > 0
+        ? filteredSpanRows.filter((span) => selectedSpanIds.has(span.id))
+        : filteredSpanRows;
+
+    const targetCount =
+      activeLogsView === "sessions"
+        ? sessionTargets.length
+        : activeLogsView === "traces"
+          ? traceTargets.length
+          : spanTargets.length;
+    if (targetCount === 0) {
+      setSelectionMessage(`No ${activeLogsView} are available to evaluate.`);
+      return;
+    }
+
+    setMetricsComputing(true);
+    setSelectionMessage(null);
+    try {
+      const llmInput: LLMMetricRunInput =
+        activeLogsView === "sessions"
+          ? {
+              projectId: params.id,
+              integrationId,
+              level: "session",
+              metrics,
+              items: sessionTargets.map((session) => {
+                const sessionTraces = traces
+                  .filter(
+                    (trace) =>
+                      (detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId) ===
+                      session.sessionId,
+                  )
+                  .sort(
+                    (left, right) =>
+                      new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime(),
+                  );
+                return {
+                  id: session.sessionId,
+                  session: {
+                    sessionId: session.sessionId,
+                    traces: sessionTraces.map(buildTraceEvidence),
+                    turnCount: session.traces,
+                    completed: sessionTraces.every((trace) => trace.status !== "error"),
+                    metadata: { tokens: session.tokens, durationMs: session.durationMs },
+                  },
+                };
+              }),
+            }
+          : activeLogsView === "traces"
+            ? {
+                projectId: params.id,
+                integrationId,
+                level: "trace",
+                metrics,
+                items: traceTargets.map((trace) => ({
+                  id: trace.traceId,
+                  agentOutput: trace.output,
+                  trace: buildTraceEvidence(trace),
+                })),
+              }
+            : {
+                projectId: params.id,
+                integrationId,
+                level: "span",
+                metrics,
+                items: spanTargets.map((span) => ({
+                  id: span.id,
+                  agentOutput: span.details,
+                  spans: [
+                    buildSpanEvidence(span.traceId, span.spanId) ?? {
+                      spanId: span.spanId,
+                      name: span.operation,
+                      component: "code",
+                      latencyMs: span.durationMs,
+                      runtimeMs: span.durationMs,
+                      error: span.status === "error" ? span.details || "Span failed" : undefined,
+                    },
+                  ],
+                })),
+              };
+
+      if (integrationId) {
+        const estimate = await estimateLLMMetricRun(llmInput);
+        const confirmed = window.confirm(
+          `Run ${estimate.calls} LLM judge call${estimate.calls === 1 ? "" : "s"} with ${estimate.model}?\n\nEstimated tokens: ${(
+            estimate.estimatedPromptTokens + estimate.estimatedCompletionTokens
+          ).toLocaleString()}\nEstimated cost: $${estimate.estimatedCostUsd.toFixed(4)}\n\nThe estimate is not a billing guarantee.`,
+        );
+        if (!confirmed) {
+          setSelectionMessage("LLM evaluation cancelled before any provider call.");
+          return;
+        }
+        const created = await createLLMMetricRun({
+          ...llmInput,
+          estimateId: estimate.estimateId,
+        });
+        setSelectionMessage(`LLM evaluation queued: 0 of ${created.totalItems} completed.`);
+
+        let run = created;
+        while (
+          run.status === "queued" ||
+          run.status === "running"
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          run = await fetchLLMMetricRun(run.id);
+          const progressiveValues: MetricResultValues = {};
+          for (const item of run.items) {
+            if (item.metrics.length === 0) continue;
+            progressiveValues[item.id] = Object.fromEntries(
+              item.metrics.map((metric) => [
+                metric.metric,
+                metricResultValue(metric, activeLogsView),
+              ]),
+            );
+          }
+          setMetricValuesByView((current) => ({
+            ...current,
+            [activeLogsView]: {
+              ...current[activeLogsView],
+              ...progressiveValues,
+            },
+          }));
+          setMetricColumnsByView((current) => ({
+            ...current,
+            [activeLogsView]: metrics.map((metric) => ({
+              key: metric,
+              label: metric
+                .split("_")
+                .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+                .join(" "),
+            })),
+          }));
+          setSelectionMessage(
+            `LLM evaluation ${run.status.replace("_", " ")}: ${run.completedItems} of ${run.totalItems} completed${run.failedItems ? `, ${run.failedItems} failed` : ""}.`,
+          );
+        }
+        if (run.status === "failed") {
+          throw new Error(run.items.find((item) => item.error)?.error ?? "LLM evaluation failed.");
+        }
+        return;
+      }
+
+      const result =
+        activeLogsView === "sessions"
+          ? await computeObservabilityMetrics({
+              level: "session",
+              metrics,
+              items: sessionTargets.map((session) => {
+                const sessionTraces = traces
+                  .filter(
+                    (trace) =>
+                      (detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId) ===
+                      session.sessionId,
+                  )
+                  .sort(
+                    (left, right) =>
+                      new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime(),
+                  );
+                return {
+                  id: session.sessionId,
+                  session: {
+                    sessionId: session.sessionId,
+                    traces: sessionTraces.map(buildTraceEvidence),
+                    turnCount: session.traces,
+                    completed: sessionTraces.every((trace) => trace.status !== "error"),
+                    metadata: { tokens: session.tokens, durationMs: session.durationMs },
+                  },
+                };
+              }),
+            })
+          : activeLogsView === "traces"
+            ? await computeObservabilityMetrics({
+                level: "trace",
+                metrics,
+                items: traceTargets.map((trace) => ({
+                  id: trace.traceId,
+                  agentOutput: trace.output,
+                  trace: buildTraceEvidence(trace),
+                })),
+              })
+            : await computeObservabilityMetrics({
+                level: "span",
+                metrics,
+                items: spanTargets.map((span) => ({
+                  id: span.id,
+                  spans: [
+                    buildSpanEvidence(span.traceId, span.spanId) ?? {
+                      spanId: span.spanId,
+                      name: span.operation,
+                      component: "code",
+                      latencyMs: span.durationMs,
+                      runtimeMs: span.durationMs,
+                      error: span.status === "error" ? span.details || "Span failed" : undefined,
+                    },
+                  ],
+                })),
+              });
+      const nextValues: MetricResultValues = {};
+      for (const rowResult of result.results) {
+        nextValues[rowResult.id] = Object.fromEntries(
+          rowResult.metrics.map((metric) => [
+            metric.metric,
+            metricResultValue(metric, activeLogsView),
+          ]),
+        );
+      }
+
+      setMetricColumnsByView((current) => ({
+        ...current,
+        [activeLogsView]: metrics.map((metric) => ({
+          key: metric,
+          label: metric
+            .split("_")
+            .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+            .join(" "),
+        })),
+      }));
+      setMetricValuesByView((current) => ({
+        ...current,
+        [activeLogsView]: nextValues,
+      }));
+      setSelectionMessage(
+        `Computed ${metrics.length} metric${metrics.length === 1 ? "" : "s"} for ${activeLogsView}.`,
+      );
+    } catch (computeError) {
+      setSelectionMessage(
+        computeError instanceof Error ? computeError.message : "Failed to compute metrics.",
+      );
+    } finally {
+      setMetricsComputing(false);
+    }
+  }
+
   const hiddenSessionColumns = useMemo(
     () =>
       (Object.entries(visibleSessionColumns) as Array<[SessionColumnKey, boolean]>)
@@ -827,6 +1491,47 @@ export default function ObservabilityLogsPage() {
     ];
   }, [activeLogsView, visibleSessionColumns, visibleSpanColumns, visibleTraceColumns]);
 
+  const exportColumns = useMemo<ExportColumnOption[]>(() => {
+    if (activeLogsView === "sessions") {
+      return [
+        { key: "sessionId", label: "Session" },
+        { key: "traces", label: "Traces" },
+        { key: "tokens", label: "Tokens" },
+        { key: "duration", label: "Duration (ms)" },
+        { key: "firstMessage", label: "First message" },
+        { key: "lastActive", label: "Last active" },
+      ];
+    }
+
+    if (activeLogsView === "traces") {
+      return [
+        { key: "time", label: "Time" },
+        { key: "traceId", label: "Trace ID" },
+        { key: "sessionId", label: "Session" },
+        { key: "input", label: "Input" },
+        { key: "context", label: "Context" },
+        { key: "output", label: "Output" },
+        { key: "model", label: "Model" },
+        { key: "spans", label: "Spans" },
+        { key: "duration", label: "Duration (ms)" },
+        { key: "tokens", label: "Tokens" },
+        { key: "tools", label: "Tools" },
+        { key: "status", label: "Status" },
+      ];
+    }
+
+    return [
+      { key: "time", label: "Time" },
+      { key: "traceId", label: "Trace ID" },
+      { key: "spanId", label: "Span ID" },
+      { key: "operation", label: "Operation" },
+      { key: "toolCall", label: "Tool call" },
+      { key: "duration", label: "Duration (ms)" },
+      { key: "status", label: "Status" },
+      { key: "details", label: "Details" },
+    ];
+  }, [activeLogsView]);
+
   return (
     <div className="space-y-5">
       <ObservabilityTabs projectId={params.id} streamId={effectiveStreamId} activeTab={activeTab} />
@@ -854,8 +1559,17 @@ export default function ObservabilityLogsPage() {
             sessionCount={filteredSessionRows.length}
             traceCount={filteredTraceRows.length}
             spanCount={filteredSpanRows.length}
+            selectedCount={activeSelection.size}
+            actionPending={selectionAction}
+            datasets={datasets}
+            datasetsLoading={datasetsLoading}
+            exportColumns={exportColumns}
+            metricsComputing={metricsComputing}
             columnVisibilityOptions={columnVisibilityOptions}
-            onLogsViewChange={setActiveLogsView}
+            onLogsViewChange={(value) => {
+              clearSelection();
+              setActiveLogsView(value);
+            }}
             onViewModeChange={setViewMode}
             onTimeRangeChange={setTimeRange}
             onSearchQueryChange={setSearchQuery}
@@ -879,7 +1593,27 @@ export default function ObservabilityLogsPage() {
 
               setVisibleSpanColumns((current) => toggleColumnState(current, columnKey as SpanColumnKey));
             }}
+            onClearSelection={clearSelection}
+            onOpenDatasetPicker={() => void loadDatasets()}
+            onAddToDataset={(datasetId, configureColumns) =>
+              void addSelectionToDataset(datasetId, configureColumns)
+            }
+            onCreateDataset={(name, configureColumns) =>
+              void createDatasetForSelection(name, configureColumns)
+            }
+            onExport={exportSelection}
+            onComputeMetrics={(metrics, integrationId) =>
+              void computeMetrics(metrics, integrationId)
+            }
+            projectId={params.id}
+            llmIntegrations={llmIntegrations}
           />
+
+          {selectionMessage ? (
+            <div className="rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700 shadow-sm">
+              {selectionMessage}
+            </div>
+          ) : null}
 
           {activeLogsView === "sessions" ? (
             <SessionsTable
@@ -887,6 +1621,10 @@ export default function ObservabilityLogsPage() {
               projectId={params.id}
               streamId={effectiveStreamId}
               hiddenColumns={hiddenSessionColumns}
+              selectedRowIds={selectedSessionIds}
+              onSelectionChange={setSelectedSessionIds}
+              metricColumns={metricColumnsByView.sessions}
+              metricValues={metricValuesByView.sessions}
               onSelectSession={(row) => openSessionInspector(row.representativeTraceId, row.sessionId)}
             />
           ) : null}
@@ -900,6 +1638,10 @@ export default function ObservabilityLogsPage() {
               initialSessionFilter={presetTraceSessionFilter}
               initialTraceIdFilter={presetTraceIdFilter}
               hiddenColumns={hiddenTraceColumns}
+              selectedRowIds={selectedTraceIds}
+              onSelectionChange={setSelectedTraceIds}
+              metricColumns={metricColumnsByView.traces}
+              metricValues={metricValuesByView.traces}
               onSelectTrace={(row) => openTraceInspector(row.traceId, row.resolvedSessionId)}
             />
           ) : null}
@@ -911,6 +1653,10 @@ export default function ObservabilityLogsPage() {
               streamId={effectiveStreamId}
               initialTraceFilter={presetSpanTraceFilter}
               hiddenColumns={hiddenSpanColumns}
+              selectedRowIds={selectedSpanIds}
+              onSelectionChange={setSelectedSpanIds}
+              metricColumns={metricColumnsByView.spans}
+              metricValues={metricValuesByView.spans}
               onSelectSpan={(row) => openSpanInspector(row.traceId, row.spanId)}
             />
           ) : null}

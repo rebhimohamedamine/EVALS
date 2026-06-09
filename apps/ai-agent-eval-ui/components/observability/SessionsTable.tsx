@@ -12,6 +12,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import type { MetricResultColumn, MetricResultValues } from "./metric-results";
+import { MetricResultCell } from "./MetricResultCell";
 
 const PAGE_SIZE = 10;
 
@@ -30,6 +32,10 @@ type SessionsTableProps = {
   projectId: string;
   streamId: string;
   hiddenColumns?: string[];
+  selectedRowIds?: ReadonlySet<string>;
+  onSelectionChange?: (selectedIds: Set<string>) => void;
+  metricColumns?: MetricResultColumn[];
+  metricValues?: MetricResultValues;
   onSelectSession?: (row: SessionTableRow) => void;
 };
 
@@ -106,7 +112,17 @@ function getSessionRowColumnValue(row: SessionTableRow, column: SessionFilterCol
   }
 }
 
-export function SessionsTable({ rows, projectId, streamId: _streamId, hiddenColumns = [], onSelectSession }: SessionsTableProps) {
+export function SessionsTable({
+  rows,
+  projectId,
+  streamId: _streamId,
+  hiddenColumns = [],
+  selectedRowIds = new Set<string>(),
+  onSelectionChange,
+  metricColumns = [],
+  metricValues = {},
+  onSelectSession,
+}: SessionsTableProps) {
   const [pageIndex, setPageIndex] = useState(0);
   const [filterColumn, setFilterColumn] = useState<SessionFilterColumn>("all");
   const [filterQuery, setFilterQuery] = useState("");
@@ -134,14 +150,33 @@ export function SessionsTable({ rows, projectId, streamId: _streamId, hiddenColu
   const pageRows = useMemo(() => {
     return filteredRows.slice(startIndex, startIndex + PAGE_SIZE);
   }, [filteredRows, startIndex]);
+  const allPageRowsSelected =
+    pageRows.length > 0 && pageRows.every((row) => selectedRowIds.has(row.sessionId));
+  const somePageRowsSelected = pageRows.some((row) => selectedRowIds.has(row.sessionId));
+
+  function toggleRow(rowId: string) {
+    const next = new Set(selectedRowIds);
+    if (next.has(rowId)) next.delete(rowId);
+    else next.add(rowId);
+    onSelectionChange?.(next);
+  }
+
+  function togglePage() {
+    const next = new Set(selectedRowIds);
+    if (allPageRowsSelected) pageRows.forEach((row) => next.delete(row.sessionId));
+    else pageRows.forEach((row) => next.add(row.sessionId));
+    onSelectionChange?.(next);
+  }
 
   const visibleColumnCount = [
+    true,
     !hidden.has("sessionId"),
     !hidden.has("traces"),
     !hidden.has("tokens"),
     !hidden.has("duration"),
     !hidden.has("firstMessage"),
     !hidden.has("lastActive"),
+    ...metricColumns.map(() => true),
   ].filter(Boolean).length;
 
   return (
@@ -175,15 +210,30 @@ export function SessionsTable({ rows, projectId, streamId: _streamId, hiddenColu
       </div>
 
       <div className="overflow-x-auto">
-        <Table className="min-w-[1180px]">
+        <Table style={{ minWidth: 1180 + metricColumns.length * 150 }}>
           <TableHeader>
             <TableRow className="hover:bg-white">
+              <TableHead className="w-12">
+                <input
+                  type="checkbox"
+                  checked={allPageRowsSelected}
+                  ref={(element) => {
+                    if (element) element.indeterminate = somePageRowsSelected && !allPageRowsSelected;
+                  }}
+                  onChange={togglePage}
+                  aria-label="Select all sessions on this page"
+                  className="h-4 w-4 rounded border-gray-300 accent-gray-900"
+                />
+              </TableHead>
               {!hidden.has("sessionId") ? <TableHead>Session</TableHead> : null}
               {!hidden.has("traces") ? <TableHead>Traces</TableHead> : null}
               {!hidden.has("tokens") ? <TableHead>Tokens</TableHead> : null}
               {!hidden.has("duration") ? <TableHead>Duration</TableHead> : null}
               {!hidden.has("firstMessage") ? <TableHead>First Message</TableHead> : null}
               {!hidden.has("lastActive") ? <TableHead>Last Active</TableHead> : null}
+              {metricColumns.map((metric) => (
+                <TableHead key={metric.key}>{metric.label}</TableHead>
+              ))}
             </TableRow>
           </TableHeader>
 
@@ -192,9 +242,18 @@ export function SessionsTable({ rows, projectId, streamId: _streamId, hiddenColu
               pageRows.map((row) => (
                 <TableRow
                   key={row.sessionId}
-                  className="cursor-pointer"
+                  className={selectedRowIds.has(row.sessionId) ? "cursor-pointer bg-gray-50" : "cursor-pointer"}
                   onClick={() => onSelectSession?.(row)}
                 >
+                  <TableCell onClick={(event) => event.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selectedRowIds.has(row.sessionId)}
+                      onChange={() => toggleRow(row.sessionId)}
+                      aria-label={`Select session ${row.sessionId}`}
+                      className="h-4 w-4 rounded border-gray-300 accent-gray-900"
+                    />
+                  </TableCell>
                   {!hidden.has("sessionId") ? (
                     <TableCell className="whitespace-nowrap font-medium text-gray-800" title={row.sessionId}>
                       {truncateText(row.sessionId, 36)}
@@ -223,6 +282,11 @@ export function SessionsTable({ rows, projectId, streamId: _streamId, hiddenColu
                       {formatLastActive(row.lastActive)}
                     </TableCell>
                   ) : null}
+                  {metricColumns.map((metric) => (
+                    <TableCell key={metric.key} className="whitespace-nowrap font-semibold tabular-nums text-gray-800">
+                      <MetricResultCell value={metricValues[row.sessionId]?.[metric.key]} />
+                    </TableCell>
+                  ))}
                 </TableRow>
               ))
             ) : (

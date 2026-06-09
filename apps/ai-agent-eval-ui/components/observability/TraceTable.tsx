@@ -14,6 +14,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ObservabilityTrace, TraceDetailMetrics } from "@/types/observability";
+import type { MetricResultColumn, MetricResultValues } from "./metric-results";
+import { MetricResultCell } from "./MetricResultCell";
 
 const PAGE_SIZE = 10;
 
@@ -25,6 +27,10 @@ type TraceTableProps = {
   initialSessionFilter?: string;
   initialTraceIdFilter?: string;
   hiddenColumns?: string[];
+  selectedRowIds?: ReadonlySet<string>;
+  onSelectionChange?: (selectedIds: Set<string>) => void;
+  metricColumns?: MetricResultColumn[];
+  metricValues?: MetricResultValues;
   onSelectTrace?: (row: ObservabilityTrace & { resolvedSessionId: string }) => void;
 };
 
@@ -158,6 +164,10 @@ export function TraceTable({
   initialSessionFilter,
   initialTraceIdFilter,
   hiddenColumns = [],
+  selectedRowIds = new Set<string>(),
+  onSelectionChange,
+  metricColumns = [],
+  metricValues = {},
   onSelectTrace,
 }: TraceTableProps) {
   const initialState = getInitialTraceFilterState(initialSessionFilter, initialTraceIdFilter);
@@ -204,8 +214,26 @@ export function TraceTable({
   const pageRows = useMemo(() => {
     return filteredRows.slice(startIndex, startIndex + PAGE_SIZE);
   }, [filteredRows, startIndex]);
+  const allPageRowsSelected =
+    pageRows.length > 0 && pageRows.every((row) => selectedRowIds.has(row.traceId));
+  const somePageRowsSelected = pageRows.some((row) => selectedRowIds.has(row.traceId));
+
+  function toggleRow(rowId: string) {
+    const next = new Set(selectedRowIds);
+    if (next.has(rowId)) next.delete(rowId);
+    else next.add(rowId);
+    onSelectionChange?.(next);
+  }
+
+  function togglePage() {
+    const next = new Set(selectedRowIds);
+    if (allPageRowsSelected) pageRows.forEach((row) => next.delete(row.traceId));
+    else pageRows.forEach((row) => next.add(row.traceId));
+    onSelectionChange?.(next);
+  }
 
   const visibleColumnCount = [
+    true,
     !hidden.has("index"),
     !hidden.has("time"),
     !hidden.has("traceId"),
@@ -217,6 +245,7 @@ export function TraceTable({
     !hidden.has("tokens"),
     !hidden.has("tools"),
     !hidden.has("status"),
+    ...metricColumns.map(() => true),
   ].filter(Boolean).length;
 
   return (
@@ -254,9 +283,21 @@ export function TraceTable({
       </div>
 
       <div className="overflow-x-auto">
-        <Table className="min-w-[1560px]">
+        <Table style={{ minWidth: 1560 + metricColumns.length * 150 }}>
           <TableHeader>
             <TableRow className="hover:bg-white">
+              <TableHead className="w-12">
+                <input
+                  type="checkbox"
+                  checked={allPageRowsSelected}
+                  ref={(element) => {
+                    if (element) element.indeterminate = somePageRowsSelected && !allPageRowsSelected;
+                  }}
+                  onChange={togglePage}
+                  aria-label="Select all traces on this page"
+                  className="h-4 w-4 rounded border-gray-300 accent-gray-900"
+                />
+              </TableHead>
               {!hidden.has("index") ? <TableHead>#</TableHead> : null}
               {!hidden.has("time") ? <TableHead>Time</TableHead> : null}
               {!hidden.has("traceId") ? <TableHead>Trace ID</TableHead> : null}
@@ -268,6 +309,9 @@ export function TraceTable({
               {!hidden.has("tokens") ? <TableHead>Tokens</TableHead> : null}
               {!hidden.has("tools") ? <TableHead>Tools</TableHead> : null}
               {!hidden.has("status") ? <TableHead>Status</TableHead> : null}
+              {metricColumns.map((metric) => (
+                <TableHead key={metric.key}>{metric.label}</TableHead>
+              ))}
             </TableRow>
           </TableHeader>
 
@@ -279,9 +323,18 @@ export function TraceTable({
                 return (
                   <TableRow
                     key={row.traceId}
-                    className="cursor-pointer"
+                    className={selectedRowIds.has(row.traceId) ? "cursor-pointer bg-gray-50" : "cursor-pointer"}
                     onClick={() => onSelectTrace?.(row)}
                   >
+                    <TableCell onClick={(event) => event.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={selectedRowIds.has(row.traceId)}
+                        onChange={() => toggleRow(row.traceId)}
+                        aria-label={`Select trace ${row.traceId}`}
+                        className="h-4 w-4 rounded border-gray-300 accent-gray-900"
+                      />
+                    </TableCell>
                     {!hidden.has("index") ? (
                       <TableCell className="font-medium text-gray-800">{startIndex + index + 1}</TableCell>
                     ) : null}
@@ -337,6 +390,11 @@ export function TraceTable({
                         </Badge>
                       </TableCell>
                     ) : null}
+                    {metricColumns.map((metric) => (
+                      <TableCell key={metric.key} className="whitespace-nowrap font-semibold tabular-nums text-gray-800">
+                        <MetricResultCell value={metricValues[row.traceId]?.[metric.key]} />
+                      </TableCell>
+                    ))}
                   </TableRow>
                 );
               })
