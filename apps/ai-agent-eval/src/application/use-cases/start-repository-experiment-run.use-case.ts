@@ -33,9 +33,9 @@ export class StartRepositoryExperimentRunUseCase {
     const variants = await Promise.all(
       detail.experiment.variants.map(async (variant) => {
         const gitRef =
-          variant.id === "before"
+          variant.id === "before" || variant.id === "baseline"
             ? (command.before ?? variant.ref)
-            : variant.id === "after"
+            : variant.id === "after" || variant.id === "candidate"
               ? (command.after ?? variant.ref)
               : variant.ref;
         const gitSha = await resolveGitRef({
@@ -54,6 +54,8 @@ export class StartRepositoryExperimentRunUseCase {
           serverUrl: null,
           command: null,
           exitCode: null,
+          resultPath: null,
+          result: null,
           startedAt: null,
           completedAt: null,
           status: "queued" as const,
@@ -67,16 +69,26 @@ export class StartRepositoryExperimentRunUseCase {
       id: runId,
       repositoryId: command.repository.id,
       experimentId: detail.experiment.id,
+      datasetId: detail.experiment.datasetId ?? detail.experiment.datasetName,
       datasetName: detail.experiment.datasetName,
       ...(detail.experiment.suiteId ? { suiteId: detail.experiment.suiteId } : {}),
       status: "queued",
       primaryMetric: detail.experiment.primaryMetric,
       metrics: detail.experiment.metrics,
       guardrails: detail.experiment.guardrails,
+      ...(detail.experiment.guardrailConfig
+        ? { guardrailConfig: detail.experiment.guardrailConfig }
+        : {}),
+      ...(detail.experiment.prepare ? { prepare: detail.experiment.prepare } : {}),
+      ...(detail.experiment.server ? { server: detail.experiment.server } : {}),
+      ...(detail.experiment.eval ? { eval: detail.experiment.eval } : {}),
+      ...(detail.experiment.metricConfig ? { metricConfig: detail.experiment.metricConfig } : {}),
       variants,
       model: command.model ?? process.env["EVAL_MODEL"] ?? null,
       keepWorktrees: command.keepWorktrees ?? false,
       comparison: null,
+      caseComparisons: [],
+      guardrailResults: [],
       createdAt,
       startedAt: null,
       completedAt: null,

@@ -8,10 +8,121 @@ export type RepositoryExperimentVariant = {
   ref: string;
 };
 
+export type RepositoryExperimentCommand = {
+  command: string;
+  workingDirectory?: string;
+  timeoutMs?: number;
+};
+
+export type RepositoryExperimentServer = RepositoryExperimentCommand & {
+  healthUrl: string;
+  portEnv?: string;
+  readyTimeoutMs?: number;
+};
+
+export type RepositoryExperimentMetricConfig = {
+  primary: string;
+  optimize: "higher" | "lower";
+  secondary?: string[];
+};
+
+export type RepositoryExperimentGuardrailConfig = Record<
+  string,
+  {
+    maxDrop?: number;
+    maxIncrease?: number;
+    maxIncreasePct?: number;
+  }
+>;
+
+export type RepositoryExperimentResult = {
+  summary: Record<string, unknown> & {
+    total?: number;
+    passed?: number;
+    failed?: number;
+    successRate?: number;
+    avgScore?: number;
+    latencyMsAvg?: number;
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+    costUsd?: number;
+  };
+  cases: Array<{
+    id: string;
+    input?: unknown;
+    expected?: unknown;
+    output?: unknown;
+    score?: number;
+    passed?: boolean;
+    latencyMs?: number;
+    tokens?: {
+      prompt?: number;
+      completion?: number;
+      total?: number;
+    };
+    costUsd?: number;
+    errorMessage?: string;
+    metadata?: Record<string, unknown>;
+  }>;
+};
+
+export type RepositoryExperimentCaseComparison = {
+  caseId: string;
+  status: "improved" | "regressed" | "unchanged" | "missing";
+  scoreDelta: number | null;
+  latencyDeltaMs: number | null;
+  totalTokensDelta: number | null;
+  costDeltaUsd: number | null;
+  baseline?: RepositoryExperimentResult["cases"][number];
+  candidate?: RepositoryExperimentResult["cases"][number];
+  metadata?: Record<string, unknown>;
+};
+
+export type RepositoryExperimentGuardrailResult = {
+  metric: string;
+  baselineValue: number | null;
+  candidateValue: number | null;
+  delta: number | null;
+  threshold: number | null;
+  passed: boolean;
+  reason?: string;
+};
+
+export type RepositoryExperimentComparison = {
+  winner: "baseline" | "candidate" | "tie" | "inconclusive";
+  valid: boolean;
+  primaryMetric: {
+    name: string;
+    direction: "higher" | "lower";
+    baseline: number | null;
+    candidate: number | null;
+    delta: number | null;
+    deltaPct: number | null;
+  };
+  summary: {
+    improved: number;
+    regressed: number;
+    unchanged: number;
+    missing: number;
+  };
+  metrics: Array<{
+    metric: string;
+    baseline: number | null;
+    candidate: number | null;
+    delta: number | null;
+    deltaPct: number | null;
+  }>;
+  guardrails: RepositoryExperimentGuardrailResult[];
+  conclusion: string;
+};
+
 export type RepositoryExperimentDefinition = {
   id: string;
   name: string;
   type: "git_compare";
+  repositoryId?: string;
+  datasetId?: string;
   datasetName: string;
   /** @deprecated Use datasetName. */
   suiteId?: string;
@@ -27,6 +138,11 @@ export type RepositoryExperimentDefinition = {
     direction: ExperimentMetricDirection;
     maxRegression: number;
   }>;
+  guardrailConfig?: RepositoryExperimentGuardrailConfig;
+  prepare?: RepositoryExperimentCommand;
+  server?: RepositoryExperimentServer;
+  eval?: RepositoryExperimentCommand;
+  metricConfig?: RepositoryExperimentMetricConfig;
   slices: string[];
 };
 
@@ -89,6 +205,8 @@ export type RepositoryExperimentRunVariant = {
   serverUrl: string | null;
   command: string | null;
   exitCode: number | null;
+  resultPath?: string | null;
+  result?: RepositoryExperimentResult | null;
   startedAt: string | null;
   completedAt: string | null;
   status: RepositoryExperimentRunStatus;
@@ -100,6 +218,7 @@ export type RepositoryExperimentRun = {
   id: string;
   repositoryId: string;
   experimentId: string;
+  datasetId: string;
   datasetName: string;
   /** @deprecated Use datasetName. */
   suiteId?: string;
@@ -107,10 +226,17 @@ export type RepositoryExperimentRun = {
   primaryMetric: RepositoryExperimentDefinition["primaryMetric"];
   metrics: string[];
   guardrails: RepositoryExperimentDefinition["guardrails"];
+  guardrailConfig?: RepositoryExperimentGuardrailConfig;
+  prepare?: RepositoryExperimentCommand;
+  server?: RepositoryExperimentServer;
+  eval?: RepositoryExperimentCommand;
+  metricConfig?: RepositoryExperimentMetricConfig;
   variants: RepositoryExperimentRunVariant[];
   model: string | null;
   keepWorktrees: boolean;
-  comparison: unknown | null;
+  comparison: RepositoryExperimentComparison | null;
+  caseComparisons?: RepositoryExperimentCaseComparison[];
+  guardrailResults?: RepositoryExperimentGuardrailResult[];
   createdAt: string;
   startedAt: string | null;
   completedAt: string | null;

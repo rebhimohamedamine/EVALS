@@ -35,6 +35,29 @@ export type ExperimentSuiteDefinition = {
 
 export type ExperimentSuiteRegistry = Record<string, ExperimentSuiteDefinition>;
 
+export type ExperimentCommandDefinition = {
+  command: string;
+  workingDirectory?: string;
+  timeoutMs?: number;
+};
+
+export type ExperimentServerDefinition = ExperimentCommandDefinition & {
+  healthUrl: string;
+  portEnv?: string;
+  readyTimeoutMs?: number;
+};
+
+export type ExperimentMetricConfig = {
+  primary: string;
+  optimize: "higher" | "lower";
+  secondary?: string[];
+};
+
+export type ExperimentGuardrailConfig = Record<
+  string,
+  { maxDrop?: number; maxIncrease?: number; maxIncreasePct?: number }
+>;
+
 export type GitCompareEndpoint =
   | string
   | {
@@ -45,6 +68,8 @@ export type GitCompareEndpoint =
 export type GitCompareExperimentInput = {
   id: string;
   name?: string;
+  repositoryId?: string;
+  datasetId?: string;
   dataset?: string;
   /** @deprecated Use dataset. */
   suite?: string;
@@ -52,7 +77,10 @@ export type GitCompareExperimentInput = {
   after: GitCompareEndpoint;
   optimize: string;
   metrics?: string[];
-  guardrails?: string[] | Record<string, { maxDrop?: number; maxIncrease?: number }>;
+  guardrails?: string[] | ExperimentGuardrailConfig;
+  prepare?: ExperimentCommandDefinition;
+  server?: ExperimentServerDefinition;
+  eval?: ExperimentCommandDefinition;
   slices?: string[];
 };
 
@@ -60,6 +88,8 @@ export type ExperimentDefinition = {
   id: string;
   name: string;
   type: "git_compare";
+  repositoryId?: string;
+  datasetId?: string;
   datasetName: string;
   /** @deprecated Use datasetName. */
   suiteId?: string;
@@ -68,16 +98,27 @@ export type ExperimentDefinition = {
   primaryMetric: ExperimentPrimaryMetric;
   metrics: string[];
   guardrails: ExperimentGuardrail[];
+  guardrailConfig?: ExperimentGuardrailConfig;
+  prepare?: ExperimentCommandDefinition;
+  server?: ExperimentServerDefinition;
+  eval?: ExperimentCommandDefinition;
+  metricConfig?: ExperimentMetricConfig;
   slices: string[];
 };
 
 const LOWER_IS_BETTER = new Set([
   "total_tokens",
+  "totalTokens",
   "prompt_tokens",
+  "promptTokens",
   "completion_tokens",
+  "completionTokens",
   "latency_ms",
+  "latencyMs",
   "avg_latency_ms",
+  "latencyMsAvg",
   "cost_usd",
+  "costUsd",
   "cost",
 ]);
 
@@ -141,7 +182,7 @@ function normalizeGuardrails(
     direction: metricDirection(metric),
     maxRegression:
       metricDirection(metric) === "lower_is_better"
-        ? (config.maxIncrease ?? config.maxDrop ?? 0)
+        ? (config.maxIncrease ?? config.maxIncreasePct ?? config.maxDrop ?? 0)
         : (config.maxDrop ?? config.maxIncrease ?? 0),
   }));
 }
@@ -269,6 +310,8 @@ export const experiment = {
       id: input.id,
       name: input.name ?? titleFromId(input.id),
       type: "git_compare",
+      ...(input.repositoryId ? { repositoryId: input.repositoryId } : {}),
+      datasetId: input.datasetId ?? datasetName,
       datasetName,
       ...(input.suite ? { suiteId: input.suite } : {}),
       baselineVariantId: "before",
@@ -282,6 +325,19 @@ export const experiment = {
       },
       metrics: input.metrics ?? ["avg_score", "success_rate", input.optimize],
       guardrails: normalizeGuardrails(input.guardrails),
+      ...(
+        input.guardrails && !Array.isArray(input.guardrails)
+          ? { guardrailConfig: input.guardrails }
+          : {}
+      ),
+      ...(input.prepare ? { prepare: input.prepare } : {}),
+      ...(input.server ? { server: input.server } : {}),
+      ...(input.eval ? { eval: input.eval } : {}),
+      metricConfig: {
+        primary: input.optimize,
+        optimize: metricDirection(input.optimize) === "lower_is_better" ? "lower" : "higher",
+        secondary: input.metrics?.filter((metric) => metric !== input.optimize),
+      },
       slices: input.slices ?? [],
     };
 
