@@ -1,7 +1,6 @@
 // Eval-only barrel — imports evalSuite and EvalClient without touching the
 // rest of the tracing-sdk (which requires other modules to be built first).
 export { EvalClient, EvalClientError } from "./eval-client";
-export { evalSuite } from "./eval-runner";
 export { evalConversation } from "./conversation-runner";
 export { defineSuiteRegistry, experiment } from "./experiment";
 export {
@@ -33,6 +32,7 @@ export {
 } from "./eval-dataset";
 export * from "./prompt-optimizer";
 export type {
+  EvalConnector,
   EvalCase,
   EvalSuiteOptions,
   EvalSuiteResult,
@@ -49,6 +49,9 @@ export type {
   SessionMetricName,
   InlineOutput,
   InlineExecuteResponse,
+  EvalSuiteRunConfig,
+  EvalSuiteRunResult,
+  EvalSuiteRunCaseResult,
   EvalMetricLevel,
   EvalMetricComponent,
   EvalMetricKind,
@@ -85,10 +88,14 @@ export type {
 } from "./types";
 export type {
   ExperimentDefinition,
+  ExperimentCommandDefinition,
   ExperimentGitVariant,
   ExperimentGuardrail,
+  ExperimentGuardrailConfig,
+  ExperimentMetricConfig,
   ExperimentMetricDirection,
   ExperimentPrimaryMetric,
+  ExperimentServerDefinition,
   ExperimentSuiteDefinition,
   ExperimentSuiteRegistry,
   GitCompareEndpoint,
@@ -162,3 +169,10 @@ export type {
   SyntheticTableSpec,
   SyntheticTrajectoryLog,
 } from "./synthetic";
+
+import { evalSuite as legacyEvalSuite } from "./eval-runner";
+import { runEvalSuite } from "./suite-runner";
+
+export const evalSuite = Object.assign(legacyEvalSuite, {
+  run: runEvalSuite,
+});

@@ -229,6 +229,24 @@ export type BenchmarkRunMeta = {
   exampleCount?: number;
 } & FreeformMetadata;
 
+export type EvalConnector = {
+  id: string;
+  projectId: string;
+  name: string;
+  type: "http";
+  config: {
+    url: string;
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+    headers: Record<string, string>;
+    payloadTemplate: unknown;
+    responsePath: string | null;
+    timeoutMs: number;
+    retries: number;
+  };
+  createdAt: string | Date;
+  updatedAt: string | Date;
+};
+
 // ─── Custom metric ────────────────────────────────────────────────────────────
 
 export type CustomMetric = {
@@ -392,6 +410,113 @@ export type EvalSuiteResult = {
   };
 };
 
+export type EvalSuiteMetricPack = "sql" | "agent" | (string & {});
+export type EvalSuiteProfile = "default" | "comprehensive" | (string & {});
+export type EvalSuiteMetricId =
+  | SqlMetricName
+  | OverallMetricName
+  | SpanMetricName
+  | TraceMetricName
+  | ToolMetricName
+  | ChartMetricName
+  | SessionMetricName
+  | (string & {});
+
+export type EvalSuiteAgentConfig = {
+  connector: string;
+  version?: string;
+  overrides?: {
+    url?: string;
+    method?: EvalConnector["config"]["method"];
+    headers?: Record<string, string>;
+    payloadTemplate?: unknown;
+    responsePath?: string | null;
+    timeoutMs?: number;
+    retries?: number;
+  };
+};
+
+export type EvalSuiteBenchmarkOptions = {
+  split?: string;
+  limit?: number;
+  datasetName?: string;
+  datasourceRoot?: string;
+  [key: string]: unknown;
+};
+
+export type EvalDatasetLike = {
+  id?: string;
+  input: string;
+  groundTruth?: string;
+  goldenOutput?: string;
+  output?: unknown;
+  context?: EvalContext;
+  helpers?: EvalHelpers;
+  expectedTools?: ExpectedToolCall[];
+  metadata?: FreeformMetadata;
+};
+
+export type EvalSuiteRunDataset =
+  | EvalDatasetLike
+  | EvalDatasetLike[]
+  | {
+      name?: string;
+      rows?: EvalDatasetLike[];
+      dataset?: { name?: string; rows?: EvalDatasetLike[] };
+    };
+
+export type EvalSuiteRunConfig = {
+  baseUrl?: string;
+  projectId?: string;
+  dataset?: EvalSuiteRunDataset;
+  agent: EvalSuiteAgentConfig;
+  benchmark?: string;
+  benchmarkOptions?: EvalSuiteBenchmarkOptions;
+  profile?: EvalSuiteProfile;
+  metricPacks?: EvalSuiteMetricPack[];
+  metrics?: EvalSuiteMetricId[];
+  datasetName?: string;
+  caseConcurrency?: number;
+  resultSubmissionBatchSize?: number;
+  showCaseDetails?: boolean;
+};
+
+export type EvalSuiteRunCaseResult = EvalCaseResult & {
+  artifacts?: {
+    rawResponse: string;
+    finalAnswer?: string;
+    sql?: string;
+    toolCalls?: Array<{ name: string; arguments?: unknown; stepId?: string }>;
+    chartSpec?: string;
+    metadata?: Record<string, unknown>;
+  };
+};
+
+export type EvalSuiteRunResult = {
+  runId: string;
+  datasetId: string;
+  datasetName: string;
+  benchmark?: string;
+  profile?: string;
+  metricPacks: string[];
+  metrics: string[];
+  extractors: string[];
+  results: EvalSuiteRunCaseResult[];
+  summary: EvalSuiteResult["summary"] & {
+    metricsTable: Array<{
+      metric: string;
+      category: string;
+      avgScore: number;
+      passRate: number;
+    }>;
+    artifactSummary: Array<{
+      artifact: string;
+      extracted: number;
+      total: number;
+    }>;
+  };
+};
+
 // ─── Wire types (EvalClient internals) ───────────────────────────────────────
 
 export type EvalDatasetRow = {
@@ -466,6 +591,14 @@ export type InlineExecuteResponse = {
     exampleId: string;
     generatedOutput: string;
     groundTruth: string;
+    artifacts?: {
+      rawResponse: string;
+      finalAnswer?: string;
+      sql?: string;
+      toolCalls?: Array<{ name: string; arguments?: unknown; stepId?: string }>;
+      chartSpec?: string;
+      metadata?: Record<string, unknown>;
+    };
 
     actualTools?: ExpectedToolCall[];
     metrics: MetricScore[];

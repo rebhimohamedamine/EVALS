@@ -19,6 +19,7 @@ import type {
   ConversationMetricName,
   ConversationVersionComparisonResult,
   EvalDatasetRow,
+  EvalConnector,
   EvalExampleRow,
   EvalRunRow,
   InlineExecuteResponse,
@@ -51,14 +52,28 @@ function toVersionNumber(value: unknown): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
-function readRowVersion(row: { metadata?: FreeformMetadata }): number {
+function readRowVersion(row: {
+  versionId?: string | null;
+  metadata?: FreeformMetadata;
+}): number {
+  if (typeof row.versionId === "string" && row.versionId.length > 0) {
+    const suffix = row.versionId.match(/:v(\d+)$/)?.[1];
+    const parsedSuffix = suffix ? Number.parseInt(suffix, 10) : undefined;
+    if (parsedSuffix && Number.isFinite(parsedSuffix) && parsedSuffix > 0) {
+      return parsedSuffix;
+    }
+  }
   return toVersionNumber(row.metadata?.[DATASET_VERSION_KEY]) ?? 1;
 }
 
 function readRowVersionId(row: {
   datasetId: string;
+  versionId?: string | null;
   metadata?: FreeformMetadata;
 }): string {
+  if (typeof row.versionId === "string" && row.versionId.length > 0) {
+    return row.versionId;
+  }
   const value = row.metadata?.[DATASET_VERSION_ID_KEY];
   return typeof value === "string" && value.length > 0
     ? value
@@ -91,6 +106,7 @@ function makeVersion(params: {
   version: number;
   rows: Array<{
     datasetId: string;
+    versionId?: string | null;
     metadata?: FreeformMetadata;
     createdAt: string;
   }>;
@@ -415,21 +431,15 @@ export class EvalClient {
     datasetId: string,
     examples: Array<{
       datasetId: string;
+      versionId?: string | null;
       metadata?: FreeformMetadata;
       createdAt: string;
     }>,
   ): DatasetVersion[] {
-    const byVersion = new Map<
-      number,
-      Array<{
-        datasetId: string;
-        metadata?: FreeformMetadata;
-        createdAt: string;
-      }>
-    >();
+    const byVersion = new Map<string, typeof examples>();
     for (const example of examples) {
-      const version = readRowVersion(example);
-      byVersion.set(version, [...(byVersion.get(version) ?? []), example]);
+      const versionId = readRowVersionId(example);
+      byVersion.set(versionId, [...(byVersion.get(versionId) ?? []), example]);
     }
 
     if (byVersion.size === 0) {
@@ -437,8 +447,18 @@ export class EvalClient {
     }
 
     return Array.from(byVersion.entries())
-      .sort(([a], [b]) => a - b)
-      .map(([version, rows]) => makeVersion({ datasetId, version, rows }));
+      .sort(([, aRows], [, bRows]) => {
+        const aCreatedAt = new Date(aRows[0]?.createdAt ?? 0).getTime();
+        const bCreatedAt = new Date(bRows[0]?.createdAt ?? 0).getTime();
+        return aCreatedAt - bCreatedAt;
+      })
+      .map(([, rows], index) =>
+        makeVersion({
+          datasetId,
+          version: rows[0] ? readRowVersion(rows[0]) : index + 1,
+          rows,
+        }),
+      );
   }
 
   // ── Runs ──────────────────────────────────────────────────────────────────
@@ -498,6 +518,30 @@ export class EvalClient {
       `/evaluation/runs?datasetId=${datasetId}`,
     );
     return runs;
+  }
+
+  async listConnectors(projectId?: string): Promise<EvalConnector[]> {
+    const qp = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    const { connectors } = await this.get<{ connectors: EvalConnector[] }>(
+      `/evaluation/connectors${qp}`,
+    );
+    return connectors;
+  }
+
+  async getConnectorByName(
+    name: string,
+    projectId?: string,
+  ): Promise<EvalConnector> {
+    const connectors = await this.listConnectors(projectId);
+    const connector = connectors.find((candidate) => candidate.name === name);
+    if (!connector) {
+      throw new EvalClientError(
+        404,
+        `Connector "${name}" was not found`,
+        `${this.base}/evaluation/connectors`,
+      );
+    }
+    return connector;
   }
 
   /**

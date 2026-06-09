@@ -360,11 +360,15 @@ export async function createDataset(
   } = {},
 ): Promise<EvalDatasetRow> {
   const client = new EvalClient(resolveEvalBaseUrl(options.baseUrl));
-  return client.createDataset({
+  const dataset = await client.createDataset({
     ...options,
     name,
     rows,
   });
+  console.log(
+    `Dataset "${dataset.name}" (${dataset.id}) was created with ${rows.length} row(s).`,
+  );
+  return dataset;
 }
 
 export async function getDataset(
