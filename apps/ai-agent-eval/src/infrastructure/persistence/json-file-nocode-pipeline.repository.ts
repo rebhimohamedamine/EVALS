@@ -108,6 +108,11 @@ export class JsonFileNoCodePipelineRepository {
     return connectors.find((connector) => connector.id === id) ?? null;
   }
 
+  async findConnectorByName(name: string): Promise<EvalConnector | null> {
+    const connectors = await this.listConnectors();
+    return connectors.find((connector) => connector.name === name) ?? null;
+  }
+
   async savePipeline(pipeline: EvalPipeline): Promise<void> {
     await writeJsonFile(pipelineFilePath(pipeline.id), pipeline);
   }

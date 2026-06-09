@@ -13,7 +13,7 @@ import { PostgresPromptRepository } from "./persistence/postgres-prompt.reposito
 import { JsonFilePromptRepository } from "./persistence/json-file-prompt.repository";
 import { getDataDir } from "./persistence/json-file-store";
 import { JsonFileAnnotationStore } from "./persistence/annotation.store";
-import { HttpAgentExecutorAdapter } from "./adapters/http-agent-executor.adapter";
+import { ConnectorAgentExecutorAdapter } from "./adapters/connector-agent-executor.adapter";
 import {
   createLLMJudgeClient,
   isLLMJudgeClientConfigured,
@@ -57,6 +57,7 @@ import {
   ListPromptVersionsUseCase,
 } from "../application";
 import { AnnotationService } from "../annotation/annotation.service";
+import { JsonFileNoCodePipelineRepository } from "./persistence/json-file-nocode-pipeline.repository";
 
 
 // ─── Wire once, reuse everywhere ─────────────────────────────────────────────
@@ -130,7 +131,8 @@ function buildContainer() {
     traceRepository,
   );
 
-  const agentExecutor = new HttpAgentExecutorAdapter();
+  const connectorRepository = new JsonFileNoCodePipelineRepository();
+  const agentExecutor = new ConnectorAgentExecutorAdapter(connectorRepository);
   const llmJudgeClient = isLLMJudgeClientConfigured()
     ? createLLMJudgeClient()
     : undefined;
