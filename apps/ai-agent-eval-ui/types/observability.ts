@@ -11,6 +11,7 @@ export type DashboardTraceListItem = {
   conversationSlug: string;
   startTime: string;
   inputValue: string;
+  outputValue: string;
   model: string;
   spanCount: number;
   durationMs: number;

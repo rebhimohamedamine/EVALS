@@ -526,7 +526,6 @@ function getStreamId(trace: DashboardTraceListItem) {
 
 function toObservabilityTrace(trace: DashboardTraceListItem): ObservabilityTrace {
   const input = getInputParts(trace.inputValue);
-  const hasTools = trace.toolCalls.length > 0;
 
   return {
     traceId: trace.traceId,
@@ -534,7 +533,7 @@ function toObservabilityTrace(trace: DashboardTraceListItem): ObservabilityTrace
     sessionId: trace.conversationId || trace.conversationSlug || trace.traceId,
     createdAt: trace.startTime,
     input,
-    output: hasTools ? `Tools: ${trace.toolCalls.join(", ")}` : `Model: ${trace.model}`,
+    output: trace.outputValue,
     agentDecision: trace.status === "ok" ? true : false,
     toolErrorRate: trace.status === "ok" ? 0 : 1,
     toolSelectionQuality: trace.status === "ok" ? true : false,

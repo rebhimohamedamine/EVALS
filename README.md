@@ -55,6 +55,10 @@ DATABASE_URL=postgresql://postgres:password@localhost:5432/qwery_eval
 
 # Must match the TRACING_API_KEY used by agents sending traces
 DASHBOARD_API_KEY=local-dev
+
+# Required before saving LLM provider API keys.
+# Use a long random value or a base64-encoded 32-byte key.
+QWERY_EVAL_CREDENTIALS_KEY=replace-with-a-secure-secret
 ```
 
 ### 3. Run the database migration (Postgres only)
@@ -139,6 +143,9 @@ await session.complete({ output: finalAnswer });
 | `GET` | `/dashboard/traces` | List traces |
 | `POST` | `/evaluation/datasets` | Create a dataset |
 | `POST` | `/evaluation/runs` | Start an evaluation run |
+| `GET` | `/evaluation/llm-judge/integrations?projectId=:id` | List project LLM judge integrations |
+| `POST` | `/evaluation/llm-judge/metric-runs/estimate` | Estimate LLM judge calls and cost |
+| `POST` | `/evaluation/llm-judge/metric-runs` | Start a confirmed background metric run |
 | `GET` | `/evaluation/runs/:id/results` | Get evaluation results |
 | `GET` | `/datasource/benchmark` | List importable benchmark datasources |
 | `POST` | `/datasource/benchmark/bird` | Import BIRD questions into a benchmark eval dataset |

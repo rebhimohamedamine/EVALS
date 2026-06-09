@@ -28,6 +28,7 @@ type DashboardTraceListItem = {
   conversationSlug: string;
   startTime: string;
   inputValue: string;
+  outputValue: string;
   model: string;
   spanCount: number;
   durationMs: number;
@@ -113,6 +114,7 @@ function toListItem(trace: Trace): DashboardTraceListItem {
     conversationSlug: convSlug,
     startTime: trace.startedAt.toISOString(),
     inputValue: stringify(trace.input),
+    outputValue: stringify(trace.output),
     model: trace.modelName,
     spanCount: trace.steps.length + 1,
     durationMs: trace.totalLatencyMs,
