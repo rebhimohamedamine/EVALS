@@ -39,6 +39,7 @@ import {
   fetchEvalDatasets,
   fetchLLMJudgeIntegrations,
   fetchLLMMetricRun,
+  fetchObservabilityMetricResults,
   type LLMJudgeIntegration,
   type LLMMetricRunInput,
 } from "@/lib/api/evaluation";
@@ -463,6 +464,58 @@ export default function ObservabilityLogsPage() {
       })
       .catch(() => {
         if (active) setLlmIntegrations([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [params.id]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all(
+      (["session", "trace", "span"] as const).map(async (level) => ({
+        level,
+        results: await fetchObservabilityMetricResults(params.id, level),
+      })),
+    )
+      .then((groups) => {
+        if (!active) return;
+        const nextColumns: Record<LogsView, MetricResultColumn[]> = {
+          sessions: [],
+          traces: [],
+          spans: [],
+        };
+        const nextValues: Record<LogsView, MetricResultValues> = {
+          sessions: {},
+          traces: {},
+          spans: {},
+        };
+        for (const group of groups) {
+          const view: LogsView =
+            group.level === "session"
+              ? "sessions"
+              : group.level === "trace"
+                ? "traces"
+                : "spans";
+          const metricNames = new Set<string>();
+          for (const result of group.results) {
+            nextValues[view][result.entityId] = Object.fromEntries(
+              result.metrics.map((metric) => {
+                metricNames.add(metric.metric);
+                return [metric.metric, metricResultValue(metric, view)];
+              }),
+            );
+          }
+          nextColumns[view] = Array.from(metricNames).map((metric) => ({
+            key: metric,
+            label: metricLabel(metric),
+          }));
+        }
+        setMetricColumnsByView(nextColumns);
+        setMetricValuesByView(nextValues);
+      })
+      .catch(() => {
+        // Keep the tables usable if persisted metrics cannot be loaded.
       });
     return () => {
       active = false;
@@ -1338,6 +1391,7 @@ export default function ObservabilityLogsPage() {
       const result =
         activeLogsView === "sessions"
           ? await computeObservabilityMetrics({
+              projectId: params.id,
               level: "session",
               metrics,
               items: sessionTargets.map((session) => {
@@ -1365,6 +1419,7 @@ export default function ObservabilityLogsPage() {
             })
           : activeLogsView === "traces"
             ? await computeObservabilityMetrics({
+                projectId: params.id,
                 level: "trace",
                 metrics,
                 items: traceTargets.map((trace) => ({
@@ -1374,6 +1429,7 @@ export default function ObservabilityLogsPage() {
                 })),
               })
             : await computeObservabilityMetrics({
+                projectId: params.id,
                 level: "span",
                 metrics,
                 items: spanTargets.map((span) => ({

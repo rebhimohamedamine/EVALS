@@ -558,11 +558,13 @@ export type ObservabilityMetricResult = {
 
 export async function computeObservabilityMetrics(input:
   | {
+      projectId: string;
       level: "span";
       metrics: string[];
       items: Array<{ id: string; spans: Array<Record<string, unknown>> }>;
     }
   | {
+      projectId: string;
       level: "trace";
       metrics: string[];
       items: Array<{
@@ -573,6 +575,7 @@ export async function computeObservabilityMetrics(input:
       }>;
     }
   | {
+      projectId: string;
       level: "session";
       metrics: string[];
       items: Array<{ id: string; session: Record<string, unknown> }>;
@@ -584,6 +587,22 @@ export async function computeObservabilityMetrics(input:
     method: "POST",
     body: input,
   });
+}
+
+export async function fetchObservabilityMetricResults(
+  projectId: string,
+  level: "span" | "trace" | "session",
+) {
+  const data = await fetchEvaluationJson<{
+    results: Array<{
+      projectId: string;
+      level: "span" | "trace" | "session";
+      entityId: string;
+      metrics: ObservabilityMetricResult[];
+      updatedAt: string;
+    }>;
+  }>("/observability-metrics", { projectId, level });
+  return data.results;
 }
 
 export async function fetchEvalDatasetWithExamples(id: string) {

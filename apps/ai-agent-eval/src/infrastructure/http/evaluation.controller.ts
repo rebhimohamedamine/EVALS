@@ -57,6 +57,10 @@ import type { CompareConversationVersionsUseCase } from "../../application/use-c
 
 import { saveTraceEval, loadTraceEval } from "../persistence/trace-eval.store";
 import {
+  ObservabilityMetricStore,
+  type ObservabilityLevel,
+} from "../persistence/observability-metric.store";
+import {
   readCollection,
   writeCollection,
 } from "../persistence/json-file-store";
@@ -249,6 +253,7 @@ const observabilitySessionEvidenceSchema = z.object({
 
 const computeObservabilityMetricsSchema = z.discriminatedUnion("level", [
   z.object({
+    projectId: z.string().min(1).default("default"),
     level: z.literal("span"),
     metrics: z.array(spanMetricSchema).min(1),
     items: z.array(z.object({
@@ -257,6 +262,7 @@ const computeObservabilityMetricsSchema = z.discriminatedUnion("level", [
     })).min(1),
   }),
   z.object({
+    projectId: z.string().min(1).default("default"),
     level: z.literal("trace"),
     metrics: z.array(traceMetricSchema).min(1),
     items: z.array(z.object({
@@ -267,6 +273,7 @@ const computeObservabilityMetricsSchema = z.discriminatedUnion("level", [
     })).min(1),
   }),
   z.object({
+    projectId: z.string().min(1).default("default"),
     level: z.literal("session"),
     metrics: z.array(sessionMetricSchema).min(1),
     items: z.array(z.object({
@@ -944,6 +951,7 @@ function toHttpError(
 export function createEvaluationRoutes(
   useCases: EvalUseCases,
   sql: postgres.Sql | undefined,
+  observabilityMetricStore: ObservabilityMetricStore,
 ) {
   const app = new Hono();
 
@@ -1020,15 +1028,21 @@ export function createEvaluationRoutes(
         );
       }
       if (body.level === "span") {
-        return c.json({
+        const response = {
           results: body.items.map((item) => ({
             id: item.id,
             metrics: computeSpanMetrics({ spans: item.spans, metrics: body.metrics }),
           })),
+        };
+        await observabilityMetricStore.saveResults({
+          projectId: body.projectId,
+          level: body.level,
+          results: response.results,
         });
+        return c.json(response);
       }
       if (body.level === "trace") {
-        return c.json({
+        const response = {
           results: body.items.map((item) => ({
             id: item.id,
             metrics: computeTraceMetrics({
@@ -1038,9 +1052,15 @@ export function createEvaluationRoutes(
               metrics: body.metrics,
             }),
           })),
+        };
+        await observabilityMetricStore.saveResults({
+          projectId: body.projectId,
+          level: body.level,
+          results: response.results,
         });
+        return c.json(response);
       }
-      return c.json({
+      const response = {
         results: body.items.map((item) => ({
           id: item.id,
           metrics: computeSessionMetrics({
@@ -1048,9 +1068,26 @@ export function createEvaluationRoutes(
             metrics: body.metrics,
           }),
         })),
+      };
+      await observabilityMetricStore.saveResults({
+        projectId: body.projectId,
+        level: body.level,
+        results: response.results,
       });
+      return c.json(response);
     },
   );
+
+  app.get("/observability-metrics", async (c) => {
+    const projectId = c.req.query("projectId");
+    const level = c.req.query("level") as ObservabilityLevel | undefined;
+    if (!projectId || !level || !["span", "trace", "session"].includes(level)) {
+      return c.json({ error: "projectId and a valid level are required." }, 400);
+    }
+    return c.json({
+      results: await observabilityMetricStore.listResults(projectId, level),
+    });
+  });
 
   app.get("/traces/:traceId/eval", async (c) => {
     const traceId = c.req.param("traceId");
