@@ -59,6 +59,7 @@ import {
 import { AnnotationService } from "../annotation/annotation.service";
 import { JsonFileNoCodePipelineRepository } from "./persistence/json-file-nocode-pipeline.repository";
 import { LLMJudgeIntegrationStore } from "./persistence/llm-judge-integration.store";
+import { ObservabilityMetricStore } from "./persistence/observability-metric.store";
 
 
 // ─── Wire once, reuse everywhere ─────────────────────────────────────────────
@@ -138,6 +139,7 @@ function buildContainer() {
     ? createLLMJudgeClient()
     : undefined;
   const llmJudgeIntegrationStore = new LLMJudgeIntegrationStore(sql);
+  const observabilityMetricStore = new ObservabilityMetricStore(sql);
 
   if (!databaseUrl) {
     console.warn(
@@ -227,6 +229,7 @@ function buildContainer() {
     annotationService,
     promptRepository,
     llmJudgeIntegrationStore,
+    observabilityMetricStore,
   };
 }
 

@@ -1,5 +1,8 @@
 import { createSign } from "node:crypto";
-import type { LLMJudgeClient, JudgeResponse } from "../../application/use-cases/judge-interaction.use-case";
+import type {
+  LLMJudgeClient,
+  JudgeResponse,
+} from "../../application/use-cases/judge-interaction.use-case";
 import type {
   LLMJudgeCredentials,
   LLMJudgeIntegrationConfig,
@@ -19,6 +22,17 @@ type RemoteJudgeResponse = {
     reason?: string | null;
     details?: Record<string, MetricDetailValue>;
   }>;
+};
+
+type ChatCompletionChoice = {
+  finish_reason?: string | null;
+  text?: string | null;
+  message?: {
+    content?: string | Array<{ text?: string }> | null;
+    reasoning_content?: string | null;
+    reasoning?: string | null;
+    thinking?: string | null;
+  };
 };
 
 export type ConfiguredJudge = {
@@ -55,12 +69,12 @@ function repairTruncatedJson(text: string): string {
         escaped = false;
       } else if (char === "\\") {
         escaped = true;
-      } else if (char === "\"") {
+      } else if (char === '"') {
         inString = false;
       }
       continue;
     }
-    if (char === "\"") {
+    if (char === '"') {
       inString = true;
     } else if (char === "{") {
       stack.push("}");
@@ -75,7 +89,7 @@ function repairTruncatedJson(text: string): string {
   }
 
   if (escaped) output = output.slice(0, -1);
-  if (inString) output += "\"";
+  if (inString) output += '"';
   return output.replace(/,\s*$/u, "") + stack.reverse().join("");
 }
 
@@ -93,7 +107,8 @@ function parseRemoteJudgeResponse(text: string): RemoteJudgeResponse {
       lastError = error;
     }
   }
-  const message = lastError instanceof Error ? lastError.message : "Invalid JSON";
+  const message =
+    lastError instanceof Error ? lastError.message : "Invalid JSON";
   throw new Error(`Judge returned malformed JSON: ${message}`);
 }
 
@@ -118,6 +133,49 @@ function parseJudgeResponse(text: string, model: string): JudgeResponse {
   };
 }
 
+function chatCompletionText(response: Record<string, unknown>): {
+  text: string;
+  finishReason: string | null;
+  source: string;
+} {
+  const choice = (response.choices as ChatCompletionChoice[] | undefined)?.[0];
+  const content = choice?.message?.content;
+  const contentText =
+    typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? content.map((part) => part.text ?? "").join("")
+        : "";
+  const candidates = [
+    ["message.content", contentText],
+    ["message.reasoning_content", choice?.message?.reasoning_content],
+    ["message.reasoning", choice?.message?.reasoning],
+    ["message.thinking", choice?.message?.thinking],
+    ["choice.text", choice?.text],
+  ] as const;
+  const selected = candidates.find(
+    ([, value]) => typeof value === "string" && value.trim().length > 0,
+  );
+  return {
+    text: selected?.[1] ?? "",
+    finishReason:
+      typeof choice?.finish_reason === "string" ? choice.finish_reason : null,
+    source: selected?.[0] ?? "none",
+  };
+}
+
+function invalidJsonDetail(completion: {
+  text: string;
+  finishReason: string | null;
+  source: string;
+}): string {
+  const truncation =
+    completion.finishReason === "length"
+      ? " Provider stopped because the output-token limit was reached."
+      : "";
+  return `finish_reason=${completion.finishReason ?? "unknown"}, response_source=${completion.source}, response_chars=${completion.text.length}.${truncation}`;
+}
+
 async function requestJson(
   url: string,
   init: RequestInit,
@@ -126,13 +184,21 @@ async function requestJson(
   const attempts = options.attempts ?? 3;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 60_000);
+    const timeout = setTimeout(
+      () => controller.abort(),
+      options.timeoutMs ?? 60_000,
+    );
     try {
       const response = await fetch(url, { ...init, signal: controller.signal });
       const text = await response.text();
       if (!response.ok) {
-        if ((response.status === 429 || response.status >= 500) && attempt + 1 < attempts) {
-          await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
+        if (
+          (response.status === 429 || response.status >= 500) &&
+          attempt + 1 < attempts
+        ) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, 500 * 2 ** attempt),
+          );
           continue;
         }
         throw new Error(
@@ -216,10 +282,13 @@ async function vertexAccessToken(
     { headers: { "Metadata-Flavor": "Google" } },
   );
   if (!response.ok) {
-    throw new Error("Vertex ADC is unavailable. Configure GOOGLE_ACCESS_TOKEN or service-account JSON.");
+    throw new Error(
+      "Vertex ADC is unavailable. Configure GOOGLE_ACCESS_TOKEN or service-account JSON.",
+    );
   }
   const json = (await response.json()) as { access_token?: string };
-  if (!json.access_token) throw new Error("Vertex ADC did not return an access token.");
+  if (!json.access_token)
+    throw new Error("Vertex ADC did not return an access token.");
   return json.access_token;
 }
 
@@ -238,8 +307,12 @@ class ConfiguredLLMJudgeClient implements LLMJudgeClient {
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${credentials.apiKey ?? ""}`,
-            ...(config.organization ? { "OpenAI-Organization": config.organization } : {}),
-            ...(config.openaiProject ? { "OpenAI-Project": config.openaiProject } : {}),
+            ...(config.organization
+              ? { "OpenAI-Organization": config.organization }
+              : {}),
+            ...(config.openaiProject
+              ? { "OpenAI-Project": config.openaiProject }
+              : {}),
           },
           body: JSON.stringify({
             model,
@@ -252,8 +325,11 @@ class ConfiguredLLMJudgeClient implements LLMJudgeClient {
       const outputText =
         typeof response.output_text === "string"
           ? response.output_text
-          : ((response.output as Array<{ content?: Array<{ text?: string }> }> | undefined)?.[0]
-              ?.content?.[0]?.text ?? "");
+          : ((
+              response.output as
+                | Array<{ content?: Array<{ text?: string }> }>
+                | undefined
+            )?.[0]?.content?.[0]?.text ?? "");
       return parseJudgeResponse(outputText, model);
     }
 
@@ -276,7 +352,9 @@ class ConfiguredLLMJudgeClient implements LLMJudgeClient {
           }),
         },
       );
-      const text = (response.content as Array<{ text?: string }> | undefined)?.[0]?.text ?? "";
+      const text =
+        (response.content as Array<{ text?: string }> | undefined)?.[0]?.text ??
+        "";
       return parseJudgeResponse(text, model);
     }
 
@@ -285,7 +363,9 @@ class ConfiguredLLMJudgeClient implements LLMJudgeClient {
       const endpoint = vertex
         ? `https://${config.location ?? "us-central1"}-aiplatform.googleapis.com/v1/projects/${config.googleProject}/locations/${config.location ?? "us-central1"}/publishers/google/models/${model}:generateContent`
         : `${(config.endpoint ?? "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, "")}/models/${model}:generateContent`;
-      const token = vertex ? await vertexAccessToken(config, credentials) : null;
+      const token = vertex
+        ? await vertexAccessToken(config, credentials)
+        : null;
       const response = await requestJson(endpoint, {
         method: "POST",
         headers: {
@@ -319,6 +399,9 @@ class ConfiguredLLMJudgeClient implements LLMJudgeClient {
             config.endpoint ??
             (provider === "ollama" ? "http://localhost:11434/v1" : "")
           ).replace(/\/$/, "")}/chat/completions`;
+    const maxOutputTokens = Number(
+      process.env["LLM_JUDGE_MAX_OUTPUT_TOKENS"] ?? "4096",
+    );
     const response = await requestJson(endpoint, {
       method: "POST",
       headers: {
@@ -334,17 +417,23 @@ class ConfiguredLLMJudgeClient implements LLMJudgeClient {
         ...(provider === "azure_openai" ? {} : { model }),
         messages: messages(input),
         temperature: 0,
-        max_tokens: Number(process.env["LLM_JUDGE_MAX_OUTPUT_TOKENS"] ?? "4096"),
+        max_tokens: maxOutputTokens,
+        ...(provider === "ollama" ? { reasoning_effort: "low" } : {}),
         stream: false,
         response_format: { type: "json_object" },
       }),
     });
-    const text =
-      (
-        response.choices as
-          | Array<{ message?: { content?: string } }>
-          | undefined
-      )?.[0]?.message?.content ?? "";
+    console.log("OLLAMA RAW RESPONSE:", JSON.stringify(response, null, 2));
+    console.log(
+      "CHOICE:",
+      JSON.stringify(
+        (response.choices as Array<unknown> | undefined)?.[0],
+        null,
+        2,
+      ),
+    );
+    const firstCompletion = chatCompletionText(response);
+    const text = firstCompletion.text;
     try {
       return parseJudgeResponse(text, model);
     } catch (firstError) {
@@ -363,26 +452,22 @@ class ConfiguredLLMJudgeClient implements LLMJudgeClient {
           ...(provider === "azure_openai" ? {} : { model }),
           messages: [
             ...messages(input),
+            ...(text ? [{ role: "assistant", content: text }] : []),
             {
               role: "user",
               content:
-                "Your previous response was malformed or truncated. Return the same evaluation again as one complete JSON object. Keep rationale concise, include every requested metric exactly once, and output no markdown.",
+                "Repair and return the evaluation as one complete JSON object. Keep each reason under 30 words, include every requested metric exactly once, and output no markdown.",
             },
           ],
           temperature: 0,
-          max_tokens: Number(
-            process.env["LLM_JUDGE_MAX_OUTPUT_TOKENS"] ?? "4096",
-          ),
+          max_tokens: Math.max(maxOutputTokens, 8192),
+          ...(provider === "ollama" ? { reasoning_effort: "low" } : {}),
           stream: false,
           response_format: { type: "json_object" },
         }),
       });
-      const retryText =
-        (
-          retryResponse.choices as
-            | Array<{ message?: { content?: string } }>
-            | undefined
-        )?.[0]?.message?.content ?? "";
+      const retryCompletion = chatCompletionText(retryResponse);
+      const retryText = retryCompletion.text;
       try {
         return parseJudgeResponse(retryText, model);
       } catch (retryError) {
@@ -391,7 +476,7 @@ class ConfiguredLLMJudgeClient implements LLMJudgeClient {
         const retryMessage =
           retryError instanceof Error ? retryError.message : String(retryError);
         throw new Error(
-          `LLM judge returned invalid JSON twice. First response: ${firstMessage}. Retry: ${retryMessage}.`,
+          `LLM judge returned invalid JSON twice. First response: ${firstMessage} (${invalidJsonDetail(firstCompletion)}). Retry: ${retryMessage} (${invalidJsonDetail(retryCompletion)}).`,
         );
       }
     }
@@ -429,7 +514,10 @@ export async function listConfiguredJudgeModels(
   const response = await requestJson(url, {
     headers: {
       ...(provider === "anthropic"
-        ? { "x-api-key": credentials.apiKey ?? "", "anthropic-version": "2023-06-01" }
+        ? {
+            "x-api-key": credentials.apiKey ?? "",
+            "anthropic-version": "2023-06-01",
+          }
         : provider === "gemini"
           ? { "x-goog-api-key": credentials.apiKey ?? "" }
           : credentials.apiKey

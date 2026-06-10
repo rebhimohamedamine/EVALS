@@ -24,6 +24,7 @@ import {
   listConfiguredJudgeModels,
 } from "../adapters/configured-llm-judge-client.adapter";
 import { LLMJudgeIntegrationStore } from "../persistence/llm-judge-integration.store";
+import { ObservabilityMetricStore } from "../persistence/observability-metric.store";
 
 const providerSchema = z.enum([
   "openai",
@@ -206,6 +207,7 @@ async function computeItem(params: {
 
 async function executeRun(
   store: LLMJudgeIntegrationStore,
+  observabilityMetricStore: ObservabilityMetricStore,
   run: LLMMetricEvaluationRun,
   input: z.infer<typeof evaluationInputSchema>,
 ) {
@@ -259,6 +261,13 @@ async function executeRun(
       }
       run.updatedAt = new Date().toISOString();
       await store.saveRun(run);
+      if (target.metrics.length > 0) {
+        await observabilityMetricStore.saveResults({
+          projectId: run.projectId,
+          level: run.level,
+          results: [{ id: target.id, metrics: target.metrics }],
+        });
+      }
     }
   }
   await Promise.all(
@@ -281,7 +290,10 @@ async function executeRun(
   await store.saveRun(run);
 }
 
-export function createLLMJudgeIntegrationRoutes(store: LLMJudgeIntegrationStore) {
+export function createLLMJudgeIntegrationRoutes(
+  store: LLMJudgeIntegrationStore,
+  observabilityMetricStore: ObservabilityMetricStore,
+) {
   const app = new Hono();
 
   app.get("/integrations", async (c) => {
@@ -426,7 +438,10 @@ export function createLLMJudgeIntegrationRoutes(store: LLMJudgeIntegrationStore)
     };
     await store.saveRun(run);
     estimates.delete(estimateId);
-    setTimeout(() => void executeRun(store, run, input), 0);
+    setTimeout(
+      () => void executeRun(store, observabilityMetricStore, run, input),
+      0,
+    );
     return c.json(run, 202);
   });
 

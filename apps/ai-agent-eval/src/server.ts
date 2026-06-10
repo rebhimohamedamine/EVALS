@@ -74,7 +74,13 @@ export function createApp() {
 
   app.get("/health", (c) => c.json({ status: "ok", service: "ai-agent-eval" }));
 
-  const { useCases, sql, annotationService, llmJudgeIntegrationStore } = getContainer();
+  const {
+    useCases,
+    sql,
+    annotationService,
+    llmJudgeIntegrationStore,
+    observabilityMetricStore,
+  } = getContainer();
 
   app.get("/health/db", async (c) => {
     if (!sql) {
@@ -176,9 +182,18 @@ export function createApp() {
   app.route("/interactions", createInteractionIngestRoutes(sql));
 
   // Evaluation API
-  app.route("/evaluation", createEvaluationRoutes(useCases, sql));
+  app.route(
+    "/evaluation",
+    createEvaluationRoutes(useCases, sql, observabilityMetricStore),
+  );
   app.route("/evaluation", createNoCodePipelineRoutes(useCases));
-  app.route("/evaluation/llm-judge", createLLMJudgeIntegrationRoutes(llmJudgeIntegrationStore));
+  app.route(
+    "/evaluation/llm-judge",
+    createLLMJudgeIntegrationRoutes(
+      llmJudgeIntegrationStore,
+      observabilityMetricStore,
+    ),
+  );
 
   // Datasource benchmark imports
   app.route("/datasource", createDatasourceRoutes(useCases));
