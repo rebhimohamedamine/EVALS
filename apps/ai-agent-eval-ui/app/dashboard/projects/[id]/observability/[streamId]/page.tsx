@@ -3,8 +3,9 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { Maximize2, Minimize2, Moon, Sun, X } from "lucide-react";
+import { Maximize2, Minimize2, Moon, Settings2, Sun, X } from "lucide-react";
 
+import { MetricConfigurationDrawer } from "@/components/integrations/MetricConfigurationDrawer";
 import { Button } from "@/components/ui/button";
 import {
   LogsToolbar,
@@ -23,6 +24,8 @@ import {
   type SpanExecutionRow,
 } from "@/components/observability/SpanExecutionsTable";
 import { TraceTable } from "@/components/observability/TraceTable";
+import { TrendsView } from "@/components/observability/TrendsView";
+import { AlertsView } from "@/components/observability/AlertsView";
 import {
   buildObservabilityStreams,
   fetchProjectObservabilityTraces,
@@ -49,7 +52,7 @@ import type { EvalDataset } from "@/types/evaluation";
 
 type TimeRange = "1h" | "24h" | "7d" | "30d" | "all";
 type ViewMode = "all" | "high-span" | "tool-errors";
-type ObservabilityTab = "logs" | "trends" | "agent-graph";
+type ObservabilityTab = "logs" | "trends" | "agent-graph" | "alerts";
 type LogsView = "sessions" | "traces" | "spans";
 type InspectorFocus = "session" | "trace" | "span" | "event";
 type InspectorView = "messages" | "timeline";
@@ -403,7 +406,11 @@ export default function ObservabilityLogsPage() {
 
   const tabParam = searchParams.get("tab");
   const activeTab: ObservabilityTab =
-    tabParam === "trends" || tabParam === "agent-graph" ? tabParam : "logs";
+    tabParam === "trends" ||
+    tabParam === "agent-graph" ||
+    tabParam === "alerts"
+      ? tabParam
+      : "logs";
 
   const [activeLogsView, setActiveLogsView] = useState<LogsView>(logsViewParam);
   const [viewMode, setViewMode] = useState<ViewMode>(viewModeParam);
@@ -434,6 +441,7 @@ export default function ObservabilityLogsPage() {
   const [datasetsLoaded, setDatasetsLoaded] = useState(false);
   const [metricsComputing, setMetricsComputing] = useState(false);
   const [llmIntegrations, setLlmIntegrations] = useState<LLMJudgeIntegration[]>([]);
+  const [metricConfigurationOpen, setMetricConfigurationOpen] = useState(false);
   const [metricColumnsByView, setMetricColumnsByView] = useState<
     Record<LogsView, MetricResultColumn[]>
   >({ sessions: [], traces: [], spans: [] });
@@ -760,37 +768,41 @@ export default function ObservabilityLogsPage() {
   }, [detailMetricsByTraceId, inspectorSelection, selectedInspectorSessionId, selectedInspectorTrace, traces]);
 
   function openTraceInspector(traceId: string, sessionId?: string, view: InspectorView = "messages") {
-    setInspectorSelection({
-      traceId,
-      sessionId,
+    const query = new URLSearchParams({
       focus: "trace",
-      spanId: null,
-      eventKey: null,
       view,
     });
+    if (sessionId) query.set("sessionId", sessionId);
+    router.push(
+      `/dashboard/projects/${encodeURIComponent(params.id)}/traces/${encodeURIComponent(traceId)}?${query.toString()}`,
+    );
   }
 
   function openSessionInspector(traceId: string, sessionId: string) {
-    setInspectorSelection({
-      traceId,
+    const query = new URLSearchParams({
       sessionId,
       focus: "session",
-      spanId: null,
-      eventKey: null,
       view: "messages",
     });
+    router.push(
+      `/dashboard/projects/${encodeURIComponent(params.id)}/traces/${encodeURIComponent(traceId)}?${query.toString()}`,
+    );
   }
 
   function openSpanInspector(traceId: string, spanId: string) {
     const trace = traces.find((candidate) => candidate.traceId === traceId);
-    setInspectorSelection({
-      traceId,
-      sessionId: trace ? detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId : undefined,
+    const query = new URLSearchParams({
       focus: "span",
       spanId,
-      eventKey: null,
       view: "timeline",
     });
+    const sessionId = trace
+      ? detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId
+      : undefined;
+    if (sessionId) query.set("sessionId", sessionId);
+    router.push(
+      `/dashboard/projects/${encodeURIComponent(params.id)}/traces/${encodeURIComponent(traceId)}?${query.toString()}`,
+    );
   }
 
   function updateInspectorSelection(next: {
@@ -1590,7 +1602,20 @@ export default function ObservabilityLogsPage() {
 
   return (
     <div className="space-y-5">
-      <ObservabilityTabs projectId={params.id} streamId={effectiveStreamId} activeTab={activeTab} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <ObservabilityTabs projectId={params.id} streamId={effectiveStreamId} activeTab={activeTab} />
+        {activeTab === "logs" ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="border-violet-200 bg-white text-violet-700 shadow-sm hover:bg-violet-50 hover:text-violet-800"
+            onClick={() => setMetricConfigurationOpen(true)}
+          >
+            <Settings2 className="mr-2 h-4 w-4" />
+            Metric configuration
+          </Button>
+        ) : null}
+      </div>
 
       {error ? (
         <section className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
@@ -1829,15 +1854,12 @@ export default function ObservabilityLogsPage() {
       ) : null}
 
       {activeTab === "trends" && (
-        <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
-          <h2 className="text-lg font-semibold text-gray-900">Trends</h2>
-          <p className="mt-2 text-sm text-gray-600">This tab is intentionally empty for now.</p>
-          <p className="mt-1 text-sm text-gray-500">
-            {tracesForStream.length > 0
-              ? "Trace data is loaded, but trend visualizations are disabled until a backend trend endpoint is added."
-              : "No traces loaded yet."}
-          </p>
-        </section>
+        <TrendsView
+          traces={tracesForStream}
+          traceDetailsByTraceId={traceDetailsByTraceId}
+          detailMetricsByTraceId={detailMetricsByTraceId}
+          metricValuesByView={metricValuesByView}
+        />
       )}
 
       {activeTab === "agent-graph" && (
@@ -1851,6 +1873,18 @@ export default function ObservabilityLogsPage() {
           </p>
         </section>
       )}
+
+      {activeTab === "alerts" && (
+        <AlertsView projectId={params.id} streamId={effectiveStreamId} />
+      )}
+
+      <MetricConfigurationDrawer
+        open={metricConfigurationOpen}
+        projectId={params.id}
+        integrations={llmIntegrations}
+        onClose={() => setMetricConfigurationOpen(false)}
+        onIntegrationsChange={setLlmIntegrations}
+      />
     </div>
   );
 }

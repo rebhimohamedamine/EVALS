@@ -112,4 +112,12 @@ export type DashboardMetricItem = {
   model: string | null;
   judgeCount: number | null;
   stepByStepReasoning: boolean | null;
+  definitionSource: string | null;
+  selectionStorage: string | null;
+  requiredInputs: string[];
+  scoringMethod: string | null;
+  passCondition: string | null;
+  rubricId: string | null;
+  rubricVersion: string | null;
+  runtimeInputs: string[];
 };

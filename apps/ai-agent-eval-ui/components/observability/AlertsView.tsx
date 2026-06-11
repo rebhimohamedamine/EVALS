@@ -1,147 +1,576 @@
 "use client";
 
-import { useState } from "react";
-import { Bell, Mail, Slack } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Bell,
+  ChevronDown,
+  CircleAlert,
+  Mail,
+  MessageSquare,
+  Plus,
+  Save,
+  Trash2,
+  Webhook,
+} from "lucide-react";
 
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import {
+  createAlertRule,
+  deleteAlertRule,
+  fetchAlertConfiguration,
+  updateAlertRule,
+  type AlertCondition,
+  type AlertMetricOption,
+  type AlertRule,
+  type SaveAlertRuleInput,
+} from "@/lib/api/alerts";
+import { cn } from "@/lib/utils";
 
-export function AlertsView() {
-  const [emailInput, setEmailInput] = useState("");
-  const [emails, setEmails] = useState<string[]>([]);
-  const [webhook, setWebhook] = useState("");
+const WINDOWS = [
+  { value: 15, label: "15 minutes" },
+  { value: 30, label: "30 minutes" },
+  { value: 60, label: "1 hour" },
+  { value: 360, label: "6 hours" },
+  { value: 1440, label: "24 hours" },
+] as const;
 
-  const emailActive = emails.length > 0;
-  const slackActive = webhook.trim().length > 0;
+const OPERATORS = [
+  { value: "gt", label: ">" },
+  { value: "gte", label: ">=" },
+  { value: "lt", label: "<" },
+  { value: "lte", label: "<=" },
+  { value: "eq", label: "=" },
+] as const;
 
-  const addEmail = () => {
-    const normalized = emailInput.trim().toLowerCase();
+function newCondition(metric?: AlertMetricOption): AlertCondition {
+  return {
+    id: crypto.randomUUID(),
+    metric: metric?.id ?? "",
+    level: metric?.level ?? "trace",
+    aggregation: "average",
+    operator: "gt",
+    threshold: 0,
+  };
+}
 
-    if (!normalized || !normalized.includes("@") || emails.includes(normalized)) {
+function emptyDraft(
+  projectId: string,
+  streamId: string,
+  metric?: AlertMetricOption,
+): SaveAlertRuleInput {
+  return {
+    projectId,
+    streamId,
+    name: "New metric alert",
+    severity: "warning",
+    windowMinutes: 15,
+    enabled: true,
+    conditions: [newCondition(metric)],
+  };
+}
+
+function Select({
+  value,
+  onChange,
+  children,
+  className,
+}: {
+  value: string | number;
+  onChange: (value: string) => void;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("relative", className)}>
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-10 w-full appearance-none rounded-md border border-gray-200 bg-white px-3 pr-9 text-sm text-gray-900 outline-none focus:border-gray-400"
+      >
+        {children}
+      </select>
+      <ChevronDown className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-gray-400" />
+    </div>
+  );
+}
+
+function ChannelPlaceholder({
+  icon: Icon,
+  title,
+  description,
+}: {
+  icon: typeof Mail;
+  title: string;
+  description: string;
+}) {
+  return (
+    <article className="border-b border-gray-200 last:border-b-0">
+      <div className="flex items-center justify-between gap-4 px-5 py-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <Icon className="h-4 w-4 shrink-0 text-gray-500" />
+          <div>
+            <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
+            <p className="mt-0.5 text-xs text-gray-500">{description}</p>
+          </div>
+        </div>
+        <span className="rounded-md border border-gray-200 bg-gray-100 px-2 py-1 text-xs font-medium text-gray-500">
+          Inactive
+        </span>
+      </div>
+    </article>
+  );
+}
+
+export function AlertsView({
+  projectId,
+  streamId,
+}: {
+  projectId: string;
+  streamId: string;
+}) {
+  const [metrics, setMetrics] = useState<AlertMetricOption[]>([]);
+  const [rules, setRules] = useState<AlertRule[]>([]);
+  const [selectedRuleId, setSelectedRuleId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<SaveAlertRuleInput>(() =>
+    emptyDraft(projectId, streamId),
+  );
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let subscribed = true;
+    setLoading(true);
+    fetchAlertConfiguration(projectId, streamId)
+      .then((data) => {
+        if (!subscribed) return;
+        setMetrics(data.metrics);
+        setRules(data.rules);
+        const first = data.rules[0];
+        if (first) {
+          setSelectedRuleId(first.id);
+          setDraft(first);
+        } else {
+          setDraft(emptyDraft(projectId, streamId, data.metrics[0]));
+        }
+      })
+      .catch((error) => {
+        if (subscribed) {
+          setMessage(
+            error instanceof Error ? error.message : "Failed to load alerts.",
+          );
+        }
+      })
+      .finally(() => {
+        if (subscribed) setLoading(false);
+      });
+    return () => {
+      subscribed = false;
+    };
+  }, [projectId, streamId]);
+
+  const metricsByKey = useMemo(
+    () =>
+      new Map(metrics.map((metric) => [`${metric.level}:${metric.id}`, metric])),
+    [metrics],
+  );
+
+  function editRule(rule: AlertRule) {
+    setSelectedRuleId(rule.id);
+    setDraft(rule);
+    setMessage(null);
+  }
+
+  function startNewRule() {
+    setSelectedRuleId(null);
+    setDraft(emptyDraft(projectId, streamId, metrics[0]));
+    setMessage(null);
+  }
+
+  function updateCondition(
+    id: string,
+    update: Partial<AlertCondition>,
+  ) {
+    setDraft((current) => ({
+      ...current,
+      conditions: current.conditions.map((condition) =>
+        condition.id === id ? { ...condition, ...update } : condition,
+      ),
+    }));
+  }
+
+  async function saveRule() {
+    if (!draft.name.trim() || draft.conditions.some((item) => !item.metric)) {
+      setMessage("Give the alert a name and select a metric for every condition.");
       return;
     }
+    setSaving(true);
+    setMessage(null);
+    try {
+      const saved = selectedRuleId
+        ? await updateAlertRule(selectedRuleId, {
+            name: draft.name.trim(),
+            severity: draft.severity,
+            windowMinutes: draft.windowMinutes,
+            enabled: draft.enabled,
+            conditions: draft.conditions,
+          })
+        : await createAlertRule({ ...draft, name: draft.name.trim() });
+      setRules((current) => [
+        saved,
+        ...current.filter((rule) => rule.id !== saved.id),
+      ]);
+      setSelectedRuleId(saved.id);
+      setDraft(saved);
+      setMessage("Alert rule saved.");
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "Failed to save alert rule.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
 
-    setEmails((current) => [...current, normalized]);
-    setEmailInput("");
-  };
+  async function removeRule() {
+    if (!selectedRuleId) {
+      startNewRule();
+      return;
+    }
+    setSaving(true);
+    try {
+      await deleteAlertRule(selectedRuleId);
+      const remaining = rules.filter((rule) => rule.id !== selectedRuleId);
+      setRules(remaining);
+      if (remaining[0]) editRule(remaining[0]);
+      else startNewRule();
+      setMessage("Alert rule deleted.");
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "Failed to delete alert rule.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
-    <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="mx-auto w-full max-w-6xl pb-10">
+      <header className="flex flex-col justify-between gap-4 py-2 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-[30px] font-semibold text-gray-900">Alerts</h1>
-          <p className="mt-1 text-sm text-gray-600">
-            Create alerts that trigger when metrics reach specific conditions.
+          <h1 className="text-2xl font-semibold text-gray-950">Alerts</h1>
+          <p className="mt-1 text-sm text-gray-500">
+            Create rules from metrics used by this project.
           </p>
         </div>
+        <button
+          type="button"
+          onClick={startNewRule}
+          className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-gray-200 bg-white px-3 text-sm font-medium text-gray-800 hover:bg-gray-50"
+        >
+          <Plus className="h-4 w-4" />
+          New alert
+        </button>
+      </header>
 
-        <Button type="button" variant="outline" className="h-10 rounded-xl px-4">
-          Create alert
-        </Button>
-      </div>
+      {message && (
+        <div className="mt-4 flex items-start gap-2 rounded-md border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700">
+          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          {message}
+        </div>
+      )}
 
-      <div className="mt-8">
-        <h2 className="text-[30px] font-semibold text-gray-900">Notifications</h2>
-        <p className="mt-1 text-sm text-gray-600">Receive notifications via email or Slack.</p>
-
-        <article className="mt-4 rounded-xl border border-gray-200 bg-gray-50">
-          <header className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
-            <div className="flex items-center gap-2">
-              <Mail className="h-4 w-4 text-gray-500" />
-              <h3 className="text-lg font-semibold text-gray-800">Email Notification</h3>
+      <div className="mt-6 grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+        <aside className="border-y border-gray-200">
+          <div className="flex items-center justify-between border-b border-gray-200 px-3 py-3">
+            <p className="text-xs font-semibold uppercase text-gray-500">
+              Saved rules
+            </p>
+            <span className="text-xs text-gray-400">{rules.length}</span>
+          </div>
+          {loading ? (
+            <p className="px-3 py-5 text-sm text-gray-500">Loading rules...</p>
+          ) : rules.length === 0 ? (
+            <p className="px-3 py-5 text-sm leading-6 text-gray-500">
+              No rules yet. Configure the first alert for this stream.
+            </p>
+          ) : (
+            <div className="divide-y divide-gray-200">
+              {rules.map((rule) => (
+                <button
+                  key={rule.id}
+                  type="button"
+                  onClick={() => editRule(rule)}
+                  className={cn(
+                    "w-full px-3 py-3 text-left hover:bg-gray-50",
+                    selectedRuleId === rule.id && "bg-violet-50",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="truncate text-sm font-medium text-gray-900">
+                      {rule.name}
+                    </p>
+                    <span
+                      className={cn(
+                        "h-2 w-2 shrink-0 rounded-full",
+                        rule.enabled ? "bg-emerald-500" : "bg-gray-300",
+                      )}
+                    />
+                  </div>
+                  <p className="mt-1 text-xs capitalize text-gray-500">
+                    {rule.conditions.length} condition
+                    {rule.conditions.length === 1 ? "" : "s"} · {rule.severity}
+                  </p>
+                </button>
+              ))}
             </div>
+          )}
+        </aside>
 
-            <span
-              className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                emailActive ? "bg-green-100 text-green-700" : "bg-gray-200 text-gray-600"
-              }`}
-            >
-              {emailActive ? "Active" : "Inactive"}
-            </span>
-          </header>
+        <main>
+          <section className="border border-gray-200 bg-white">
+            <header className="flex flex-col gap-4 border-b border-gray-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 flex-1">
+                <label className="text-xs font-semibold uppercase text-gray-500">
+                  Alert name
+                </label>
+                <input
+                  value={draft.name}
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      name: event.target.value,
+                    }))
+                  }
+                  className="mt-1 w-full border-0 p-0 text-lg font-semibold text-gray-950 outline-none"
+                />
+              </div>
+              <label className="inline-flex items-center gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={draft.enabled}
+                  onChange={(event) =>
+                    setDraft((current) => ({
+                      ...current,
+                      enabled: event.target.checked,
+                    }))
+                  }
+                  className="h-4 w-4 accent-violet-600"
+                />
+                Enabled
+              </label>
+            </header>
 
-          <div className="space-y-3 px-4 py-4">
-            <p className="text-sm text-gray-700">Following recipients will be notified for all alerts:</p>
-
-            <div className="flex gap-2">
-              <Input
-                value={emailInput}
-                onChange={(event) => setEmailInput(event.target.value)}
-                placeholder="Enter emails"
-                className="h-11"
-              />
-              <Button type="button" onClick={addEmail} className="h-11 rounded-xl px-5">
-                Add
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setEmails([]);
-                  setEmailInput("");
-                }}
-                className="h-11 rounded-xl px-5"
-              >
-                Clear
-              </Button>
-            </div>
-
-            {emails.length ? (
-              <div className="flex flex-wrap gap-2">
-                {emails.map((email) => (
-                  <span
-                    key={email}
-                    className="inline-flex items-center rounded-full border border-gray-200 bg-white px-3 py-1 text-sm font-medium text-gray-700"
+            <div className="px-5 py-5">
+              <p className="text-sm font-semibold text-gray-900">Trigger if</p>
+              <div className="mt-3 space-y-3">
+                {draft.conditions.map((condition, index) => (
+                  <div
+                    key={condition.id}
+                    className="grid gap-2 md:grid-cols-[minmax(220px,1fr)_140px_80px_120px_36px]"
                   >
-                    {email}
-                  </span>
+                    <Select
+                      value={`${condition.level}:${condition.metric}`}
+                      onChange={(value) => {
+                        const separator = value.indexOf(":");
+                        updateCondition(condition.id, {
+                          level: value.slice(0, separator) as AlertCondition["level"],
+                          metric: value.slice(separator + 1),
+                        });
+                      }}
+                    >
+                      <option value="">Select metric</option>
+                      {metrics.map((metric) => (
+                        <option
+                          key={`${metric.level}:${metric.id}`}
+                          value={`${metric.level}:${metric.id}`}
+                        >
+                          {metric.name} · {metric.level}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select
+                      value={condition.aggregation}
+                      onChange={(value) =>
+                        updateCondition(condition.id, {
+                          aggregation:
+                            value as AlertCondition["aggregation"],
+                        })
+                      }
+                    >
+                      <option value="average">Average</option>
+                      <option value="minimum">Minimum</option>
+                      <option value="maximum">Maximum</option>
+                      <option value="sum">Sum</option>
+                      <option value="count">Count</option>
+                    </Select>
+                    <Select
+                      value={condition.operator}
+                      onChange={(value) =>
+                        updateCondition(condition.id, {
+                          operator: value as AlertCondition["operator"],
+                        })
+                      }
+                    >
+                      {OPERATORS.map((operator) => (
+                        <option key={operator.value} value={operator.value}>
+                          {operator.label}
+                        </option>
+                      ))}
+                    </Select>
+                    <input
+                      type="number"
+                      value={condition.threshold}
+                      onChange={(event) =>
+                        updateCondition(condition.id, {
+                          threshold: Number(event.target.value),
+                        })
+                      }
+                      className="h-10 rounded-md border border-gray-200 px-3 text-sm outline-none focus:border-gray-400"
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Remove condition ${index + 1}`}
+                      disabled={draft.conditions.length === 1}
+                      onClick={() =>
+                        setDraft((current) => ({
+                          ...current,
+                          conditions: current.conditions.filter(
+                            (item) => item.id !== condition.id,
+                          ),
+                        }))
+                      }
+                      className="flex h-10 w-9 items-center justify-center rounded-md text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
                 ))}
               </div>
-            ) : null}
-          </div>
-        </article>
-
-        <p className="my-4 text-sm font-semibold text-gray-500">and/or</p>
-
-        <article className="rounded-xl border border-gray-200 bg-gray-50">
-          <header className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
-            <div className="flex items-center gap-2">
-              <Slack className="h-4 w-4 text-gray-500" />
-              <h3 className="text-lg font-semibold text-gray-800">Slack Notification (using Webhook)</h3>
+              <button
+                type="button"
+                onClick={() =>
+                  setDraft((current) => ({
+                    ...current,
+                    conditions: [...current.conditions, newCondition(metrics[0])],
+                  }))
+                }
+                className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-violet-700 hover:text-violet-900"
+              >
+                <Plus className="h-4 w-4" />
+                Add condition
+              </button>
             </div>
 
-            <span
-              className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                slackActive ? "bg-green-100 text-green-700" : "bg-gray-200 text-gray-600"
-              }`}
-            >
-              {slackActive ? "Active" : "Inactive"}
-            </span>
-          </header>
-
-          <div className="space-y-3 px-4 py-4">
-            <div className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-sm text-blue-700">
-              <p className="font-medium">1. Go to Slack to set up a Slack Webhook URL.</p>
-              <p className="mt-1 underline">Go to setup instructions</p>
+            <div className="grid gap-4 border-t border-gray-200 bg-gray-50/60 px-5 py-4 sm:grid-cols-2">
+              <label>
+                <span className="text-xs font-semibold uppercase text-gray-500">
+                  In the last
+                </span>
+                <Select
+                  value={draft.windowMinutes}
+                  onChange={(value) =>
+                    setDraft((current) => ({
+                      ...current,
+                      windowMinutes: Number(value),
+                    }))
+                  }
+                  className="mt-1"
+                >
+                  {WINDOWS.map((window) => (
+                    <option key={window.value} value={window.value}>
+                      {window.label}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <label>
+                <span className="text-xs font-semibold uppercase text-gray-500">
+                  Severity
+                </span>
+                <Select
+                  value={draft.severity}
+                  onChange={(value) =>
+                    setDraft((current) => ({
+                      ...current,
+                      severity: value as SaveAlertRuleInput["severity"],
+                    }))
+                  }
+                  className="mt-1"
+                >
+                  <option value="info">Info</option>
+                  <option value="warning">Warning</option>
+                  <option value="critical">Critical</option>
+                </Select>
+              </label>
             </div>
 
-            <label className="block space-y-1">
-              <span className="text-sm font-medium text-gray-700">2. Add your Webhook URL</span>
-              <Input
-                value={webhook}
-                onChange={(event) => setWebhook(event.target.value)}
-                placeholder="https://hooks.slack.com/services/..."
-                className="h-11"
+            <footer className="flex items-center justify-between border-t border-gray-200 px-5 py-4">
+              <div className="text-xs text-gray-500">
+                {draft.conditions[0]?.metric
+                  ? `${metricsByKey.get(
+                      `${draft.conditions[0].level}:${draft.conditions[0].metric}`,
+                    )?.source === "project" ? "Project metric" : "Core telemetry"}`
+                  : "Select a metric"}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void removeRule()}
+                  disabled={saving}
+                  className="inline-flex h-9 items-center gap-2 rounded-md border border-gray-200 px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  {selectedRuleId ? "Delete" : "Clear"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void saveRule()}
+                  disabled={saving}
+                  className="inline-flex h-9 items-center gap-2 rounded-md bg-violet-600 px-4 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-50"
+                >
+                  <Save className="h-4 w-4" />
+                  {saving ? "Saving..." : "Save rule"}
+                </button>
+              </div>
+            </footer>
+          </section>
+
+          <section className="mt-8">
+            <div>
+              <h2 className="text-lg font-semibold text-gray-950">
+                Notification channels
+              </h2>
+              <p className="mt-1 text-sm text-gray-500">
+                Delivery remains inactive until metric evaluation semantics are
+                finalized.
+              </p>
+            </div>
+            <div className="mt-4 border-y border-gray-200 bg-gray-50/50">
+              <ChannelPlaceholder
+                icon={Mail}
+                title="Email"
+                description="Recipient configuration will be enabled later."
               />
-            </label>
+              <ChannelPlaceholder
+                icon={MessageSquare}
+                title="Slack"
+                description="Slack workspace delivery will be enabled later."
+              />
+              <ChannelPlaceholder
+                icon={Webhook}
+                title="Webhook"
+                description="Signed HTTP delivery will be enabled later."
+              />
+            </div>
+          </section>
 
-            <Button type="button" variant="outline" className="h-10 rounded-xl px-4">
-              <Bell className="mr-2 h-4 w-4" />
-              Test notification
-            </Button>
+          <div className="mt-6 flex items-start gap-3 border-l-2 border-gray-300 pl-4 text-sm text-gray-500">
+            <Bell className="mt-0.5 h-4 w-4 shrink-0" />
+            Rules are stored now, but they do not send notifications or create
+            incidents yet.
           </div>
-        </article>
+        </main>
       </div>
-    </section>
+    </div>
   );
 }

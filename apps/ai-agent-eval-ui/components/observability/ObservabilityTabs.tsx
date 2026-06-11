@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ChartColumnBig, FileText, Share2 } from "lucide-react";
+import { Bell, ChartColumnBig, FileText, Share2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -7,6 +7,7 @@ const tabs = [
   { key: "logs", label: "Logs", icon: FileText },
   { key: "trends", label: "Trends", icon: ChartColumnBig },
   { key: "agent-graph", label: "Agent graph", icon: Share2 },
+  { key: "alerts", label: "Alerts", icon: Bell },
 ] as const;
 
 type ObservabilityTabKey = (typeof tabs)[number]["key"];
