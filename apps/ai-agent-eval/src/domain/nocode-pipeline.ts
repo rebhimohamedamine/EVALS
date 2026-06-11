@@ -28,6 +28,7 @@ export type EvalConnector = {
 export type EvalPipelineNodeType =
   | "trigger"
   | "dataset"
+  | "file_reader"
   | "benchmark"
   | "loop"
   | "code"

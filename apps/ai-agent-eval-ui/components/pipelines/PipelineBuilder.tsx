@@ -7,6 +7,7 @@ import {
   BrainCircuit,
   CheckCircle2,
   Database,
+  FileSpreadsheet,
   FlaskConical,
   GitBranch,
   IterationCw,
@@ -131,6 +132,7 @@ const PALETTE: PaletteItem[] = [
   { type: "trigger", label: "Trigger workflow", icon: MousePointerClick },
   { type: "dataset", label: "Dataset", icon: Database },
   { type: "benchmark", label: "Benchmark", icon: Database },
+  { type: "file_reader", label: "File reader", icon: FileSpreadsheet },
   { type: "loop", label: "Loop over items", icon: IterationCw },
   { type: "code", label: "Code", icon: Code2 },
   { type: "connector", label: "AI Connector", icon: PlugZap },
@@ -190,6 +192,7 @@ function nextLabel(type: EvalPipelineNodeType) {
   if (type === "trigger") return "Trigger workflow";
   if (type === "dataset") return "Dataset";
   if (type === "benchmark") return "BIRD benchmark";
+  if (type === "file_reader") return "File reader";
   if (type === "loop") return "Loop over items";
   if (type === "code") return "Code transform";
   if (type === "connector") return "AI connector";
@@ -228,6 +231,16 @@ function defaultConfig(type: EvalPipelineNodeType): Record<string, unknown> {
     return {
       itemsPath: "input.cases",
       maxItems: 0,
+    };
+  }
+  if (type === "file_reader") {
+    return {
+      fileType: "csv",
+      location: "",
+      delimiter: ",",
+      hasHeader: true,
+      sheetName: "",
+      maxRows: 10000,
     };
   }
   return {};
@@ -1968,6 +1981,7 @@ export function PipelineBuilder({
     const connectorNode = runnableNodes.find((node) => node.type === "connector");
     const evaluatorNode = runnableNodes.find((node) => node.type === "evaluator");
     const aggregatorNode = runnableNodes.find((node) => node.type === "aggregator");
+    const fileReaderNodes = runnableNodes.filter((node) => node.type === "file_reader");
 
     const hasDatasetId =
       datasetNode &&
@@ -2008,6 +2022,18 @@ export function PipelineBuilder({
     }
     if (evaluatorNode && evaluatorMetricCount(evaluatorNode.config) === 0) {
       throw new Error("Configure at least one evaluator metric.");
+    }
+    const invalidFileReader = fileReaderNodes.find((node) => {
+      const fileType = node.config["fileType"];
+      const location = node.config["location"];
+      return (
+        !["csv", "json", "excel"].includes(String(fileType)) ||
+        typeof location !== "string" ||
+        location.trim().length === 0
+      );
+    });
+    if (invalidFileReader) {
+      throw new Error(`Configure the file type and location for "${invalidFileReader.label}".`);
     }
 
     return {
@@ -2844,6 +2870,135 @@ export function PipelineBuilder({
                 .
               </div>
             ) : null}
+          </div>
+        </div>
+      );
+    }
+
+    if (selectedNode.type === "file_reader") {
+      const fileType = String(selectedNode.config["fileType"] ?? "csv");
+      return (
+        <div className="space-y-4">
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-gray-700">Name</span>
+            <Input
+              value={selectedNode.label}
+              onChange={(event) =>
+                updateNode(selectedNode.id, { label: event.target.value })
+              }
+            />
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-gray-700">File type</span>
+            <select
+              value={fileType}
+              onChange={(event) =>
+                updateNodeConfig(selectedNode.id, {
+                  ...selectedNode.config,
+                  fileType: event.target.value,
+                })
+              }
+              className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+            >
+              <option value="csv">CSV</option>
+              <option value="json">JSON</option>
+              <option value="excel">Excel</option>
+            </select>
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-gray-700">
+              File path or URL
+            </span>
+            <Input
+              value={String(selectedNode.config["location"] ?? "")}
+              onChange={(event) =>
+                updateNodeConfig(selectedNode.id, {
+                  ...selectedNode.config,
+                  location: event.target.value,
+                })
+              }
+              placeholder={
+                fileType === "excel"
+                  ? "C:\\data\\examples.xlsx or https://..."
+                  : `C:\\data\\examples.${fileType} or https://...`
+              }
+            />
+            <span className="block text-xs leading-5 text-gray-500">
+              Local paths are resolved on the Qwery Eval server. URLs must use
+              HTTP or HTTPS.
+            </span>
+          </label>
+          {fileType === "csv" ? (
+            <>
+              <label className="space-y-1.5">
+                <span className="text-sm font-medium text-gray-700">
+                  Delimiter
+                </span>
+                <Input
+                  value={String(selectedNode.config["delimiter"] ?? ",")}
+                  maxLength={1}
+                  onChange={(event) =>
+                    updateNodeConfig(selectedNode.id, {
+                      ...selectedNode.config,
+                      delimiter: event.target.value,
+                    })
+                  }
+                />
+              </label>
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={selectedNode.config["hasHeader"] !== false}
+                  onChange={(event) =>
+                    updateNodeConfig(selectedNode.id, {
+                      ...selectedNode.config,
+                      hasHeader: event.target.checked,
+                    })
+                  }
+                  className="h-4 w-4 rounded border-gray-300"
+                />
+                First row contains column names
+              </label>
+            </>
+          ) : null}
+          {fileType === "excel" ? (
+            <label className="space-y-1.5">
+              <span className="text-sm font-medium text-gray-700">
+                Sheet name
+              </span>
+              <Input
+                value={String(selectedNode.config["sheetName"] ?? "")}
+                onChange={(event) =>
+                  updateNodeConfig(selectedNode.id, {
+                    ...selectedNode.config,
+                    sheetName: event.target.value,
+                  })
+                }
+                placeholder="Optional, defaults to the first sheet"
+              />
+            </label>
+          ) : null}
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-gray-700">
+              Maximum rows
+            </span>
+            <Input
+              type="number"
+              min={1}
+              max={100000}
+              value={Number(selectedNode.config["maxRows"] ?? 10000)}
+              onChange={(event) =>
+                updateNodeConfig(selectedNode.id, {
+                  ...selectedNode.config,
+                  maxRows: Math.max(1, Number(event.target.value) || 1),
+                })
+              }
+            />
+          </label>
+          <div className="rounded-md border border-gray-200 bg-gray-50 p-3 text-xs leading-5 text-gray-600">
+            Output includes <code>rows</code>, <code>columns</code>,{" "}
+            <code>rowCount</code>, and <code>source</code>. To process every row,
+            connect a Loop node and set its items path to <code>input.rows</code>.
           </div>
         </div>
       );

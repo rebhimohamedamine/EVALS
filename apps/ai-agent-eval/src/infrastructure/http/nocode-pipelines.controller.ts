@@ -49,6 +49,7 @@ import {
   importDuckDb,
 } from "../duckdb/sqlite-to-duckdb";
 import { JsonFileNoCodePipelineRepository } from "../persistence/json-file-nocode-pipeline.repository";
+import { executePipelineFileReader } from "../../application/pipeline-file-reader";
 
 type NoCodePipelineUseCases = {
   getDataset: GetDatasetUseCase;
@@ -90,6 +91,7 @@ const testConnectorSchema = z.object({
 const pipelineNodeTypeSchema = z.enum([
   "trigger",
   "dataset",
+  "file_reader",
   "benchmark",
   "loop",
   "code",
@@ -1972,6 +1974,20 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
             continue;
           }
 
+          if (node.type === "file_reader") {
+            const output = await executePipelineFileReader(node);
+            outputsByNodeId.set(node.id, output);
+            results.push({
+              nodeId: node.id,
+              type: node.type,
+              label: node.label,
+              status: "success",
+              output,
+              latencyMs: Date.now() - started,
+            });
+            continue;
+          }
+
           if (node.type === "loop") {
             const loopInput = connectedNodeInput(
               body.edges,
@@ -2365,6 +2381,8 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                           benchmark: context["benchmark"],
                           cases: [],
                         };
+                    } else if (node.type === "file_reader") {
+                      nodeOutput = await executePipelineFileReader(node);
                     } else if (node.type === "code") {
                       const output = await executeCodeNode(
                         node,
@@ -2791,6 +2809,13 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
               };
               outputsByNodeId.set(node.id, benchmarkOutput);
               generatedOutput = benchmarkOutput;
+              continue;
+            }
+
+            if (node.type === "file_reader") {
+              const output = await executePipelineFileReader(node);
+              outputsByNodeId.set(node.id, output);
+              generatedOutput = output;
               continue;
             }
 
