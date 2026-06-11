@@ -19,11 +19,17 @@ import type { ExperimentMetricDirection } from "../../domain/repository-experime
 const execFileAsync = promisify(execFile);
 const LOWER_IS_BETTER = new Set([
   "total_tokens",
+  "totalTokens",
   "prompt_tokens",
+  "promptTokens",
   "completion_tokens",
+  "completionTokens",
   "latency_ms",
+  "latencyMs",
   "avg_latency_ms",
+  "latencyMsAvg",
   "cost_usd",
+  "costUsd",
   "cost",
 ]);
 const DEFAULT_GUARDRAILS: Record<string, number> = {
@@ -348,6 +354,65 @@ function normalizeMetricList(input: unknown, metricConfig: RepositoryExperimentM
   ].filter((item, index, all) => item && all.indexOf(item) === index);
 }
 
+function normalizeDataset(input: unknown, fallback: string) {
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    const record = input as Record<string, unknown>;
+    return {
+      name:
+        typeof record["name"] === "string" && record["name"].trim()
+          ? record["name"].trim()
+          : fallback,
+      snapshot: record["snapshot"] !== false,
+    };
+  }
+  return { name: fallback, snapshot: true };
+}
+
+function normalizeExecution(input: unknown) {
+  const record =
+    input && typeof input === "object" && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {};
+  return {
+    repetitions: Math.max(1, Number(record["repetitions"]) || 1),
+    caseConcurrency: Math.max(1, Number(record["caseConcurrency"]) || 1),
+  };
+}
+
+function normalizeAdapter(input: unknown, legacyEval: unknown) {
+  const record =
+    input && typeof input === "object" && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : null;
+  const command = normalizeCommand(record ?? legacyEval);
+  if (!command) return undefined;
+  return {
+    ...command,
+    id:
+      record && typeof record["id"] === "string" && record["id"].trim()
+        ? record["id"].trim()
+        : "legacy-command",
+    ...(record && typeof record["parserVersion"] === "string"
+      ? { parserVersion: record["parserVersion"] }
+      : {}),
+  };
+}
+
+function normalizeRuntime(input: unknown, prepare: unknown, server: unknown) {
+  const record =
+    input && typeof input === "object" && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : null;
+  const normalizedServer = normalizeServer(record?.["server"] ?? server);
+  if (!normalizedServer) return undefined;
+  const normalizedPrepare = normalizeCommand(record?.["prepare"] ?? prepare);
+  return {
+    isolation: "process" as const,
+    ...(normalizedPrepare ? { prepare: normalizedPrepare } : {}),
+    server: normalizedServer,
+  };
+}
+
 async function staticLoadDefaultObject<T>(
   filePath: string,
   originalError: unknown,
@@ -360,7 +425,13 @@ async function staticLoadDefaultObject<T>(
   if (experimentArg) {
     const raw = evaluateObjectLiteral(experimentArg) as Record<string, unknown>;
     const id = String(raw["id"] ?? "");
-    const dataset = String(raw["dataset"] ?? raw["suite"] ?? "");
+    const rawDataset = raw["dataset"] ?? raw["suite"];
+    const dataset =
+      typeof rawDataset === "string"
+        ? rawDataset
+        : rawDataset && typeof rawDataset === "object"
+          ? String((rawDataset as Record<string, unknown>)["name"] ?? "")
+          : "";
     const suite = typeof raw["suite"] === "string" ? raw["suite"] : undefined;
     const optimize = String(raw["optimize"] ?? "");
     return {
@@ -370,6 +441,10 @@ async function staticLoadDefaultObject<T>(
       repositoryId: typeof raw["repositoryId"] === "string" ? raw["repositoryId"] : undefined,
       datasetId: dataset,
       datasetName: dataset,
+      dataset: normalizeDataset(rawDataset, dataset),
+      ...(typeof raw["model"] === "string" && raw["model"].trim()
+        ? { model: raw["model"].trim() }
+        : {}),
       ...(suite ? { suiteId: suite } : {}),
       baselineVariantId: "before",
       variants: [
@@ -388,6 +463,9 @@ async function staticLoadDefaultObject<T>(
       prepare: normalizeCommand(raw["prepare"]),
       server: normalizeServer(raw["server"]),
       eval: normalizeCommand(raw["eval"]),
+      runtime: normalizeRuntime(raw["runtime"], raw["prepare"], raw["server"]),
+      adapter: normalizeAdapter(raw["adapter"], raw["eval"]),
+      execution: normalizeExecution(raw["execution"]),
       metricConfig: normalizeMetricConfig(raw["metricConfig"], optimize),
       slices: Array.isArray(raw["slices"])
         ? raw["slices"].map((slice) => String(slice))
@@ -461,6 +539,10 @@ function assertExperimentDefinition(
     type: "git_compare",
     datasetId: value.datasetId ?? datasetName,
     datasetName,
+    dataset: normalizeDataset(
+      (value as unknown as { dataset?: unknown }).dataset,
+      datasetName,
+    ),
     ...(legacySuiteId ? { suiteId: legacySuiteId } : {}),
     baselineVariantId: value.baselineVariantId ?? "before",
     variants,
@@ -476,6 +558,13 @@ function assertExperimentDefinition(
     prepare: value.prepare,
     server: value.server,
     eval: value.eval,
+    runtime:
+      value.runtime ??
+      normalizeRuntime(undefined, value.prepare, value.server),
+    adapter:
+      value.adapter ??
+      normalizeAdapter(undefined, value.eval),
+    execution: normalizeExecution(value.execution),
     slices: value.slices ?? [],
   };
 }

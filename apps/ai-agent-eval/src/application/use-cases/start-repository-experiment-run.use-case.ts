@@ -71,6 +71,7 @@ export class StartRepositoryExperimentRunUseCase {
       experimentId: detail.experiment.id,
       datasetId: detail.experiment.datasetId ?? detail.experiment.datasetName,
       datasetName: detail.experiment.datasetName,
+      dataset: detail.experiment.dataset,
       ...(detail.experiment.suiteId ? { suiteId: detail.experiment.suiteId } : {}),
       status: "queued",
       primaryMetric: detail.experiment.primaryMetric,
@@ -83,8 +84,17 @@ export class StartRepositoryExperimentRunUseCase {
       ...(detail.experiment.server ? { server: detail.experiment.server } : {}),
       ...(detail.experiment.eval ? { eval: detail.experiment.eval } : {}),
       ...(detail.experiment.metricConfig ? { metricConfig: detail.experiment.metricConfig } : {}),
+      ...(detail.experiment.runtime ? { runtime: detail.experiment.runtime } : {}),
+      ...(detail.experiment.adapter ? { adapter: detail.experiment.adapter } : {}),
+      execution: detail.experiment.execution,
+      manifest: null,
+      datasetSnapshotPath: null,
       variants,
-      model: command.model ?? process.env["EVAL_MODEL"] ?? null,
+      model:
+        command.model ??
+        detail.experiment.model ??
+        process.env["EVAL_MODEL"] ??
+        null,
       keepWorktrees: command.keepWorktrees ?? false,
       comparison: null,
       caseComparisons: [],

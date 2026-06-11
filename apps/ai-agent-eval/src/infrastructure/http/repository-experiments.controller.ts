@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { StartRepositoryExperimentRunUseCase } from "../../application/use-cases/start-repository-experiment-run.use-case";
-import { ExecuteRepositoryExperimentRunUseCase } from "../../application/use-cases/execute-repository-experiment-run.use-case";
+import { ExecuteRepositoryExperimentRunV2UseCase } from "../../application/use-cases/execute-repository-experiment-run-v2.use-case";
 import { getContainer } from "../container";
 import {
   findRegisteredExperimentRepository,
@@ -26,7 +26,7 @@ const startExperimentRunSchema = z.object({
 export function createRepositoryExperimentRoutes() {
   const app = new Hono();
   const startRun = new StartRepositoryExperimentRunUseCase();
-  const executeRun = new ExecuteRepositoryExperimentRunUseCase();
+  const executeRun = new ExecuteRepositoryExperimentRunV2UseCase();
 
   app.get("/", (c) => {
     return c.json({ repositories: listRegisteredExperimentRepositories() });
@@ -124,7 +124,8 @@ export function createRepositoryExperimentRoutes() {
         void executeRun.execute({
           repository,
           run,
-          compareVersions: useCases.compareVersions,
+          listDatasets: (projectId) => useCases.listDatasets.execute(projectId),
+          getDataset: (datasetId) => useCases.getDataset.execute(datasetId),
         });
         return c.json({ run }, 202);
       } catch (err) {

@@ -474,7 +474,7 @@ async function isHealthy(url: string): Promise<boolean> {
   }
 }
 
-function validateExperimentResult(input: unknown): RepositoryExperimentResult {
+export function validateExperimentResult(input: unknown): RepositoryExperimentResult {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("RESULT_PATH JSON must be an object");
   }
@@ -493,11 +493,20 @@ function validateExperimentResult(input: unknown): RepositoryExperimentResult {
     if (typeof id !== "string" || !id.trim()) {
       throw new Error(`RESULT_PATH cases[${index}] is missing id`);
     }
+    const tokens = (item as Record<string, unknown>)["tokens"];
+    if (tokens && typeof tokens === "object" && !Array.isArray(tokens)) {
+      const source = (tokens as Record<string, unknown>)["source"];
+      if (!["provider", "estimated", "missing"].includes(String(source))) {
+        throw new Error(
+          `RESULT_PATH cases[${index}].tokens.source is invalid`,
+        );
+      }
+    }
   }
   return input as RepositoryExperimentResult;
 }
 
-function compareExperimentResults(input: {
+export function compareExperimentResults(input: {
   experiment: RepositoryExperimentDefinition;
   baseline: RepositoryExperimentResult;
   candidate: RepositoryExperimentResult;
@@ -517,6 +526,9 @@ function compareExperimentResults(input: {
   ].filter((item, index, all) => item && all.indexOf(item) === index);
   const baselinePrimary = metricValue(input.baseline, metricName);
   const candidatePrimary = metricValue(input.candidate, metricName);
+  const usageSourcesCompatible =
+    !isTokenMetric(metricName) ||
+    tokenUsageSource(input.baseline) === tokenUsageSource(input.candidate);
   const primaryDelta =
     baselinePrimary !== null && candidatePrimary !== null
       ? candidatePrimary - baselinePrimary
@@ -528,7 +540,9 @@ function compareExperimentResults(input: {
     baseline: input.baseline,
     candidate: input.candidate,
   });
-  const guardrailsPass = guardrails.every((guardrail) => guardrail.passed);
+  const guardrailsPass =
+    usageSourcesCompatible &&
+    guardrails.every((guardrail) => guardrail.passed);
   const winner = winnerFor({
     direction,
     baseline: baselinePrimary,
@@ -538,7 +552,10 @@ function compareExperimentResults(input: {
 
   const comparison: RepositoryExperimentComparison = {
     winner,
-    valid: guardrailsPass && baselinePrimary !== null && candidatePrimary !== null,
+    valid:
+      guardrailsPass &&
+      baselinePrimary !== null &&
+      candidatePrimary !== null,
     primaryMetric: {
       name: metricName,
       direction,
@@ -573,10 +590,33 @@ function compareExperimentResults(input: {
       candidate: candidatePrimary,
       guardrailsPass,
       failedGuardrails: guardrails.filter((guardrail) => !guardrail.passed),
-    }),
+    }) +
+      (usageSourcesCompatible
+        ? ""
+        : " Token usage sources differ between variants."),
   };
 
   return { comparison, caseComparisons, guardrails };
+}
+
+function isTokenMetric(metric: string): boolean {
+  return /token/i.test(metric);
+}
+
+function tokenUsageSource(
+  result: RepositoryExperimentResult,
+): string | null {
+  const sources = new Set(
+    result.cases
+      .map((item) => item.tokens?.source)
+      .filter(
+        (
+          source,
+        ): source is "provider" | "estimated" | "missing" =>
+          Boolean(source),
+      ),
+  );
+  return sources.size === 1 ? [...sources][0]! : null;
 }
 
 function metricValue(result: RepositoryExperimentResult, metric: string): number | null {

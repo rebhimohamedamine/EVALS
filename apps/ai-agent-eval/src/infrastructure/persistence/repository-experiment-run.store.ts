@@ -7,6 +7,7 @@ import type {
   RepositoryExperimentGuardrailResult,
   RepositoryExperimentResult,
   RepositoryExperimentRun,
+  RepositoryExperimentRunManifest,
   RepositoryExperimentRunVariant,
 } from "../../domain/repository-experiments";
 import { getDataDir, readCollection } from "./json-file-store";
@@ -50,6 +51,36 @@ export function getRepositoryExperimentResultPath(
   return join(variantDir(runId, variantId), "result.json");
 }
 
+export function getRepositoryExperimentRepetitionResultPath(
+  runId: string,
+  variantId: string,
+  repetition: number,
+): string {
+  return join(
+    variantDir(runId, variantId),
+    "repetitions",
+    String(repetition),
+    "result.json",
+  );
+}
+
+export function getRepositoryExperimentRawDir(
+  runId: string,
+  variantId: string,
+  repetition: number,
+): string {
+  return join(
+    variantDir(runId, variantId),
+    "repetitions",
+    String(repetition),
+    "raw",
+  );
+}
+
+export function getRepositoryExperimentDatasetSnapshotPath(runId: string): string {
+  return join(runDir(runId), "dataset.snapshot.json");
+}
+
 export async function saveRepositoryExperimentRun(
   run: RepositoryExperimentRun,
 ): Promise<void> {
@@ -66,6 +97,9 @@ export async function saveRepositoryExperimentRun(
   }
   if (run.guardrailResults) {
     await saveRepositoryExperimentGuardrails(run.id, run.guardrailResults);
+  }
+  if (run.manifest) {
+    await saveRepositoryExperimentManifest(run.id, run.manifest);
   }
 }
 
@@ -85,6 +119,34 @@ export async function saveRepositoryExperimentVariantResult(
   result: RepositoryExperimentResult,
 ): Promise<void> {
   await writeJson(getRepositoryExperimentResultPath(runId, variantId), result);
+}
+
+export async function saveRepositoryExperimentRepetitionResult(
+  runId: string,
+  variantId: string,
+  repetition: number,
+  result: RepositoryExperimentResult,
+): Promise<void> {
+  await writeJson(
+    getRepositoryExperimentRepetitionResultPath(runId, variantId, repetition),
+    result,
+  );
+}
+
+export async function saveRepositoryExperimentManifest(
+  runId: string,
+  manifest: RepositoryExperimentRunManifest,
+): Promise<void> {
+  await writeJson(join(runDir(runId), "manifest.json"), manifest);
+}
+
+export async function saveRepositoryExperimentDatasetSnapshot(
+  runId: string,
+  snapshot: unknown,
+): Promise<string> {
+  const path = getRepositoryExperimentDatasetSnapshotPath(runId);
+  await writeJson(path, snapshot);
+  return path;
 }
 
 export async function saveRepositoryExperimentComparison(
@@ -199,5 +261,14 @@ async function readRunFromFolder(runId: string): Promise<RepositoryExperimentRun
       (await readJson<RepositoryExperimentGuardrailResult[]>(
         join(runDir(run.id), "guardrails.json"),
       )) ?? run.guardrailResults,
+    manifest:
+      (await readJson<RepositoryExperimentRunManifest>(
+        join(runDir(run.id), "manifest.json"),
+      )) ?? run.manifest,
+    datasetSnapshotPath:
+      run.datasetSnapshotPath ??
+      (existsSync(getRepositoryExperimentDatasetSnapshotPath(run.id))
+        ? getRepositoryExperimentDatasetSnapshotPath(run.id)
+        : null),
   };
 }

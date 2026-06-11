@@ -53,6 +53,27 @@ export type ExperimentMetricConfig = {
   secondary?: string[];
 };
 
+export type ExperimentDatasetDefinition = {
+  name: string;
+  snapshot?: boolean;
+};
+
+export type ExperimentRuntimeDefinition = {
+  isolation: "process";
+  prepare?: ExperimentCommandDefinition;
+  server: ExperimentServerDefinition;
+};
+
+export type ExperimentAdapterDefinition = ExperimentCommandDefinition & {
+  id: string;
+  parserVersion?: string;
+};
+
+export type ExperimentExecutionDefinition = {
+  repetitions?: number;
+  caseConcurrency?: number;
+};
+
 export type ExperimentGuardrailConfig = Record<
   string,
   { maxDrop?: number; maxIncrease?: number; maxIncreasePct?: number }
@@ -70,17 +91,26 @@ export type GitCompareExperimentInput = {
   name?: string;
   repositoryId?: string;
   datasetId?: string;
-  dataset?: string;
+  dataset?: string | ExperimentDatasetDefinition;
+  model?: string;
   /** @deprecated Use dataset. */
   suite?: string;
-  before: GitCompareEndpoint;
-  after: GitCompareEndpoint;
-  optimize: string;
+  before?: GitCompareEndpoint;
+  after?: GitCompareEndpoint;
+  variants?: {
+    baseline: GitCompareEndpoint;
+    candidate: GitCompareEndpoint;
+  };
+  optimize?: string;
   metrics?: string[];
+  metricConfig?: ExperimentMetricConfig;
   guardrails?: string[] | ExperimentGuardrailConfig;
   prepare?: ExperimentCommandDefinition;
   server?: ExperimentServerDefinition;
   eval?: ExperimentCommandDefinition;
+  runtime?: ExperimentRuntimeDefinition;
+  adapter?: ExperimentAdapterDefinition;
+  execution?: ExperimentExecutionDefinition;
   slices?: string[];
 };
 
@@ -91,6 +121,8 @@ export type ExperimentDefinition = {
   repositoryId?: string;
   datasetId?: string;
   datasetName: string;
+  dataset: ExperimentDatasetDefinition;
+  model?: string;
   /** @deprecated Use datasetName. */
   suiteId?: string;
   baselineVariantId: "before";
@@ -103,6 +135,9 @@ export type ExperimentDefinition = {
   server?: ExperimentServerDefinition;
   eval?: ExperimentCommandDefinition;
   metricConfig?: ExperimentMetricConfig;
+  runtime?: ExperimentRuntimeDefinition;
+  adapter?: ExperimentAdapterDefinition;
+  execution: Required<ExperimentExecutionDefinition>;
   slices: string[];
 };
 
@@ -194,6 +229,9 @@ export function defineSuiteRegistry(
 }
 
 function isDirectExperimentRun(): boolean {
+  if (process.env["RESULT_PATH"] || process.env["EXPERIMENT_PROBE_ONLY"]) {
+    return false;
+  }
   const entrypoint = process.argv[1] ?? "";
   return /\.experiment\.ts$/i.test(entrypoint);
 }
@@ -301,10 +339,58 @@ function printExperimentRun(run: Record<string, any>): void {
 
 export const experiment = {
   gitCompare(input: GitCompareExperimentInput): ExperimentDefinition {
-    const datasetName = input.dataset ?? input.suite;
+    const datasetDefinition =
+      typeof input.dataset === "string"
+        ? { name: input.dataset, snapshot: true }
+        : input.dataset ??
+          (input.suite ? { name: input.suite, snapshot: true } : undefined);
+    const datasetName = datasetDefinition?.name;
     if (!datasetName) {
       throw new Error("experiment.gitCompare requires dataset");
     }
+    const baseline = input.variants?.baseline ?? input.before;
+    const candidate = input.variants?.candidate ?? input.after;
+    if (!baseline || !candidate) {
+      throw new Error(
+        "experiment.gitCompare requires variants.baseline/candidate or before/after",
+      );
+    }
+    const metricConfig =
+      input.metricConfig ??
+      (input.optimize
+        ? {
+            primary: input.optimize,
+            optimize:
+              metricDirection(input.optimize) === "lower_is_better"
+                ? "lower" as const
+                : "higher" as const,
+            secondary: input.metrics?.filter(
+              (metric) => metric !== input.optimize,
+            ),
+          }
+        : undefined);
+    if (!metricConfig) {
+      throw new Error(
+        "experiment.gitCompare requires metrics.primary or optimize",
+      );
+    }
+    const runtime =
+      input.runtime ??
+      (input.server
+        ? {
+            isolation: "process" as const,
+            ...(input.prepare ? { prepare: input.prepare } : {}),
+            server: input.server,
+          }
+        : undefined);
+    const adapter =
+      input.adapter ??
+      (input.eval
+        ? {
+            id: "legacy-command",
+            ...input.eval,
+          }
+        : undefined);
 
     const definition: ExperimentDefinition = {
       id: input.id,
@@ -313,17 +399,27 @@ export const experiment = {
       ...(input.repositoryId ? { repositoryId: input.repositoryId } : {}),
       datasetId: input.datasetId ?? datasetName,
       datasetName,
+      dataset: {
+        name: datasetName,
+        snapshot: datasetDefinition.snapshot ?? true,
+      },
+      ...(input.model ? { model: input.model } : {}),
       ...(input.suite ? { suiteId: input.suite } : {}),
       baselineVariantId: "before",
       variants: [
-        normalizeEndpoint("before", input.before),
-        normalizeEndpoint("after", input.after),
+        normalizeEndpoint("before", baseline),
+        normalizeEndpoint("after", candidate),
       ],
       primaryMetric: {
-        name: input.optimize,
-        direction: metricDirection(input.optimize),
+        name: metricConfig.primary,
+        direction: metricDirection(metricConfig.primary),
       },
-      metrics: input.metrics ?? ["avg_score", "success_rate", input.optimize],
+      metrics:
+        input.metrics ??
+        [
+          metricConfig.primary,
+          ...(metricConfig.secondary ?? []),
+        ],
       guardrails: normalizeGuardrails(input.guardrails),
       ...(
         input.guardrails && !Array.isArray(input.guardrails)
@@ -333,11 +429,13 @@ export const experiment = {
       ...(input.prepare ? { prepare: input.prepare } : {}),
       ...(input.server ? { server: input.server } : {}),
       ...(input.eval ? { eval: input.eval } : {}),
-      metricConfig: {
-        primary: input.optimize,
-        optimize: metricDirection(input.optimize) === "lower_is_better" ? "lower" : "higher",
-        secondary: input.metrics?.filter((metric) => metric !== input.optimize),
+      ...(runtime ? { runtime } : {}),
+      ...(adapter ? { adapter } : {}),
+      execution: {
+        repetitions: Math.max(1, input.execution?.repetitions ?? 1),
+        caseConcurrency: Math.max(1, input.execution?.caseConcurrency ?? 1),
       },
+      metricConfig,
       slices: input.slices ?? [],
     };
 

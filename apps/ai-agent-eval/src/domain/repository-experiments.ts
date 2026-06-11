@@ -26,6 +26,34 @@ export type RepositoryExperimentMetricConfig = {
   secondary?: string[];
 };
 
+export type RepositoryExperimentDataset = {
+  name: string;
+  snapshot: boolean;
+};
+
+export type RepositoryExperimentRuntime = {
+  isolation: "process";
+  prepare?: RepositoryExperimentCommand;
+  server: RepositoryExperimentServer;
+};
+
+export type RepositoryExperimentAdapter = RepositoryExperimentCommand & {
+  id: string;
+  parserVersion?: string;
+};
+
+export type RepositoryExperimentExecution = {
+  repetitions: number;
+  caseConcurrency: number;
+};
+
+export type RepositoryExperimentTokenUsage = {
+  prompt: number | null;
+  completion: number | null;
+  total: number | null;
+  source: "provider" | "estimated" | "missing";
+};
+
 export type RepositoryExperimentGuardrailConfig = Record<
   string,
   {
@@ -43,9 +71,9 @@ export type RepositoryExperimentResult = {
     successRate?: number;
     avgScore?: number;
     latencyMsAvg?: number;
-    promptTokens?: number;
-    completionTokens?: number;
-    totalTokens?: number;
+    promptTokens?: number | null;
+    completionTokens?: number | null;
+    totalTokens?: number | null;
     costUsd?: number;
   };
   cases: Array<{
@@ -56,13 +84,12 @@ export type RepositoryExperimentResult = {
     score?: number;
     passed?: boolean;
     latencyMs?: number;
-    tokens?: {
-      prompt?: number;
-      completion?: number;
-      total?: number;
-    };
+    tokens?: RepositoryExperimentTokenUsage;
     costUsd?: number;
+    error?: string;
     errorMessage?: string;
+    artifacts?: Record<string, unknown>;
+    rawResponsePath?: string;
     metadata?: Record<string, unknown>;
   }>;
 };
@@ -124,6 +151,8 @@ export type RepositoryExperimentDefinition = {
   repositoryId?: string;
   datasetId?: string;
   datasetName: string;
+  dataset: RepositoryExperimentDataset;
+  model?: string;
   /** @deprecated Use datasetName. */
   suiteId?: string;
   baselineVariantId: string;
@@ -143,6 +172,9 @@ export type RepositoryExperimentDefinition = {
   server?: RepositoryExperimentServer;
   eval?: RepositoryExperimentCommand;
   metricConfig?: RepositoryExperimentMetricConfig;
+  runtime?: RepositoryExperimentRuntime;
+  adapter?: RepositoryExperimentAdapter;
+  execution: RepositoryExperimentExecution;
   slices: string[];
 };
 
@@ -207,6 +239,7 @@ export type RepositoryExperimentRunVariant = {
   exitCode: number | null;
   resultPath?: string | null;
   result?: RepositoryExperimentResult | null;
+  repetitionResults?: RepositoryExperimentResult[];
   startedAt: string | null;
   completedAt: string | null;
   status: RepositoryExperimentRunStatus;
@@ -220,6 +253,7 @@ export type RepositoryExperimentRun = {
   experimentId: string;
   datasetId: string;
   datasetName: string;
+  dataset: RepositoryExperimentDataset;
   /** @deprecated Use datasetName. */
   suiteId?: string;
   status: RepositoryExperimentRunStatus;
@@ -231,6 +265,11 @@ export type RepositoryExperimentRun = {
   server?: RepositoryExperimentServer;
   eval?: RepositoryExperimentCommand;
   metricConfig?: RepositoryExperimentMetricConfig;
+  runtime?: RepositoryExperimentRuntime;
+  adapter?: RepositoryExperimentAdapter;
+  execution: RepositoryExperimentExecution;
+  manifest?: RepositoryExperimentRunManifest | null;
+  datasetSnapshotPath?: string | null;
   variants: RepositoryExperimentRunVariant[];
   model: string | null;
   keepWorktrees: boolean;
@@ -241,4 +280,42 @@ export type RepositoryExperimentRun = {
   startedAt: string | null;
   completedAt: string | null;
   errorMessage: string | null;
+};
+
+export type RepositoryExperimentRunManifest = {
+  schemaVersion: 1;
+  trustedLocalExecution: true;
+  repositoryId: string;
+  experimentId: string;
+  harnessSha: string | null;
+  dataset: {
+    id: string;
+    name: string;
+    versionId: string | null;
+    contentHash: string;
+    snapshotPath: string;
+    rowCount: number;
+  };
+  adapter: {
+    id: string;
+    parserVersion: string | null;
+  };
+  model: string | null;
+  execution: RepositoryExperimentExecution;
+  runtime: {
+    isolation: "process";
+    platform: NodeJS.Platform;
+    arch: string;
+    node: string;
+    bun: string | null;
+  };
+  variants: Array<{
+    id: string;
+    gitRef: string;
+    gitSha: string;
+    lockfileHash: string | null;
+    packageManager: string | null;
+  }>;
+  environment: Record<string, string>;
+  createdAt: string;
 };
