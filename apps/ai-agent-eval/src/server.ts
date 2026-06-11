@@ -10,6 +10,7 @@ import { createInteractionIngestRoutes } from "./infrastructure/http/interaction
 import { createPromptStudioRoutes } from "./infrastructure/http/prompt-studio.controller";
 import { createRepositoryExperimentRoutes } from "./infrastructure/http/repository-experiments.controller";
 import { createLLMJudgeIntegrationRoutes } from "./infrastructure/http/llm-judge-integrations.controller";
+import { createAlertRoutes } from "./infrastructure/http/alerts.controller";
 import {
   createAnnotationRoutes,
   createTraceAnnotationRoutes,
@@ -203,6 +204,9 @@ export function createApp() {
 
   // Repository-scoped experiment definitions and suite registries
   app.route("/repositories", createRepositoryExperimentRoutes());
+
+  // Project-scoped alert rule configuration. Delivery channels are added later.
+  app.route("/alerts", createAlertRoutes(observabilityMetricStore));
 
   return app;
 }

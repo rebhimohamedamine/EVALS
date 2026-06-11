@@ -57,6 +57,7 @@ const COLLECTION_PATHS: Record<string, string> = {
   "llm-judge-integrations.json": "llm-judge/integrations.json",
   "llm-metric-evaluation-runs.json": "llm-judge/runs.json",
   "observability-metric-results.json": "observability/metric-results.json",
+  "alert-rules.json": "alerts/rules.json",
 };
 
 const COLLECTIONS_WITHOUT_BACKUPS = new Set([
