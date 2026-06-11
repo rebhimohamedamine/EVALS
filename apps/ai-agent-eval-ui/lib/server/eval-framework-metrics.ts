@@ -53,6 +53,7 @@ type RubricInfo = {
   taskType: string;
   metrics: string[];
   promptSystem: string | null;
+  runtimeInputs: string[];
 };
 
 type EvalFrameworkFiles = {
@@ -72,6 +73,56 @@ type MetricDraft = {
   prompt: string | null;
   rubric: string | null;
   updatedAt: string | null;
+  requiredInputs: string[];
+  scoringMethod: string;
+};
+
+const RUNTIME_INPUTS_BY_TASK_TYPE: Record<string, string[]> = {
+  code_help: ["User message", "Assistant answer", "Up to 5 tool calls"],
+  doc_search: ["User message", "Assistant answer"],
+  summary: ["User message", "Assistant summary", "Source text snippet"],
+  graph_generation: ["User message", "Assistant graph output"],
+  span_evaluation: [
+    "User message",
+    "Assistant output",
+    "Expected output",
+    "Tool calls and errors",
+    "Context used",
+    "Schema",
+  ],
+  trace_evaluation: [
+    "User message",
+    "Assistant output",
+    "Expected output",
+    "Failure mode",
+    "Tool call sequence",
+    "Reasoning chain",
+    "Execution steps",
+  ],
+  session_evaluation: [
+    "Conversation history",
+    "Prior corrections",
+    "Trace outputs",
+    "Failures",
+    "Span and tool evidence",
+  ],
+};
+
+const REQUIRED_INPUTS_BY_METRIC: Record<string, string[]> = {
+  sql_exact_match: ["Predicted SQL", "Golden SQL"],
+  sql_normalized_match: ["Predicted SQL", "Golden SQL"],
+  sql_syntax_valid: ["Predicted SQL"],
+  sql_columns_match: ["Predicted SQL", "Golden SQL"],
+  valid_sql_rate: ["Predicted SQL", "Datasource path"],
+  execution_accuracy: ["Predicted SQL", "Golden SQL", "Datasource path"],
+  chart_svg_valid: ["Generated chart or SVG"],
+  chart_type_match: ["Generated chart", "Golden chart"],
+  chart_svg_similarity: ["Generated SVG", "Golden SVG"],
+  chart_data_present: ["Generated chart or SVG"],
+  tool_called: ["Observed tool calls", "Expected tool"],
+  tool_args_exact: ["Observed tool arguments", "Expected arguments"],
+  tool_args_similarity: ["Observed tool arguments", "Expected arguments"],
+  tool_sequence_correct: ["Observed tool sequence", "Expected sequence"],
 };
 
 function getEvalFrameworkRoot() {
@@ -117,7 +168,7 @@ function uniqueStrings(values: string[]) {
 }
 
 function extractTemplateLiteral(source: string, constantName: string) {
-  const regex = new RegExp(`const\\s+${constantName}\\s*=\\s*\\\`([\\\\s\\\\S]*?)\\\`;`);
+  const regex = new RegExp(`const\\s+${constantName}\\s*=\\s*\`([\\s\\S]*?)\`;`);
   const match = regex.exec(source);
   return match?.[1]?.trim() ?? null;
 }
@@ -151,6 +202,7 @@ function extractInteractionRubric(source: string, rubricKey: string, promptSyste
     taskType: match[3],
     metrics: extractMetricsFromBlock(match[4]),
     promptSystem,
+    runtimeInputs: RUNTIME_INPUTS_BY_TASK_TYPE[match[3]] ?? [],
   };
 }
 
@@ -169,6 +221,7 @@ function extractCompositeRubric(source: string, constName: string, promptSystem:
     taskType: match[3],
     metrics: extractMetricsFromBlock(match[4]),
     promptSystem,
+    runtimeInputs: RUNTIME_INPUTS_BY_TASK_TYPE[match[3]] ?? [],
   };
 }
 
@@ -177,27 +230,15 @@ function buildPromptText(metricName: string, rubrics: RubricInfo[], rubricSource
     return null;
   }
 
-  const promptSections: string[] = [];
-  const systemPrompt = rubrics.find((rubric) => rubric.promptSystem)?.promptSystem ?? null;
-  if (systemPrompt) {
-    promptSections.push(systemPrompt);
-  }
-
   const criteriaConstant = METRIC_CRITERIA_CONSTANTS[metricName];
   if (criteriaConstant) {
     const criteria = extractTemplateLiteral(rubricSource, criteriaConstant);
     if (criteria) {
-      promptSections.push(criteria);
+      return criteria;
     }
   }
 
-  promptSections.push(
-    `Metric name: ${metricName}`,
-    `Rubric task types: ${uniqueStrings(rubrics.map((rubric) => rubric.taskType)).join(", ")}`,
-    "The eval framework builds the user-facing prompt dynamically from trace, span, session, or interaction evidence.",
-  );
-
-  return promptSections.join("\n\n").trim();
+  return "This metric uses the shared judge instructions for its rubric. The final prompt is assembled from runtime evidence rather than saved as a static metric prompt.";
 }
 
 function buildRubricText(metricName: string, rubrics: RubricInfo[], rubricSource: string) {
@@ -220,6 +261,32 @@ function buildRubricText(metricName: string, rubrics: RubricInfo[], rubricSource
   return [rubricSummaries.join("\n\n"), criteria ? `Criteria:\n${criteria}` : null]
     .filter((value): value is string => Boolean(value && value.trim().length > 0))
     .join("\n\n");
+}
+
+function requiredInputs(metricName: string, level: string, rubrics: RubricInfo[]) {
+  const explicit = REQUIRED_INPUTS_BY_METRIC[metricName];
+  if (explicit) return explicit;
+  if (rubrics.length > 0) {
+    return uniqueStrings(rubrics.flatMap((rubric) => rubric.runtimeInputs));
+  }
+  if (level === "Session") return ["Session evidence"];
+  if (level === "Trace") return ["Trace evidence"];
+  if (level === "Span") return ["Span evidence"];
+  return ["Agent output", "Golden output or expected behavior"];
+}
+
+function scoringMethod(metricName: string, type: string, rubrics: RubricInfo[]) {
+  if (type === "LLM") {
+    const rubricIds = uniqueStrings(rubrics.map((rubric) => `${rubric.id} v${rubric.version}`));
+    return `LLM judge scores the metric from 0.0 to 1.0 using ${rubricIds.join(", ")}.`;
+  }
+  if (metricName === "execution_accuracy") {
+    return "Executes predicted and golden read-only SQL, normalizes their result sets, then compares rows.";
+  }
+  if (metricName === "valid_sql_rate") {
+    return "Executes the predicted read-only SQL against the configured datasource; successful execution scores 1.";
+  }
+  return "Computed deterministically by the evaluation engine from the available artifacts and evidence.";
 }
 
 async function getUpdatedAt(paths: string[]) {
@@ -285,6 +352,8 @@ async function buildMetricCatalog(): Promise<DashboardMetricItem[]> {
         prompt: buildPromptText(metricName, relatedRubrics, files.rubricSource),
         rubric: buildRubricText(metricName, relatedRubrics, files.rubricSource),
         updatedAt,
+        requiredInputs: requiredInputs(metricName, definition.level, relatedRubrics),
+        scoringMethod: scoringMethod(metricName, type, relatedRubrics),
       });
     }
   }
@@ -306,6 +375,8 @@ async function buildMetricCatalog(): Promise<DashboardMetricItem[]> {
         prompt: buildPromptText(metricName, relatedRubrics, files.rubricSource),
         rubric: buildRubricText(metricName, relatedRubrics, files.rubricSource),
         updatedAt,
+        requiredInputs: requiredInputs(metricName, rubric.taskType, relatedRubrics),
+        scoringMethod: scoringMethod(metricName, "LLM", relatedRubrics),
       });
     }
   }
@@ -327,6 +398,22 @@ async function buildMetricCatalog(): Promise<DashboardMetricItem[]> {
       model: draft.type === "LLM" ? "Judge LLM" : null,
       judgeCount: draft.type === "LLM" ? 1 : null,
       stepByStepReasoning: draft.type === "LLM" ? true : null,
+      definitionSource:
+        draft.type === "LLM"
+          ? "apps/ai-agent-eval/src/rubrics/index.ts"
+          : "apps/ai-agent-eval/src/domain/evaluation.ts and application/metric-router.ts",
+      selectionStorage:
+        "Evaluator node config.metrics in data/pipelines/pipelines.json; copied to eval_runs.metrics when an evaluation starts.",
+      requiredInputs: draft.requiredInputs,
+      scoringMethod: draft.scoringMethod,
+      passCondition: draft.type === "System" && /(_ms|count|cost|mode)$/i.test(draft.id)
+        ? "Reported as a measurement or classification."
+        : "Score passes when it is at least 0.8.",
+      rubricId: rubricsByMetric.get(draft.id)?.[0]?.id ?? null,
+      rubricVersion: rubricsByMetric.get(draft.id)?.[0]?.version ?? null,
+      runtimeInputs: uniqueStrings(
+        (rubricsByMetric.get(draft.id) ?? []).flatMap((rubric) => rubric.runtimeInputs),
+      ),
     }))
     .sort((left, right) => left.name.localeCompare(right.name));
 }

@@ -471,6 +471,24 @@ function normalizeMetricItem(value: unknown, index: number): DashboardMetricItem
           "config.stepByStepReasoning",
         ]),
       ) ?? null,
+    definitionSource:
+      coerceString(getFirstMatchingValue(value, ["definitionSource", "definition_source", "source"])) ?? null,
+    selectionStorage:
+      coerceString(getFirstMatchingValue(value, ["selectionStorage", "selection_storage", "storage"])) ?? null,
+    requiredInputs: coerceStringArray(
+      getFirstMatchingValue(value, ["requiredInputs", "required_inputs", "requires"]),
+    ),
+    scoringMethod:
+      coerceString(getFirstMatchingValue(value, ["scoringMethod", "scoring_method", "implementation"])) ?? null,
+    passCondition:
+      coerceString(getFirstMatchingValue(value, ["passCondition", "pass_condition", "threshold"])) ?? null,
+    rubricId:
+      coerceString(getFirstMatchingValue(value, ["rubricId", "rubric_id", "rubric.id"])) ?? null,
+    rubricVersion:
+      coerceString(getFirstMatchingValue(value, ["rubricVersion", "rubric_version", "rubric.version"])) ?? null,
+    runtimeInputs: coerceStringArray(
+      getFirstMatchingValue(value, ["runtimeInputs", "runtime_inputs", "evidence"]),
+    ),
   };
 }
 

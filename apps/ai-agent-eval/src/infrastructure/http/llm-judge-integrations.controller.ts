@@ -135,8 +135,8 @@ async function resolveIntegration(
   const row = integrationId
     ? await store.getStored(integrationId)
     : await store.defaultForProject(projectId);
-  if (!row || row.projectId !== projectId || !row.enabled) {
-    throw new Error("No enabled LLM judge integration is configured for this project.");
+  if (!row || !row.enabled) {
+    throw new Error("No enabled LLM judge integration is configured.");
   }
   return {
     row,
@@ -297,9 +297,7 @@ export function createLLMJudgeIntegrationRoutes(
   const app = new Hono();
 
   app.get("/integrations", async (c) => {
-    const projectId = c.req.query("projectId");
-    if (!projectId) return c.json({ error: "projectId is required." }, 400);
-    return c.json({ integrations: await store.list(projectId) });
+    return c.json({ integrations: await store.list() });
   });
 
   app.post("/integrations", zValidator("json", integrationSchema), async (c) => {

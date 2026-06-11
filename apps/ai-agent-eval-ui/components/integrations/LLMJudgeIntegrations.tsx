@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Image from "next/image";
 import { CheckCircle2, Plus, RefreshCw, Save, Trash2, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,14 +18,19 @@ import {
 } from "@/lib/api/evaluation";
 import { cn } from "@/lib/utils";
 
-const PROVIDERS: Array<{ value: LLMJudgeProvider; label: string }> = [
-  { value: "openai", label: "OpenAI" },
-  { value: "anthropic", label: "Anthropic" },
-  { value: "gemini", label: "Gemini API" },
-  { value: "vertex", label: "Gemini Enterprise / Vertex AI" },
-  { value: "azure_openai", label: "Azure OpenAI" },
-  { value: "ollama", label: "Ollama Cloud / Local" },
-  { value: "openai_compatible", label: "OpenAI-compatible" },
+const PROVIDERS: Array<{
+  value: LLMJudgeProvider;
+  label: string;
+  description: string;
+  logo: string;
+}> = [
+  { value: "openai", label: "OpenAI", description: "GPT models", logo: "/providers/openai.svg" },
+  { value: "anthropic", label: "Anthropic", description: "Claude models", logo: "/providers/anthropic.svg" },
+  { value: "gemini", label: "Gemini", description: "Google AI API", logo: "/providers/gemini.svg" },
+  { value: "vertex", label: "Vertex AI", description: "Google Cloud", logo: "/providers/vertex.svg" },
+  { value: "azure_openai", label: "Azure OpenAI", description: "Azure deployments", logo: "/providers/azure.svg" },
+  { value: "ollama", label: "Ollama", description: "Cloud or local", logo: "/providers/ollama.svg" },
+  { value: "openai_compatible", label: "Compatible", description: "Custom endpoint", logo: "/providers/compatible.svg" },
 ];
 
 function emptyForm(projectId: string) {
@@ -74,9 +80,13 @@ function formFromIntegration(projectId: string, integration?: LLMJudgeIntegratio
 export function LLMJudgeIntegrations({
   projectId,
   initialIntegrations,
+  compact = false,
+  onIntegrationsChange,
 }: {
   projectId: string;
   initialIntegrations: LLMJudgeIntegration[];
+  compact?: boolean;
+  onIntegrationsChange?: (integrations: LLMJudgeIntegration[]) => void;
 }) {
   const [integrations, setIntegrations] = useState(initialIntegrations);
   const [selectedId, setSelectedId] = useState(initialIntegrations[0]?.id ?? "");
@@ -105,6 +115,7 @@ export function LLMJudgeIntegrations({
   async function refresh() {
     const rows = await fetchLLMJudgeIntegrations(projectId);
     setIntegrations(rows);
+    onIntegrationsChange?.(rows);
     const next = rows.find((row) => row.id === selectedId) ?? rows[0];
     select(next);
   }
@@ -183,54 +194,105 @@ export function LLMJudgeIntegrations({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium uppercase tracking-wide text-violet-600">LLM Judge</p>
-          <h1 className="mt-1 text-2xl font-semibold text-gray-950">LLM Integrations</h1>
-          <p className="mt-2 max-w-2xl text-sm text-gray-600">
-            Add a provider to enable faithfulness, relevance, planning, satisfaction, consistency,
-            and other LLM-judged metrics.
-          </p>
+    <div className={compact ? "space-y-4" : "space-y-6"}>
+      {compact ? null : (
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium uppercase tracking-wide text-violet-600">LLM Judge</p>
+            <h1 className="mt-1 text-2xl font-semibold text-gray-950">LLM Integrations</h1>
+            <p className="mt-2 max-w-2xl text-sm text-gray-600">
+              Add a provider to enable faithfulness, relevance, planning, satisfaction, consistency,
+              and other LLM-judged metrics.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => void refresh()}>
+              <RefreshCw className="mr-2 h-4 w-4" /> Refresh
+            </Button>
+            <Button variant="outline" onClick={() => select()}>
+              <Plus className="mr-2 h-4 w-4" /> New integration
+            </Button>
+          </div>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => void refresh()}>
-            <RefreshCw className="mr-2 h-4 w-4" /> Refresh
-          </Button>
-          <Button variant="outline" onClick={() => select()}>
-            <Plus className="mr-2 h-4 w-4" /> New integration
-          </Button>
-        </div>
-      </div>
+      )}
 
-      <div className="grid gap-6 xl:grid-cols-[320px_minmax(0,1fr)]">
+      <div className={cn("grid gap-6", compact ? "grid-cols-1" : "xl:grid-cols-[320px_minmax(0,1fr)]")}>
         <SectionCard title="Providers" description="Project judge configurations." bodyClassName="p-0 sm:p-0">
-          <div className="divide-y divide-gray-100">
-            {integrations.length === 0 ? (
-              <div className="p-5 text-sm text-gray-500">No LLM integrations configured.</div>
-            ) : (
-              integrations.map((integration) => (
+          <div className="p-4">
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
+              Choose a provider
+            </p>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+              {PROVIDERS.map((provider) => (
                 <button
-                  key={integration.id}
+                  key={provider.value}
                   type="button"
-                  onClick={() => select(integration)}
+                  onClick={() => update("provider", provider.value)}
                   className={cn(
-                    "w-full px-5 py-4 text-left hover:bg-gray-50",
-                    selectedId === integration.id && "bg-violet-50",
+                    "flex min-h-20 items-center gap-3 rounded-xl border bg-white p-3 text-left transition",
+                    form.provider === provider.value
+                      ? "border-violet-400 bg-violet-50 ring-2 ring-violet-100"
+                      : "border-gray-200 hover:border-gray-300 hover:bg-gray-50",
                   )}
                 >
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-gray-900">{integration.name}</span>
-                    {integration.isDefault ? (
-                      <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-700">Default</span>
-                    ) : null}
-                  </span>
-                  <span className="mt-1 block text-xs text-gray-500">
-                    {PROVIDERS.find((provider) => provider.value === integration.provider)?.label} · {integration.config.model}
+                  <Image
+                    src={provider.logo}
+                    alt=""
+                    width={36}
+                    height={36}
+                    className="h-9 w-9 shrink-0 rounded-lg"
+                  />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold text-gray-900">
+                      {provider.label}
+                    </span>
+                    <span className="block truncate text-xs text-gray-500">
+                      {provider.description}
+                    </span>
                   </span>
                 </button>
-              ))
-            )}
+              ))}
+            </div>
+
+            <div className="mt-5 flex items-center justify-between gap-3 border-t border-gray-100 pt-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                Saved connections
+              </p>
+              <Button size="sm" variant="outline" onClick={() => select()}>
+                <Plus className="mr-1.5 h-3.5 w-3.5" /> New
+              </Button>
+            </div>
+            <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+              {integrations.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-gray-200 px-3 py-2 text-sm text-gray-500">
+                  No integrations yet.
+                </div>
+              ) : (
+                integrations.map((integration) => (
+                  <button
+                    key={integration.id}
+                    type="button"
+                    onClick={() => select(integration)}
+                    className={cn(
+                      "min-w-48 rounded-lg border px-3 py-2 text-left transition",
+                      selectedId === integration.id
+                        ? "border-violet-300 bg-violet-50"
+                        : "border-gray-200 bg-white hover:bg-gray-50",
+                    )}
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-medium text-gray-900">{integration.name}</span>
+                      {integration.isDefault ? (
+                        <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-700">Default</span>
+                      ) : null}
+                    </span>
+                    <span className="mt-0.5 block truncate text-xs text-gray-500">
+                      {PROVIDERS.find((provider) => provider.value === integration.provider)?.label} · {integration.config.model}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
           </div>
         </SectionCard>
 

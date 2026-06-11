@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { DashboardMetricItem } from "@/types/observability";
@@ -12,13 +11,6 @@ interface MetricsTableProps {
   metrics: DashboardMetricItem[];
   allLevels: string[];
   allTypes: string[];
-}
-
-function getSelectedMetricParam(value: string | string[] | undefined) {
-  if (Array.isArray(value)) {
-    return value[0] ?? null;
-  }
-  return value ?? null;
 }
 
 function renderOwner(metric: DashboardMetricItem) {
@@ -123,7 +115,7 @@ export function MetricsTable({ metrics, allLevels, allTypes }: MetricsTableProps
         </label>
       </div>
 
-      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+      <section className="overflow-hidden border-y border-gray-200 bg-white">
         <Table className="min-w-[980px]">
             <TableHeader>
               <TableRow className="hover:bg-white">
@@ -184,26 +176,4 @@ export function MetricsTable({ metrics, allLevels, allTypes }: MetricsTableProps
         </section>
       </>
     );
-}
-
-function renderPromptBlock(title: string, value: string | null, emptyLabel: string) {
-  return (
-    <section className="rounded-xl border border-gray-200 bg-gray-50/80 p-4">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
-        <span className="text-xs font-medium uppercase tracking-wide text-gray-400">
-          {value ? "Available" : "Not provided"}
-        </span>
-      </div>
-      <div className="mt-3 max-h-[360px] overflow-auto rounded-lg border border-gray-200 bg-white p-4">
-        {value ? (
-          <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-6 text-gray-700">
-            {value}
-          </pre>
-        ) : (
-          <p className="text-sm text-gray-500">{emptyLabel}</p>
-        )}
-      </div>
-    </section>
-  );
 }

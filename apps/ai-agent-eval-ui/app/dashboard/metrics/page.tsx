@@ -1,6 +1,5 @@
-import { Badge } from "@/components/ui/badge";
-import { fetchDashboardMetricDetail, fetchDashboardMetrics } from "@/lib/api/dashboard";
-import { loadEvalFrameworkMetricById, loadEvalFrameworkMetrics } from "@/lib/server/eval-framework-metrics";
+import { fetchDashboardMetrics } from "@/lib/api/dashboard";
+import { loadEvalFrameworkMetrics } from "@/lib/server/eval-framework-metrics";
 import { DashboardMetricItem } from "@/types/observability";
 
 import { MetricsTable } from "@/components/dashboard/MetricsTable";
@@ -12,28 +11,6 @@ type MetricsPageProps = {
     type?: string | string[] | undefined;
   };
 };
-
-function mergeMetricDetails(base: DashboardMetricItem, detail: DashboardMetricItem | null) {
-  if (!detail) {
-    return base;
-  }
-
-  return {
-    ...base,
-    ...detail,
-    description: detail.description || base.description,
-    tags: detail.tags.length > 0 ? detail.tags : base.tags,
-    projectCount: detail.projectCount ?? base.projectCount,
-    owner: detail.owner ?? base.owner,
-    ownerInitials: detail.ownerInitials ?? base.ownerInitials,
-    updatedAt: detail.updatedAt ?? base.updatedAt,
-    prompt: detail.prompt ?? base.prompt,
-    rubric: detail.rubric ?? base.rubric,
-    model: detail.model ?? base.model,
-    judgeCount: detail.judgeCount ?? base.judgeCount,
-    stepByStepReasoning: detail.stepByStepReasoning ?? base.stepByStepReasoning,
-  };
-}
 
 export default async function MetricsPage({ searchParams }: MetricsPageProps) {
   let metrics: DashboardMetricItem[] = [];
@@ -55,33 +32,6 @@ export default async function MetricsPage({ searchParams }: MetricsPageProps) {
       }
     } else {
       loadError = message;
-    }
-  }
-
-  const requestedMetric = Array.isArray(searchParams?.metric)
-    ? searchParams.metric[0]
-    : searchParams?.metric ?? null;
-  const selectedMetricFromList =
-    metrics.find((metric) => metric.id === requestedMetric || metric.name === requestedMetric) ?? metrics[0] ?? null;
-
-  let selectedMetric = selectedMetricFromList;
-
-  if (
-    selectedMetric &&
-    (!selectedMetric.prompt || !selectedMetric.rubric || selectedMetric.description.length === 0)
-  ) {
-    try {
-      const detail = await fetchDashboardMetricDetail(selectedMetric.id);
-      selectedMetric = mergeMetricDetails(selectedMetric, detail);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-
-      if (/metrics endpoint was not found|404/i.test(message)) {
-        const detail = await loadEvalFrameworkMetricById(selectedMetric.id);
-        selectedMetric = mergeMetricDetails(selectedMetric, detail);
-      } else {
-        selectedMetric = selectedMetricFromList;
-      }
     }
   }
 
@@ -112,21 +62,21 @@ export default async function MetricsPage({ searchParams }: MetricsPageProps) {
   const filteredCount = filteredMetrics.length;
 
   return (
-    <div className="space-y-5">
-      <section className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+    <div className="space-y-6">
+      <header className="border-b border-gray-200 pb-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-xl font-semibold text-gray-900">Metrics</h1>
             <p className="mt-1 text-sm text-gray-600">
-              Browse metric definitions from the backend and inspect the prompt or rubric each one uses.
+              Browse the metrics available in Qwery Eval and inspect their read-only definitions.
             </p>
           </div>
-          <div className="inline-flex items-center rounded-full bg-gray-100 px-3 py-1 text-sm font-medium text-gray-700">
+          <p className="text-sm font-medium text-gray-500">
             {filteredCount} metric{filteredCount === 1 ? "" : "s"}
             {filteredCount !== metrics.length ? ` (${metrics.length} total)` : null}
-          </div>
+          </p>
         </div>
-      </section>
+      </header>
 
       {loadError ? (
         <section className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 shadow-sm">
@@ -138,7 +88,7 @@ export default async function MetricsPage({ searchParams }: MetricsPageProps) {
       ) : null}
 
       {!loadError && metrics.length === 0 ? (
-        <section className="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-600 shadow-sm">
+        <section className="border-y border-gray-200 py-8 text-sm text-gray-600">
           No metrics were returned by the backend.
         </section>
       ) : null}
