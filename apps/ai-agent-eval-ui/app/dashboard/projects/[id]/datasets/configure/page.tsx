@@ -195,7 +195,7 @@ export default function ConfigureDatasetColumnsPage() {
   if (!payload) {
     return (
       <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
-        <p className="text-sm text-gray-700">{error ?? "Loading selected logs..."}</p>
+        {error ? <p className="text-sm text-gray-700">{error}</p> : null}
         {error ? (
           <Button type="button" variant="outline" className="mt-4" onClick={() => router.back()}>
             <ArrowLeft className="mr-2 h-4 w-4" />

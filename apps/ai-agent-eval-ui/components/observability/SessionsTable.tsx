@@ -2,8 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Pagination } from "@/components/ui/pagination";
 import {
   Table,
   TableBody,
@@ -37,6 +36,7 @@ type SessionsTableProps = {
   metricColumns?: MetricResultColumn[];
   metricValues?: MetricResultValues;
   onSelectSession?: (row: SessionTableRow) => void;
+  expandCells?: boolean;
 };
 
 type SessionFilterColumn =
@@ -70,7 +70,18 @@ function formatLastActive(value: string) {
     return value;
   }
 
-  return new Date(parsed).toLocaleString();
+  const diffMinutes = Math.floor((Date.now() - parsed) / 60_000);
+  if (diffMinutes < 1) return "Just now";
+  if (diffMinutes < 60) return `${diffMinutes} min ago`;
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) return `${diffHours} hr ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 7) return `${diffDays} day${diffDays === 1 ? "" : "s"} ago`;
+  return new Date(parsed).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function compactId(value: string) {
+  return value.length > 13 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value;
 }
 
 function matchesFilter(rawValue: string, query: string) {
@@ -122,11 +133,21 @@ export function SessionsTable({
   metricColumns = [],
   metricValues = {},
   onSelectSession,
+  expandCells = false,
 }: SessionsTableProps) {
   const [pageIndex, setPageIndex] = useState(0);
   const [filterColumn, setFilterColumn] = useState<SessionFilterColumn>("all");
   const [filterQuery, setFilterQuery] = useState("");
   const hidden = useMemo(() => new Set(hiddenColumns), [hiddenColumns]);
+  const visibleMetricColumns = useMemo(
+    () =>
+      metricColumns.filter(
+        (metric) =>
+          metric.key !== "session_success" ||
+          rows.some((row) => metricValues[row.sessionId]?.[metric.key] !== undefined),
+      ),
+    [metricColumns, metricValues, rows],
+  );
 
   const filteredRows = useMemo(() => {
     return rows.filter((row) => {
@@ -176,44 +197,19 @@ export function SessionsTable({
     !hidden.has("duration"),
     !hidden.has("firstMessage"),
     !hidden.has("lastActive"),
-    ...metricColumns.map(() => true),
+    ...visibleMetricColumns.map(() => true),
   ].filter(Boolean).length;
 
   return (
-    <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
-      <div className="space-y-3 border-b border-gray-200 px-4 py-3 sm:px-5">
-        <div>
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">Sessions</h2>
-          <p className="text-xs text-gray-500">Each row is a conversation session.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={filterColumn}
-            onChange={(event) => setFilterColumn(event.target.value as SessionFilterColumn)}
-            className="h-9 min-w-[180px] rounded-md border border-gray-200 bg-white px-3 text-sm text-gray-700"
-          >
-            <option value="all">All columns</option>
-            <option value="sessionId">Session</option>
-            <option value="traces">Traces</option>
-            <option value="tokens">Tokens</option>
-            <option value="duration">Duration</option>
-            <option value="firstMessage">First message</option>
-            <option value="lastActive">Last active</option>
-          </select>
-          <Input
-            value={filterQuery}
-            onChange={(event) => setFilterQuery(event.target.value)}
-            placeholder="Filter and Search"
-            className="h-9 min-w-[220px] flex-1"
-          />
-        </div>
-      </div>
-
+    <section className="rounded-lg border border-gray-200/80 bg-white">
       <div className="overflow-x-auto">
-        <Table style={{ minWidth: 1180 + metricColumns.length * 150 }}>
+        <Table
+          className="[&_th]:normal-case [&_th]:text-[11px] [&_th]:font-medium [&_th]:tracking-normal [&_th]:text-gray-950/50"
+          style={{ minWidth: 1180 + visibleMetricColumns.length * 150 }}
+        >
           <TableHeader>
             <TableRow className="hover:bg-white">
-              <TableHead className="w-12">
+              <TableHead className="group w-12">
                 <input
                   type="checkbox"
                   checked={allPageRowsSelected}
@@ -222,7 +218,7 @@ export function SessionsTable({
                   }}
                   onChange={togglePage}
                   aria-label="Select all sessions on this page"
-                  className="h-4 w-4 rounded border-gray-300 accent-gray-900"
+                  className="h-4 w-4 rounded border-gray-300 opacity-0 accent-[#534AB7] transition-opacity group-hover:opacity-100 focus:opacity-100"
                 />
               </TableHead>
               {!hidden.has("sessionId") ? <TableHead>Session</TableHead> : null}
@@ -230,8 +226,8 @@ export function SessionsTable({
               {!hidden.has("tokens") ? <TableHead>Tokens</TableHead> : null}
               {!hidden.has("duration") ? <TableHead>Duration</TableHead> : null}
               {!hidden.has("firstMessage") ? <TableHead>First Message</TableHead> : null}
-              {!hidden.has("lastActive") ? <TableHead>Last Active</TableHead> : null}
-              {metricColumns.map((metric) => (
+              {!hidden.has("lastActive") ? <TableHead>Last active <span aria-hidden="true">↓</span></TableHead> : null}
+              {visibleMetricColumns.map((metric) => (
                 <TableHead key={metric.key}>{metric.label}</TableHead>
               ))}
             </TableRow>
@@ -242,7 +238,7 @@ export function SessionsTable({
               pageRows.map((row) => (
                 <TableRow
                   key={row.sessionId}
-                  className={selectedRowIds.has(row.sessionId) ? "cursor-pointer bg-gray-50" : "cursor-pointer"}
+                  className={`group h-11 cursor-pointer border-gray-200/30 hover:bg-gray-50/80 ${selectedRowIds.has(row.sessionId) ? "bg-gray-50" : ""}`}
                   onClick={() => onSelectSession?.(row)}
                 >
                   <TableCell onClick={(event) => event.stopPropagation()}>
@@ -251,21 +247,23 @@ export function SessionsTable({
                       checked={selectedRowIds.has(row.sessionId)}
                       onChange={() => toggleRow(row.sessionId)}
                       aria-label={`Select session ${row.sessionId}`}
-                      className="h-4 w-4 rounded border-gray-300 accent-gray-900"
+                      className={`h-4 w-4 rounded border-gray-300 accent-[#534AB7] transition-opacity ${selectedRowIds.has(row.sessionId) ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
                     />
                   </TableCell>
                   {!hidden.has("sessionId") ? (
-                    <TableCell className="whitespace-nowrap font-medium text-gray-800" title={row.sessionId}>
-                      {truncateText(row.sessionId, 36)}
+                    <TableCell className="whitespace-nowrap" title={row.sessionId}>
+                      <span className="rounded-md bg-gray-100 px-2 py-1 font-mono text-[11px] text-gray-600">
+                        {compactId(row.sessionId)}
+                      </span>
                     </TableCell>
                   ) : null}
                   {!hidden.has("traces") ? (
-                    <TableCell className="whitespace-nowrap font-medium tabular-nums text-gray-800">
+                    <TableCell className="whitespace-nowrap tabular-nums text-gray-500">
                       {row.traces.toLocaleString()}
                     </TableCell>
                   ) : null}
                   {!hidden.has("tokens") ? (
-                    <TableCell className="whitespace-nowrap font-medium tabular-nums text-gray-800">
+                    <TableCell className="whitespace-nowrap tabular-nums text-gray-500">
                       {row.tokens.toLocaleString()}
                     </TableCell>
                   ) : null}
@@ -274,7 +272,9 @@ export function SessionsTable({
                   ) : null}
                   {!hidden.has("firstMessage") ? (
                     <TableCell className="max-w-[460px] text-gray-700" title={row.firstMessage}>
-                      {truncateText(row.firstMessage)}
+                      <span className={expandCells ? "whitespace-normal" : "block truncate"}>
+                        {row.firstMessage}
+                      </span>
                     </TableCell>
                   ) : null}
                   {!hidden.has("lastActive") ? (
@@ -282,7 +282,7 @@ export function SessionsTable({
                       {formatLastActive(row.lastActive)}
                     </TableCell>
                   ) : null}
-                  {metricColumns.map((metric) => (
+                  {visibleMetricColumns.map((metric) => (
                     <TableCell key={metric.key} className="whitespace-nowrap font-semibold tabular-nums text-gray-800">
                       <MetricResultCell value={metricValues[row.sessionId]?.[metric.key]} />
                     </TableCell>
@@ -300,31 +300,11 @@ export function SessionsTable({
         </Table>
       </div>
 
-      <div className="flex items-center justify-between border-t border-gray-200 px-4 py-3 sm:px-5">
-        <p className="text-xs text-gray-500">
-          Page {pageIndex + 1} of {totalPages}
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setPageIndex((current) => Math.max(0, current - 1))}
-            disabled={pageIndex === 0}
-          >
-            Previous
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setPageIndex((current) => Math.min(totalPages - 1, current + 1))}
-            disabled={pageIndex >= totalPages - 1}
-          >
-            Next page
-          </Button>
-        </div>
-      </div>
+      <Pagination
+        pageIndex={pageIndex}
+        totalPages={totalPages}
+        onPageChange={setPageIndex}
+      />
     </section>
   );
 }

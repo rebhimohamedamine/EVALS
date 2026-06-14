@@ -3,8 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Pagination } from "@/components/ui/pagination";
 import {
   Table,
   TableBody,
@@ -32,6 +31,7 @@ type TraceTableProps = {
   metricColumns?: MetricResultColumn[];
   metricValues?: MetricResultValues;
   onSelectTrace?: (row: ObservabilityTrace & { resolvedSessionId: string }) => void;
+  expandCells?: boolean;
 };
 
 type TraceRowWithMetrics = ObservabilityTrace & {
@@ -169,6 +169,7 @@ export function TraceTable({
   metricColumns = [],
   metricValues = {},
   onSelectTrace,
+  expandCells = false,
 }: TraceTableProps) {
   const initialState = getInitialTraceFilterState(initialSessionFilter, initialTraceIdFilter);
   const [pageIndex, setPageIndex] = useState(0);
@@ -249,44 +250,15 @@ export function TraceTable({
   ].filter(Boolean).length;
 
   return (
-    <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
-      <div className="space-y-3 border-b border-gray-200 px-4 py-3 sm:px-5">
-        <div>
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">Traces</h2>
-          <p className="text-xs text-gray-500">Each row is a user question inside a conversation.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={filterColumn}
-            onChange={(event) => setFilterColumn(event.target.value as TraceFilterColumn)}
-            className="h-9 min-w-[180px] rounded-md border border-gray-200 bg-white px-3 text-sm text-gray-700"
-          >
-            <option value="all">All columns</option>
-            <option value="time">Time</option>
-            <option value="traceId">Trace ID</option>
-            <option value="sessionId">Session</option>
-            <option value="input">Input</option>
-            <option value="model">Model</option>
-            <option value="spans">Spans</option>
-            <option value="duration">Duration</option>
-            <option value="tokens">Tokens</option>
-            <option value="tools">Tools</option>
-            <option value="status">Status</option>
-          </select>
-          <Input
-            value={filterQuery}
-            onChange={(event) => setFilterQuery(event.target.value)}
-            placeholder="Filter and Search"
-            className="h-9 min-w-[220px] flex-1"
-          />
-        </div>
-      </div>
-
+    <section className="rounded-lg border border-gray-200/80 bg-white">
       <div className="overflow-x-auto">
-        <Table style={{ minWidth: 1560 + metricColumns.length * 150 }}>
+        <Table
+          className="[&_th]:normal-case [&_th]:text-[11px] [&_th]:font-medium [&_th]:tracking-normal [&_th]:text-gray-950/50"
+          style={{ minWidth: 1560 + metricColumns.length * 150 }}
+        >
           <TableHeader>
             <TableRow className="hover:bg-white">
-              <TableHead className="w-12">
+              <TableHead className="group w-12">
                 <input
                   type="checkbox"
                   checked={allPageRowsSelected}
@@ -295,11 +267,11 @@ export function TraceTable({
                   }}
                   onChange={togglePage}
                   aria-label="Select all traces on this page"
-                  className="h-4 w-4 rounded border-gray-300 accent-gray-900"
+                  className="h-4 w-4 rounded border-gray-300 opacity-0 accent-[#534AB7] transition-opacity group-hover:opacity-100 focus:opacity-100"
                 />
               </TableHead>
               {!hidden.has("index") ? <TableHead>#</TableHead> : null}
-              {!hidden.has("time") ? <TableHead>Time</TableHead> : null}
+              {!hidden.has("time") ? <TableHead>Time <span aria-hidden="true">↓</span></TableHead> : null}
               {!hidden.has("traceId") ? <TableHead>Trace ID</TableHead> : null}
               {!hidden.has("sessionId") ? <TableHead>Session</TableHead> : null}
               {!hidden.has("input") ? <TableHead>Input</TableHead> : null}
@@ -323,7 +295,7 @@ export function TraceTable({
                 return (
                   <TableRow
                     key={row.traceId}
-                    className={selectedRowIds.has(row.traceId) ? "cursor-pointer bg-gray-50" : "cursor-pointer"}
+                    className={`group h-11 cursor-pointer border-gray-200/30 hover:bg-gray-50/80 ${selectedRowIds.has(row.traceId) ? "bg-gray-50" : ""}`}
                     onClick={() => onSelectTrace?.(row)}
                   >
                     <TableCell onClick={(event) => event.stopPropagation()}>
@@ -332,7 +304,7 @@ export function TraceTable({
                         checked={selectedRowIds.has(row.traceId)}
                         onChange={() => toggleRow(row.traceId)}
                         aria-label={`Select trace ${row.traceId}`}
-                        className="h-4 w-4 rounded border-gray-300 accent-gray-900"
+                        className={`h-4 w-4 rounded border-gray-300 accent-[#534AB7] transition-opacity ${selectedRowIds.has(row.traceId) ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
                       />
                     </TableCell>
                     {!hidden.has("index") ? (
@@ -355,12 +327,14 @@ export function TraceTable({
                     ) : null}
                     {!hidden.has("input") ? (
                       <TableCell className="max-w-[320px]" title={row.input.prompt}>
-                        <span className="font-medium text-gray-800">{truncateText(row.input.prompt)}</span>
+                        <span className={expandCells ? "whitespace-normal font-medium text-gray-800" : "block truncate font-medium text-gray-800"}>
+                          {row.input.prompt}
+                        </span>
                       </TableCell>
                     ) : null}
                     {!hidden.has("model") ? <TableCell className="whitespace-nowrap text-gray-800">{row.model}</TableCell> : null}
                     {!hidden.has("spans") ? (
-                      <TableCell className="whitespace-nowrap tabular-nums text-gray-800">
+                      <TableCell className="whitespace-nowrap tabular-nums text-gray-500">
                         {row.resolvedSpanCount.toLocaleString()}
                       </TableCell>
                     ) : null}
@@ -368,13 +342,13 @@ export function TraceTable({
                       <TableCell className="whitespace-nowrap text-gray-800">{formatDuration(row.durationMs)}</TableCell>
                     ) : null}
                     {!hidden.has("tokens") ? (
-                      <TableCell className="whitespace-nowrap tabular-nums text-gray-800">
+                      <TableCell className="whitespace-nowrap tabular-nums text-gray-500">
                         {row.totalTokens.toLocaleString()}
                       </TableCell>
                     ) : null}
                     {!hidden.has("tools") ? (
                       <TableCell className="max-w-[280px]" title={toolsLabel}>
-                        <span className="line-clamp-2">{toolsLabel}</span>
+                        <span className={expandCells ? "whitespace-normal" : "block truncate"}>{toolsLabel}</span>
                       </TableCell>
                     ) : null}
                     {!hidden.has("status") ? (
@@ -409,31 +383,11 @@ export function TraceTable({
         </Table>
       </div>
 
-      <div className="flex items-center justify-between border-t border-gray-200 px-4 py-3 sm:px-5">
-        <p className="text-xs text-gray-500">
-          Page {pageIndex + 1} of {totalPages}
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setPageIndex((current) => Math.max(0, current - 1))}
-            disabled={pageIndex === 0}
-          >
-            Previous
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setPageIndex((current) => Math.min(totalPages - 1, current + 1))}
-            disabled={pageIndex >= totalPages - 1}
-          >
-            Next page
-          </Button>
-        </div>
-      </div>
+      <Pagination
+        pageIndex={pageIndex}
+        totalPages={totalPages}
+        onPageChange={setPageIndex}
+      />
     </section>
   );
 }

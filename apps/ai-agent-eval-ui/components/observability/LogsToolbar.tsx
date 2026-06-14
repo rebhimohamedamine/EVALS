@@ -8,6 +8,7 @@ import {
   ChevronDown,
   CopyPlus,
   Download,
+  Funnel,
   LayoutGrid,
   Plus,
   PanelsTopLeft,
@@ -54,6 +55,7 @@ type LogsToolbarProps = {
   datasetsLoading: boolean;
   exportColumns: ExportColumnOption[];
   metricsComputing: boolean;
+  expandCells: boolean;
   projectId: string;
   llmIntegrations: LLMJudgeIntegration[];
   columnVisibilityOptions: Array<{ key: string; label: string; visible: boolean }>;
@@ -69,6 +71,7 @@ type LogsToolbarProps = {
   onCreateDataset: (name: string, configureColumns: boolean) => void;
   onExport: (options: { name: string; format: ExportFormat; columns: string[] }) => void;
   onComputeMetrics: (metrics: ObservabilityMetricName[], integrationId?: string) => void;
+  onExpandCellsChange: (value: boolean) => void;
 };
 
 export function LogsToolbar({
@@ -86,6 +89,7 @@ export function LogsToolbar({
   datasetsLoading,
   exportColumns,
   metricsComputing,
+  expandCells,
   projectId,
   llmIntegrations,
   columnVisibilityOptions,
@@ -101,6 +105,7 @@ export function LogsToolbar({
   onCreateDataset,
   onExport,
   onComputeMetrics,
+  onExpandCellsChange,
 }: LogsToolbarProps) {
   const [showColumnMenu, setShowColumnMenu] = useState(false);
   const [showDatasetPicker, setShowDatasetPicker] = useState(false);
@@ -298,14 +303,14 @@ export function LogsToolbar({
           ];
 
   return (
-    <section className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <section className="overflow-x-auto rounded-lg border border-gray-200/80 bg-white p-2">
+      <div className="flex min-w-max items-center gap-2">
         <div className="relative" ref={menuRef}>
           <Button
             type="button"
             size="icon"
             variant="outline"
-            className="h-10 w-10 rounded-xl border-gray-200 text-gray-600"
+            className="h-8 w-8 rounded-md border-gray-200 text-gray-600"
             aria-label="Show or hide table columns"
             onClick={() => setShowColumnMenu((current) => !current)}
           >
@@ -332,21 +337,21 @@ export function LogsToolbar({
           ) : null}
         </div>
 
-        <label className="relative min-w-[170px]">
+        <label className="relative w-[150px]">
           <span className="sr-only">Trace view mode</span>
-          <LayoutGrid className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-gray-400" />
+          <LayoutGrid className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-gray-400" />
           <select
             value={viewMode}
             onChange={(event) =>
               onViewModeChange(event.target.value as "all" | "high-span" | "tool-errors")
             }
-            className="h-10 w-full appearance-none rounded-xl border border-gray-200 bg-gray-50 pl-9 pr-8 text-sm font-medium text-gray-800"
+            className="h-8 w-full appearance-none rounded-md border border-gray-200 bg-gray-50 pl-8 pr-7 text-[13px] font-medium text-gray-800"
           >
             <option value="all">Default View</option>
             <option value="high-span">High Span Count</option>
             <option value="tool-errors">Tool Error Traces</option>
           </select>
-          <ChevronDown className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-gray-400" />
+          <ChevronDown className="pointer-events-none absolute right-2.5 top-2 h-4 w-4 text-gray-400" />
         </label>
 
         {selectedCount > 0 ? (
@@ -399,7 +404,7 @@ export function LogsToolbar({
 
                   <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200">
                     {datasetsLoading ? (
-                      <p className="px-3 py-6 text-center text-sm text-gray-500">Loading datasets...</p>
+                      <div className="h-16" aria-busy="true" />
                     ) : filteredDatasets.length > 0 ? (
                       filteredDatasets.map((dataset) => (
                         <button
@@ -658,61 +663,61 @@ export function LogsToolbar({
             </button>
           </div>
         ) : (
-          <div className="flex h-10 items-center rounded-xl border border-gray-200 bg-gray-50 px-1">
+          <div className="flex h-8 items-center gap-1">
             <button
               type="button"
               onClick={() => onLogsViewChange("sessions")}
-              className={`inline-flex items-center rounded-lg px-3 py-1.5 text-sm transition-colors ${
+              className={`inline-flex items-center rounded-full border px-3 py-1 text-[13px] transition-colors ${
                 activeLogsView === "sessions"
-                  ? "bg-white font-semibold text-gray-900 shadow-sm ring-1 ring-gray-200"
-                  : "font-medium text-gray-600 hover:text-gray-900"
+                  ? "border-[#534AB7] bg-gray-100 font-medium text-gray-900"
+                  : "border-gray-200 bg-white font-medium text-gray-600 hover:bg-gray-50"
               }`}
             >
               Sessions
-              <span className={`ml-2 rounded-full px-2 py-0.5 text-xs font-semibold ${activeLogsView === "sessions" ? "bg-gray-900 text-white" : "bg-gray-200 text-gray-700"}`}>
+              <span className={`ml-2 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${activeLogsView === "sessions" ? "bg-[#534AB7] text-white" : "bg-gray-100 text-gray-500"}`}>
                 {sessionLabel}
               </span>
             </button>
             <button
               type="button"
               onClick={() => onLogsViewChange("traces")}
-              className={`inline-flex items-center rounded-lg px-3 py-1.5 text-sm transition-colors ${
+              className={`inline-flex items-center rounded-full border px-3 py-1 text-[13px] transition-colors ${
                 activeLogsView === "traces"
-                  ? "bg-white font-semibold text-gray-900 shadow-sm ring-1 ring-gray-200"
-                  : "font-medium text-gray-600 hover:text-gray-900"
+                  ? "border-[#534AB7] bg-gray-100 font-medium text-gray-900"
+                  : "border-gray-200 bg-white font-medium text-gray-600 hover:bg-gray-50"
               }`}
             >
               Traces
-              <span className={`ml-2 rounded-full px-2 py-0.5 text-xs font-semibold ${activeLogsView === "traces" ? "bg-gray-900 text-white" : "bg-gray-200 text-gray-700"}`}>
+              <span className={`ml-2 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${activeLogsView === "traces" ? "bg-[#534AB7] text-white" : "bg-gray-100 text-gray-500"}`}>
                 {traceLabel}
               </span>
             </button>
             <button
               type="button"
               onClick={() => onLogsViewChange("spans")}
-              className={`inline-flex items-center rounded-lg px-3 py-1.5 text-sm transition-colors ${
+              className={`inline-flex items-center rounded-full border px-3 py-1 text-[13px] transition-colors ${
                 activeLogsView === "spans"
-                  ? "bg-white font-semibold text-gray-900 shadow-sm ring-1 ring-gray-200"
-                  : "font-medium text-gray-600 hover:text-gray-900"
+                  ? "border-[#534AB7] bg-gray-100 font-medium text-gray-900"
+                  : "border-gray-200 bg-white font-medium text-gray-600 hover:bg-gray-50"
               }`}
             >
               Spans
-              <span className={`ml-2 rounded-full px-2 py-0.5 text-xs font-semibold ${activeLogsView === "spans" ? "bg-gray-900 text-white" : "bg-gray-200 text-gray-700"}`}>
+              <span className={`ml-2 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${activeLogsView === "spans" ? "bg-[#534AB7] text-white" : "bg-gray-100 text-gray-500"}`}>
                 {spanLabel}
               </span>
             </button>
           </div>
         )}
 
-        <label className="relative min-w-[185px]">
+        <label className="relative w-[140px]">
           <span className="sr-only">Time range</span>
-          <CalendarDays className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-gray-500" />
+          <CalendarDays className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-gray-500" />
           <select
             value={timeRange}
             onChange={(event) =>
               onTimeRangeChange(event.target.value as "1h" | "24h" | "7d" | "30d" | "all")
             }
-            className="h-10 w-full appearance-none rounded-xl border border-gray-200 bg-white pl-10 pr-8 text-sm font-semibold text-gray-800"
+            className="h-8 w-full appearance-none rounded-md border border-gray-200 bg-white pl-8 pr-7 text-[13px] font-medium text-gray-800"
           >
             <option value="all">All time</option>
             <option value="1h">Last hour</option>
@@ -720,15 +725,16 @@ export function LogsToolbar({
             <option value="7d">Last week</option>
             <option value="30d">Last month</option>
           </select>
-          <ChevronDown className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-gray-400" />
+          <ChevronDown className="pointer-events-none absolute right-2.5 top-2 h-4 w-4 text-gray-400" />
         </label>
 
-        <label className="relative min-w-[220px]">
+        <label className="relative w-[150px]">
           <span className="sr-only">Filter by column</span>
+          <Funnel className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-gray-400" />
           <select
             value={searchColumn}
             onChange={(event) => onSearchColumnChange(event.target.value)}
-            className="h-10 w-full appearance-none rounded-xl border border-gray-200 bg-white px-3 pr-8 text-sm font-medium text-gray-800"
+            className="h-8 w-full appearance-none rounded-md border border-gray-200 bg-white pl-8 pr-7 text-[13px] font-medium text-gray-800"
           >
             {searchColumnOptions.map((option) => (
               <option key={option.value} value={option.value}>
@@ -736,26 +742,45 @@ export function LogsToolbar({
               </option>
             ))}
           </select>
-          <ChevronDown className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-gray-400" />
+          <ChevronDown className="pointer-events-none absolute right-2.5 top-2 h-4 w-4 text-gray-400" />
         </label>
 
-        <label className="relative min-w-[260px] flex-1">
+        <label className="relative w-[190px]">
           <span className="sr-only">Search and filter</span>
-          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-gray-400" />
+          <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-gray-400" />
           <Input
             value={searchQuery}
             onChange={(event) => onSearchQueryChange(event.target.value)}
             placeholder="Search and filter"
-            className="h-10 rounded-xl border-gray-200 pl-9"
+            className="h-8 rounded-md border-gray-200 bg-gray-50 pl-8 text-[13px]"
           />
         </label>
 
-        <div>
+        <label className="flex cursor-pointer items-center gap-2 whitespace-nowrap text-[13px] text-gray-600">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={expandCells}
+            onClick={() => onExpandCellsChange(!expandCells)}
+            className={`relative h-5 w-9 rounded-full transition-colors ${
+              expandCells ? "bg-[#534AB7]" : "bg-gray-200"
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
+                expandCells ? "translate-x-[18px]" : "translate-x-0.5"
+              }`}
+            />
+          </button>
+          Expand cells
+        </label>
+
+        <div className="ml-auto">
           <Button
             type="button"
             variant="outline"
             disabled={metricsComputing}
-            className="h-10 rounded-xl border-gray-200 px-4 text-sm font-semibold"
+            className="h-8 rounded-md border-[#534AB7] bg-[#534AB7] px-3 text-[13px] font-medium text-white hover:bg-[#463E9F]"
             onClick={() => setShowMetricPicker((current) => !current)}
           >
             {metricsComputing ? "Computing..." : "Compute Metrics"}

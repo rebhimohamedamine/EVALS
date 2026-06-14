@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Maximize2, Minimize2 } from "lucide-react";
+import { Check, Copy, Maximize2, Minimize2 } from "lucide-react";
 
 import {
   EvaluationHierarchyPanel,
@@ -11,6 +11,7 @@ import {
   type HierarchyNode,
 } from "@/components/observability/EvaluationHierarchyPanel";
 import { AnnotationPanel } from "@/components/annotations/AnnotationPanel";
+import { useDashboardNavigationFeedback } from "@/components/progress/DashboardNavigationFeedback";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { DashboardSpan, DashboardTraceDetail, ObservabilityTrace } from "@/types/observability";
@@ -52,6 +53,7 @@ type TraceConversation = {
 type ArtifactItem = {
   kind: "sql" | "table" | "chart" | "schema";
   name: string;
+  role: "input" | "output";
   data: unknown;
 };
 
@@ -196,6 +198,9 @@ function getSpanKind(span: DashboardSpan) {
   if (span.operationName.startsWith("llm.")) {
     return "llm";
   }
+  if (span.operationName === "messages") {
+    return "message";
+  }
 
   return "chain";
 }
@@ -215,23 +220,11 @@ function getHierarchyAccent(span: DashboardSpan): HierarchyAccent {
   if (kind === "agent") {
     return "agent";
   }
+  if (kind === "message") {
+    return "message";
+  }
 
   return "default";
-}
-
-function getKindBadgeClass(kind: string) {
-  switch (kind) {
-    case "agent":
-      return "rounded-full bg-violet-100 text-violet-700";
-    case "tool":
-      return "rounded-full bg-pink-100 text-pink-700";
-    case "retriever":
-      return "rounded-full bg-emerald-100 text-emerald-700";
-    case "llm":
-      return "rounded-full bg-amber-100 text-amber-700";
-    default:
-      return "rounded-full bg-slate-100 text-slate-700";
-  }
 }
 
 function getSpanLabel(span: DashboardSpan) {
@@ -350,6 +343,8 @@ function buildSpanHierarchy(detail: DashboardTraceDetail | null, traceId: string
         type: "event",
         label: formatLabel(event.name),
         subtitle: formatTimestamp(event.timestamp),
+        durationMs: null,
+        status: null,
         metric: event.name,
         accent: "event",
         searchableText: `${event.name} ${event.timestamp}`,
@@ -368,6 +363,9 @@ function buildSpanHierarchy(detail: DashboardTraceDetail | null, traceId: string
       type: "span",
       label: getSpanLabel(span),
       subtitle: `${formatDuration(span.durationMs)} • ${span.status}`,
+      durationMs: span.durationMs,
+      status: span.status,
+      tag: span.attributes["llm.model_name"] ?? span.attributes["model"] ?? null,
       metric: span.operationName,
       accent: getHierarchyAccent(span),
       condensable: isCondensableSpan(span),
@@ -393,7 +391,10 @@ function buildHierarchyTree(
     id: `trace:${trace.traceId}`,
     type: "trace" as const,
     label: `Trace ${index + 1}`,
-    subtitle: trace.input.prompt,
+    subtitle: `${formatDuration(trace.durationMs)} • ${trace.status}`,
+    durationMs: trace.durationMs,
+    status: trace.status,
+    tag: trace.model,
     metric: trace.model,
     accent: "trace" as const,
     searchableText: `${trace.input.prompt} ${trace.traceId} ${trace.model}`,
@@ -408,8 +409,10 @@ function buildHierarchyTree(
     {
       id: `session:${sessionId}`,
       type: "session" as const,
-      label: "Session",
-      subtitle: sessionId,
+      label: sessionId,
+      subtitle: `${traces.length} traces`,
+      durationMs: traces.reduce((total, trace) => total + trace.durationMs, 0),
+      status: traces.some((trace) => trace.status === "error") ? "error" : "ok",
       metric: "session",
       accent: "session" as const,
       searchableText: sessionId,
@@ -450,7 +453,7 @@ function getSelectedNodeId(
 function StatCard({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-2xl border border-gray-200 bg-white/80 p-3">
-      <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</p>
+      <p className="text-xs font-medium text-gray-500">{label}</p>
       <p className="mt-2 text-sm font-semibold text-gray-900">{value}</p>
     </div>
   );
@@ -485,31 +488,31 @@ function PaneShell({
   children: ReactNode;
 }) {
   return (
-    <section className="flex h-full min-h-0 flex-col border-r border-gray-200 bg-transparent last:border-r-0">
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-gray-200 bg-white px-3">
-        <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-500">{title}</h3>
+    <section className="relative flex h-full min-h-0 flex-col border-r border-gray-200/40 bg-transparent last:border-r-0">
+      <div className="absolute right-2 top-2 z-10">
         <button
           type="button"
           onClick={onToggle}
-          className="inline-flex h-7 items-center gap-1 rounded-md border border-gray-200 bg-white px-2 text-xs font-medium text-gray-600 transition hover:bg-gray-50 hover:text-gray-900"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-gray-200 bg-white text-gray-500 transition hover:bg-gray-50 hover:text-gray-900"
           aria-label={active ? `Collapse ${title}` : `Expand ${title}`}
         >
           {active ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          {active ? "Reset" : "Focus"}
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">{children}</div>
     </section>
   );
 }
 
 function DetailSection({
   title,
+  count,
   accentClass,
   children,
   defaultOpen = true,
 }: {
   title: string;
+  count?: number;
   accentClass?: string;
   children: ReactNode;
   defaultOpen?: boolean;
@@ -517,48 +520,50 @@ function DetailSection({
   const [open, setOpen] = useState(defaultOpen);
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+    <section className="overflow-hidden border-b border-gray-200/60 bg-white last:border-b-0">
       <button
         type="button"
         onClick={() => setOpen((current) => !current)}
-        className="flex w-full items-center justify-between gap-3 border-b border-gray-200 px-4 py-3 text-left transition hover:bg-gray-50"
+        className="flex h-10 w-full items-center justify-between gap-3 bg-gray-50 px-4 text-left transition hover:bg-gray-100"
         aria-expanded={open}
       >
-        <h3 className={cn("text-sm font-semibold uppercase tracking-wide text-gray-500", accentClass)}>{title}</h3>
+        <span className="flex items-center gap-2">
+          <h3 className={cn("text-[13px] font-medium text-gray-500", accentClass)}>{title}</h3>
+          {typeof count === "number" ? (
+            <span className="rounded-md bg-gray-200/80 px-1.5 py-0.5 text-[11px] font-medium text-gray-500">
+              {count}
+            </span>
+          ) : null}
+        </span>
         <SectionChevron open={open} />
       </button>
-      {open ? <div className="px-4 py-4">{children}</div> : null}
+      {open ? <div className="p-4 leading-[1.6]">{children}</div> : null}
     </section>
-  );
-}
-
-function ValueChip({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-2xl border border-gray-200 bg-gray-50 px-3 py-2">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">{label}</p>
-      <p className="mt-1 text-sm text-gray-900">{value}</p>
-    </div>
   );
 }
 
 function TableView({ columns, rows }: { columns: string[]; rows: Array<Record<string, unknown>> }) {
   return (
-    <div className="overflow-x-auto rounded-2xl border border-gray-200">
+    <div>
+      <span className="mb-2 inline-flex rounded-md bg-gray-100 px-2 py-1 text-[11px] font-medium text-gray-600">
+        table
+      </span>
+      <div className={cn("overflow-x-auto rounded-md border border-gray-200/70", rows.length > 6 && "max-h-[260px] overflow-y-auto")}>
       <table className="min-w-full text-sm">
-        <thead className="bg-gray-50 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+        <thead className="sticky top-0 bg-gray-50 text-left text-xs font-normal text-gray-500">
           <tr>
             {columns.map((column) => (
-              <th key={column} className="px-3 py-2">
+              <th key={column} className="whitespace-nowrap px-3 py-2 font-normal">
                 {formatLabel(column)}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-gray-100 bg-white">
+        <tbody>
           {rows.map((row, index) => (
-            <tr key={index}>
+            <tr key={index} className={index % 2 === 0 ? "bg-white" : "bg-gray-50/70"}>
               {columns.map((column) => (
-                <td key={column} className="max-w-[240px] px-3 py-2 align-top text-gray-700">
+                <td key={column} className="max-w-[280px] px-3 py-2 text-[13px] text-gray-800">
                   {renderInlineValue(row[column])}
                 </td>
               ))}
@@ -566,6 +571,7 @@ function TableView({ columns, rows }: { columns: string[]; rows: Array<Record<st
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }
@@ -590,135 +596,177 @@ function renderInlineValue(value: unknown): string {
   }
 }
 
-function StructuredValue({
-  label,
-  value,
-  depth = 0,
-}: {
-  label?: string;
-  value: unknown;
-  depth?: number;
-}) {
-  if (value === null || value === undefined || value === "") {
-    return (
-      <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50 px-4 py-5 text-sm text-gray-500">
-        No data recorded.
-      </div>
-    );
-  }
+function looksLikeIdentifier(value: string) {
+  return (
+    /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(value) ||
+    (/^[a-z0-9_-]{20,}$/i.test(value) && !value.includes(" "))
+  );
+}
 
-  if (typeof value === "string") {
-    return (
-      <div className="rounded-2xl border border-gray-200 bg-gray-50 px-4 py-4">
-        <div className="whitespace-pre-wrap break-words font-mono text-xs leading-6 text-gray-800">{value}</div>
-      </div>
-    );
-  }
+function compactIdentifier(value: string) {
+  return value.length > 13 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value;
+}
 
-  if (typeof value === "number" || typeof value === "boolean") {
-    return <ValueChip label={label ?? "Value"} value={String(value)} />;
-  }
+function detectCodeLanguage(label: string, value: string) {
+  const normalizedLabel = label.toLowerCase();
+  const trimmed = value.trim();
+  if (normalizedLabel.includes("sql") || normalizedLabel.includes("query") || /^(select|insert|update|delete|with)\b/i.test(trimmed)) return "sql";
+  if (normalizedLabel.includes("python") || /\b(def|import|from)\s+[\w.]+/.test(trimmed)) return "python";
+  if (normalizedLabel.includes("json") || ((trimmed.startsWith("{") || trimmed.startsWith("[")) && safeParseJson(trimmed) !== null)) return "json";
+  return null;
+}
 
-  if (Array.isArray(value)) {
-    if (value.length === 0) {
-      return (
-        <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50 px-4 py-5 text-sm text-gray-500">
-          No items recorded.
-        </div>
-      );
-    }
+function CodeBlock({ value, language }: { value: string; language: string }) {
+  const [copied, setCopied] = useState(false);
+  const lineCount = value.split(/\r?\n/).length;
 
-    if (value.every((entry) => isRecord(entry))) {
-      const keys = [...new Set(value.flatMap((entry) => Object.keys(entry)))];
-      if (keys.length > 0 && keys.length <= 8) {
-        return <TableView columns={keys} rows={value as Array<Record<string, unknown>>} />;
-      }
-    }
-
-    return (
-      <div className="space-y-3">
-        {value.map((entry, index) => (
-          <div key={index} className="rounded-2xl border border-gray-200 bg-white p-3">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Item {index + 1}</p>
-            <StructuredValue value={entry} depth={depth + 1} />
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  if (hasColumnsAndRows(value)) {
-    const columns = value.columns.map((column) => String(column));
-    const rows = value.rows.map((row) => (isRecord(row) ? row : { value: row }));
-    return <TableView columns={columns} rows={rows} />;
-  }
-
-  if (isRecord(value)) {
-    if (Array.isArray(value.datasources) && depth <= 2) {
-      return (
-        <div className="space-y-3">
-          {value.datasources.map((datasource, index) => (
-            <div key={index} className="rounded-2xl border border-gray-200 bg-white p-4">
-              <p className="text-sm font-semibold text-gray-900">
-                {isRecord(datasource) && typeof datasource.datasourceName === "string"
-                  ? datasource.datasourceName
-                  : `Datasource ${index + 1}`}
-              </p>
-              <div className="mt-3">
-                <StructuredValue value={datasource} depth={depth + 1} />
-              </div>
-            </div>
-          ))}
-        </div>
-      );
-    }
-
-    const entries = Object.entries(value);
-    const primitiveEntries = entries.filter(([, entryValue]) => isPrimitive(entryValue));
-    const nestedEntries = entries.filter(([, entryValue]) => !isPrimitive(entryValue));
-
-    return (
-      <div className="space-y-4">
-        {primitiveEntries.length > 0 ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            {primitiveEntries.map(([key, entryValue]) => (
-              <ValueChip key={key} label={formatLabel(key)} value={String(entryValue)} />
-            ))}
-          </div>
-        ) : null}
-
-        {nestedEntries.map(([key, entryValue]) => (
-          <div key={key} className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">{formatLabel(key)}</p>
-            <StructuredValue value={entryValue} depth={depth + 1} />
-          </div>
-        ))}
-      </div>
-    );
+  async function copyValue() {
+    await navigator.clipboard.writeText(value);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1200);
   }
 
   return (
-    <div className="rounded-2xl border border-gray-200 bg-gray-50 px-4 py-4 text-sm text-gray-700">
-      {String(value)}
+    <div className={cn("relative overflow-hidden rounded-md border border-gray-200/70 bg-gray-50", lineCount > 20 && "max-h-[420px]")}>
+      <div className="absolute right-2 top-2 z-10 flex items-center gap-1">
+        <span className="rounded-md bg-gray-200/80 px-2 py-1 text-[11px] font-medium text-gray-600">
+          {language}
+        </span>
+        <button
+          type="button"
+          onClick={() => void copyValue()}
+          className="flex h-7 w-7 items-center justify-center rounded-md bg-white text-gray-500 ring-1 ring-gray-200 hover:text-gray-900"
+          aria-label="Copy code"
+        >
+          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+      <pre className={cn("overflow-x-auto p-3 pr-24 font-mono text-[13px] leading-[1.6] text-gray-800", lineCount > 20 && "overflow-y-auto")}>
+        <code>{value}</code>
+      </pre>
     </div>
   );
 }
 
-function StructuredPayloadCard({
-  title,
-  rawValue,
-  accentClass,
-}: {
-  title: string;
-  rawValue: string | undefined;
-  accentClass?: string;
-}) {
-  const parsedValue = rawValue ? safeParseJson(rawValue) : null;
-  const value = parsedValue ?? rawValue ?? null;
+function ScalarValue({ value }: { value: string | number | boolean }) {
+  if (typeof value === "boolean") {
+    return (
+      <span className={cn("rounded-md px-2 py-1 text-[11px] font-medium", value ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700")}>
+        {String(value)}
+      </span>
+    );
+  }
+  const text = String(value);
+  if (looksLikeIdentifier(text)) {
+    return (
+      <span className="block truncate whitespace-nowrap font-mono text-[13px] text-gray-800" title={text}>
+        {compactIdentifier(text)}
+      </span>
+    );
+  }
+  return <span className="text-[13px] text-gray-900">{text}</span>;
+}
+
+function ScalarList({ entries }: { entries: Array<[string, string | number | boolean]> }) {
+  return (
+    <div>
+      {entries.map(([key, value]) => (
+        <div key={key} className="flex min-h-9 items-center border-b border-gray-200/50 last:border-b-0">
+          <span className="w-[120px] shrink-0 px-2 text-xs font-normal text-gray-500">{formatLabel(key)}</span>
+          <span className="min-w-0 flex-1 px-2"><ScalarValue value={value} /></span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function StructuredValue({ label = "value", value }: { label?: string; value: unknown }) {
+  if (value === null || value === undefined || value === "") {
+    return <div className="py-4 text-[13px] text-gray-500">No data recorded.</div>;
+  }
+
+  if (typeof value === "string") {
+    const language = detectCodeLanguage(label, value);
+    return language ? <CodeBlock value={value} language={language} /> : <ScalarList entries={[[label, value]]} />;
+  }
+
+  if (typeof value === "number" || typeof value === "boolean") {
+    return <ScalarList entries={[[label, value]]} />;
+  }
+
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return <div className="py-4 text-[13px] text-gray-500">No items recorded.</div>;
+    }
+
+    if (value.every((entry) => isRecord(entry))) {
+      const keys = [...new Set(value.flatMap((entry) => Object.keys(entry)))];
+      if (keys.length > 0) {
+        return <TableView columns={keys} rows={value as Array<Record<string, unknown>>} />;
+      }
+    }
+
+    return <CodeBlock value={JSON.stringify(value, null, 2)} language="json" />;
+  }
+
+  if (hasColumnsAndRows(value)) {
+    const columns = value.columns.map((column) => String(column));
+    const rows = value.rows.map((row) => {
+      if (isRecord(row)) return row;
+      if (Array.isArray(row)) {
+        return Object.fromEntries(columns.map((column, index) => [column, row[index]]));
+      }
+      return { value: row };
+    });
+    return <TableView columns={columns} rows={rows} />;
+  }
+
+  if (isRecord(value)) {
+    const entries = Object.entries(value);
+    const codeEntries = entries.filter(
+      ([key, entryValue]) => typeof entryValue === "string" && detectCodeLanguage(key, entryValue) !== null,
+    ) as Array<[string, string]>;
+    const primitiveEntries = entries.filter(
+      ([key, entryValue]) => isPrimitive(entryValue) && !codeEntries.some(([codeKey]) => codeKey === key),
+    ) as Array<
+      [string, string | number | boolean]
+    >;
+    const nestedEntries = entries.filter(([, entryValue]) => !isPrimitive(entryValue));
+
+    return (
+      <div className="space-y-3">
+        {primitiveEntries.length > 0 ? <ScalarList entries={primitiveEntries} /> : null}
+        {codeEntries.map(([key, entryValue]) => (
+          <div key={key} className="border-t border-gray-200/60 pt-3 first:border-t-0 first:pt-0">
+            <p className="mb-2 text-xs font-normal text-gray-500">{formatLabel(key)}</p>
+            <CodeBlock value={entryValue} language={detectCodeLanguage(key, entryValue) ?? "text"} />
+          </div>
+        ))}
+        {nestedEntries.map(([key, entryValue]) => (
+          <div key={key} className="border-t border-gray-200/60 pt-3 first:border-t-0 first:pt-0">
+            <p className="mb-2 text-xs font-normal text-gray-500">{formatLabel(key)}</p>
+            <StructuredValue label={key} value={entryValue} />
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   return (
-    <DetailSection title={title} accentClass={accentClass}>
-      <StructuredValue value={value} />
+    <ScalarList entries={[[label, String(value)]]} />
+  );
+}
+
+function PayloadSection({
+  title,
+  value,
+}: {
+  title: string;
+  value: unknown;
+}) {
+  return (
+    <DetailSection title={title}>
+      <StructuredValue label={title.toLowerCase()} value={value} />
     </DetailSection>
   );
 }
@@ -732,38 +780,41 @@ function extractArtifacts(span: DashboardSpan): ArtifactItem[] {
   const inputRecord = isRecord(parsedInput) ? parsedInput : null;
   const outputRecord = isRecord(parsedOutput) ? parsedOutput : null;
 
-  function pushArtifact(kind: ArtifactItem["kind"], name: string, data: unknown) {
+  function pushArtifact(kind: ArtifactItem["kind"], name: string, role: ArtifactItem["role"], data: unknown) {
     if (data === null || data === undefined || data === "") {
       return;
     }
-
-    artifacts.push({ kind, name, data });
+    const fingerprint = JSON.stringify(data);
+    if (artifacts.some((artifact) => artifact.name === name && JSON.stringify(artifact.data) === fingerprint)) {
+      return;
+    }
+    artifacts.push({ kind, name, role, data });
   }
 
   if (inputRecord && typeof inputRecord.query === "string" && inputRecord.query.trim().length > 0) {
-    pushArtifact("sql", "query.sql", inputRecord.query);
+    pushArtifact("sql", "query.sql", "input", inputRecord.query);
   }
 
   if (outputRecord && typeof outputRecord.sqlQuery === "string" && outputRecord.sqlQuery.trim().length > 0) {
-    pushArtifact("sql", "query.sql", outputRecord.sqlQuery);
+    pushArtifact("sql", "query.sql", "output", outputRecord.sqlQuery);
   }
 
   if (outputRecord && isRecord(outputRecord.result) && hasColumnsAndRows(outputRecord.result)) {
-    pushArtifact("table", "result table", outputRecord.result);
+    pushArtifact("table", "result table", "output", outputRecord.result);
   }
 
   if (
     outputRecord &&
     (typeof outputRecord.chartType === "string" || Array.isArray(outputRecord.data) || isRecord(outputRecord.config))
   ) {
-    pushArtifact("chart", "chart output", outputRecord);
+    pushArtifact("chart", "chart output", "output", outputRecord);
   }
 
   if (
     outputRecord &&
     (Array.isArray(outputRecord.datasources) || Array.isArray(outputRecord.schema) || span.operationName === "tool.getSchema")
   ) {
-    pushArtifact("schema", "schema output", outputRecord);
+    pushArtifact("schema", "schema output", "output", outputRecord);
   }
 
   return artifacts;
@@ -771,24 +822,13 @@ function extractArtifacts(span: DashboardSpan): ArtifactItem[] {
 
 function ArtifactCard({ artifact }: { artifact: ArtifactItem }) {
   return (
-    <DetailSection title={artifact.name}>
-      <div className="mb-3 flex items-center gap-3">
-        <span
-          className={cn(
-            "rounded-md px-2 py-1 text-xs font-semibold uppercase tracking-wide",
-            artifact.kind === "sql"
-              ? "bg-amber-100 text-amber-700"
-              : artifact.kind === "table"
-                ? "bg-emerald-100 text-emerald-700"
-                : artifact.kind === "chart"
-                  ? "bg-violet-100 text-violet-700"
-                  : "bg-cyan-100 text-cyan-700",
-          )}
-        >
+    <DetailSection title={`${artifact.name} — ${artifact.role}`}>
+      <div className="mb-2">
+        <span className="rounded-md bg-gray-100 px-2 py-1 text-[11px] font-medium text-gray-600">
           {artifact.kind}
         </span>
       </div>
-      <StructuredValue value={artifact.data} />
+      <StructuredValue label={artifact.name} value={artifact.data} />
     </DetailSection>
   );
 }
@@ -811,7 +851,7 @@ function TimelineSection({
     <section className="overflow-hidden border-b border-gray-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-3 py-2">
         <div>
-          <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-500">Timeline</h2>
+          <h2 className="text-sm font-medium text-gray-600">Timeline</h2>
         </div>
         <div className="flex flex-wrap gap-1">
           <Badge className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
@@ -823,7 +863,7 @@ function TimelineSection({
 
       {sortedSpans.length > 0 ? (
         <div className="space-y-1 px-2 py-2">
-          <div className="grid grid-cols-[minmax(130px,210px)_1fr_64px] gap-2 px-1 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+          <div className="grid grid-cols-[minmax(130px,210px)_1fr_64px] gap-2 px-1 text-[11px] font-medium text-gray-500">
             <span>Step</span>
             <div className="grid grid-cols-5 gap-2">
               {Array.from({ length: 5 }, (_, index) => (
@@ -905,7 +945,7 @@ function SessionConversationView({
                 <h3 className="mt-1 text-sm font-semibold text-gray-900">{trace.traceId}</h3>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Badge className={trace.status === "ok" ? "rounded-full bg-emerald-100 text-emerald-700" : "rounded-full bg-red-100 text-red-700"}>
+                <Badge className={trace.status === "ok" ? "rounded-md bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700" : "rounded-md bg-red-50 px-2 py-1 text-[11px] font-medium text-red-700"}>
                   {trace.status}
                 </Badge>
                 <Badge className="rounded-full bg-slate-100 text-slate-700">{formatDuration(trace.durationMs)}</Badge>
@@ -916,8 +956,8 @@ function SessionConversationView({
               <DetailSection title="Question">
                 <p className="whitespace-pre-wrap text-sm leading-6 text-gray-900">{conversation.question}</p>
               </DetailSection>
-              <DetailSection title="Response" accentClass="text-blue-700">
-                <p className="whitespace-pre-wrap text-sm leading-6 text-gray-900">{conversation.answer}</p>
+              <DetailSection title="Response">
+                <p className="whitespace-pre-wrap text-sm leading-[1.6] text-gray-900">{conversation.answer}</p>
               </DetailSection>
             </div>
           </DetailSection>
@@ -937,20 +977,28 @@ function TraceView({
   const conversation = getTraceConversation(trace, detail);
 
   return (
-    <div className="space-y-5">
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Trace" value={trace.traceId} />
-        <StatCard label="Status" value={trace.status} />
-        <StatCard label="Duration" value={formatDuration(trace.durationMs)} />
-        <StatCard label="Tokens" value={trace.totalTokens.toLocaleString()} />
+    <div className="space-y-4">
+      <section className="flex items-center justify-between gap-4 rounded-lg border border-gray-200/70 bg-white px-4 py-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-gray-900">{trace.input.prompt || "Trace"}</p>
+          <span className="mt-1 inline-flex rounded-md bg-gray-100 px-2 py-1 font-mono text-[11px] text-gray-600" title={trace.traceId}>
+            {trace.traceId.length > 13 ? `${trace.traceId.slice(0, 8)}…${trace.traceId.slice(-4)}` : trace.traceId}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Badge className={trace.status === "ok" ? "rounded-md bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700" : "rounded-md bg-red-50 px-2 py-1 text-[11px] font-medium text-red-700"}>
+            {trace.status}
+          </Badge>
+          <span className="text-xs text-gray-500">{formatDuration(trace.durationMs)}</span>
+        </div>
       </section>
 
       <DetailSection title="Question">
         <p className="whitespace-pre-wrap text-sm leading-6 text-gray-900">{conversation.question}</p>
       </DetailSection>
 
-      <DetailSection title="Response" accentClass="text-blue-700">
-        <p className="whitespace-pre-wrap text-sm leading-6 text-gray-900">{conversation.answer}</p>
+      <DetailSection title="Response">
+        <p className="whitespace-pre-wrap text-sm leading-[1.6] text-gray-900">{conversation.answer}</p>
       </DetailSection>
     </div>
   );
@@ -963,33 +1011,40 @@ function SpanView({
 }) {
   const kind = getSpanKind(span);
   const artifacts = useMemo(() => extractArtifacts(span), [span]);
+  const rawInput = span.attributes["input.value"];
+  const rawOutput = span.attributes["output.value"];
+  const inputValue = rawInput ? safeParseJson(rawInput) ?? rawInput : null;
+  const outputValue = rawOutput ? safeParseJson(rawOutput) ?? rawOutput : null;
+  const inputMatchesOutput =
+    inputValue !== null &&
+    outputValue !== null &&
+    JSON.stringify(inputValue) === JSON.stringify(outputValue);
 
   return (
-    <div className="space-y-5">
-      <DetailSection title={getSpanLabel(span)}>
-        <div className="flex flex-wrap items-center gap-3">
-          <Badge className={getKindBadgeClass(kind)}>{kind}</Badge>
-          <Badge className={span.status === "ok" ? "rounded-full bg-emerald-100 text-emerald-700" : "rounded-full bg-red-100 text-red-700"}>
+    <div className="overflow-hidden bg-white">
+      <header className="border-b border-gray-200/60 px-4 py-4">
+        <h2 className="text-[15px] font-medium text-gray-900">{getSpanLabel(span)}</h2>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Badge className="rounded-md bg-gray-100 px-2 py-1 text-[11px] font-medium text-gray-600">{kind}</Badge>
+          <Badge className={span.status === "ok" ? "rounded-md bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700" : "rounded-md bg-red-50 px-2 py-1 text-[11px] font-medium text-red-700"}>
             {span.status}
           </Badge>
-          <Badge className="rounded-full bg-slate-100 text-slate-700">{formatDuration(span.durationMs)}</Badge>
+          <span className="text-xs text-gray-500">{formatDuration(span.durationMs)}</span>
         </div>
-      </DetailSection>
+      </header>
 
-      <section className="grid gap-4 xl:grid-cols-2">
-        <StructuredPayloadCard title="Input" rawValue={span.attributes["input.value"]} accentClass="text-blue-700" />
-        <StructuredPayloadCard title="Output" rawValue={span.attributes["output.value"]} accentClass="text-emerald-700" />
-      </section>
+      {!inputMatchesOutput && inputValue !== null ? <PayloadSection title="Input" value={inputValue} /> : null}
+      <PayloadSection title="Output" value={outputValue} />
 
-      <DetailSection title="Artifacts">
+      <DetailSection title="Artifacts" count={artifacts.length}>
         {artifacts.length > 0 ? (
-          <div className="space-y-3">
+          <div className="overflow-hidden rounded-md border border-gray-200/70">
             {artifacts.map((artifact, index) => (
               <ArtifactCard key={`${artifact.kind}-${index}`} artifact={artifact} />
             ))}
           </div>
         ) : (
-          <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50 px-4 py-5 text-sm text-gray-500">
+          <div className="py-5 text-center text-[13px] text-gray-500">
             No artifacts were captured for this step.
           </div>
         )}
@@ -1038,6 +1093,7 @@ export function TraceSessionInspector({
 }: TraceSessionInspectorProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const { beginNavigation } = useDashboardNavigationFeedback();
   const orderedTraces = useMemo(() => {
     return [...traces].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
   }, [traces]);
@@ -1108,7 +1164,9 @@ export function TraceSessionInspector({
       return;
     }
 
-    router.push(`/dashboard/projects/${projectId}/traces/${nextTraceId}?${params.toString()}`);
+    const href = `/dashboard/projects/${projectId}/traces/${nextTraceId}?${params.toString()}`;
+    beginNavigation(href);
+    router.push(href);
   }
 
   function showSessionView() {
@@ -1126,38 +1184,6 @@ export function TraceSessionInspector({
     params.set("focus", "session");
     params.set("view", selectedView);
     router.push(`${pathname}?${params.toString()}`);
-  }
-
-  function showInspectorView(nextView: InspectorView) {
-    if (!activeTrace) {
-      return;
-    }
-
-    if (onSelectionChange) {
-      onSelectionChange({
-        traceId: activeTrace.traceId,
-        focus: selectedFocus,
-        spanId: activeSpanId,
-        eventKey: activeEventKey,
-        view: nextView,
-      });
-      return;
-    }
-
-    const params = new URLSearchParams();
-    params.set("sessionId", sessionId);
-    params.set("focus", selectedFocus);
-    params.set("view", nextView);
-
-    if (activeSpanId) {
-      params.set("spanId", activeSpanId);
-    }
-
-    if (activeEventKey) {
-      params.set("eventKey", activeEventKey);
-    }
-
-    router.push(`/dashboard/projects/${projectId}/traces/${activeTrace.traceId}?${params.toString()}`);
   }
 
   function handleNodeSelect(node: HierarchyNode) {
@@ -1199,7 +1225,7 @@ export function TraceSessionInspector({
         <section className="rounded-[28px] border border-gray-200 bg-white p-5 shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500">Trace inspector</p>
+              <p className="text-xs font-medium text-gray-500">Trace inspector</p>
               <h1 className="mt-2 text-2xl font-semibold text-gray-900">{projectName}</h1>
               <p className="mt-2 text-sm text-gray-600">
                 Session {sessionId} with {orderedTraces.length} trace{orderedTraces.length === 1 ? "" : "s"}
@@ -1217,53 +1243,9 @@ export function TraceSessionInspector({
 
       <section
         className={cn(
-          "border border-gray-200 bg-white p-2 shadow-sm",
-          embedded && theme === "light" && "mx-2 rounded-none border-x-0 border-t-0 bg-gray-50 p-1",
-          embedded && theme === "dark" && "mx-2 rounded-none border-x-0 border-t-0 bg-[#0d0d0e] p-1",
-          !embedded && "rounded-[24px]",
-        )}
-      >
-        <div className="flex flex-wrap gap-1">
-          <button
-            type="button"
-            onClick={() => showInspectorView("messages")}
-            className={cn(
-              embedded ? "rounded-md px-3 py-1.5 text-xs font-semibold transition" : "rounded-2xl px-4 py-2 text-sm font-medium transition",
-              selectedView === "messages"
-                ? embedded && theme === "dark"
-                  ? "bg-neutral-100 text-neutral-950"
-                  : "bg-gray-900 text-white shadow-sm"
-                : embedded && theme === "dark"
-                  ? "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
-                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
-            )}
-          >
-            Hierarchy
-          </button>
-          <button
-            type="button"
-            onClick={() => showInspectorView("timeline")}
-            className={cn(
-              embedded ? "rounded-md px-3 py-1.5 text-xs font-semibold transition" : "rounded-2xl px-4 py-2 text-sm font-medium transition",
-              selectedView === "timeline"
-                ? embedded && theme === "dark"
-                  ? "bg-neutral-100 text-neutral-950"
-                  : "bg-gray-900 text-white shadow-sm"
-                : embedded && theme === "dark"
-                  ? "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
-                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
-            )}
-          >
-            Timeline
-          </button>
-        </div>
-      </section>
-
-      <section
-        className={cn(
           "grid min-h-0",
-          embedded && focusedPane === null && "h-[calc(100vh-104px)] grid-cols-[32%_minmax(0,1fr)_30%] px-0",
-          embedded && focusedPane !== null && "h-[calc(100vh-104px)] grid-cols-1 px-0",
+           embedded && focusedPane === null && "h-[calc(100vh-64px)] grid-cols-[32%_minmax(0,1fr)_30%] px-0",
+           embedded && focusedPane !== null && "h-[calc(100vh-64px)] grid-cols-1 px-0",
           !embedded && focusedPane === null && "gap-4 xl:grid-cols-[360px_minmax(0,1fr)_360px]",
           !embedded && focusedPane !== null && "gap-4 grid-cols-1",
         )}

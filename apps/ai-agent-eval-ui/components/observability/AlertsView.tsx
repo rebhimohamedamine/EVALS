@@ -23,6 +23,7 @@ import {
   type AlertRule,
   type SaveAlertRuleInput,
 } from "@/lib/api/alerts";
+import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
 import { cn } from "@/lib/utils";
 
 const WINDOWS = [
@@ -127,6 +128,8 @@ export function AlertsView({
   projectId: string;
   streamId: string;
 }) {
+  const { failOperation, finishOperation, startOperation } =
+    useProgressJobs();
   const [metrics, setMetrics] = useState<AlertMetricOption[]>([]);
   const [rules, setRules] = useState<AlertRule[]>([]);
   const [selectedRuleId, setSelectedRuleId] = useState<string | null>(null);
@@ -139,10 +142,17 @@ export function AlertsView({
 
   useEffect(() => {
     let subscribed = true;
+    const operationId = startOperation({
+      title: "Loading alert rules",
+      label: "Alert rules",
+    });
     setLoading(true);
     fetchAlertConfiguration(projectId, streamId)
       .then((data) => {
-        if (!subscribed) return;
+        if (!subscribed) {
+          finishOperation(operationId);
+          return;
+        }
         setMetrics(data.metrics);
         setRules(data.rules);
         const first = data.rules[0];
@@ -152,12 +162,18 @@ export function AlertsView({
         } else {
           setDraft(emptyDraft(projectId, streamId, data.metrics[0]));
         }
+        finishOperation(operationId);
       })
       .catch((error) => {
+        if (!subscribed) {
+          finishOperation(operationId);
+          return;
+        }
         if (subscribed) {
           setMessage(
             error instanceof Error ? error.message : "Failed to load alerts.",
           );
+          failOperation(operationId, "Alert rules could not be loaded.");
         }
       })
       .finally(() => {
@@ -166,7 +182,13 @@ export function AlertsView({
     return () => {
       subscribed = false;
     };
-  }, [projectId, streamId]);
+  }, [
+    failOperation,
+    finishOperation,
+    projectId,
+    startOperation,
+    streamId,
+  ]);
 
   const metricsByKey = useMemo(
     () =>
@@ -288,7 +310,7 @@ export function AlertsView({
             <span className="text-xs text-gray-400">{rules.length}</span>
           </div>
           {loading ? (
-            <p className="px-3 py-5 text-sm text-gray-500">Loading rules...</p>
+            <div className="h-16" aria-busy="true" />
           ) : rules.length === 0 ? (
             <p className="px-3 py-5 text-sm leading-6 text-gray-500">
               No rules yet. Configure the first alert for this stream.

@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-table";
 
 import { Button } from "@/components/ui/button";
+import { useDashboardNavigationFeedback } from "@/components/progress/DashboardNavigationFeedback";
 import { SectionCard } from "@/components/ui/SectionCard";
 import {
   Table,
@@ -49,6 +50,7 @@ type ObservabilityTableProps = {
 
 export function ObservabilityTable({ rows, projectId, loading = false }: ObservabilityTableProps) {
   const router = useRouter();
+  const { beginNavigation } = useDashboardNavigationFeedback();
 
   const table = useReactTable({
     data: rows,
@@ -88,7 +90,9 @@ export function ObservabilityTable({ rows, projectId, loading = false }: Observa
                   return;
                 }
 
-                router.push(`/dashboard/projects/${projectId}/observability/${row.original.id}`);
+                const href = `/dashboard/projects/${projectId}/observability/${row.original.id}`;
+                beginNavigation(href);
+                router.push(href);
               }}
             >
               {row.getVisibleCells().map((cell) => (

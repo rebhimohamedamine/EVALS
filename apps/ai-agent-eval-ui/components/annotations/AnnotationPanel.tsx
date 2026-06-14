@@ -1,10 +1,18 @@
 "use client";
 
-import { FormEvent, ReactNode, useMemo, useState } from "react";
+import {
+  FormEvent,
+  ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Check, ChevronRight, PencilLine, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
 import { useAnnotations } from "@/lib/hooks/use-annotations";
 import { cn } from "@/lib/utils";
 import {
@@ -106,6 +114,10 @@ function AnnotationSection({
 }
 
 export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: AnnotationPanelProps) {
+  const { failOperation, finishOperation, startOperation } =
+    useProgressJobs();
+  const loadingOperationRef = useRef<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"metrics" | "params" | "annotations">("annotations");
   const [typeFilter, setTypeFilter] = useState<RuntimeAnnotationType | "all">("all");
   const [keyFilter, setKeyFilter] = useState("");
   const [editing, setEditing] = useState<RuntimeAnnotation | null>(null);
@@ -125,6 +137,34 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
     type: typeFilter === "all" ? undefined : typeFilter,
     key: keyFilter.trim() || undefined,
   });
+
+  useEffect(() => {
+    if (loading && !loadingOperationRef.current) {
+      loadingOperationRef.current = startOperation({
+        title: "Loading annotations",
+        label: "Annotations",
+      });
+      return;
+    }
+
+    if (!loading && loadingOperationRef.current) {
+      if (error) {
+        failOperation(
+          loadingOperationRef.current,
+          "Annotations could not be loaded.",
+        );
+      } else {
+        finishOperation(loadingOperationRef.current);
+      }
+      loadingOperationRef.current = null;
+    }
+  }, [
+    error,
+    failOperation,
+    finishOperation,
+    loading,
+    startOperation,
+  ]);
 
   const definitions = useMemo(() => config?.annotation_types ?? {}, [config]);
   const definitionEntries = useMemo(() => Object.entries(definitions), [definitions]);
@@ -194,13 +234,34 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
   }
 
   return (
-    <section className="rounded-[28px] border border-gray-200 bg-white p-5 shadow-sm">
+    <section className="bg-white">
+      <div className="flex gap-5 border-b border-gray-200/60 px-3">
+        {(["metrics", "params", "annotations"] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => setActiveTab(tab)}
+            className={cn(
+              "border-b-2 px-0 py-3 text-[13px] font-medium capitalize",
+              activeTab === tab
+                ? "border-[#534AB7] text-gray-900"
+                : "border-transparent text-gray-500 hover:text-gray-900",
+            )}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+
+      {activeTab !== "annotations" ? (
+        <div className="px-4 py-10 text-center text-[13px] text-gray-500">
+          No {activeTab} available for this selection.
+        </div>
+      ) : (
+      <div className="p-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500">
-            {spanId ? "Span-level" : "Trace-level"}
-          </p>
-          <h2 className="mt-1 text-lg font-semibold text-gray-900">{title}</h2>
+          <h2 className="text-base font-semibold text-gray-900">{title}</h2>
         </div>
         <div className="flex flex-wrap gap-2">
           <select
@@ -226,7 +287,7 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
         <AnnotationSection title={editing ? "Edit annotation" : "Create annotation"}>
           <form onSubmit={handleSubmit} className="grid gap-3">
             <div className="grid gap-3 md:grid-cols-[1fr_1fr]">
-              <label className="grid gap-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
+              <label className="grid gap-1 text-xs font-medium text-gray-500">
                 Key
                 <select
                   value={form.key}
@@ -241,7 +302,7 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
                 </select>
               </label>
 
-              <label className="grid gap-1 text-xs font-semibold uppercase tracking-wide text-gray-500">
+              <label className="grid gap-1 text-xs font-medium text-gray-500">
                 Value
                 {activeDefinition?.type === "categorical" ? (
                   <select
@@ -295,7 +356,7 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
                     Cancel
                   </Button>
                 ) : null}
-                <Button type="submit" disabled={saving} className="h-10 rounded-xl bg-gray-900 px-4 hover:bg-gray-800">
+                <Button type="submit" disabled={saving} variant="outline" className="h-10 rounded-xl border-[#534AB7] px-4 text-[#534AB7] hover:bg-[#534AB7]/5 hover:text-[#463E9F]">
                   {editing ? <Check className="mr-2 h-4 w-4" /> : <Plus className="mr-2 h-4 w-4" />}
                   {editing ? "Save" : "Add"}
                 </Button>
@@ -307,14 +368,12 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
         <AnnotationSection title="Existing annotations" count={annotations.length}>
           <div className="space-y-2">
             {loading ? (
-              <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50 px-4 py-5 text-sm text-gray-500">
-                Loading annotations...
-              </div>
+              <div className="h-20" aria-busy="true" />
             ) : error ? (
               <div className="rounded-2xl border border-red-100 bg-red-50 px-4 py-5 text-sm text-red-700">{error}</div>
             ) : annotations.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50 px-4 py-5 text-sm text-gray-500">
-                No annotations match this selection.
+              <div className="px-4 py-8 text-center text-[13px] text-gray-500">
+                No annotations yet
               </div>
             ) : (
               annotations.map((annotation) => (
@@ -366,6 +425,8 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
           </div>
         </AnnotationSection>
       </div>
+      </div>
+      )}
     </section>
   );
 }

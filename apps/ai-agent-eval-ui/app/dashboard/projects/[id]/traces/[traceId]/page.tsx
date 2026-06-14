@@ -105,11 +105,25 @@ export default async function TraceDetailsPage({ params, searchParams = {} }: Tr
     focus: "trace",
     view,
   }).toString();
+  const hierarchyQuery = new URLSearchParams({
+    sessionId: effectiveSessionId,
+    focus,
+    view: "messages",
+    ...(activeSpanId ? { spanId: activeSpanId } : {}),
+    ...(activeEventKey ? { eventKey: activeEventKey } : {}),
+  }).toString();
+  const timelineQuery = new URLSearchParams({
+    sessionId: effectiveSessionId,
+    focus,
+    view: "timeline",
+    ...(activeSpanId ? { spanId: activeSpanId } : {}),
+    ...(activeEventKey ? { eventKey: activeEventKey } : {}),
+  }).toString();
 
   return (
     <div className="-m-4 min-h-[calc(100vh-64px)] bg-white sm:-m-6">
       <header className="border-b border-gray-200 bg-white">
-        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-4 py-2">
+        <div className="flex min-h-14 flex-wrap items-center gap-4 px-4 py-2">
           <nav className="flex min-w-0 items-center gap-2 text-sm">
             <Link
               href={`/dashboard/projects/${params.id}/observability/all-traces`}
@@ -119,15 +133,34 @@ export default async function TraceDetailsPage({ params, searchParams = {} }: Tr
               <ArrowLeft className="h-4 w-4" />
             </Link>
             <span className="truncate text-gray-500">{projectName}</span>
-            <ChevronRight className="h-4 w-4 shrink-0 text-gray-300" />
+            <span className="text-gray-300">›</span>
             <span className="truncate text-gray-500">Log stream</span>
-            <ChevronRight className="h-4 w-4 shrink-0 text-gray-300" />
+            <span className="text-gray-300">›</span>
             <span className="truncate font-semibold text-gray-950">
-              Session: {effectiveSessionId}
+              {effectiveSessionId}
             </span>
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-5">
+            <Link
+              href={`/dashboard/projects/${params.id}/traces/${selectedTrace.traceId}?${hierarchyQuery}`}
+              className={`border-b-2 py-2 text-[13px] font-medium ${
+                view === "messages" ? "border-[#534AB7] text-gray-900" : "border-transparent text-gray-500"
+              }`}
+            >
+              Hierarchy
+            </Link>
+            <Link
+              href={`/dashboard/projects/${params.id}/traces/${selectedTrace.traceId}?${timelineQuery}`}
+              className={`border-b-2 py-2 text-[13px] font-medium ${
+                view === "timeline" ? "border-[#534AB7] text-gray-900" : "border-transparent text-gray-500"
+              }`}
+            >
+              Timeline
+            </Link>
+          </div>
+
+          <div className="ml-auto flex items-center gap-2">
             <span className="text-sm font-medium text-gray-700">
               Trace {activeTraceIndex + 1} of {orderedSessionTraces.length}
             </span>
@@ -159,7 +192,7 @@ export default async function TraceDetailsPage({ params, searchParams = {} }: Tr
                 <ChevronRight className="h-4 w-4" />
               </Button>
             )}
-            <Button asChild size="sm" className="h-8 rounded-md bg-violet-600 hover:bg-violet-700">
+            <Button asChild size="sm" className="ml-2 h-8 rounded-md bg-[#534AB7] hover:bg-[#463E9F]">
               <Link href={`/dashboard/projects/${params.id}/integrations`}>
                 <Settings2 className="mr-2 h-4 w-4" />
                 Configure metrics

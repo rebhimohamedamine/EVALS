@@ -3,8 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Pagination } from "@/components/ui/pagination";
 import {
   Table,
   TableBody,
@@ -41,6 +40,7 @@ type SpanExecutionsTableProps = {
   metricColumns?: MetricResultColumn[];
   metricValues?: MetricResultValues;
   onSelectSpan?: (row: SpanExecutionRow) => void;
+  expandCells?: boolean;
 };
 
 type SpanFilterColumn =
@@ -151,6 +151,7 @@ export function SpanExecutionsTable({
   metricColumns = [],
   metricValues = {},
   onSelectSpan,
+  expandCells = false,
 }: SpanExecutionsTableProps) {
   const initialState = getInitialSpanFilterState(initialTraceFilter);
   const [pageIndex, setPageIndex] = useState(0);
@@ -218,42 +219,15 @@ export function SpanExecutionsTable({
   ].filter(Boolean).length;
 
   return (
-    <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
-      <div className="space-y-3 border-b border-gray-200 px-4 py-3 sm:px-5">
-        <div>
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">Span Executions</h2>
-          <p className="text-xs text-gray-500">Execution-level span details, including tool-call metadata.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={filterColumn}
-            onChange={(event) => setFilterColumn(event.target.value as SpanFilterColumn)}
-            className="h-9 min-w-[180px] rounded-md border border-gray-200 bg-white px-3 text-sm text-gray-700"
-          >
-            <option value="all">All columns</option>
-            <option value="time">Time</option>
-            <option value="traceId">Trace ID</option>
-            <option value="spanId">Span ID</option>
-            <option value="operation">Operation</option>
-            <option value="toolCall">Tool Call</option>
-            <option value="duration">Duration</option>
-            <option value="status">Status</option>
-            <option value="details">Details</option>
-          </select>
-          <Input
-            value={filterQuery}
-            onChange={(event) => setFilterQuery(event.target.value)}
-            placeholder="Filter and Search"
-            className="h-9 min-w-[220px] flex-1"
-          />
-        </div>
-      </div>
-
+    <section className="rounded-lg border border-gray-200/80 bg-white">
       <div className="overflow-x-auto">
-        <Table style={{ minWidth: 1520 + metricColumns.length * 150 }}>
+        <Table
+          className="[&_th]:normal-case [&_th]:text-[11px] [&_th]:font-medium [&_th]:tracking-normal [&_th]:text-gray-950/50"
+          style={{ minWidth: 1520 + metricColumns.length * 150 }}
+        >
           <TableHeader>
             <TableRow className="hover:bg-white">
-              <TableHead className="w-12">
+              <TableHead className="group w-12">
                 <input
                   type="checkbox"
                   checked={allPageRowsSelected}
@@ -262,11 +236,11 @@ export function SpanExecutionsTable({
                   }}
                   onChange={togglePage}
                   aria-label="Select all spans on this page"
-                  className="h-4 w-4 rounded border-gray-300 accent-gray-900"
+                  className="h-4 w-4 rounded border-gray-300 opacity-0 accent-[#534AB7] transition-opacity group-hover:opacity-100 focus:opacity-100"
                 />
               </TableHead>
               {!hidden.has("index") ? <TableHead>#</TableHead> : null}
-              {!hidden.has("time") ? <TableHead>Time</TableHead> : null}
+              {!hidden.has("time") ? <TableHead>Time <span aria-hidden="true">↓</span></TableHead> : null}
               {!hidden.has("traceId") ? <TableHead>Trace</TableHead> : null}
               {!hidden.has("spanId") ? <TableHead>Span</TableHead> : null}
               {!hidden.has("operation") ? <TableHead>Operation</TableHead> : null}
@@ -285,7 +259,7 @@ export function SpanExecutionsTable({
               pageRows.map((row, index) => (
                 <TableRow
                   key={row.id}
-                  className={selectedRowIds.has(row.id) ? "cursor-pointer bg-gray-50" : "cursor-pointer"}
+                  className={`group h-11 cursor-pointer border-gray-200/30 hover:bg-gray-50/80 ${selectedRowIds.has(row.id) ? "bg-gray-50" : ""}`}
                   onClick={() => onSelectSpan?.(row)}
                 >
                   <TableCell onClick={(event) => event.stopPropagation()}>
@@ -294,7 +268,7 @@ export function SpanExecutionsTable({
                       checked={selectedRowIds.has(row.id)}
                       onChange={() => toggleRow(row.id)}
                       aria-label={`Select span ${row.spanId}`}
-                      className="h-4 w-4 rounded border-gray-300 accent-gray-900"
+                      className={`h-4 w-4 rounded border-gray-300 accent-[#534AB7] transition-opacity ${selectedRowIds.has(row.id) ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
                     />
                   </TableCell>
                   {!hidden.has("index") ? (
@@ -315,12 +289,12 @@ export function SpanExecutionsTable({
                   ) : null}
                   {!hidden.has("operation") ? (
                     <TableCell className="max-w-[220px] text-gray-800" title={row.operation}>
-                      {truncateText(row.operation, 44)}
+                      <span className={expandCells ? "whitespace-normal" : "block truncate"}>{row.operation}</span>
                     </TableCell>
                   ) : null}
                   {!hidden.has("toolCall") ? (
                     <TableCell className="max-w-[260px] text-gray-800" title={row.toolCall}>
-                      {truncateText(row.toolCall, 48)}
+                      <span className={expandCells ? "whitespace-normal" : "block truncate"}>{row.toolCall}</span>
                     </TableCell>
                   ) : null}
                   {!hidden.has("duration") ? (
@@ -341,7 +315,7 @@ export function SpanExecutionsTable({
                   ) : null}
                   {!hidden.has("details") ? (
                     <TableCell className="max-w-[380px] text-gray-700" title={row.details}>
-                      {truncateText(row.details)}
+                      <span className={expandCells ? "whitespace-normal" : "block truncate"}>{row.details}</span>
                     </TableCell>
                   ) : null}
                   {metricColumns.map((metric) => (
@@ -362,31 +336,11 @@ export function SpanExecutionsTable({
         </Table>
       </div>
 
-      <div className="flex items-center justify-between border-t border-gray-200 px-4 py-3 sm:px-5">
-        <p className="text-xs text-gray-500">
-          Page {pageIndex + 1} of {totalPages}
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setPageIndex((current) => Math.max(0, current - 1))}
-            disabled={pageIndex === 0}
-          >
-            Previous
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setPageIndex((current) => Math.min(totalPages - 1, current + 1))}
-            disabled={pageIndex >= totalPages - 1}
-          >
-            Next page
-          </Button>
-        </div>
-      </div>
+      <Pagination
+        pageIndex={pageIndex}
+        totalPages={totalPages}
+        onPageChange={setPageIndex}
+      />
     </section>
   );
 }

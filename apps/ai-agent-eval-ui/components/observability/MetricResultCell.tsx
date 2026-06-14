@@ -102,7 +102,7 @@ export function MetricResultCell({ value }: { value?: MetricResultValue }) {
 
   useEffect(() => () => clearCloseTimer(), []);
 
-  if (!value) return <span>-</span>;
+  if (!value) return null;
 
   const confidence = value.labels?.judge_confidence;
   const model = value.labels?.judge_model;
@@ -113,13 +113,22 @@ export function MetricResultCell({ value }: { value?: MetricResultValue }) {
       ([key]) => key !== "rationale" && key !== "reasoning",
     ),
   );
+  const normalizedDisplay = String(value.display).trim().toLowerCase();
+  const pillClass =
+    normalizedDisplay === "true"
+      ? "bg-emerald-50 text-emerald-700"
+      : normalizedDisplay === "false"
+        ? "bg-red-50 text-red-700"
+        : normalizedDisplay === "n/a"
+          ? "bg-gray-100 text-gray-500"
+          : "bg-gray-50 text-gray-700";
 
   return (
     <>
       <button
         ref={triggerRef}
         type="button"
-        className="rounded-md px-2 py-1 font-semibold tabular-nums text-gray-800 hover:bg-violet-50 hover:text-violet-800 focus:outline-none focus:ring-2 focus:ring-violet-300"
+        className={`rounded-md px-2.5 py-1 text-[11px] font-medium tabular-nums focus:outline-none focus:ring-2 focus:ring-[#534AB7]/30 ${pillClass}`}
         onMouseEnter={(event) => {
           clearCloseTimer();
           placePanel(event.currentTarget);

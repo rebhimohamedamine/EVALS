@@ -6,6 +6,8 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Maximize2, Minimize2, Moon, Settings2, Sun, X } from "lucide-react";
 
 import { MetricConfigurationDrawer } from "@/components/integrations/MetricConfigurationDrawer";
+import { PageLoadingSkeleton } from "@/components/progress/PageLoadingSkeleton";
+import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
 import { Button } from "@/components/ui/button";
 import {
   LogsToolbar,
@@ -65,6 +67,26 @@ type InspectorSelection = {
   eventKey?: string | null;
   view: InspectorView;
 };
+
+const observabilityTraceRequests = new Map<
+  string,
+  ReturnType<typeof fetchProjectObservabilityTraces>
+>();
+
+function fetchProjectObservabilityTracesOnce(projectId: string) {
+  const existing = observabilityTraceRequests.get(projectId);
+  if (existing) return existing;
+
+  const request = fetchProjectObservabilityTraces(projectId);
+  observabilityTraceRequests.set(projectId, request);
+  const clearRequest = () => {
+    if (observabilityTraceRequests.get(projectId) === request) {
+      observabilityTraceRequests.delete(projectId);
+    }
+  };
+  void request.then(clearRequest, clearRequest);
+  return request;
+}
 type SessionColumnKey = "sessionId" | "traces" | "tokens" | "duration" | "firstMessage" | "lastActive";
 type TraceColumnKey =
   | "index"
@@ -337,6 +359,15 @@ export default function ObservabilityLogsPage() {
   const params = useParams<{ id: string; streamId: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const {
+    enqueueJobs,
+    failOperation,
+    finishOperation,
+    isBatchCancelled,
+    setBatchStatus,
+    setJobStatus,
+    startOperation,
+  } = useProgressJobs();
   const logsViewParam = parseLogsView(searchParams.get("logsView"));
   const viewModeParam = parseViewMode(searchParams.get("viewMode"));
   const searchColumnParam = parseSearchColumn(searchParams.get("searchColumn"));
@@ -356,22 +387,41 @@ export default function ObservabilityLogsPage() {
     let subscribed = true;
 
     async function loadTraces() {
+      const operationId = startOperation({
+        title: "Loading traces",
+        label: "Traces",
+        dedupeKey: `loading-traces:${params.id}`,
+      });
       setLoading(true);
       setError(null);
 
       try {
-        const data = await fetchProjectObservabilityTraces(params.id);
-        const { detailMetricsByTraceId: detailMetrics, traceDetailsByTraceId: traceDetails } =
-          await fetchTraceDetailsAndMetricsForTraces(data);
+        const data = await fetchProjectObservabilityTracesOnce(params.id);
         if (!subscribed) {
+          finishOperation(operationId);
           return;
         }
 
         setTraces(data);
-        setDetailMetricsByTraceId(detailMetrics);
-        setTraceDetailsByTraceId(traceDetails);
+        finishOperation(operationId);
+
+        void fetchTraceDetailsAndMetricsForTraces(data)
+          .then(
+            ({
+              detailMetricsByTraceId: detailMetrics,
+              traceDetailsByTraceId: traceDetails,
+            }) => {
+              if (!subscribed) return;
+              setDetailMetricsByTraceId(detailMetrics);
+              setTraceDetailsByTraceId(traceDetails);
+            },
+          )
+          .catch(() => {
+            // Base trace data remains usable when optional detail enrichment fails.
+          });
       } catch (loadError) {
         if (!subscribed) {
+          finishOperation(operationId);
           return;
         }
 
@@ -379,6 +429,7 @@ export default function ObservabilityLogsPage() {
         setError(message);
         setDetailMetricsByTraceId({});
         setTraceDetailsByTraceId({});
+        failOperation(operationId, "Traces could not be loaded.");
       } finally {
         if (subscribed) {
           setLoading(false);
@@ -391,7 +442,12 @@ export default function ObservabilityLogsPage() {
     return () => {
       subscribed = false;
     };
-  }, [params.id]);
+  }, [
+    failOperation,
+    finishOperation,
+    params.id,
+    startOperation,
+  ]);
 
   const streams = useMemo(() => buildObservabilityStreams(traces), [traces]);
   const stream = useMemo(
@@ -440,6 +496,7 @@ export default function ObservabilityLogsPage() {
   const [datasetsLoading, setDatasetsLoading] = useState(false);
   const [datasetsLoaded, setDatasetsLoaded] = useState(false);
   const [metricsComputing, setMetricsComputing] = useState(false);
+  const [expandCells, setExpandCells] = useState(false);
   const [llmIntegrations, setLlmIntegrations] = useState<LLMJudgeIntegration[]>([]);
   const [metricConfigurationOpen, setMetricConfigurationOpen] = useState(false);
   const [metricColumnsByView, setMetricColumnsByView] = useState<
@@ -1067,11 +1124,17 @@ export default function ObservabilityLogsPage() {
 
   async function loadDatasets() {
     if (datasetsLoading || datasetsLoaded) return;
+    const operationId = startOperation({
+      title: "Loading datasets",
+      label: "Datasets",
+    });
     setDatasetsLoading(true);
     try {
       setDatasets(await fetchEvalDatasets(params.id));
       setDatasetsLoaded(true);
+      finishOperation(operationId);
     } catch (loadError) {
+      failOperation(operationId, "Datasets could not be loaded.");
       setSelectionMessage(
         loadError instanceof Error ? loadError.message : "Failed to load datasets.",
       );
@@ -1273,8 +1336,23 @@ export default function ObservabilityLogsPage() {
       return;
     }
 
+    const targetIds =
+      activeLogsView === "sessions"
+        ? sessionTargets.map((session) => session.sessionId)
+        : activeLogsView === "traces"
+          ? traceTargets.map((trace) => trace.traceId)
+          : spanTargets.map((span) => span.id);
+    const { batchId, jobIds } = enqueueJobs({
+      jobs: targetIds.map((entityId) => ({ entityId, metrics })),
+      resultsHref: `/dashboard/projects/${params.id}/observability/${params.streamId}?logsView=${activeLogsView}`,
+      retry: () => {
+        void computeMetrics(metrics, integrationId);
+      },
+    });
+
     setMetricsComputing(true);
     setSelectionMessage(null);
+    setBatchStatus(batchId, "running");
     try {
       const llmInput: LLMMetricRunInput =
         activeLogsView === "sessions"
@@ -1347,22 +1425,45 @@ export default function ObservabilityLogsPage() {
           ).toLocaleString()}\nEstimated cost: $${estimate.estimatedCostUsd.toFixed(4)}\n\nThe estimate is not a billing guarantee.`,
         );
         if (!confirmed) {
-          setSelectionMessage("LLM evaluation cancelled before any provider call.");
+          setBatchStatus(batchId, "error", {
+            error: "Cancelled before any provider call.",
+          });
           return;
         }
         const created = await createLLMMetricRun({
           ...llmInput,
           estimateId: estimate.estimateId,
         });
-        setSelectionMessage(`LLM evaluation queued: 0 of ${created.totalItems} completed.`);
-
         let run = created;
         while (
           run.status === "queued" ||
           run.status === "running"
         ) {
+          if (isBatchCancelled(batchId)) {
+            throw new Error("Evaluation cancelled.");
+          }
+
           await new Promise((resolve) => setTimeout(resolve, 900));
+          if (isBatchCancelled(batchId)) {
+            throw new Error("Evaluation cancelled.");
+          }
           run = await fetchLLMMetricRun(run.id);
+          for (const item of run.items) {
+            const jobId = jobIds[item.id];
+            if (!jobId) continue;
+
+            if (item.status === "queued") {
+              setJobStatus(jobId, "waiting");
+            } else if (item.status === "running") {
+              setJobStatus(jobId, "running");
+            } else if (item.status === "completed") {
+              setJobStatus(jobId, "done");
+            } else {
+              setJobStatus(jobId, "error", {
+                error: item.error ?? "Evaluation failed.",
+              });
+            }
+          }
           const progressiveValues: MetricResultValues = {};
           for (const item of run.items) {
             if (item.metrics.length === 0) continue;
@@ -1390,8 +1491,17 @@ export default function ObservabilityLogsPage() {
                 .join(" "),
             })),
           }));
-          setSelectionMessage(
-            `LLM evaluation ${run.status.replace("_", " ")}: ${run.completedItems} of ${run.totalItems} completed${run.failedItems ? `, ${run.failedItems} failed` : ""}.`,
+        }
+        for (const item of run.items) {
+          const jobId = jobIds[item.id];
+          if (!jobId) continue;
+
+          setJobStatus(
+            jobId,
+            item.status === "completed" ? "done" : "error",
+            item.status === "failed"
+              ? { error: item.error ?? "Evaluation failed." }
+              : undefined,
           );
         }
         if (run.status === "failed") {
@@ -1482,13 +1592,16 @@ export default function ObservabilityLogsPage() {
         ...current,
         [activeLogsView]: nextValues,
       }));
-      setSelectionMessage(
-        `Computed ${metrics.length} metric${metrics.length === 1 ? "" : "s"} for ${activeLogsView}.`,
-      );
+      for (const targetId of targetIds) {
+        setJobStatus(jobIds[targetId], "done");
+      }
     } catch (computeError) {
-      setSelectionMessage(
-        computeError instanceof Error ? computeError.message : "Failed to compute metrics.",
-      );
+      setBatchStatus(batchId, "error", {
+        error:
+          computeError instanceof Error
+            ? computeError.message
+            : "Failed to compute metrics.",
+      });
     } finally {
       setMetricsComputing(false);
     }
@@ -1600,6 +1713,23 @@ export default function ObservabilityLogsPage() {
     ];
   }, [activeLogsView]);
 
+  if (loading && activeTab === "logs") {
+    return (
+      <div className="space-y-5">
+        <ObservabilityTabs
+          projectId={params.id}
+          streamId={effectiveStreamId}
+          activeTab={activeTab}
+        />
+        <PageLoadingSkeleton
+          variant="table"
+          showHeader={false}
+          className="min-h-[calc(100vh-100px)] px-0 py-0"
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1619,13 +1749,7 @@ export default function ObservabilityLogsPage() {
 
       {error ? (
         <section className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-          Failed to load traces from backend. {error}
-        </section>
-      ) : null}
-
-      {loading ? (
-        <section className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-600 shadow-sm">
-          Loading observability traces from backend...
+          Unable to load traces. {error}
         </section>
       ) : null}
 
@@ -1646,6 +1770,7 @@ export default function ObservabilityLogsPage() {
             datasetsLoading={datasetsLoading}
             exportColumns={exportColumns}
             metricsComputing={metricsComputing}
+            expandCells={expandCells}
             columnVisibilityOptions={columnVisibilityOptions}
             onLogsViewChange={(value) => {
               clearSelection();
@@ -1686,6 +1811,7 @@ export default function ObservabilityLogsPage() {
             onComputeMetrics={(metrics, integrationId) =>
               void computeMetrics(metrics, integrationId)
             }
+            onExpandCellsChange={setExpandCells}
             projectId={params.id}
             llmIntegrations={llmIntegrations}
           />
@@ -1706,6 +1832,7 @@ export default function ObservabilityLogsPage() {
               onSelectionChange={setSelectedSessionIds}
               metricColumns={metricColumnsByView.sessions}
               metricValues={metricValuesByView.sessions}
+              expandCells={expandCells}
               onSelectSession={(row) => openSessionInspector(row.representativeTraceId, row.sessionId)}
             />
           ) : null}
@@ -1723,6 +1850,7 @@ export default function ObservabilityLogsPage() {
               onSelectionChange={setSelectedTraceIds}
               metricColumns={metricColumnsByView.traces}
               metricValues={metricValuesByView.traces}
+              expandCells={expandCells}
               onSelectTrace={(row) => openTraceInspector(row.traceId, row.resolvedSessionId)}
             />
           ) : null}
@@ -1738,6 +1866,7 @@ export default function ObservabilityLogsPage() {
               onSelectionChange={setSelectedSpanIds}
               metricColumns={metricColumnsByView.spans}
               metricValues={metricValuesByView.spans}
+              expandCells={expandCells}
               onSelectSpan={(row) => openSpanInspector(row.traceId, row.spanId)}
             />
           ) : null}
