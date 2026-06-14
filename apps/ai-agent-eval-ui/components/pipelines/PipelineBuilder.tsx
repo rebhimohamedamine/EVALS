@@ -1,11 +1,14 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, DragEvent, MouseEvent } from "react";
 import {
   BarChart3,
+  ArrowLeft,
   BrainCircuit,
   CheckCircle2,
+  ChevronUp,
+  ChevronDown,
   Database,
   FileSpreadsheet,
   FlaskConical,
@@ -13,22 +16,25 @@ import {
   IterationCw,
   LoaderCircle,
   MousePointerClick,
-  Maximize2,
+  MoreHorizontal,
   PanelRight,
   Play,
   PlugZap,
   Plus,
   Save,
   Search,
+  Tags,
   Trash2,
   Code2,
-  Square,
+  Grid2X2,
+  List,
   X,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
 import {
   createEvalPipeline,
   fetchEvalPipelineRuns,
@@ -113,6 +119,7 @@ type ExecutionLog = {
 
 type DataViewMode = "json" | "table" | "schema";
 type PipelineWorkspaceView = "list" | "editor" | "executions";
+type PipelineListView = "list" | "grid";
 
 type PipelineBuilderProps = {
   connectors: EvalConnector[];
@@ -186,6 +193,27 @@ type EvaluatorMetricCategory = (typeof EVALUATOR_METRIC_GROUPS)[number]["id"];
 
 function nodeIcon(type: EvalPipelineNodeType) {
   return PALETTE.find((item) => item.type === type)?.icon ?? GitBranch;
+}
+
+function nodeVisual(type: EvalPipelineNodeType) {
+  if (type === "trigger") {
+    return { accent: "#F59E0B", iconBackground: "rgba(245,158,11,0.15)" };
+  }
+  if (type === "loop") {
+    return { accent: "#EA580C", iconBackground: "rgba(234,88,12,0.15)" };
+  }
+  if (type === "code" || type === "aggregator") {
+    return { accent: "#378ADD", iconBackground: "rgba(55,138,221,0.15)" };
+  }
+  if (
+    type === "connector" ||
+    type === "dataset" ||
+    type === "benchmark" ||
+    type === "file_reader"
+  ) {
+    return { accent: "#0D9488", iconBackground: "rgba(13,148,136,0.15)" };
+  }
+  return { accent: "#534AB7", iconBackground: "rgba(83,74,183,0.15)" };
 }
 
 function nextLabel(type: EvalPipelineNodeType) {
@@ -469,6 +497,11 @@ function ReadOnlyPipelineCanvas({
   const [selectedIterationIndex, setSelectedIterationIndex] = useState<
     number | null
   >(null);
+  const [openReplaySections, setOpenReplaySections] = useState({
+    input: true,
+    parameters: true,
+    output: true,
+  });
   const minX = Math.min(...nodes.map((node) => node.x), 0);
   const minY = Math.min(...nodes.map((node) => node.y), 0);
   const normalizedNodes = nodes.map((node) => ({
@@ -526,9 +559,18 @@ function ReadOnlyPipelineCanvas({
         })
     : [];
 
+  const toggleReplaySection = (
+    section: keyof typeof openReplaySections,
+  ) => {
+    setOpenReplaySections((current) => ({
+      ...current,
+      [section]: !current[section],
+    }));
+  };
+
   return (
-    <div className="grid min-h-[560px] grid-cols-[minmax(0,1fr)_360px] overflow-hidden rounded-md border border-gray-200 bg-white">
-      <div className="overflow-auto bg-gray-50">
+    <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)_340px] overflow-hidden bg-white">
+      <div className="overflow-auto bg-[#F7F7F8] bg-[radial-gradient(circle_at_1px_1px,#D1D5DB_1.5px,transparent_0)] bg-[size:20px_20px]">
         <div className="relative" style={{ width, height }}>
           <svg className="absolute inset-0 h-full w-full">
             {pipeline.edges.map((edge) => {
@@ -543,21 +585,30 @@ function ReadOnlyPipelineCanvas({
               const x2 = to.x;
               const y2 = to.y + 32;
               const mid = Math.max(36, Math.abs(x2 - x1) / 2);
+              const reached =
+                sourceStatus === "success" || sourceStatus === "error";
+              const path = `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`;
+              const edgeKey = edge.id ?? `${edge.from}-${edge.to}`;
               return (
-                <path
-                  key={edge.id ?? `${edge.from}-${edge.to}`}
-                  d={`M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`}
-                  fill="none"
-                  stroke={
-                    sourceStatus === "error"
-                      ? "#dc2626"
-                      : sourceStatus === "success"
-                        ? "#059669"
-                        : "#111827"
-                  }
-                  strokeLinecap="round"
-                  strokeWidth="2"
-                />
+                <g key={edgeKey}>
+                  <path
+                    id={`replay-edge-${edgeKey.replace(/[^a-zA-Z0-9_-]/g, "-")}`}
+                    d={path}
+                    fill="none"
+                    stroke={reached ? "#534AB7" : "#9CA3AF"}
+                    strokeLinecap="round"
+                    strokeWidth="1.5"
+                  />
+                  {reached ? (
+                    <circle r="3" fill="#534AB7">
+                      <animateMotion
+                        dur="600ms"
+                        repeatCount="indefinite"
+                        path={path}
+                      />
+                    </circle>
+                  ) : null}
+                </g>
               );
             })}
           </svg>
@@ -576,23 +627,18 @@ function ReadOnlyPipelineCanvas({
                   setSelectedIterationIndex(null);
                 }}
                 className={cn(
-                  "absolute w-[170px] rounded-md border bg-white p-3 text-left shadow-sm transition",
-                  selected && "ring-2 ring-gray-950",
-                  status === "success" && "border-emerald-300 bg-emerald-50",
-                  status === "error" && "border-red-300 bg-red-50",
-                  status === "running" && "border-gray-950 bg-gray-100",
-                  !status && "border-gray-200",
+                  "absolute h-[72px] w-[170px] rounded-[10px] border bg-white p-3 text-left transition",
+                  selected && "ring-2 ring-[#534AB7]/25",
+                  status === "success" && "border-2 border-[#1D9E75]",
+                  status === "error" && "border-2 border-[#E24B4A]",
+                  status === "running" && "border-2 border-[#534AB7]",
+                  !status && "border-gray-300",
                 )}
                 style={{ left: node.x, top: node.y }}
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className={cn(
-                      "inline-flex h-8 w-8 items-center justify-center rounded-md bg-gray-100 text-gray-700",
-                      status === "success" && "bg-emerald-100 text-emerald-700",
-                      status === "error" && "bg-red-100 text-red-700",
-                      status === "running" && "bg-gray-950 text-white",
-                    )}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-violet-50 text-[#534AB7]"
                   >
                     {status === "running" ? (
                       <LoaderCircle className="h-4 w-4 animate-spin" />
@@ -601,32 +647,17 @@ function ReadOnlyPipelineCanvas({
                     )}
                   </span>
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-gray-950">
+                    <p className="truncate text-[13px] font-medium text-gray-950">
                       {node.label}
                     </p>
                     <p className="text-xs text-gray-500">{node.type}</p>
                   </div>
                 </div>
-                <div className="mt-3 flex items-center justify-between gap-2">
-                  <Badge
-                    className={
-                      status === "success"
-                        ? "bg-emerald-100 text-emerald-700"
-                        : status === "error"
-                          ? "bg-red-100 text-red-700"
-                          : status === "running"
-                            ? "bg-gray-950 text-white"
-                            : "bg-gray-100 text-gray-600"
-                    }
-                  >
-                    {status ?? "not run"}
-                  </Badge>
-                  {latest?.iteration ? (
-                    <span className="text-[11px] font-medium text-gray-500">
-                      {latest.iteration.index + 1}/{latest.iteration.total}
-                    </span>
-                  ) : null}
-                </div>
+                {latest?.iteration ? (
+                  <span className="absolute bottom-2 right-2 text-[11px] text-gray-500">
+                    {latest.iteration.index + 1}/{latest.iteration.total}
+                  </span>
+                ) : null}
               </button>
             );
           })}
@@ -635,11 +666,8 @@ function ReadOnlyPipelineCanvas({
 
       <aside className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)] border-l border-gray-200 bg-white">
         <div className="border-b border-gray-200 p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Node details
-          </p>
-          <div className="mt-1 flex items-center justify-between gap-3">
-            <p className="truncate text-base font-semibold text-gray-950">
+          <div className="flex items-center gap-2">
+            <p className="truncate text-sm font-medium text-gray-950">
               {selectedNode?.label ?? "No node selected"}
             </p>
             <Badge
@@ -649,7 +677,7 @@ function ReadOnlyPipelineCanvas({
                     : selectedStatus === "error"
                       ? "bg-red-100 text-red-700"
                       : selectedStatus === "running"
-                        ? "bg-gray-950 text-white"
+                        ? "bg-violet-50 text-[#534AB7]"
                         : "bg-gray-100 text-gray-600"
                 }
               >
@@ -657,17 +685,18 @@ function ReadOnlyPipelineCanvas({
               </Badge>
           </div>
         </div>
-        <div className="min-h-0 space-y-4 overflow-auto p-4">
-          <section className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+        <div className="min-h-0 overflow-auto">
+          <section className="border-b border-gray-200">
+            <button type="button" onClick={() => toggleReplaySection("input")} className="flex h-10 w-full items-center justify-between px-4 text-[13px] font-medium text-gray-700 hover:bg-gray-50">
               Input
-            </p>
-            {selectedInputs.length > 0 ? (
+              <ChevronDown className={cn("h-4 w-4 transition", openReplaySections.input && "rotate-180")} />
+            </button>
+            {openReplaySections.input && selectedInputs.length > 0 ? (
               <div className="space-y-3">
                 {selectedInputs.map((input) => (
                   <div
                     key={input.edgeId}
-                    className="grid h-52 grid-rows-[36px_minmax(0,1fr)] overflow-hidden rounded-md border border-gray-200 bg-gray-50"
+                    className="grid h-52 grid-rows-[36px_minmax(0,1fr)] overflow-hidden border-t border-gray-200 bg-gray-50"
                   >
                     <div className="flex items-center justify-between border-b border-gray-200 px-3 py-2">
                       <p className="truncate text-xs font-semibold text-gray-700">
@@ -684,20 +713,28 @@ function ReadOnlyPipelineCanvas({
                   </div>
                 ))}
               </div>
-            ) : (
-              <div className="rounded-md border border-dashed border-gray-300 p-4 text-center text-sm text-gray-500">
-                No recorded input.
+            ) : openReplaySections.input ? (
+              <div className="py-8 text-center text-xs text-gray-500">
+                No recorded input
               </div>
-            )}
+            ) : null}
           </section>
 
-          <section className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+          <section className="border-b border-gray-200">
+            <button type="button" onClick={() => toggleReplaySection("parameters")} className="flex h-10 w-full items-center justify-between px-4 text-[13px] font-medium text-gray-700 hover:bg-gray-50">
               Parameters
-            </p>
-            <div className="max-h-64 overflow-auto rounded-md border border-gray-200 bg-gray-50 p-3">
-              <JsonTree value={selectedNode?.config ?? {}} path="config" />
-            </div>
+              <ChevronDown className={cn("h-4 w-4 transition", openReplaySections.parameters && "rotate-180")} />
+            </button>
+            {openReplaySections.parameters ? (
+              <div className="px-4 pb-3">
+                {Object.entries(selectedNode?.config ?? {}).map(([key, value]) => (
+                  <div key={key} className="grid min-h-9 grid-cols-[110px_minmax(0,1fr)] items-center border-b border-gray-100 py-2 last:border-0">
+                    <span className="truncate text-xs text-gray-500">{key}</span>
+                    <span className="truncate font-mono text-xs text-gray-800" title={previewJson(value)}>{previewJson(value)}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
             {selectedIterations.length > 0 ? (
               <select
                 value={String(
@@ -708,7 +745,7 @@ function ReadOnlyPipelineCanvas({
                 onChange={(event) =>
                   setSelectedIterationIndex(Number(event.target.value))
                 }
-                className="h-9 w-full rounded-md border border-gray-200 bg-white px-2 text-xs font-medium text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+                className="mx-4 mb-3 h-9 w-[calc(100%-2rem)] rounded-md border border-gray-200 bg-white px-2 text-xs text-gray-700"
               >
                 {selectedIterations.map((execution) => (
                   <option
@@ -725,11 +762,12 @@ function ReadOnlyPipelineCanvas({
             ) : null}
           </section>
 
-          <section className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+          <section>
+            <button type="button" onClick={() => toggleReplaySection("output")} className="flex h-10 w-full items-center justify-between px-4 text-[13px] font-medium text-gray-700 hover:bg-gray-50">
               Output
-            </p>
-            <div className="h-80 overflow-hidden rounded-md border border-gray-200 bg-gray-50">
+              <ChevronDown className={cn("h-4 w-4 transition", openReplaySections.output && "rotate-180")} />
+            </button>
+            {openReplaySections.output ? <div className="h-80 overflow-hidden border-t border-gray-200 bg-gray-50">
               {selectedExecution?.output !== undefined || selectedExecution?.error ? (
                 <DataViewer
                   value={selectedExecution.output}
@@ -740,7 +778,7 @@ function ReadOnlyPipelineCanvas({
                   No recorded output for this node.
                 </div>
               )}
-            </div>
+            </div> : null}
           </section>
         </div>
       </aside>
@@ -1025,10 +1063,13 @@ function JsonTree({
     return <span className="text-gray-500">null</span>;
   }
   if (typeof normalized === "string") {
-    return <span className="text-emerald-700">{JSON.stringify(normalized)}</span>;
+    return <span className="text-blue-600">{JSON.stringify(normalized)}</span>;
   }
-  if (typeof normalized === "number" || typeof normalized === "boolean") {
-    return <span className="text-blue-700">{String(normalized)}</span>;
+  if (typeof normalized === "number") {
+    return <span className="text-amber-600">{String(normalized)}</span>;
+  }
+  if (typeof normalized === "boolean") {
+    return <span className="text-[#534AB7]">{String(normalized)}</span>;
   }
   if (Array.isArray(normalized)) {
     if (normalized.length === 0) return <span className="text-gray-500">[]</span>;
@@ -1073,7 +1114,7 @@ function JsonTree({
           >
             <span
               className={cn(
-                "truncate font-semibold text-gray-700",
+                "truncate font-medium text-gray-900",
                 path && "cursor-grab hover:text-gray-950",
               )}
               {...draggableVariableProps(path ? `${path}.${key}` : undefined)}
@@ -1120,19 +1161,19 @@ function DataViewer({
 
   return (
     <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]">
-      <div className="space-y-3 border-b border-gray-200 bg-white p-3">
+      <div className="border-b border-gray-200 bg-white px-3 pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded-md border border-gray-200 bg-gray-50 p-0.5">
+          <div className="inline-flex">
             {(["json", "table", "schema"] as DataViewMode[]).map((item) => (
               <button
                 key={item}
                 type="button"
                 onClick={() => setMode(item)}
                 className={cn(
-                  "rounded px-2.5 py-1 text-xs font-semibold capitalize",
+                  "border-b-2 px-2.5 py-2 text-xs font-medium capitalize",
                   mode === item
-                    ? "bg-gray-950 text-white"
-                    : "text-gray-600 hover:bg-white hover:text-gray-950",
+                    ? "border-[#534AB7] text-gray-950"
+                    : "border-transparent text-gray-500 hover:text-gray-950",
                 )}
               >
                 {item}
@@ -1144,7 +1185,7 @@ function DataViewer({
           </span>
         </div>
       </div>
-      <div className="min-h-0 overflow-auto bg-gray-50 p-3 text-left text-xs leading-5 text-gray-800">
+      <div className="min-h-0 overflow-auto bg-gray-50 p-3 text-left font-mono text-xs leading-[1.6] text-gray-800">
         {mode === "json" ? (
           <JsonTree value={normalized} path={variablePrefix} />
         ) : null}
@@ -1156,7 +1197,7 @@ function DataViewer({
                   <th
                     key={column}
                     className={cn(
-                      "border-b border-gray-200 bg-gray-100 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500",
+                      "border-b border-gray-200 bg-gray-100 px-3 py-2 text-left text-[11px] font-medium text-gray-500",
                       variablePrefix && "cursor-grab hover:text-gray-950",
                     )}
                     {...draggableVariableProps(
@@ -1190,10 +1231,10 @@ function DataViewer({
           <table className="w-full table-fixed border-separate border-spacing-0 overflow-hidden rounded-md border border-gray-200 bg-white">
             <thead>
               <tr>
-                <th className="w-[68%] border-b border-gray-200 bg-gray-100 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                <th className="w-[68%] border-b border-gray-200 bg-gray-100 px-3 py-2 text-left text-[11px] font-medium text-gray-500">
                   Field
                 </th>
-                <th className="border-b border-gray-200 bg-gray-100 px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                <th className="border-b border-gray-200 bg-gray-100 px-3 py-2 text-left text-[11px] font-medium text-gray-500">
                   Type
                 </th>
               </tr>
@@ -1328,6 +1369,30 @@ function backendBenchmarkOptions(
   }));
 }
 
+const PIPELINE_META_STORAGE_KEY = "evals-pipeline-list-meta";
+
+type PipelineListMeta = Record<
+  string,
+  { active?: boolean; tags?: string[]; hidden?: boolean }
+>;
+
+function relativeTime(value: string) {
+  const timestamp = Date.parse(value);
+  if (Number.isNaN(timestamp)) return "Unknown";
+  const elapsed = Date.now() - timestamp;
+  const minutes = Math.floor(elapsed / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} day${days === 1 ? "" : "s"} ago`;
+  return new Date(timestamp).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+}
+
 export function PipelineBuilder({
   connectors,
   datasets,
@@ -1335,6 +1400,8 @@ export function PipelineBuilder({
   benchmarks,
   pipelines,
 }: PipelineBuilderProps) {
+  const { failOperation, finishOperation, startOperation } =
+    useProgressJobs();
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const panRef = useRef<{
@@ -1386,7 +1453,12 @@ export function PipelineBuilder({
   const [selectedIterationIndexes, setSelectedIterationIndexes] = useState<
     Partial<Record<string, number>>
   >({});
-  const [logsOpen, setLogsOpen] = useState(true);
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [editorMenuOpen, setEditorMenuOpen] = useState(false);
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const [nodeSearchOpen, setNodeSearchOpen] = useState(false);
+  const [nodeSearch, setNodeSearch] = useState("");
+  const [minimapOpen, setMinimapOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [executionLogs, setExecutionLogs] = useState<ExecutionLog[]>([]);
   const [workspaceView, setWorkspaceView] =
@@ -1398,6 +1470,36 @@ export function PipelineBuilder({
     string | null
   >(null);
   const [loadingExecutions, setLoadingExecutions] = useState(false);
+  const [pipelineRows, setPipelineRows] = useState(pipelines);
+  const [pipelineRuns, setPipelineRuns] = useState<EvalPipelineRunRecord[]>([]);
+  const [pipelineMeta, setPipelineMeta] = useState<PipelineListMeta>({});
+  const [pipelineSearch, setPipelineSearch] = useState("");
+  const [pipelineTagFilter, setPipelineTagFilter] = useState("all");
+  const [pipelineStatusFilter, setPipelineStatusFilter] = useState<
+    "all" | "active" | "inactive"
+  >("all");
+  const [pipelineListView, setPipelineListView] =
+    useState<PipelineListView>("list");
+  const [pipelineMenuId, setPipelineMenuId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(PIPELINE_META_STORAGE_KEY);
+      if (stored) setPipelineMeta(JSON.parse(stored) as PipelineListMeta);
+    } catch {
+      window.localStorage.removeItem(PIPELINE_META_STORAGE_KEY);
+    }
+    void fetchEvalPipelineRuns()
+      .then(setPipelineRuns)
+      .catch(() => setPipelineRuns([]));
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem(
+      PIPELINE_META_STORAGE_KEY,
+      JSON.stringify(pipelineMeta),
+    );
+  }, [pipelineMeta]);
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null;
   const loopBodyIds = useMemo(() => loopBodyNodeIds(nodes, edges), [edges, nodes]);
@@ -1407,8 +1509,8 @@ export function PipelineBuilder({
       .map(([nodeId]) => nodeId),
   );
   const pipelineNameById = useMemo(
-    () => new Map(pipelines.map((pipeline) => [pipeline.id, pipeline.name])),
-    [pipelines],
+    () => new Map(pipelineRows.map((pipeline) => [pipeline.id, pipeline.name])),
+    [pipelineRows],
   );
 
   async function createWorkflow() {
@@ -1439,6 +1541,10 @@ export function PipelineBuilder({
       setSelectedNodeId(pipeline.nodes[0]?.id ?? null);
       setConnectingFromId(null);
       setCreatedPipeline(pipeline);
+      setPipelineRows((current) => [
+        pipeline,
+        ...current.filter((item) => item.id !== pipeline.id),
+      ]);
       setRunResult(null);
       setStatus("Workflow created.");
       setError(null);
@@ -1494,11 +1600,80 @@ export function PipelineBuilder({
     setWorkspaceView("editor");
   }
 
+  function updatePipelineMeta(
+    pipelineId: string,
+    update: Partial<NonNullable<PipelineListMeta[string]>>,
+  ) {
+    setPipelineMeta((current) => ({
+      ...current,
+      [pipelineId]: { ...current[pipelineId], ...update },
+    }));
+  }
+
+  async function renamePipeline(pipeline: EvalPipeline) {
+    const name = window.prompt("Workflow name", pipeline.name)?.trim();
+    if (!name || name === pipeline.name) return;
+    try {
+      const updated = await updateEvalPipeline(pipeline.id, { name });
+      setPipelineRows((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      if (createdPipeline?.id === updated.id) {
+        setCreatedPipeline(updated);
+        setPipelineName(updated.name);
+      }
+    } catch (renameError) {
+      setError(
+        renameError instanceof Error
+          ? renameError.message
+          : "Failed to rename workflow.",
+      );
+    }
+  }
+
+  async function duplicatePipeline(pipeline: EvalPipeline) {
+    try {
+      const duplicate = await createEvalPipeline({
+        projectId: pipeline.projectId,
+        name: `${pipeline.name} copy`,
+        description: pipeline.description,
+        nodes: pipeline.nodes,
+        edges: pipeline.edges,
+      });
+      setPipelineRows((current) => [duplicate, ...current]);
+      setPipelineMeta((current) => ({
+        ...current,
+        [duplicate.id]: {
+          active: false,
+          tags: current[pipeline.id]?.tags ?? [],
+        },
+      }));
+    } catch (duplicateError) {
+      setError(
+        duplicateError instanceof Error
+          ? duplicateError.message
+          : "Failed to duplicate workflow.",
+      );
+    }
+  }
+
+  function hidePipeline(pipeline: EvalPipeline) {
+    if (!window.confirm(`Remove "${pipeline.name}" from this workspace list?`)) {
+      return;
+    }
+    updatePipelineMeta(pipeline.id, { hidden: true });
+    setPipelineMenuId(null);
+  }
+
   async function openExecutions(pipeline?: EvalPipeline) {
     if (pipeline) {
       openPipeline(pipeline);
     }
     setWorkspaceView("executions");
+    const operationId = startOperation({
+      title: "Loading executions",
+      label: "Executions",
+    });
     setLoadingExecutions(true);
     setError(null);
     try {
@@ -1509,10 +1684,12 @@ export function PipelineBuilder({
           ? current
           : rows[0]?.runId ?? null,
       );
+      finishOperation(operationId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load executions.");
       setExecutionRows([]);
       setSelectedExecutionRunId(null);
+      failOperation(operationId, "Executions could not be loaded.");
     } finally {
       setLoadingExecutions(false);
     }
@@ -2105,6 +2282,10 @@ export function PipelineBuilder({
         ? await updateEvalPipeline(createdPipeline.id, input)
         : await createEvalPipeline(input);
       setCreatedPipeline(pipeline);
+      setPipelineRows((current) => [
+        pipeline,
+        ...current.filter((item) => item.id !== pipeline.id),
+      ]);
       setStatus(createdPipeline ? "Pipeline saved." : "Pipeline created.");
       appendLog(
         `${createdPipeline ? "Saved" : "Created"} pipeline: ${pipeline.name}.`,
@@ -2306,6 +2487,9 @@ export function PipelineBuilder({
       const pipeline = await updateEvalPipeline(createdPipeline.id, input);
       if (!pipeline) return;
       setCreatedPipeline(pipeline);
+      setPipelineRows((current) =>
+        current.map((item) => (item.id === pipeline.id ? pipeline : item)),
+      );
       appendLog(`Running pipeline "${pipeline.name}".`);
       const result = await runEvalPipelineStream(pipeline.id, {
         ...(prepared.datasetId ? { datasetId: prepared.datasetId } : {}),
@@ -3168,51 +3352,329 @@ export function PipelineBuilder({
   }
 
   if (workspaceView === "list") {
-    return (
-      <div className="mx-auto flex min-h-[70vh] max-w-xl flex-col justify-center space-y-6">
-        <div className="text-center">
-          <div>
-            <p className="text-sm font-medium uppercase tracking-wide text-gray-500">
-              Pipelines
-            </p>
-            <h1 className="mt-1 text-2xl font-semibold text-gray-950">
-              Saved workflows
-            </h1>
+    const latestRunByPipeline = new Map<string, EvalPipelineRunRecord>();
+    for (const run of pipelineRuns) {
+      const current = latestRunByPipeline.get(run.pipelineId);
+      if (
+        !current ||
+        Date.parse(run.createdAt) > Date.parse(current.createdAt)
+      ) {
+        latestRunByPipeline.set(run.pipelineId, run);
+      }
+    }
+    const availableTags = Array.from(
+      new Set(
+        Object.values(pipelineMeta).flatMap((meta) => meta.tags ?? []),
+      ),
+    ).sort();
+    const visiblePipelines = pipelineRows.filter((pipeline) => {
+      const meta = pipelineMeta[pipeline.id] ?? {};
+      const query = pipelineSearch.trim().toLowerCase();
+      return (
+        !meta.hidden &&
+        (query.length === 0 ||
+          pipeline.name.toLowerCase().includes(query) ||
+          pipeline.description.toLowerCase().includes(query)) &&
+        (pipelineTagFilter === "all" ||
+          meta.tags?.includes(pipelineTagFilter)) &&
+        (pipelineStatusFilter === "all" ||
+          (pipelineStatusFilter === "active"
+            ? meta.active === true
+            : meta.active !== true))
+      );
+    });
+
+    const runBadge = (run: EvalPipelineRunRecord | undefined) => {
+      if (!run) {
+        return (
+          <span className="rounded-md bg-gray-100 px-2 py-1 text-[11px] font-medium text-gray-500">
+            Never run
+          </span>
+        );
+      }
+      const failed = run.status === "error" || (run.failed ?? 0) > 0;
+      return (
+        <span
+          className={cn(
+            "rounded-md px-2 py-1 text-[11px] font-medium",
+            failed
+              ? "bg-red-50 text-red-700"
+              : "bg-emerald-50 text-emerald-700",
+          )}
+        >
+          {failed ? "Failed" : "Success"}
+        </span>
+      );
+    };
+
+    const statusToggle = (pipeline: EvalPipeline) => {
+      const active = pipelineMeta[pipeline.id]?.active === true;
+      return (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={active}
+          aria-label={`${active ? "Deactivate" : "Activate"} ${pipeline.name}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            updatePipelineMeta(pipeline.id, { active: !active });
+          }}
+          className={cn(
+            "relative h-5 w-9 rounded-full transition-colors",
+            active ? "bg-[#534AB7]" : "bg-gray-300",
+          )}
+        >
+          <span
+            className={cn(
+              "absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform",
+              active ? "translate-x-[18px]" : "translate-x-0.5",
+            )}
+          />
+        </button>
+      );
+    };
+
+    const actionMenu = (pipeline: EvalPipeline) => (
+      <div className="relative">
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            setPipelineMenuId((current) =>
+              current === pipeline.id ? null : pipeline.id,
+            );
+          }}
+          className="flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-gray-200 hover:text-gray-900"
+          aria-label={`Actions for ${pipeline.name}`}
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+        {pipelineMenuId === pipeline.id ? (
+          <div className="absolute right-0 top-9 z-20 w-40 rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+            <button
+              type="button"
+              onClick={() => void renamePipeline(pipeline)}
+              className="w-full px-3 py-2 text-left text-[13px] text-gray-700 hover:bg-gray-100"
+            >
+              Rename
+            </button>
+            <button
+              type="button"
+              onClick={() => void duplicatePipeline(pipeline)}
+              className="w-full px-3 py-2 text-left text-[13px] text-gray-700 hover:bg-gray-100"
+            >
+              Duplicate
+            </button>
+            <button
+              type="button"
+              onClick={() => void openExecutions(pipeline)}
+              className="w-full px-3 py-2 text-left text-[13px] text-gray-700 hover:bg-gray-100"
+            >
+              View executions
+            </button>
+            <button
+              type="button"
+              onClick={() => hidePipeline(pipeline)}
+              className="w-full px-3 py-2 text-left text-[13px] text-red-600 hover:bg-red-50"
+            >
+              Delete
+            </button>
           </div>
-        </div>
-        <div className="flex justify-center">
+        ) : null}
+      </div>
+    );
+
+    return (
+      <div className="space-y-4">
+        <header className="flex h-14 items-center justify-between border-b border-gray-200">
+          <h1 className="text-base font-medium text-gray-900">Pipelines</h1>
           <Button
             onClick={createWorkflow}
             disabled={saving}
-            className="bg-gray-950 text-white hover:bg-gray-800"
+            className="h-9 bg-[#534AB7] px-3 text-[13px] text-white hover:bg-[#463E9F]"
           >
-            <Plus className="mr-2 h-4 w-4" />
-            {saving ? "Creating" : "Create workflow"}
+            <Plus className="mr-1.5 h-4 w-4" />
+            {saving ? "Creating" : "New workflow"}
           </Button>
+        </header>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white p-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative block w-[200px]">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
+              <Input
+                value={pipelineSearch}
+                onChange={(event) => setPipelineSearch(event.target.value)}
+                placeholder="Search workflows"
+                className="h-9 pl-9 text-[13px]"
+              />
+            </label>
+            <label className="relative">
+              <Tags className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
+              <select
+                value={pipelineTagFilter}
+                onChange={(event) => setPipelineTagFilter(event.target.value)}
+                className="h-9 appearance-none rounded-md border border-gray-300 bg-white pl-9 pr-8 text-[13px] text-gray-700"
+              >
+                <option value="all">All tags</option>
+                {availableTags.map((tag) => (
+                  <option key={tag} value={tag}>
+                    {tag}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-3 h-3.5 w-3.5 text-gray-400" />
+            </label>
+            <div className="flex h-9 overflow-hidden rounded-md border border-gray-300 bg-white">
+              {(["all", "active", "inactive"] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setPipelineStatusFilter(value)}
+                  className={cn(
+                    "border-r border-gray-200 px-3 text-[13px] capitalize last:border-r-0",
+                    pipelineStatusFilter === value
+                      ? "bg-gray-200 text-gray-900"
+                      : "text-gray-500 hover:bg-gray-100",
+                  )}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex rounded-md border border-gray-300 bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => setPipelineListView("list")}
+              className={cn(
+                "flex h-8 w-8 items-center justify-center rounded",
+                pipelineListView === "list"
+                  ? "bg-gray-200 text-gray-900"
+                  : "text-gray-400 hover:bg-gray-100",
+              )}
+              aria-label="List view"
+            >
+              <List className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setPipelineListView("grid")}
+              className={cn(
+                "flex h-8 w-8 items-center justify-center rounded",
+                pipelineListView === "grid"
+                  ? "bg-gray-200 text-gray-900"
+                  : "text-gray-400 hover:bg-gray-100",
+              )}
+              aria-label="Grid view"
+            >
+              <Grid2X2 className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        {pipelines.length === 0 ? (
-          <section className="rounded-md border border-dashed border-gray-300 bg-white p-10 text-center">
-            <GitBranch className="mx-auto h-9 w-9 text-gray-400" />
-            <p className="mt-4 text-lg font-semibold text-gray-950">
-              No pipelines yet
+        {visiblePipelines.length === 0 ? (
+          <section className="flex min-h-[360px] flex-col items-center justify-center rounded-lg border border-gray-200 bg-white p-10 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-gray-100">
+              <GitBranch className="h-6 w-6 text-gray-500" />
+            </div>
+            <p className="mt-4 text-[15px] font-medium text-gray-900">
+              No workflows yet
             </p>
-            <p className="mt-1 text-sm text-gray-500">
-              Create a workflow, run it, then return here to open it again.
+            <p className="mt-1 text-[13px] text-gray-500">
+              Create your first pipeline to automate evaluations
             </p>
+            <Button
+              onClick={createWorkflow}
+              disabled={saving}
+              className="mt-4 h-9 bg-[#534AB7] px-3 text-[13px] text-white hover:bg-[#463E9F]"
+            >
+              <Plus className="mr-1.5 h-4 w-4" />
+              New workflow
+            </Button>
           </section>
+        ) : pipelineListView === "list" ? (
+          <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+            <div className="grid h-10 min-w-[920px] grid-cols-[56px_minmax(220px,1.5fr)_1fr_120px_110px_100px_48px] items-center gap-3 border-b border-gray-200 px-3 text-[11px] text-gray-400">
+              <span>Status</span>
+              <span>Workflow name</span>
+              <span>Tags</span>
+              <span>Last run status</span>
+              <span>Last run time</span>
+              <span>Created</span>
+              <span />
+            </div>
+            {visiblePipelines.map((pipeline) => {
+              const run = latestRunByPipeline.get(pipeline.id);
+              const tags = pipelineMeta[pipeline.id]?.tags ?? [];
+              return (
+                <div
+                  key={pipeline.id}
+                  className="grid min-h-12 min-w-[920px] grid-cols-[56px_minmax(220px,1.5fr)_1fr_120px_110px_100px_48px] items-center gap-3 border-b border-gray-100 px-3 text-[13px] last:border-b-0 hover:bg-gray-50"
+                >
+                  {statusToggle(pipeline)}
+                  <button
+                    type="button"
+                    onClick={() => openPipeline(pipeline)}
+                    className="truncate text-left text-sm font-medium text-gray-900 hover:text-[#534AB7]"
+                  >
+                    {pipeline.name}
+                  </button>
+                  <div className="flex min-w-0 gap-1 overflow-hidden">
+                    {tags.length > 0 ? (
+                      tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="shrink-0 rounded-md bg-gray-100 px-2 py-0.5 text-[11px] text-gray-600"
+                        >
+                          {tag}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-gray-400">—</span>
+                    )}
+                  </div>
+                  {runBadge(run)}
+                  <span className="text-xs text-gray-500">
+                    {run ? relativeTime(run.createdAt) : "—"}
+                  </span>
+                  <span className="text-xs text-gray-500">
+                    {relativeTime(pipeline.createdAt)}
+                  </span>
+                  {actionMenu(pipeline)}
+                </div>
+              );
+            })}
+          </div>
         ) : (
-          <div className="grid gap-2">
-            {pipelines.map((pipeline) => (
-              <button
-                key={pipeline.id}
-                type="button"
-                onClick={() => openPipeline(pipeline)}
-                className="rounded-md border border-gray-200 bg-white px-5 py-4 text-center text-base font-semibold text-gray-950 shadow-sm transition hover:border-gray-300 hover:bg-gray-50"
-              >
-                {pipeline.name}
-              </button>
-            ))}
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {visiblePipelines.map((pipeline) => {
+              const run = latestRunByPipeline.get(pipeline.id);
+              return (
+                <article
+                  key={pipeline.id}
+                  className="rounded-lg border border-gray-200 bg-white p-4 transition-shadow hover:shadow-[0_2px_8px_rgba(0,0,0,0.08)]"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => openPipeline(pipeline)}
+                      className="truncate text-left text-sm font-semibold text-gray-900 hover:text-[#534AB7]"
+                    >
+                      {pipeline.name}
+                    </button>
+                    {actionMenu(pipeline)}
+                  </div>
+                  <div className="mt-4">{runBadge(run)}</div>
+                  <p className="mt-2 text-xs text-gray-500">
+                    {run ? relativeTime(run.createdAt) : "Never run"}
+                  </p>
+                  <div className="mt-5 flex justify-end">
+                    {statusToggle(pipeline)}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </div>
@@ -3229,50 +3691,70 @@ export function PipelineBuilder({
       null;
     const selectedSnapshot =
       selectedRun?.pipelineSnapshot ??
-      pipelines.find((pipeline) => pipeline.id === selectedRun?.pipelineId);
+      pipelineRows.find((pipeline) => pipeline.id === selectedRun?.pipelineId);
+    const executionName =
+      createdPipeline?.name ??
+      selectedSnapshot?.name ??
+      pipelineNameById.get(selectedRun?.pipelineId ?? "") ??
+      "Pipeline";
+    const runDuration = (run: EvalPipelineRunRecord) => {
+      const times = (run.nodeExecutions ?? [])
+        .map((execution) => Date.parse(execution.recordedAt))
+        .filter(Number.isFinite);
+      if (times.length < 2) return "—";
+      const elapsed = Math.max(...times) - Math.min(...times);
+      return elapsed < 1000 ? `${elapsed} ms` : `${(elapsed / 1000).toFixed(1)} s`;
+    };
     return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-medium uppercase tracking-wide text-gray-500">
-              Executions
-            </p>
-            <h1 className="mt-1 text-2xl font-semibold text-gray-950">
-              {createdPipeline ? createdPipeline.name : "Pipeline runs"}
-            </h1>
+      <div className="grid h-[calc(100vh-104px)] min-h-[650px] grid-rows-[56px_minmax(0,1fr)] overflow-hidden rounded-lg border border-gray-200 bg-white">
+        <header className="flex items-center justify-between border-b border-gray-200 px-4">
+          <div className="flex min-w-0 items-center gap-2 text-[13px]">
+            <button type="button" onClick={() => setWorkspaceView("list")} className="text-gray-500 hover:text-gray-900">
+              Pipelines
+            </button>
+            <span className="text-gray-300">›</span>
+            <span className="max-w-56 truncate text-gray-700">{executionName}</span>
+            <span className="text-gray-300">›</span>
+            <span className="font-medium text-gray-950">Executions</span>
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => setWorkspaceView("list")}>
-              All pipelines
-            </Button>
-            {createdPipeline ? (
-              <Button
-                onClick={() => setWorkspaceView("editor")}
-                className="bg-gray-950 text-white hover:bg-gray-800"
+            {selectedRun ? (
+              <a
+                href={resultHref(selectedRun.runId)}
+                className="px-2 py-1.5 text-[13px] text-[#534AB7] hover:text-[#463E9F]"
               >
+                Open result
+              </a>
+            ) : null}
+            {createdPipeline ? (
+              <Button variant="outline" onClick={() => setWorkspaceView("editor")} className="h-8 text-[13px]">
                 Return to editor
               </Button>
             ) : null}
+            <button type="button" onClick={() => setWorkspaceView("list")} className="px-2 text-[13px] text-gray-500 hover:text-[#534AB7]">
+              All pipelines
+            </button>
           </div>
-        </div>
+        </header>
 
-        <section className="grid min-h-[620px] grid-cols-[320px_minmax(0,1fr)] overflow-hidden rounded-md border border-gray-200 bg-white">
-          <aside className="border-r border-gray-200 bg-gray-50">
-            <div className="border-b border-gray-200 px-4 py-3">
-              <p className="text-sm font-semibold text-gray-950">
-                Saved executions
-              </p>
+        <section className="grid min-h-0 grid-cols-[280px_minmax(0,1fr)] overflow-hidden">
+          <aside className="grid min-h-0 grid-rows-[44px_minmax(0,1fr)] border-r border-gray-200 bg-white">
+            <div className="flex items-center gap-2 border-b border-gray-200 px-4">
+              <p className="text-[13px] font-medium text-gray-950">Executions</p>
+              <span className="rounded-md bg-gray-100 px-2 py-0.5 text-[11px] text-gray-500">
+                {visibleRuns.length} runs
+              </span>
             </div>
             {loadingExecutions ? (
-              <p className="p-4 text-sm text-gray-500">Loading executions...</p>
+              <div className="h-16" aria-busy="true" />
             ) : visibleRuns.length === 0 ? (
               <p className="p-4 text-sm text-gray-500">No executions saved yet.</p>
             ) : (
-              <div className="max-h-[568px] space-y-2 overflow-auto p-3">
+              <div className="min-h-0 overflow-auto">
                 {visibleRuns.map((run) => {
                   const snapshot =
                     run.pipelineSnapshot ??
-                    pipelines.find((pipeline) => pipeline.id === run.pipelineId);
+                    pipelineRows.find((pipeline) => pipeline.id === run.pipelineId);
                   const failed = run.status === "error" || (run.failed ?? 0) > 0;
                   const selected = selectedRun?.runId === run.runId;
                   return (
@@ -3281,35 +3763,25 @@ export function PipelineBuilder({
                       type="button"
                       onClick={() => setSelectedExecutionRunId(run.runId)}
                       className={cn(
-                        "w-full rounded-md border px-3 py-3 text-left transition",
-                        failed
-                          ? "border-red-200 bg-red-50 text-red-900 hover:bg-red-100"
-                          : "border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100",
-                        selected && "ring-2 ring-gray-900",
+                        "grid h-14 w-full grid-cols-[10px_minmax(0,1fr)_auto] items-center gap-2 border-b border-gray-100 px-3 text-left transition hover:bg-gray-50",
+                        selected && "border-l-2 border-l-[#534AB7] bg-gray-50 pl-[10px]",
                       )}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="truncate text-sm font-semibold">
+                      <span className={cn("h-2 w-2 rounded-full", failed ? "bg-[#E24B4A]" : "bg-[#1D9E75]")} />
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-medium text-gray-900">
                           {snapshot?.name ??
                             pipelineNameById.get(run.pipelineId) ??
                             run.pipelineId}
                         </p>
-                        <span className="rounded bg-white/70 px-2 py-0.5 text-[11px] font-semibold">
-                          {failed ? "failed" : "success"}
-                        </span>
+                        <div className="mt-0.5 flex items-center gap-2">
+                          <span className="text-xs text-gray-500">{relativeTime(run.createdAt)}</span>
+                          <span className="font-mono text-[11px] text-gray-400" title={run.runId}>
+                            {run.runId.slice(0, 8)}
+                          </span>
+                        </div>
                       </div>
-                      <p className="mt-1 text-xs opacity-80">
-                        {new Date(run.createdAt).toLocaleString()}
-                      </p>
-                      <p className="mt-1 truncate font-mono text-[11px] opacity-70">
-                        {run.runId}
-                      </p>
-                      {run.total !== undefined ? (
-                        <p className="mt-2 text-xs font-medium opacity-90">
-                          Total {run.total} · Passed {run.passed ?? 0} · Failed{" "}
-                          {run.failed ?? 0}
-                        </p>
-                      ) : null}
+                      <span className="text-xs text-gray-500">{runDuration(run)}</span>
                     </button>
                   );
                 })}
@@ -3317,35 +3789,16 @@ export function PipelineBuilder({
             )}
           </aside>
 
-          <main className="min-w-0 bg-white p-5">
+          <main className="min-h-0 min-w-0 bg-white">
             {selectedRun ? (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-lg font-semibold text-gray-950">
-                      {selectedSnapshot?.name ??
-                        pipelineNameById.get(selectedRun.pipelineId) ??
-                        selectedRun.pipelineId}
-                    </p>
-                    <p className="mt-1 text-xs text-gray-500">
-                      {new Date(selectedRun.createdAt).toLocaleString()} · Run{" "}
-                      <code>{selectedRun.runId}</code>
-                    </p>
-                  </div>
-                  <a
-                    href={resultHref(selectedRun.runId)}
-                    className="rounded-md border border-gray-200 px-3 py-2 text-sm font-medium text-gray-950 hover:bg-gray-50"
-                  >
-                    Open result
-                  </a>
-                </div>
+              <div className="h-full">
                 {selectedSnapshot ? (
                   <ReadOnlyPipelineCanvas
                     pipeline={selectedSnapshot}
                     nodeExecutions={selectedRun.nodeExecutions}
                   />
                 ) : (
-                  <div className="rounded-md border border-dashed border-gray-300 p-10 text-center text-sm text-gray-500">
+                  <div className="flex h-full items-center justify-center text-sm text-gray-500">
                     Pipeline snapshot unavailable.
                   </div>
                 )}
@@ -3357,82 +3810,207 @@ export function PipelineBuilder({
             )}
           </main>
         </section>
-        {error ? (
-          <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-            {error}
-          </div>
-        ) : null}
       </div>
     );
   }
 
   return (
-    <div className="relative h-[calc(100vh-104px)] min-h-[760px] overflow-hidden rounded-md border border-gray-200 bg-gray-50 text-gray-950 shadow-xl">
-      <div className="absolute left-1/2 top-0 z-30 flex -translate-x-1/2 overflow-hidden rounded-b-md border border-t-0 border-gray-200 bg-white text-sm font-semibold shadow-sm">
-        <button className="bg-gray-950 px-5 py-2 text-white">Editor</button>
-        <button
-          type="button"
-          onClick={() => openExecutions(createdPipeline ?? undefined)}
-          className="px-5 py-2 text-gray-600 hover:bg-gray-100"
-        >
-          Executions
-        </button>
-        <button
-          type="button"
-          onClick={() => setWorkspaceView("list")}
-          className="px-5 py-2 text-gray-600 hover:bg-gray-100"
-        >
-          Pipelines
-        </button>
-      </div>
+    <div className="grid h-[calc(100vh-104px)] min-h-[700px] grid-rows-[56px_minmax(0,1fr)] overflow-hidden rounded-lg border border-gray-200 bg-[#F7F7F8] text-gray-950">
+      <header className="relative z-40 flex items-center justify-between border-b border-gray-200 bg-white px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setWorkspaceView("list")}
+            className="flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-gray-200 hover:text-gray-900"
+            aria-label="Back to pipelines"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setWorkspaceView("list")}
+            className="text-[13px] text-gray-500 hover:text-gray-900"
+          >
+            Pipelines
+          </button>
+          <span className="text-gray-300">›</span>
+          <input
+            value={pipelineName}
+            onChange={(event) => setPipelineName(event.target.value)}
+            onBlur={() => {
+              if (createdPipeline && pipelineName.trim()) {
+                void updateEvalPipeline(createdPipeline.id, {
+                  name: pipelineName.trim(),
+                }).then((updated) => {
+                  setCreatedPipeline(updated);
+                  setPipelineRows((current) =>
+                    current.map((item) =>
+                      item.id === updated.id ? updated : item,
+                    ),
+                  );
+                });
+              }
+            }}
+            className="min-w-0 max-w-[260px] truncate rounded px-1 py-1 text-[13px] font-medium text-gray-900 outline-none hover:bg-gray-100 focus:bg-white focus:ring-1 focus:ring-[#534AB7]/40"
+            aria-label="Workflow name"
+          />
+        </div>
 
-      <div className="absolute left-4 top-4 z-20 flex max-w-[560px] items-center gap-3">
-        <Input
-          value={pipelineName}
-          onChange={(event) => {
-            setPipelineName(event.target.value);
-          }}
-          className="h-9 w-[260px] border-gray-200 bg-white text-gray-950 shadow-sm"
-        />
-        <Input
-          value={projectId}
-          onChange={(event) => {
-            setProjectId(event.target.value);
-          }}
-          className="h-9 w-[170px] border-gray-200 bg-white text-gray-950 shadow-sm"
-        />
-        {connectingFromId ? (
-          <Badge className="bg-amber-100 text-amber-800">
-            Connecting from {nodes.find((node) => node.id === connectingFromId)?.label}
-          </Badge>
-        ) : null}
-      </div>
+        <div className="absolute left-1/2 top-0 flex h-full -translate-x-1/2 items-end gap-1">
+          <button
+            type="button"
+            className="h-full border-b-2 border-[#534AB7] px-4 text-[13px] font-medium text-gray-900"
+          >
+            Editor
+          </button>
+          <button
+            type="button"
+            onClick={() => openExecutions(createdPipeline ?? undefined)}
+            className="h-full border-b-2 border-transparent px-4 text-[13px] font-medium text-gray-500 hover:text-gray-900"
+          >
+            Executions
+          </button>
+        </div>
 
-      <div className="absolute right-5 top-5 z-30 flex flex-col gap-2">
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={savePipeline}
+            disabled={saving}
+            className="h-8 px-3 text-[13px]"
+          >
+            <Save className="mr-1.5 h-3.5 w-3.5" />
+            {saving ? "Saving" : "Save"}
+          </Button>
+          <Button
+            onClick={saveAndRunPipeline}
+            disabled={saving || running}
+            className="h-8 bg-[#534AB7] px-3 text-[13px] text-white hover:bg-[#463E9F]"
+          >
+            <Play className="mr-1.5 h-3.5 w-3.5" />
+            {running ? "Running" : "Execute"}
+          </Button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setEditorMenuOpen((value) => !value)}
+              className="flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-gray-200 hover:text-gray-900"
+              aria-label="More workflow actions"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+            {editorMenuOpen ? (
+              <div className="absolute right-0 top-9 z-50 w-40 rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExecutionLogs([]);
+                    setEditorMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 text-left text-[13px] text-gray-700 hover:bg-gray-100"
+                >
+                  Clear execution
+                </button>
+                {running ? (
+                  <button
+                    type="button"
+                    onClick={stopPipelineRun}
+                    className="w-full px-3 py-2 text-left text-[13px] text-red-600 hover:bg-red-50"
+                  >
+                    Stop execution
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </header>
+
+      <div className="relative min-h-0">
+      <div className="absolute right-4 top-4 z-30 flex flex-col overflow-hidden rounded-md border border-gray-300 bg-gray-100">
         <button
           type="button"
           onClick={() => setPaletteOpen((value) => !value)}
-          className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-gray-200 bg-white text-gray-700 shadow-lg transition hover:bg-gray-100"
+          className="inline-flex h-9 w-9 items-center justify-center text-gray-600 transition hover:bg-gray-200 hover:text-gray-900"
           title="Add node"
         >
-          <Plus className="h-5 w-5" />
+          <Plus className="h-4 w-4" />
         </button>
         <button
           type="button"
-          className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-gray-200 bg-white text-gray-700 shadow-lg transition hover:bg-gray-100"
-          title="Search"
+          onClick={() => setNodeSearchOpen((value) => !value)}
+          className="inline-flex h-9 w-9 items-center justify-center border-t border-gray-300 text-gray-600 transition hover:bg-gray-200 hover:text-gray-900"
+          title="Find node"
         >
-          <Search className="h-5 w-5" />
+          <Search className="h-4 w-4" />
         </button>
         <button
           type="button"
-          onClick={() => setLogsOpen((value) => !value)}
-          className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-gray-200 bg-white text-gray-700 shadow-lg transition hover:bg-gray-100"
-          title="Toggle logs"
+          onClick={() => setMinimapOpen((value) => !value)}
+          className="inline-flex h-9 w-9 items-center justify-center border-t border-gray-300 text-gray-600 transition hover:bg-gray-200 hover:text-gray-900"
+          title="Toggle minimap"
         >
-          <PanelRight className="h-5 w-5" />
+          <PanelRight className="h-4 w-4" />
         </button>
       </div>
+
+      {nodeSearchOpen ? (
+        <div className="absolute right-16 top-[61px] z-40 w-64 rounded-lg border border-gray-200 bg-white p-2 shadow-lg">
+          <div className="flex items-center gap-2 rounded-md border border-gray-200 px-2">
+            <Search className="h-3.5 w-3.5 text-gray-400" />
+            <input
+              autoFocus
+              value={nodeSearch}
+              onChange={(event) => setNodeSearch(event.target.value)}
+              placeholder="Find a node"
+              className="h-8 min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-gray-400"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setNodeSearch("");
+                setNodeSearchOpen(false);
+              }}
+              className="text-gray-400 hover:text-gray-800"
+              aria-label="Close node search"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {nodeSearch.trim() ? (
+            <div className="mt-2 max-h-48 overflow-auto">
+              {nodes
+                .filter((node) =>
+                  node.label.toLowerCase().includes(nodeSearch.toLowerCase()),
+                )
+                .slice(0, 8)
+                .map((node) => (
+                  <button
+                    key={node.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedNodeId(node.id);
+                      canvasRef.current?.scrollTo({
+                        left: Math.max(0, node.x * canvasZoom - 160),
+                        top: Math.max(0, node.y * canvasZoom - 120),
+                        behavior: "smooth",
+                      });
+                      setNodeSearchOpen(false);
+                    }}
+                    className="flex h-9 w-full items-center justify-between rounded-md px-2 text-left hover:bg-gray-100"
+                  >
+                    <span className="truncate text-[13px] text-gray-800">
+                      {node.label}
+                    </span>
+                    <span className="ml-3 text-[11px] text-gray-400">
+                      {node.type}
+                    </span>
+                  </button>
+                ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {paletteOpen ? (
         <div className="absolute right-20 top-5 z-40 w-64 rounded-md border border-gray-200 bg-white p-3 shadow-2xl">
@@ -3473,6 +4051,37 @@ export function PipelineBuilder({
       ) : null}
 
       <div className="relative h-full">
+        {minimapOpen
+          ? (() => {
+              const maxX = Math.max(...nodes.map((node) => node.x + 200), 1);
+              const maxY = Math.max(...nodes.map((node) => node.y + 72), 1);
+              return (
+                <div className="absolute bottom-12 right-4 z-30 h-28 w-44 overflow-hidden rounded-md border border-gray-300 bg-white/95 p-2">
+                  <div className="relative h-full w-full">
+                    {nodes.map((node) => {
+                      const visual = nodeVisual(node.type);
+                      return (
+                        <button
+                          key={`minimap-${node.id}`}
+                          type="button"
+                          onClick={() => setSelectedNodeId(node.id)}
+                          className="absolute h-2.5 min-w-4 rounded-sm"
+                          style={{
+                            left: `${(node.x / maxX) * 88}%`,
+                            top: `${(node.y / maxY) * 84}%`,
+                            width: `${Math.max(8, (200 / maxX) * 100)}%`,
+                            backgroundColor: visual.accent,
+                            opacity: selectedNodeId === node.id ? 1 : 0.55,
+                          }}
+                          title={node.label}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()
+          : null}
         <aside className="hidden">
           <div className="border-b border-gray-200 px-4 py-3">
             <p className="text-sm font-semibold text-gray-900">Nodes</p>
@@ -3500,7 +4109,7 @@ export function PipelineBuilder({
           <div className="border-t border-gray-200 px-4 py-3">
             <p className="text-sm font-semibold text-gray-900">Saved</p>
             <div className="mt-3 space-y-2">
-              {pipelines.slice(0, 4).map((pipeline) => (
+              {pipelineRows.slice(0, 4).map((pipeline) => (
                 <div
                   key={pipeline.id}
                   className="rounded-md border border-gray-200 bg-gray-50 p-3"
@@ -3513,7 +4122,7 @@ export function PipelineBuilder({
                   </p>
                 </div>
               ))}
-              {pipelines.length === 0 ? (
+              {pipelineRows.length === 0 ? (
                 <p className="text-sm text-gray-500">No pipelines yet.</p>
               ) : null}
             </div>
@@ -3554,39 +4163,36 @@ export function PipelineBuilder({
             onMouseMove={moveCanvasPan}
             onMouseUp={stopCanvasPan}
             onMouseLeave={stopCanvasPan}
-            className="relative h-full cursor-grab overflow-auto bg-[radial-gradient(circle_at_1px_1px,#cbd5e1_1px,transparent_0)] bg-[size:22px_22px]"
+            className="relative h-full cursor-grab overflow-auto bg-[#F7F7F8] bg-[radial-gradient(circle_at_1px_1px,#D1D5DB_1.5px,transparent_0)] bg-[size:20px_20px]"
           >
-            <div className="absolute left-4 top-4 z-40 flex items-center gap-2 rounded-md border border-gray-200 bg-white/95 p-1 shadow-sm">
+            <div className="absolute bottom-12 left-4 z-40 flex items-center overflow-hidden rounded-md border border-gray-300 bg-gray-100">
               <button
                 type="button"
                 onClick={() =>
                   setCanvasZoom((current) => Math.max(0.5, current - 0.1))
                 }
-                className="inline-flex h-8 w-8 items-center justify-center rounded text-gray-600 hover:bg-gray-100 hover:text-gray-950"
+                className="inline-flex h-8 w-8 items-center justify-center text-gray-600 hover:bg-gray-200 hover:text-gray-950"
                 title="Zoom out"
               >
-                -
+                <span className="text-lg leading-none">−</span>
               </button>
-              <span className="min-w-12 text-center text-xs font-semibold text-gray-600">
-                {Math.round(canvasZoom * 100)}%
-              </span>
+              <button
+                type="button"
+                onClick={() => setCanvasZoom(1)}
+                className="inline-flex h-8 min-w-9 items-center justify-center border-x border-gray-300 px-2 text-[11px] font-medium text-gray-600 hover:bg-gray-200 hover:text-gray-950"
+                title="Fit canvas"
+              >
+                Fit
+              </button>
               <button
                 type="button"
                 onClick={() =>
                   setCanvasZoom((current) => Math.min(1.8, current + 0.1))
                 }
-                className="inline-flex h-8 w-8 items-center justify-center rounded text-gray-600 hover:bg-gray-100 hover:text-gray-950"
+                className="inline-flex h-8 w-8 items-center justify-center text-gray-600 hover:bg-gray-200 hover:text-gray-950"
                 title="Zoom in"
               >
-                +
-              </button>
-              <button
-                type="button"
-                onClick={() => setCanvasZoom(1)}
-                className="rounded px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-gray-100 hover:text-gray-950"
-                title="Reset zoom"
-              >
-                100
+                <span className="text-lg leading-none">+</span>
               </button>
             </div>
             <div
@@ -3609,12 +4215,12 @@ export function PipelineBuilder({
               </div>
             ) : null}
 
-            <svg className="pointer-events-none absolute inset-0 h-full w-full">
+            <svg className="absolute inset-0 h-full w-full">
               {edges.map((edge, edgeIndex) => {
                 const from = nodes.find((node) => node.id === edge.from);
                 const to = nodes.find((node) => node.id === edge.to);
                 if (!from || !to) return null;
-                const x1 = from.x + 192;
+                const x1 = from.x + 200;
                 const y1 =
                   from.type === "loop" && edge.fromPort === "done"
                     ? from.y + 30
@@ -3639,18 +4245,25 @@ export function PipelineBuilder({
                     <path
                       d={path}
                       fill="none"
-                      stroke={edgeHasError ? "#fecaca" : "#cbd5e1"}
-                      strokeLinejoin="round"
-                      strokeLinecap="round"
-                      strokeWidth="7"
+                      stroke="transparent"
+                      strokeWidth="12"
+                      onMouseEnter={() => setHoveredEdgeId(edge.id ?? null)}
+                      onMouseLeave={() => setHoveredEdgeId(null)}
                     />
                     <path
                       d={path}
                       fill="none"
-                      stroke={edgeHasError ? "#dc2626" : "#111827"}
+                      stroke={
+                        hoveredEdgeId === edge.id
+                          ? "#534AB7"
+                          : edgeHasError
+                            ? "#DC2626"
+                            : "#9CA3AF"
+                      }
                       strokeLinejoin="round"
                       strokeLinecap="round"
-                      strokeWidth="2.5"
+                      strokeWidth="1.5"
+                      className="pointer-events-none"
                     />
                   </g>
                 );
@@ -3667,7 +4280,7 @@ export function PipelineBuilder({
                   : from.type === "loop" && edge.fromPort === "loop"
                     ? from.y + 58
                     : from.y + 36;
-              const x1 = from.x + 192;
+              const x1 = from.x + 200;
               const x2 = to.x;
               const y2 = to.y + 36;
               const lane = 34 + (edgeIndex % 5) * 18;
@@ -3688,6 +4301,8 @@ export function PipelineBuilder({
                 <div
                   key={`edge-ui-${edge.id}`}
                   className="group absolute z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2"
+                  onMouseEnter={() => setHoveredEdgeId(edge.id ?? null)}
+                  onMouseLeave={() => setHoveredEdgeId(null)}
                   style={{ left: x, top: y }}
                 >
                   {label ? (
@@ -3701,10 +4316,15 @@ export function PipelineBuilder({
                       event.stopPropagation();
                       removeEdge(edge.id);
                     }}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 shadow-sm transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                     className={cn(
+                       "inline-flex h-5 w-5 items-center justify-center rounded-full border border-gray-300 bg-white text-gray-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600",
+                       hoveredEdgeId === edge.id
+                         ? "opacity-100"
+                         : "pointer-events-none opacity-0",
+                     )}
                     title="Delete connection"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                     <X className="h-3 w-3" />
                   </button>
                 </div>
               );
@@ -3712,6 +4332,7 @@ export function PipelineBuilder({
 
             {nodes.map((node) => {
               const Icon = nodeIcon(node.type);
+              const visual = nodeVisual(node.type);
               const selected = selectedNodeId === node.id;
               const testState = nodeTestStates[node.id];
               const workflowState = workflowNodeStates[node.id];
@@ -3760,23 +4381,27 @@ export function PipelineBuilder({
                     if (event.key === "Enter") setSelectedNodeId(node.id);
                   }}
                   className={cn(
-                    "absolute w-[210px] rounded-[18px] border border-gray-200 bg-white p-4 text-gray-900 shadow-[0_18px_50px_rgba(15,23,42,0.16)] transition hover:border-gray-300",
+                    "group absolute h-[72px] w-[200px] overflow-visible rounded-[10px] border border-gray-300 bg-white text-gray-900 transition hover:border-gray-400",
                     displayStatus === "running" &&
-                      "border-gray-950 bg-gray-100 ring-4 ring-gray-300",
+                      "ring-2 ring-[#534AB7]/25",
                     displayStatus === "success" &&
-                      "border-emerald-400 bg-emerald-50 ring-2 ring-emerald-100",
+                      "border-emerald-400",
                     displayStatus === "error" &&
-                      "border-red-400 bg-red-50 ring-2 ring-red-100",
+                      "border-red-400",
                     displayStatus === "skipped" &&
-                      "border-gray-300 bg-gray-50 opacity-75",
+                      "opacity-75",
                     !displayStatus && selected
-                      ? "border-gray-950 ring-4 ring-gray-300"
+                      ? "border-[#534AB7] ring-2 ring-[#534AB7]/20"
                       : !displayStatus
                         ? "border-gray-200 hover:border-gray-300"
                         : "",
                   )}
                   style={{ left: node.x, top: node.y }}
                 >
+                  <span
+                    className="absolute inset-y-0 left-0 w-1 rounded-l-[9px]"
+                    style={{ backgroundColor: visual.accent }}
+                  />
                   <button
                     type="button"
                     aria-label={`Connect into ${node.label}`}
@@ -3798,10 +4423,10 @@ export function PipelineBuilder({
                       setConnectingFromPort("default");
                     }}
                     className={cn(
-                      "absolute left-[-9px] top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white shadow-sm transition",
+                      "absolute left-[-5px] top-1/2 h-2 w-2 -translate-y-1/2 rounded-full border-[1.5px] border-gray-400 bg-white transition hover:border-[#534AB7] hover:bg-[#534AB7]",
                       connectingFromId && connectingFromId !== node.id
-                        ? "bg-emerald-500 hover:bg-emerald-600"
-                        : "bg-gray-300 hover:bg-gray-400",
+                        ? "border-[#534AB7] bg-[#534AB7]"
+                        : "",
                     )}
                   />
                   <button
@@ -3827,15 +4452,15 @@ export function PipelineBuilder({
                       setConnectingFromPort("default");
                     }}
                     className={cn(
-                      "absolute right-[-9px] top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white shadow-sm transition",
+                      "absolute right-[-5px] top-1/2 h-2 w-2 -translate-y-1/2 rounded-full border-[1.5px] border-gray-400 bg-white transition hover:border-[#534AB7] hover:bg-[#534AB7]",
                       node.type === "loop" && "hidden",
                       connectingFromId === node.id
-                        ? "bg-gray-950 ring-2 ring-gray-300"
-                      : "bg-gray-500 hover:bg-gray-950",
+                        ? "border-[#534AB7] bg-[#534AB7]"
+                      : "",
                     )}
                   />
                   {node.type === "loop" ? (
-                    <div className="absolute right-[-74px] top-[18px] z-20 flex flex-col gap-2">
+                    <div className="absolute right-[-52px] top-[17px] z-20 flex flex-col gap-2">
                       {(["done", "loop"] as const).map((port) => (
                         <div key={port} className="flex items-center gap-1">
                           <span className="rounded bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-gray-600 shadow-sm">
@@ -3863,27 +4488,23 @@ export function PipelineBuilder({
                               setConnectingFromPort("default");
                             }}
                             className={cn(
-                              "h-5 w-5 rounded-full border-2 border-white bg-gray-500 shadow-sm transition hover:bg-gray-950",
+                              "h-2 w-2 rounded-full border-[1.5px] border-gray-400 bg-white transition hover:border-[#534AB7] hover:bg-[#534AB7]",
                               connectingFromId === node.id &&
                                 connectingFromPort === port &&
-                                "bg-gray-950 ring-2 ring-gray-300",
+                                "border-[#534AB7] bg-[#534AB7]",
                             )}
                           />
                         </div>
                       ))}
                     </div>
                   ) : null}
-                  <div className="flex items-center gap-2">
+                  <div className="flex h-full items-center gap-3 pl-4 pr-8">
                     <span
-                      className={cn(
-                        "inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gray-100 text-gray-800",
-                        displayStatus === "running" &&
-                          "bg-gray-950 text-white",
-                        displayStatus === "success" &&
-                          "bg-emerald-100 text-emerald-700",
-                        displayStatus === "error" &&
-                          "bg-red-100 text-red-700",
-                      )}
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                      style={{
+                        backgroundColor: visual.iconBackground,
+                        color: visual.accent,
+                      }}
                     >
                       {displayStatus === "running" ? (
                         <LoaderCircle className="h-4 w-4 animate-spin" />
@@ -3892,47 +4513,26 @@ export function PipelineBuilder({
                       )}
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-gray-950">
-                        {node.label}
-                      </p>
-                      <p className="text-xs text-gray-500">{node.type}</p>
-                    </div>
-                  </div>
-                  <div className="mt-3 flex items-center justify-between">
-                    {displayStatus ? (
-                      <Badge
-                        className={
-                          displayStatus === "running"
-                            ? "bg-gray-950 text-white"
-                            : displayStatus === "success"
-                            ? "bg-emerald-100 text-emerald-700"
-                            : displayStatus === "error"
-                              ? "bg-red-100 text-red-700"
-                              : "bg-gray-100 text-gray-600"
-                        }
-                      >
-                        <span className="inline-flex items-center gap-1">
-                          {displayStatus === "running" ? (
-                            <LoaderCircle className="h-3 w-3 animate-spin" />
-                          ) : null}
-                          {displayStatus}
-                        </span>
-                      </Badge>
-                    ) : (
-                      <span />
-                    )}
-                    <button
-                      type="button"
+                       <p className="truncate text-[13px] font-medium text-gray-950">
+                         {node.label}
+                       </p>
+                       <p className="mt-0.5 text-[11px] text-gray-500">
+                         {node.type.replaceAll("_", " ")}
+                       </p>
+                     </div>
+                   </div>
+                   <button
+                       type="button"
                       onClick={(event) => {
                         event.stopPropagation();
                         deleteNode(node.id);
                       }}
-                      className="rounded-md p-1 text-gray-400 hover:bg-gray-100 hover:text-red-600"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
+                       className="absolute right-1.5 top-1.5 rounded-md p-1 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
+                       aria-label={`Delete ${node.label}`}
+                     >
+                       <Trash2 className="h-4 w-4" />
+                     </button>
+                 </div>
               );
             })}
             </div>
@@ -4393,14 +4993,18 @@ export function PipelineBuilder({
         <section
           className={cn(
             "absolute inset-x-0 bottom-0 z-30 border-t border-gray-200 bg-white transition-all",
-            logsOpen ? "h-[280px]" : "h-12",
+            logsOpen ? "h-[200px]" : "h-9",
           )}
         >
-          <div className="flex h-12 items-center justify-between border-b border-gray-200 px-4">
+          <button
+            type="button"
+            onClick={() => setLogsOpen((value) => !value)}
+            className="flex h-9 w-full items-center justify-between px-4 text-left hover:bg-gray-100"
+          >
             <div className="flex items-center gap-3">
-              <p className="text-sm font-semibold text-gray-950">Logs</p>
+              <p className="text-[13px] font-medium text-gray-900">Logs</p>
               {running ? (
-                <Badge className="bg-gray-100 text-gray-700">
+                <Badge className="bg-violet-50 text-[#534AB7]">
                   running
                 </Badge>
               ) : status ? (
@@ -4409,68 +5013,33 @@ export function PipelineBuilder({
                 </Badge>
               ) : null}
             </div>
-            <div className="flex items-center gap-2">
-              <Button
-                onClick={saveAndRunPipeline}
-                disabled={saving || running}
-                className="h-9 bg-gray-950 text-white hover:bg-gray-800"
-              >
-                <FlaskConical className="mr-2 h-4 w-4" />
-                {running ? "Running workflow" : "Execute workflow"}
-              </Button>
-              {running ? (
-                <Button variant="destructive" onClick={stopPipelineRun} className="h-9">
-                  <Square className="mr-2 h-4 w-4" />
-                  Stop
-                </Button>
-              ) : null}
-              <Button
-                variant="outline"
-                onClick={savePipeline}
-                disabled={saving}
-                className="h-9 border-gray-200 bg-white text-gray-800 hover:bg-gray-50"
-              >
-                <Save className="mr-2 h-4 w-4" />
-                {saving ? "Saving" : createdPipeline ? "Save" : "Create pipeline"}
-              </Button>
-              <button
-                type="button"
-                onClick={() => setExecutionLogs([])}
-                className="inline-flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 hover:text-gray-950"
-              >
-                <Trash2 className="h-4 w-4" />
-                Clear execution
-              </button>
-              <button
-                type="button"
-                onClick={() => setLogsOpen((value) => !value)}
-                className="rounded-md p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-950"
-              >
-                <Maximize2 className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
+            {logsOpen ? (
+              <ChevronDown className="h-4 w-4 text-gray-400" />
+            ) : (
+              <ChevronUp className="h-4 w-4 text-gray-400" />
+            )}
+          </button>
           {logsOpen ? (
-            <div className="h-[228px] overflow-auto px-6 py-4">
+            <div className="h-[164px] overflow-auto border-t border-gray-200 px-4 py-3">
               {executionLogs.length === 0 ? (
                 <div className="flex h-full items-center justify-center text-center">
-                  <p className="max-w-[360px] text-sm font-medium text-gray-600">
-                    Nothing to display yet. Execute the workflow to see execution logs.
+                  <p className="text-xs text-gray-500">
+                    Run the workflow to see logs here
                   </p>
                 </div>
               ) : (
-                <div className="mx-auto max-w-5xl space-y-2 font-mono text-xs">
-                  {executionLogs.map((log) => (
+                <div className="space-y-1 font-mono text-xs">
+                  {[...executionLogs].reverse().map((log) => (
                     <div
                       key={log.id}
                       className={cn(
-                        "rounded-md border px-3 py-2",
+                        "rounded px-2 py-1.5",
                         log.level === "success" &&
-                          "border-emerald-200 bg-emerald-50 text-emerald-900",
+                          "bg-emerald-50 text-emerald-900",
                         log.level === "error" &&
-                          "border-red-200 bg-red-50 text-red-900",
+                          "bg-red-50 text-red-900",
                         log.level === "info" &&
-                          "border-gray-200 bg-gray-50 text-gray-800",
+                          "bg-gray-50 text-gray-800",
                       )}
                     >
                       <span className="mr-3 text-gray-400">{log.at}</span>
@@ -4506,6 +5075,7 @@ export function PipelineBuilder({
           ) : null}
         </section>
       </div>
+    </div>
     </div>
   );
 }
