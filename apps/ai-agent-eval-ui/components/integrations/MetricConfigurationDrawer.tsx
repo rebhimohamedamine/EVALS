@@ -40,7 +40,7 @@ export function MetricConfigurationDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-[120] bg-slate-950/35 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[120] bg-slate-950/25"
       role="presentation"
       onMouseDown={onClose}
     >
@@ -48,19 +48,19 @@ export function MetricConfigurationDrawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby="metric-configuration-title"
-        className="absolute inset-y-0 right-0 flex w-full flex-col border-l border-gray-200 bg-gray-50 shadow-2xl sm:w-[min(760px,78vw)] lg:w-[min(860px,58vw)]"
+        className="absolute inset-y-0 right-0 flex w-full max-w-[560px] flex-col border-l border-gray-200 bg-white shadow-xl"
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <header className="flex items-center justify-between gap-4 border-b border-gray-200 bg-white px-5 py-4 sm:px-6">
+        <header className="flex h-14 items-center justify-between gap-4 border-b border-gray-200 bg-white px-5">
           <div className="flex min-w-0 items-center gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
-              <SlidersHorizontal className="h-5 w-5" />
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-violet-50 text-[#534AB7]">
+              <SlidersHorizontal className="h-4 w-4" />
             </span>
             <div className="min-w-0">
-              <h2 id="metric-configuration-title" className="truncate text-lg font-semibold text-gray-950">
+              <h2 id="metric-configuration-title" className="truncate text-base font-medium text-gray-950">
                 Metric configuration
               </h2>
-              <p className="text-sm text-gray-500">
+              <p className="text-[13px] text-gray-500">
                 Connect the LLM provider used to evaluate your logs.
               </p>
             </div>
@@ -75,7 +75,7 @@ export function MetricConfigurationDrawer({
           </button>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto p-6">
           <LLMJudgeIntegrations
             projectId={projectId}
             initialIntegrations={integrations}
