@@ -7,5 +7,5 @@ type AliasOverviewPageProps = {
 };
 
 export default function AliasOverviewPage({ params }: AliasOverviewPageProps) {
-  redirect(`/dashboard/projects/${params.projectId}/overview`);
+  redirect(`/dashboard/projects/${params.projectId}/test-runs`);
 }
