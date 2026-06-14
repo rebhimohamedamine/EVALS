@@ -156,17 +156,17 @@ function formatRelativeTime(isoTimestamp: string | null) {
     return "Just now";
   }
   if (diffMinutes < 60) {
-    return `${diffMinutes}m ago`;
+    return `${diffMinutes} min ago`;
   }
 
   const diffHours = Math.floor(diffMinutes / 60);
   if (diffHours < 24) {
-    return `${diffHours}h ago`;
+    return `${diffHours} ${diffHours === 1 ? "hour" : "hours"} ago`;
   }
 
   const diffDays = Math.floor(diffHours / 24);
   if (diffDays < 30) {
-    return `${diffDays}d ago`;
+    return `${diffDays} ${diffDays === 1 ? "day" : "days"} ago`;
   }
 
   return new Date(timestamp).toLocaleDateString("en-US", {
@@ -758,14 +758,7 @@ export async function fetchHomeProjects() {
 
   return projects.map<Project>((project) => {
     const isSample = project.projectId.includes("sample") || project.projectId.includes("demo");
-    const created =
-      project.lastActive && !Number.isNaN(Date.parse(project.lastActive))
-        ? new Date(project.lastActive).toLocaleDateString("en-US", {
-            month: "short",
-            day: "2-digit",
-            year: "numeric",
-          })
-        : "-";
+    const created = formatRelativeTime(project.lastActive);
 
     return {
       id: project.projectId,

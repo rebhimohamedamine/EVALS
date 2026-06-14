@@ -19,6 +19,7 @@ import type {
   UpdateEvalConnectorInput,
   UpdateEvalPipelineInput,
 } from "@/types/nocode-pipeline";
+import type { TestRunsResponse } from "@/types/evaluation-run-series";
 
 const DEFAULT_API_BASE_URL = "http://localhost:4097";
 
@@ -126,6 +127,7 @@ export type LLMJudgeIntegration = {
     location?: string;
     authMode?: "api_key" | "service_account" | "adc";
     headers?: Record<string, string>;
+    catalogProvider?: string;
   };
   enabled: boolean;
   isDefault: boolean;
@@ -468,6 +470,10 @@ export async function fetchEvalDatasets(projectId?: string) {
   );
 
   return data.datasets;
+}
+
+export async function fetchProjectTestRuns(projectId: string) {
+  return fetchEvaluationJson<TestRunsResponse>("/test-runs", { projectId });
 }
 
 export async function createEvalDataset(input: {

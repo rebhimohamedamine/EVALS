@@ -154,10 +154,12 @@ export class LLMJudgeIntegrationStore {
     this.initialized = true;
   }
 
-  async list(_projectId?: string): Promise<LLMJudgeIntegration[]> {
+  async list(projectId?: string): Promise<LLMJudgeIntegration[]> {
     await this.initialize();
     const rows = await this.listStored();
-    return rows.map(publicIntegration);
+    return rows
+      .filter((row) => !projectId || row.projectId === projectId)
+      .map(publicIntegration);
   }
 
   async getStored(id: string): Promise<StoredIntegration | null> {
@@ -247,7 +249,7 @@ export class LLMJudgeIntegrationStore {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
-    if (row.isDefault) await this.clearDefault(row.id);
+    if (row.isDefault) await this.clearDefault(row.projectId, row.id);
     if (!this.sql) {
       await updateCollection<StoredIntegration>(INTEGRATIONS_FILE, (rows) => [
         row,
@@ -288,9 +290,9 @@ export class LLMJudgeIntegrationStore {
     await this.sql`DELETE FROM llm_judge_integrations WHERE id = ${id}`;
   }
 
-  async setDefault(_projectId: string, id: string): Promise<void> {
+  async setDefault(projectId: string, id: string): Promise<void> {
     await this.initialize();
-    await this.clearDefault(id);
+    await this.clearDefault(projectId, id);
     if (!this.sql) {
       await updateCollection<StoredIntegration>(INTEGRATIONS_FILE, (rows) =>
         rows.map((row) => ({
@@ -306,8 +308,10 @@ export class LLMJudgeIntegrationStore {
     `;
   }
 
-  async defaultForProject(_projectId: string): Promise<StoredIntegration | null> {
-    const integrations = await this.listStored();
+  async defaultForProject(projectId: string): Promise<StoredIntegration | null> {
+    const integrations = (await this.listStored()).filter(
+      (row) => row.projectId === projectId,
+    );
     return integrations.find((row) => row.isDefault && row.enabled)
       ?? integrations.find((row) => row.enabled)
       ?? null;
@@ -380,11 +384,11 @@ export class LLMJudgeIntegrationStore {
     }));
   }
 
-  private async clearDefault(exceptId: string): Promise<void> {
+  private async clearDefault(projectId: string, exceptId: string): Promise<void> {
     if (!this.sql) {
       await updateCollection<StoredIntegration>(INTEGRATIONS_FILE, (rows) =>
         rows.map((row) =>
-          row.id !== exceptId
+          row.projectId === projectId && row.id !== exceptId
             ? { ...row, isDefault: false }
             : row,
         ),
@@ -393,7 +397,7 @@ export class LLMJudgeIntegrationStore {
     }
     await this.sql`
       UPDATE llm_judge_integrations SET is_default = FALSE
-      WHERE id <> ${exceptId}
+      WHERE project_id = ${projectId} AND id <> ${exceptId}
     `;
   }
 }

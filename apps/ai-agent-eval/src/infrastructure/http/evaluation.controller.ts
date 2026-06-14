@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import type postgres from "postgres";
 import type { CreateDatasetUseCase } from "../../application/use-cases/create-dataset.use-case";
 import type { UpdateDatasetSourceMetadataUseCase } from "../../application/use-cases/update-dataset-source-metadata.use-case";
@@ -664,6 +665,151 @@ async function persistBenchmarkMeta(params: {
     SET benchmark_meta = ${sql.json(normalizedMeta as any)}
     WHERE id = ${runId}
   `;
+}
+
+type TestRunVersion = {
+  runId: string;
+  version: number;
+  agentVersion: string;
+  origin: "benchmark" | "pipeline" | "script" | "evaluation";
+  status: string;
+  createdAt: string;
+  completedAt: string | null;
+  totalCases: number;
+  passedCases: number;
+  failedCases: number;
+  passRate: number;
+  avgScore: number;
+  metricScores: Record<string, number>;
+};
+
+type TestRunSeries = {
+  id: string;
+  identifier: string;
+  projectId: string;
+  turnType: "single-turn" | "multi-turn";
+  sourceType: "dataset" | "benchmark";
+  datasetId: string;
+  datasetName: string;
+  benchmark: BenchmarkMetaPayload | null;
+  latestVersion: number;
+  versionCount: number;
+  latest: TestRunVersion;
+  versions: TestRunVersion[];
+};
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableJson).join(",")}]`;
+  }
+  if (value && typeof value === "object") {
+    return `{${Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function testRunSeriesId(parts: unknown[]): string {
+  return createHash("sha256")
+    .update(stableJson(parts))
+    .digest("hex")
+    .slice(0, 20);
+}
+
+function inferTestRunOrigin(params: {
+  benchmark: BenchmarkMetaPayload | null;
+  agentUrl?: string;
+}): TestRunVersion["origin"] {
+  if (params.benchmark) return "benchmark";
+  if (params.agentUrl === "local:workflow") return "pipeline";
+  if (params.agentUrl === "inline://" || params.agentUrl?.startsWith("inline:")) {
+    return "script";
+  }
+  return "evaluation";
+}
+
+function mergeMetricScores(
+  categoryScores: Record<string, number>,
+  metricScores: Record<string, number>,
+) {
+  return { ...categoryScores, ...metricScores };
+}
+
+type TestRunResultRow = {
+  runId: string;
+  metrics: Array<{
+    metric: string;
+    category: string;
+    score: number;
+    passed: boolean;
+  }>;
+};
+
+type TestRunResultSummary = {
+  totalCases: number;
+  passedCases: number;
+  failedCases: number;
+  passRate: number;
+  avgScore: number;
+  metricScores: Record<string, number>;
+};
+
+function summarizeTestRunResults(
+  rows: TestRunResultRow[],
+): Map<string, TestRunResultSummary> {
+  const rowsByRunId = new Map<string, TestRunResultRow[]>();
+  for (const row of rows) {
+    const runRows = rowsByRunId.get(row.runId) ?? [];
+    runRows.push(row);
+    rowsByRunId.set(row.runId, runRows);
+  }
+
+  const summaries = new Map<string, TestRunResultSummary>();
+  for (const [runId, runRows] of rowsByRunId.entries()) {
+    const metricStats = new Map<string, { score: number; count: number }>();
+    const caseScores = runRows.map((row) => {
+      for (const metric of row.metrics) {
+        for (const key of [
+          metric.category,
+          ...(metric.category === "overall" ? [metric.metric] : []),
+        ]) {
+          const current = metricStats.get(key) ?? { score: 0, count: 0 };
+          current.score += metric.score;
+          current.count += 1;
+          metricStats.set(key, current);
+        }
+      }
+      return row.metrics.length > 0
+        ? row.metrics.reduce((sum, metric) => sum + metric.score, 0) /
+            row.metrics.length
+        : 0;
+    });
+    const passedCases = runRows.filter(
+      (row) =>
+        row.metrics.length > 0 && row.metrics.every((metric) => metric.passed),
+    ).length;
+    const metricScores = Object.fromEntries(
+      Array.from(metricStats.entries()).map(([key, value]) => [
+        key,
+        value.count > 0 ? value.score / value.count : 0,
+      ]),
+    );
+    summaries.set(runId, {
+      totalCases: runRows.length,
+      passedCases,
+      failedCases: runRows.length - passedCases,
+      passRate: runRows.length > 0 ? passedCases / runRows.length : 0,
+      avgScore:
+        caseScores.length > 0
+          ? caseScores.reduce((sum, score) => sum + score, 0) /
+            caseScores.length
+          : 0,
+      metricScores,
+    });
+  }
+  return summaries;
 }
 
 // ─── Controller factory ───────────────────────────────────────────────────────
@@ -2028,6 +2174,235 @@ export function createEvaluationRoutes(
   );
 
   // ── Evaluation Runs ───────────────────────────────────────────────────────
+
+  app.get("/test-runs", async (c) => {
+    const projectId = c.req.query("projectId") ?? "default";
+    const warnings: string[] = [];
+
+    try {
+      const [
+        datasets,
+        runs,
+        resultSummaryByRunId,
+        benchmarkMetaByRunId,
+      ] = await Promise.all([
+        useCases.listDatasets.execute(projectId),
+        useCases.listEvaluationRuns.execute(),
+        (async () => {
+          if (!sql) {
+            const rows = await readCollection<TestRunResultRow>(
+              "evaluation-results.json",
+            );
+            return summarizeTestRunResults(rows);
+          }
+          const rows = await sql<
+            { run_id: string; metrics: TestRunResultRow["metrics"] }[]
+          >`
+            SELECT er.run_id, er.metrics
+            FROM eval_results er
+            JOIN eval_runs r ON r.id = er.run_id
+            JOIN eval_datasets d ON d.id = r.dataset_id
+            WHERE d.project_id = ${projectId}
+          `;
+          return summarizeTestRunResults(
+            rows.map((row) => ({
+              runId: row.run_id,
+              metrics: row.metrics,
+            })),
+          );
+        })(),
+        (async () => {
+          if (!sql) return listLocalBenchmarkMeta();
+          const rows = await sql<
+            { id: string; benchmark_meta: BenchmarkMetaPayload | null }[]
+          >`
+            SELECT id, benchmark_meta
+            FROM eval_runs
+            WHERE benchmark_meta IS NOT NULL
+          `;
+          return new Map(
+            rows
+              .filter((row) => row.benchmark_meta)
+              .map((row) => [row.id, row.benchmark_meta!]),
+          );
+        })(),
+      ]);
+
+      const datasetById = new Map(datasets.map((dataset) => [dataset.id, dataset]));
+      const grouped = new Map<
+        string,
+        Omit<TestRunSeries, "latestVersion" | "versionCount" | "latest"> & {
+          versions: TestRunVersion[];
+        }
+      >();
+
+      for (const run of runs) {
+        const dataset = datasetById.get(run.datasetId);
+        if (!dataset) continue;
+        const benchmark = benchmarkMetaByRunId.get(run.id) ?? null;
+        const fingerprint = testRunSeriesId([
+          projectId,
+          "single-turn",
+          run.datasetId,
+          dataset.currentVersionId,
+          benchmark?.benchmarkId,
+          benchmark?.benchmarkVersion,
+          benchmark?.variant,
+          benchmark?.filters,
+          run.metrics,
+        ]);
+        const summary = resultSummaryByRunId.get(run.id);
+        const identifier =
+          benchmark?.title ??
+          (typeof dataset.sourceMetadata["benchmarkTitle"] === "string"
+            ? dataset.sourceMetadata["benchmarkTitle"]
+            : dataset.name);
+        const existing = grouped.get(fingerprint) ?? {
+          id: fingerprint,
+          identifier,
+          projectId,
+          turnType: "single-turn" as const,
+          sourceType: benchmark ? ("benchmark" as const) : ("dataset" as const),
+          datasetId: dataset.id,
+          datasetName: dataset.name,
+          benchmark,
+          versions: [],
+        };
+        existing.versions.push({
+          runId: run.id,
+          version: 0,
+          agentVersion: run.agentVersion,
+          origin: inferTestRunOrigin({
+            benchmark,
+            agentUrl: run.agentUrl,
+          }),
+          status: run.status,
+          createdAt: run.createdAt.toISOString(),
+          completedAt: run.completedAt?.toISOString() ?? null,
+          totalCases: summary?.totalCases ?? 0,
+          passedCases: summary?.passedCases ?? 0,
+          failedCases: summary?.failedCases ?? 0,
+          passRate: summary?.passRate ?? 0,
+          avgScore: summary?.avgScore ?? 0,
+          metricScores: summary?.metricScores ?? {},
+        });
+        grouped.set(fingerprint, existing);
+      }
+
+      if (hasConversationEvalUseCases(useCases)) {
+        try {
+          const [conversationDatasets, conversationRuns, conversationSummaries] =
+            await Promise.all([
+              useCases.listConversationDatasets.execute(projectId),
+              useCases.listConversationEvalRuns.execute(),
+              useCases.listConversationEvalRunSummaries.execute({ projectId }),
+            ]);
+          const conversationDatasetById = new Map(
+            conversationDatasets.map((dataset) => [dataset.id, dataset]),
+          );
+          const conversationSummaryByRunId = new Map(
+            conversationSummaries.map((summary) => [summary.runId, summary]),
+          );
+
+          for (const run of conversationRuns) {
+            const dataset = conversationDatasetById.get(run.datasetId);
+            if (!dataset) continue;
+            const fingerprint = testRunSeriesId([
+              projectId,
+              "multi-turn",
+              run.datasetId,
+              run.perTurnMetrics,
+              run.conversationMetrics,
+            ]);
+            const summary = conversationSummaryByRunId.get(run.id);
+            const existing = grouped.get(fingerprint) ?? {
+              id: fingerprint,
+              identifier: dataset.name,
+              projectId,
+              turnType: "multi-turn" as const,
+              sourceType:
+                dataset.sourceType === "benchmark"
+                  ? ("benchmark" as const)
+                  : ("dataset" as const),
+              datasetId: dataset.id,
+              datasetName: dataset.name,
+              benchmark: null,
+              versions: [],
+            };
+            existing.versions.push({
+              runId: run.id,
+              version: 0,
+              agentVersion: run.agentVersion,
+              origin: "evaluation",
+              status: run.status,
+              createdAt: run.createdAt.toISOString(),
+              completedAt: run.completedAt?.toISOString() ?? null,
+              totalCases: summary?.totalConversations ?? 0,
+              passedCases: summary?.passedConversations ?? 0,
+              failedCases: summary?.failedConversations ?? 0,
+              passRate: summary?.passRate ?? 0,
+              avgScore: summary?.avgScore ?? 0,
+              metricScores: mergeMetricScores(
+                summary?.turnCategoryAvgScores ?? {},
+                summary?.conversationMetricAvgScores ?? {},
+              ),
+            });
+            grouped.set(fingerprint, existing);
+          }
+        } catch (err) {
+          warnings.push(
+            `Multi-turn runs are temporarily unavailable: ${formatUnknownError(err)}`,
+          );
+        }
+      }
+
+      const series: TestRunSeries[] = Array.from(grouped.values())
+        .map((item) => {
+          const versions = [...item.versions]
+            .sort(
+              (left, right) =>
+                new Date(left.createdAt).getTime() -
+                new Date(right.createdAt).getTime(),
+            )
+            .map((version, index) => ({ ...version, version: index + 1 }));
+          const latest = versions[versions.length - 1]!;
+          return {
+            ...item,
+            versions: [...versions].reverse(),
+            latestVersion: latest.version,
+            versionCount: versions.length,
+            latest,
+          };
+        })
+        .sort(
+          (left, right) =>
+            new Date(right.latest.createdAt).getTime() -
+            new Date(left.latest.createdAt).getTime(),
+        );
+
+      return c.json({
+        projectId,
+        series,
+        warnings,
+        summary: {
+          seriesCount: series.length,
+          runCount: series.reduce((sum, item) => sum + item.versionCount, 0),
+          singleTurnCount: series.filter(
+            (item) => item.turnType === "single-turn",
+          ).length,
+          multiTurnCount: series.filter(
+            (item) => item.turnType === "multi-turn",
+          ).length,
+          benchmarkCount: series.filter(
+            (item) => item.sourceType === "benchmark",
+          ).length,
+        },
+      });
+    } catch (err) {
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
 
   app.get("/runs", async (c) => {
     const datasetId = c.req.query("datasetId");

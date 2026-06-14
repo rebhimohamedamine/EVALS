@@ -18,6 +18,7 @@ export type LLMJudgeIntegrationConfig = {
   location?: string;
   authMode?: "api_key" | "service_account" | "adc";
   headers?: Record<string, string>;
+  catalogProvider?: string;
 };
 
 export type LLMJudgeCredentials = {

@@ -49,9 +49,10 @@ const integrationSchema = z.object({
     deployment: z.string().optional(),
     googleProject: z.string().optional(),
     location: z.string().optional(),
-    authMode: z.enum(["api_key", "service_account", "adc"]).optional(),
-    headers: z.record(z.string(), z.string()).optional(),
-  }),
+      authMode: z.enum(["api_key", "service_account", "adc"]).optional(),
+      headers: z.record(z.string(), z.string()).optional(),
+      catalogProvider: z.string().optional(),
+    }),
   credentials: z
     .object({
       apiKey: z.string().optional(),
@@ -297,7 +298,9 @@ export function createLLMJudgeIntegrationRoutes(
   const app = new Hono();
 
   app.get("/integrations", async (c) => {
-    return c.json({ integrations: await store.list() });
+    return c.json({
+      integrations: await store.list(c.req.query("projectId")),
+    });
   });
 
   app.post("/integrations", zValidator("json", integrationSchema), async (c) => {

@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Badge } from "@/components/ui/badge";
+import { useDashboardNavigationFeedback } from "@/components/progress/DashboardNavigationFeedback";
 import { cn } from "@/lib/utils";
 
 export type DatasetManagerRow = {
@@ -65,6 +66,7 @@ export function DatasetsManagementTable({
   emptyMessage,
 }: DatasetsManagementTableProps) {
   const router = useRouter();
+  const { beginNavigation } = useDashboardNavigationFeedback();
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
   const hasStatus = rows.some((row) => row.status);
 
@@ -133,7 +135,10 @@ export function DatasetsManagementTable({
                 return (
                   <tr
                     key={row.id}
-                    onClick={() => router.push(row.href)}
+                    onClick={() => {
+                      beginNavigation(row.href);
+                      router.push(row.href);
+                    }}
                     className="cursor-pointer transition-colors hover:bg-[#fafafe]"
                   >
                     <td className="border-b border-gray-100 px-5 py-4">

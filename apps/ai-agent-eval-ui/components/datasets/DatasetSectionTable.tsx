@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 
+import { useDashboardNavigationFeedback } from "@/components/progress/DashboardNavigationFeedback";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export type DatasetSectionRow = {
@@ -37,6 +38,7 @@ export function DatasetSectionTable({
   emptyMessage,
 }: DatasetSectionTableProps) {
   const router = useRouter();
+  const { beginNavigation } = useDashboardNavigationFeedback();
 
   return (
     <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
@@ -60,7 +62,10 @@ export function DatasetSectionTable({
               <TableRow
                 key={row.id}
                 className="cursor-pointer"
-                onClick={() => router.push(row.href)}
+                onClick={() => {
+                  beginNavigation(row.href);
+                  router.push(row.href);
+                }}
               >
                 <TableCell className="font-medium text-gray-900">
                   <span>{row.name}</span>

@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { Pagination } from "@/components/ui/pagination";
 import { cn } from "@/lib/utils";
 import { DatasetExample } from "@/types/evaluation";
 
@@ -653,29 +654,12 @@ export function BirdBenchmarkTable({ datasetName, examples }: BirdBenchmarkTable
           </table>
         </div>
 
-        <div className="flex items-center justify-between border-t border-gray-200 px-5 py-4">
-          <p className="text-sm text-gray-500">
-            Page {pageIndex + 1} of {totalPages}
-          </p>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setPageIndex((current) => Math.max(0, current - 1))}
-              disabled={pageIndex === 0}
-              className="rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              onClick={() => setPageIndex((current) => Math.min(totalPages - 1, current + 1))}
-              disabled={pageIndex >= totalPages - 1}
-              className="rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Next
-            </button>
-          </div>
-        </div>
+        <Pagination
+          pageIndex={pageIndex}
+          totalPages={totalPages}
+          onPageChange={setPageIndex}
+          className="py-4"
+        />
       </section>
     </div>
   );
