@@ -31,6 +31,8 @@ type NavItem = {
   exact?: boolean;
 };
 
+const ACTIVE_PROJECT_STORAGE_KEY = "evals-active-project-id";
+
 const primaryNav: NavItem[] = [
   { label: "Home", icon: Home, href: "/dashboard", exact: true },
 ];
@@ -64,16 +66,27 @@ export function Sidebar() {
   const matchedProjectId = pathname.match(/^\/dashboard\/projects\/([^/]+)/)?.[1];
   const [projects, setProjects] = useState<Project[]>([]);
   const [collapsed, setCollapsed] = useState(false);
+  const [storedProjectId, setStoredProjectId] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.style.setProperty(
       "--sidebar-width",
-      collapsed ? "72px" : "240px",
+      collapsed ? "64px" : "200px",
     );
     return () => {
       document.documentElement.style.removeProperty("--sidebar-width");
     };
   }, [collapsed]);
+
+  useEffect(() => {
+    setStoredProjectId(window.localStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY));
+  }, []);
+
+  useEffect(() => {
+    if (!matchedProjectId) return;
+    window.localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, matchedProjectId);
+    setStoredProjectId(matchedProjectId);
+  }, [matchedProjectId]);
 
   useEffect(() => {
     let subscribed = true;
@@ -98,26 +111,31 @@ export function Sidebar() {
     };
   }, []);
 
+  const activeProjectId = matchedProjectId ?? storedProjectId;
   const fallbackProject = useMemo<Project>(
-    () =>
-      projects[0] ?? {
-        id: matchedProjectId ?? "project",
-        name: formatProjectLabel(matchedProjectId ?? "project"),
-        isSample: false,
-        logStreams: 0,
-        experiments: 0,
-        lastModified: "-",
-        created: "-",
-        owner: "Workspace",
-      },
-    [matchedProjectId, projects],
+    () => ({
+      id: activeProjectId ?? projects[0]?.id ?? "project",
+      name:
+        (activeProjectId
+          ? formatProjectLabel(activeProjectId)
+          : projects[0]?.name) ?? "Project",
+      isSample: false,
+      logStreams: 0,
+      experiments: 0,
+      lastModified: "-",
+      created: "-",
+      owner: "Workspace",
+    }),
+    [activeProjectId, projects],
   );
   const currentProject =
-    projects.find((project) => project.id === matchedProjectId) ?? fallbackProject;
+    projects.find((project) => project.id === activeProjectId) ??
+    (!activeProjectId ? projects[0] : undefined) ??
+    fallbackProject;
 
   const projectRoot = `/dashboard/projects/${currentProject.id}`;
   const projectNav: NavItem[] = [
-    { label: "Overview", icon: FolderKanban, href: `${projectRoot}/overview` },
+    { label: "Test Runs", icon: FolderKanban, href: `${projectRoot}/test-runs` },
     { label: "Logs", icon: MessageSquareText, href: `${projectRoot}/logs` },
     { label: "Dashboard", icon: LayoutDashboard, href: `${projectRoot}/dashboard` },
     { label: "Experiments", icon: Sparkles, href: `${projectRoot}/experiments` },
@@ -127,12 +145,12 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        "fixed left-0 top-0 z-20 hidden h-screen border-r border-gray-200 bg-slate-50/95 transition-[width] duration-200 lg:block",
-        collapsed ? "w-[72px]" : "w-[240px]",
+        "fixed left-0 top-0 z-20 hidden h-screen border-r border-gray-200/80 bg-white transition-[width] duration-200 lg:block",
+        collapsed ? "w-16" : "w-[200px]",
       )}
     >
-      <div className="flex h-full flex-col px-3 py-4">
-        <div className="px-2">
+      <div className="flex h-full flex-col">
+        <div className="flex h-14 items-center border-b border-gray-200/80 px-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-gray-900 text-white">
@@ -155,19 +173,11 @@ export function Sidebar() {
               )}
             </button>
           </div>
-          <p
-            className={cn(
-              "mt-2 text-[11px] font-medium uppercase tracking-wide text-gray-400",
-              collapsed && "sr-only",
-            )}
-          >
-            Evaluation Platform
-          </p>
         </div>
 
-        <div className="mt-6 flex-1 space-y-5 overflow-y-auto px-1 pb-3">
+        <div className="flex-1 space-y-5 overflow-y-auto px-2 py-5">
           <section className="space-y-1">
-            <p className={cn("px-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400", collapsed && "sr-only")}>
+            <p className={cn("px-2 text-[11px] font-medium uppercase tracking-[0.08em] text-gray-950/40", collapsed && "sr-only")}>
               Navigation
             </p>
             {primaryNav.map((item) => {
@@ -179,11 +189,11 @@ export function Sidebar() {
                   key={item.label}
                   href={item.href}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors",
+                    "relative flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm transition-colors",
                     collapsed && "justify-center px-2",
                     active
-                      ? "bg-white text-gray-900 shadow-sm ring-1 ring-gray-200"
-                      : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
+                      ? "bg-gray-100 text-gray-900 before:absolute before:left-0 before:h-4 before:w-0.5 before:rounded-full before:bg-[#534AB7]"
+                      : "text-gray-600 hover:bg-gray-200 hover:text-gray-950",
                   )}
                 >
                   <Icon className="h-4 w-4" />
@@ -194,14 +204,14 @@ export function Sidebar() {
           </section>
 
           <section className="space-y-1">
-            <p className={cn("px-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400", collapsed && "sr-only")}>
-              Projects
+            <p className={cn("px-2 text-[11px] font-medium uppercase tracking-[0.08em] text-gray-950/40", collapsed && "sr-only")}>
+              Project
             </p>
-            <div className="rounded-lg border border-gray-200 bg-white/80 p-1">
+            <div>
               <Link
-                href={`${projectRoot}/overview`}
+                href={`${projectRoot}/test-runs`}
                 className={cn(
-                  "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-sm text-gray-800 transition-colors hover:bg-gray-100",
+                  "flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm text-gray-800 transition-colors hover:bg-gray-200 hover:text-gray-950",
                   collapsed && "justify-center px-2",
                 )}
                 title={currentProject.name}
@@ -217,8 +227,8 @@ export function Sidebar() {
 
               <div
                 className={cn(
-                  "mt-1 space-y-0.5 border-l border-gray-200 pl-3",
-                  collapsed && "border-l-0 pl-0",
+                  "mt-1 space-y-0.5",
+                  collapsed && "pl-0",
                 )}
               >
                 {projectNav.map((item) => {
@@ -230,11 +240,11 @@ export function Sidebar() {
                       key={item.label}
                       href={item.href}
                       className={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-sm transition-colors",
+                        "relative flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm transition-colors",
                         collapsed && "justify-center px-2",
                         active
-                          ? "bg-gray-100 font-medium text-gray-900"
-                          : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
+                          ? "bg-gray-100 text-gray-900 before:absolute before:left-0 before:h-4 before:w-0.5 before:rounded-full before:bg-[#534AB7]"
+                          : "text-gray-600 hover:bg-gray-200 hover:text-gray-950",
                       )}
                     >
                       <Icon className="h-4 w-4" />
@@ -247,7 +257,7 @@ export function Sidebar() {
           </section>
 
           <section className="space-y-1">
-            <p className={cn("px-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400", collapsed && "sr-only")}>
+            <p className={cn("px-2 text-[11px] font-medium uppercase tracking-[0.08em] text-gray-950/40", collapsed && "sr-only")}>
               Resources
             </p>
             {secondaryNav.map((item) => {
@@ -259,11 +269,11 @@ export function Sidebar() {
                   key={item.label}
                   href={item.href}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors",
+                    "relative flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm transition-colors",
                     collapsed && "justify-center px-2",
                     active
-                      ? "bg-white font-medium text-gray-900 shadow-sm ring-1 ring-gray-200"
-                      : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
+                      ? "bg-gray-100 text-gray-900 before:absolute before:left-0 before:h-4 before:w-0.5 before:rounded-full before:bg-[#534AB7]"
+                      : "text-gray-600 hover:bg-gray-200 hover:text-gray-950",
                   )}
                 >
                   <Icon className="h-4 w-4" />
@@ -274,11 +284,11 @@ export function Sidebar() {
           </section>
         </div>
 
-        <div className="space-y-3 border-t border-gray-200 px-1 pt-4">
+        <div className="space-y-3 border-t border-gray-200/80 px-2 py-3">
           <Link
             href="/dashboard/docs"
             className={cn(
-              "flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900",
+              "flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm text-gray-600 transition-colors hover:bg-gray-200 hover:text-gray-950",
               collapsed && "justify-center px-2",
             )}
             title="Docs"

@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Column,
   ColumnDef,
   SortingState,
   flexRender,
@@ -10,9 +11,10 @@ import {
   getSortedRowModel,
   useReactTable,
 } from "@tanstack/react-table";
-import { ArrowUpDown } from "lucide-react";
+import { ArrowUp, Folder } from "lucide-react";
 
 import { ProjectRow } from "@/components/ProjectRow";
+import { useDashboardNavigationFeedback } from "@/components/progress/DashboardNavigationFeedback";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,52 +25,101 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 import { Project } from "@/types/project";
 
 type ProjectsTableProps = {
   projects: Project[];
   loading?: boolean;
+  activeTab: "all" | "bookmarked";
+  onTabChange: (value: "all" | "bookmarked") => void;
 };
 
-export function ProjectsTable({ projects, loading = false }: ProjectsTableProps) {
+function SortableHeader({
+  column,
+  children,
+  align = "left",
+}: {
+  column: Column<Project>;
+  children: React.ReactNode;
+  align?: "left" | "right";
+}) {
+  const direction = column.getIsSorted();
+
+  return (
+    <Button
+      variant="ghost"
+      className={cn(
+        "h-auto gap-1 px-0 text-[11px] font-medium uppercase tracking-[0.08em] text-gray-950/40 hover:bg-transparent hover:text-gray-600",
+        align === "right" && "ml-auto",
+      )}
+      onClick={() => column.toggleSorting(direction === "asc")}
+    >
+      {children}
+      <ArrowUp
+        className={cn(
+          "h-3 w-3 text-gray-400 transition-transform",
+          direction === "desc" && "rotate-180",
+          !direction && "opacity-45",
+        )}
+      />
+    </Button>
+  );
+}
+
+function looksLikeIdentifier(value: string) {
+  return (
+    /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(value) ||
+    (/^[a-z0-9_-]{20,}$/i.test(value) && !value.includes(" "))
+  );
+}
+
+export function ProjectsTable({
+  projects,
+  loading = false,
+  activeTab,
+  onTabChange,
+}: ProjectsTableProps) {
   const router = useRouter();
+  const { beginNavigation } = useDashboardNavigationFeedback();
   const [sorting, setSorting] = useState<SortingState>([]);
 
   const columns = useMemo<ColumnDef<Project>[]>(
     () => [
       {
         accessorKey: "name",
-        header: ({ column }) => (
-          <Button
-            variant="ghost"
-            className="h-auto px-0 text-xs font-medium uppercase tracking-wide text-gray-500 hover:bg-transparent"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Project Name
-            <ArrowUpDown className="ml-1 h-3.5 w-3.5" />
-          </Button>
-        ),
-        cell: ({ row }) => (
-          <div className="flex items-center gap-2 font-medium text-gray-900">
-            <span>{row.original.name}</span>
-            {row.original.isSample ? <Badge variant="sample">Sample</Badge> : null}
-          </div>
-        ),
+        header: ({ column }) => <SortableHeader column={column}>Project name</SortableHeader>,
+        cell: ({ row }) => {
+          const identifier = looksLikeIdentifier(row.original.name);
+
+          return (
+            <div className="flex min-w-0 items-center gap-2 font-medium text-gray-900">
+              <Folder className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+              <span
+                className={cn(
+                  "min-w-0 truncate",
+                  identifier &&
+                    "max-w-[240px] rounded-md bg-gray-100 px-2 py-0.5 font-mono text-[11px] font-normal text-gray-600",
+                )}
+                title={row.original.name}
+              >
+                {row.original.name}
+              </span>
+              {row.original.isSample ? <Badge variant="sample">Sample</Badge> : null}
+            </div>
+          );
+        },
       },
       {
         accessorKey: "logStreams",
         header: ({ column }) => (
-          <Button
-            variant="ghost"
-            className="h-auto px-0 text-xs font-medium uppercase tracking-wide text-gray-500 hover:bg-transparent"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Log Streams
-            <ArrowUpDown className="ml-1 h-3.5 w-3.5" />
-          </Button>
+          <SortableHeader column={column} align="right">
+            Log streams
+          </SortableHeader>
         ),
         cell: ({ row }) => (
-          <span className="font-medium tabular-nums text-gray-700">
+          <span className="block text-right tabular-nums text-[#6B7280]">
             {row.getValue("logStreams") as number}
           </span>
         ),
@@ -76,63 +127,38 @@ export function ProjectsTable({ projects, loading = false }: ProjectsTableProps)
       {
         accessorKey: "experiments",
         header: ({ column }) => (
-          <Button
-            variant="ghost"
-            className="h-auto px-0 text-xs font-medium uppercase tracking-wide text-gray-500 hover:bg-transparent"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
+          <SortableHeader column={column} align="right">
             Experiments
-            <ArrowUpDown className="ml-1 h-3.5 w-3.5" />
-          </Button>
+          </SortableHeader>
         ),
-        cell: ({ row }) => (
-          <span className="font-medium tabular-nums text-gray-700">
-            {row.getValue("experiments") as number}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const count = row.getValue("experiments") as number;
+          return (
+            <span className="block text-right tabular-nums text-[#6B7280]">
+              {count === 0 ? "—" : count}
+            </span>
+          );
+        },
       },
       {
         accessorKey: "lastModified",
-        header: ({ column }) => (
-          <Button
-            variant="ghost"
-            className="h-auto px-0 text-xs font-medium uppercase tracking-wide text-gray-500 hover:bg-transparent"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Last Modified
-            <ArrowUpDown className="ml-1 h-3.5 w-3.5" />
-          </Button>
+        header: ({ column }) => <SortableHeader column={column}>Last modified</SortableHeader>,
+        cell: ({ row }) => (
+          <span className="text-xs text-gray-400">{row.getValue("lastModified") as string}</span>
         ),
-        cell: ({ row }) => <span className="text-gray-600">{row.getValue("lastModified") as string}</span>,
       },
       {
         accessorKey: "created",
-        header: ({ column }) => (
-          <Button
-            variant="ghost"
-            className="h-auto px-0 text-xs font-medium uppercase tracking-wide text-gray-500 hover:bg-transparent"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Created
-            <ArrowUpDown className="ml-1 h-3.5 w-3.5" />
-          </Button>
+        header: ({ column }) => <SortableHeader column={column}>Created</SortableHeader>,
+        cell: ({ row }) => (
+          <span className="text-xs text-gray-400">{row.getValue("created") as string}</span>
         ),
-        cell: ({ row }) => <span className="text-gray-600">{row.getValue("created") as string}</span>,
       },
       {
         accessorKey: "owner",
-        header: ({ column }) => (
-          <Button
-            variant="ghost"
-            className="h-auto px-0 text-xs font-medium uppercase tracking-wide text-gray-500 hover:bg-transparent"
-            onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
-          >
-            Owner
-            <ArrowUpDown className="ml-1 h-3.5 w-3.5" />
-          </Button>
-        ),
+        header: ({ column }) => <SortableHeader column={column}>Owner</SortableHeader>,
         cell: ({ row }) => (
-          <span className="font-medium text-gray-800">{row.getValue("owner") as string}</span>
+          <span className="text-[13px] text-gray-600">{row.getValue("owner") as string}</span>
         ),
       },
     ],
@@ -142,69 +168,101 @@ export function ProjectsTable({ projects, loading = false }: ProjectsTableProps)
   const table = useReactTable({
     data: projects,
     columns,
-    state: {
-      sorting,
-    },
+    state: { sorting },
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
   });
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
-      <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3 sm:px-6">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">Projects</h2>
-        <p className="text-sm text-gray-500">
-          {loading ? (
-            <span className="font-semibold text-gray-800">Loading...</span>
-          ) : (
-            <>
-              <span className="font-semibold text-gray-800">{projects.length}</span> results
-            </>
-          )}
+    <div>
+      <div className="mb-3 flex items-end justify-between gap-4">
+        <Tabs
+          value={activeTab}
+          onValueChange={(value) => onTabChange(value as "all" | "bookmarked")}
+        >
+          <TabsList>
+            <TabsTrigger value="all">All projects</TabsTrigger>
+            <TabsTrigger value="bookmarked">Bookmarked</TabsTrigger>
+          </TabsList>
+        </Tabs>
+
+        <p className="pb-2 text-[13px] text-gray-500">
+          {loading ? "—" : `${projects.length} ${projects.length === 1 ? "result" : "results"}`}
         </p>
       </div>
 
-      <Table>
-        <TableHeader>
-          {table.getHeaderGroups().map((headerGroup) => (
-            <TableRow key={headerGroup.id} className="hover:bg-white">
-              {headerGroup.headers.map((header) => (
-                <TableHead key={header.id}>
-                  {header.isPlaceholder
-                    ? null
-                    : flexRender(header.column.columnDef.header, header.getContext())}
-                </TableHead>
-              ))}
-            </TableRow>
-          ))}
-        </TableHeader>
-        <TableBody>
-          {loading ? (
-            <TableRow>
-              <TableCell className="h-28 text-center text-gray-500" colSpan={columns.length}>
-                Loading projects from backend...
-              </TableCell>
-            </TableRow>
-          ) : table.getRowModel().rows.length ? (
-            table
-              .getRowModel()
-              .rows.map((row) => (
+      <div className="overflow-hidden rounded-lg border border-gray-200/80 bg-white">
+        <Table>
+          <TableHeader>
+            {table.getHeaderGroups().map((headerGroup) => (
+              <TableRow key={headerGroup.id} className="h-10 hover:bg-white">
+                {headerGroup.headers.map((header, index) => (
+                  <TableHead
+                    key={header.id}
+                    className={cn(
+                      "h-10 px-4",
+                      (index === 1 || index === 2) && "text-right",
+                    )}
+                  >
+                    {header.isPlaceholder
+                      ? null
+                      : flexRender(header.column.columnDef.header, header.getContext())}
+                  </TableHead>
+                ))}
+              </TableRow>
+            ))}
+          </TableHeader>
+          <TableBody>
+            {loading ? (
+              Array.from({ length: 8 }, (_, rowIndex) => (
+                <TableRow
+                  key={`project-skeleton-${rowIndex}`}
+                  className="h-11 border-gray-200"
+                  aria-busy="true"
+                >
+                  {columns.map((_, cellIndex) => (
+                    <TableCell key={cellIndex} className="h-11 px-4 py-0">
+                      <div
+                        className={cn(
+                          "h-3 animate-pulse rounded bg-gray-300",
+                          cellIndex === 0
+                            ? "w-44"
+                            : cellIndex === 1 || cellIndex === 2
+                              ? "ml-auto w-10"
+                              : "w-24",
+                        )}
+                      />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))
+            ) : table.getRowModel().rows.length ? (
+              table.getRowModel().rows.map((row) => (
                 <ProjectRow
                   key={row.id}
                   row={row}
-                  onClick={() => router.push(`/dashboard/projects/${row.original.id}`)}
+                  onClick={() => {
+                    const href = `/dashboard/projects/${row.original.id}`;
+                    window.localStorage.setItem(
+                      "evals-active-project-id",
+                      row.original.id,
+                    );
+                    beginNavigation(href);
+                    router.push(href);
+                  }}
                 />
               ))
-          ) : (
-            <TableRow>
-              <TableCell className="h-28 text-center text-gray-500" colSpan={columns.length}>
-                No projects found.
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
+            ) : (
+              <TableRow>
+                <TableCell className="h-28 text-center text-gray-500" colSpan={columns.length}>
+                  No projects found.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </div>
     </div>
   );
 }

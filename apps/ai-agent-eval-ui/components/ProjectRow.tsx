@@ -12,9 +12,9 @@ type ProjectRowProps = {
 
 export function ProjectRow({ row, onClick }: ProjectRowProps) {
   return (
-    <TableRow className="cursor-pointer" onClick={onClick}>
+    <TableRow className="h-11 cursor-pointer border-gray-200/70 hover:bg-gray-50/80" onClick={onClick}>
       {row.getVisibleCells().map((cell) => (
-        <TableCell key={cell.id}>
+        <TableCell key={cell.id} className="px-4 py-0 text-[13px]">
           {flexRender(cell.column.columnDef.cell, cell.getContext())}
         </TableCell>
       ))}
