@@ -29,6 +29,7 @@ import type {
   EvalPipelineId,
   EvalPipelineNode,
   EvalPipelineNodeExecution,
+  EvalPipelineRunRecord,
   PipelineEvaluatorConfig,
 } from "../../domain/nocode-pipeline";
 import {
@@ -1445,6 +1446,41 @@ function stringifyOutput(value: unknown): string {
   }
 }
 
+const MAX_NODE_OUTPUT_PREVIEW_CHARS = 16_000;
+const MAX_STORED_NODE_EXECUTIONS = 1_000;
+const MAX_RESULT_PREVIEW_CHARS = 8_000;
+const MAX_RESULT_PREVIEWS = 8;
+
+function boundedOutputPreview(
+  value: unknown,
+  maxChars = MAX_NODE_OUTPUT_PREVIEW_CHARS,
+): unknown {
+  const serialized = stringifyOutput(value);
+  if (serialized.length <= maxChars) return value;
+  return {
+    truncated: true,
+    originalChars: serialized.length,
+    preview: serialized.slice(0, maxChars),
+  };
+}
+
+function pipelineRunForClient(
+  run: EvalPipelineRunRecord,
+): EvalPipelineRunRecord {
+  return {
+    ...run,
+    nodeExecutions: run.nodeExecutions?.slice(-MAX_STORED_NODE_EXECUTIONS).map(
+      (execution) => ({
+        ...execution,
+        output:
+          execution.output === undefined
+            ? undefined
+            : boundedOutputPreview(execution.output),
+      }),
+    ),
+  };
+}
+
 function templateContext(params: {
   input: unknown;
   rawInput?: string;
@@ -1838,6 +1874,12 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
     const pipelineId = c.req.query("pipelineId") as EvalPipelineId | undefined;
     const runs = await repository.listPipelineRuns(pipelineId);
     return c.json({ runs });
+  });
+
+  app.get("/pipeline-runs/:runId", async (c) => {
+    const run = await repository.findPipelineRunById(c.req.param("runId"));
+    if (!run) return c.json({ error: "Pipeline run not found" }, 404);
+    return c.json({ run: pipelineRunForClient(run) });
   });
 
   app.post(
@@ -2280,10 +2322,20 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                   event: Omit<EvalPipelineNodeExecution, "recordedAt">,
                 ) => {
                   const recordedAt = new Date();
-                  nodeExecutions.push({ ...event, recordedAt });
+                  const clientEvent = {
+                    ...event,
+                    output:
+                      event.output === undefined
+                        ? undefined
+                        : boundedOutputPreview(event.output),
+                  };
+                  nodeExecutions.push({ ...clientEvent, recordedAt });
+                  if (nodeExecutions.length > MAX_STORED_NODE_EXECUTIONS) {
+                    nodeExecutions.shift();
+                  }
                   emit({
                     type: "node",
-                    ...event,
+                    ...clientEvent,
                     recordedAt: recordedAt.toISOString(),
                   });
                 };
@@ -2685,7 +2737,26 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                   result: {
                     pipelineId: pipeline.id,
                     run,
-                    execution,
+                    execution: {
+                      ...execution,
+                      results: execution.results
+                        .slice(0, MAX_RESULT_PREVIEWS)
+                        .map((result) => ({
+                          ...result,
+                          generatedOutput: stringifyOutput(
+                            boundedOutputPreview(
+                              result.generatedOutput,
+                              MAX_RESULT_PREVIEW_CHARS,
+                            ),
+                          ),
+                          groundTruth: stringifyOutput(
+                            boundedOutputPreview(
+                              result.groundTruth,
+                              MAX_RESULT_PREVIEW_CHARS,
+                            ),
+                          ),
+                        })),
+                    },
                   },
                 });
                 closeStream();

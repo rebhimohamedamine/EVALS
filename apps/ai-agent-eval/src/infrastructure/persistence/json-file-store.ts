@@ -1,6 +1,7 @@
 import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // ─── JSON File Store ──────────────────────────────────────────────────────────
 // Flat-file persistence layer. Each collection is stored as a JSON array in
@@ -8,7 +9,10 @@ import { basename, dirname, join } from "node:path";
 // use a database for multi-process or production writes.
 
 export function getDataDir(): string {
-  return runtimeProcess().env?.["DATA_DIR"] ?? join(runtimeProcess().cwd(), "data");
+  return (
+    runtimeProcess().env?.["DATA_DIR"] ??
+    fileURLToPath(new URL("../../../data", import.meta.url))
+  );
 }
 
 function runtimeProcess(): {

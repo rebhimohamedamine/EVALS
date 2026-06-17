@@ -37,6 +37,7 @@ import { Input } from "@/components/ui/input";
 import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
 import {
   createEvalPipeline,
+  fetchEvalPipelineRun,
   fetchEvalPipelineRuns,
   importEvalBenchmark,
   runEvalPipelineStream,
@@ -1470,6 +1471,7 @@ export function PipelineBuilder({
     string | null
   >(null);
   const [loadingExecutions, setLoadingExecutions] = useState(false);
+  const [loadingExecutionDetail, setLoadingExecutionDetail] = useState(false);
   const [pipelineRows, setPipelineRows] = useState(pipelines);
   const [pipelineRuns, setPipelineRuns] = useState<EvalPipelineRunRecord[]>([]);
   const [pipelineMeta, setPipelineMeta] = useState<PipelineListMeta>({});
@@ -1695,9 +1697,43 @@ export function PipelineBuilder({
     }
   }
 
+  useEffect(() => {
+    if (workspaceView !== "executions" || !selectedExecutionRunId) return;
+    const selected = executionRows.find(
+      (run) => run.runId === selectedExecutionRunId,
+    );
+    if (selected?.pipelineSnapshot || selected?.nodeExecutions) return;
+
+    let cancelled = false;
+    setLoadingExecutionDetail(true);
+    void fetchEvalPipelineRun(selectedExecutionRunId)
+      .then((run) => {
+        if (cancelled) return;
+        setExecutionRows((current) =>
+          current.map((row) => (row.runId === run.runId ? run : row)),
+        );
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load execution details.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingExecutionDetail(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [executionRows, selectedExecutionRunId, workspaceView]);
+
   function appendLog(message: string, level: ExecutionLog["level"] = "info") {
     setExecutionLogs((current) => [
-      ...current,
+      ...current.slice(-499),
       {
         id: `${Date.now()}-${current.length}`,
         at: new Date().toLocaleTimeString(),
@@ -1739,9 +1775,9 @@ export function PipelineBuilder({
         },
       };
       const nextRows = [
-        ...currentRows.filter(
-          (row) => row.iteration.index !== state.iteration.index,
-        ),
+        ...currentRows
+          .filter((row) => row.iteration.index !== state.iteration.index)
+          .slice(-199),
         nextRow,
       ].sort((a, b) => a.iteration.index - b.iteration.index);
       return {
@@ -3792,7 +3828,14 @@ export function PipelineBuilder({
           <main className="min-h-0 min-w-0 bg-white">
             {selectedRun ? (
               <div className="h-full">
-                {selectedSnapshot ? (
+                {loadingExecutionDetail ? (
+                  <div
+                    className="flex h-full items-center justify-center text-sm text-gray-500"
+                    aria-busy="true"
+                  >
+                    Loading execution details...
+                  </div>
+                ) : selectedSnapshot ? (
                   <ReadOnlyPipelineCanvas
                     pipeline={selectedSnapshot}
                     nodeExecutions={selectedRun.nodeExecutions}

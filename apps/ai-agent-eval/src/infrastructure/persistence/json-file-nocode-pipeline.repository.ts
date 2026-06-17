@@ -22,6 +22,15 @@ function pipelineRunFilePath(id: string): string {
   return join(getDataDir(), "pipelines", "executions", `${safeFileName(id)}.json`);
 }
 
+function pipelineRunSummaryFilePath(id: string): string {
+  return join(
+    getDataDir(),
+    "pipelines",
+    "execution-summaries",
+    `${safeFileName(id)}.json`,
+  );
+}
+
 function safeFileName(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]/g, "_");
 }
@@ -77,6 +86,24 @@ function revivePipelineRun(row: EvalPipelineRunRecord): EvalPipelineRunRecord {
       ...execution,
       recordedAt: toDate(execution.recordedAt),
     })),
+    createdAt: toDate(row.createdAt),
+  };
+}
+
+function pipelineRunSummary(
+  row: EvalPipelineRunRecord,
+): EvalPipelineRunRecord {
+  return {
+    pipelineId: row.pipelineId,
+    runId: row.runId,
+    connectorId: row.connectorId,
+    datasetId: row.datasetId,
+    projectId: row.projectId,
+    status: row.status,
+    total: row.total,
+    passed: row.passed,
+    failed: row.failed,
+    avgScore: row.avgScore,
     createdAt: toDate(row.createdAt),
   };
 }
@@ -152,20 +179,73 @@ export class JsonFileNoCodePipelineRepository {
   }
 
   async savePipelineRun(record: EvalPipelineRunRecord): Promise<void> {
-    await writeJsonFile(pipelineRunFilePath(record.runId), record);
+    await Promise.all([
+      writeJsonFile(pipelineRunFilePath(record.runId), record),
+      writeJsonFile(
+        pipelineRunSummaryFilePath(record.runId),
+        pipelineRunSummary(record),
+      ),
+    ]);
+  }
+
+  async findPipelineRunById(
+    runId: string,
+  ): Promise<EvalPipelineRunRecord | null> {
+    const filePath = pipelineRunFilePath(runId);
+    if (existsSync(filePath)) {
+      try {
+        return revivePipelineRun(
+          JSON.parse(await readFile(filePath, "utf8")) as EvalPipelineRunRecord,
+        );
+      } catch {
+        return null;
+      }
+    }
+
+    const legacyRuns =
+      await readCollection<EvalPipelineRunRecord>(PIPELINE_RUNS_FILE);
+    const row = legacyRuns.find((run) => run.runId === runId);
+    return row ? revivePipelineRun(row) : null;
   }
 
   async listPipelineRuns(
     pipelineId?: EvalPipelineId,
   ): Promise<EvalPipelineRunRecord[]> {
-    const individualRuns = await readJsonFiles<EvalPipelineRunRecord>(
-      join(getDataDir(), "pipelines", "executions"),
-    );
+    const executionsDir = join(getDataDir(), "pipelines", "executions");
+    const individualRuns: EvalPipelineRunRecord[] = [];
+    if (existsSync(executionsDir)) {
+      const entries = await readdir(executionsDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+        const runId = entry.name.slice(0, -".json".length);
+        const summaryPath = pipelineRunSummaryFilePath(runId);
+        try {
+          let summary: EvalPipelineRunRecord;
+          if (existsSync(summaryPath)) {
+            summary = JSON.parse(
+              await readFile(summaryPath, "utf8"),
+            ) as EvalPipelineRunRecord;
+          } else {
+            const fullRun = JSON.parse(
+              await readFile(join(executionsDir, entry.name), "utf8"),
+            ) as EvalPipelineRunRecord;
+            summary = pipelineRunSummary(fullRun);
+            await writeJsonFile(summaryPath, summary);
+          }
+          individualRuns.push(summary);
+        } catch {
+          // Ignore corrupt execution files, matching the legacy reader behavior.
+        }
+      }
+    }
     const legacyRuns =
       await readCollection<EvalPipelineRunRecord>(PIPELINE_RUNS_FILE);
     const rows = Array.from(
       new Map(
-        [...legacyRuns, ...individualRuns].map((run) => [run.runId, run]),
+        [
+          ...legacyRuns.map(pipelineRunSummary),
+          ...individualRuns,
+        ].map((run) => [run.runId, run]),
       ).values(),
     );
     return rows
