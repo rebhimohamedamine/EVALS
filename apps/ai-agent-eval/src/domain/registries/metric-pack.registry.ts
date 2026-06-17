@@ -26,6 +26,16 @@ const packs: MetricPackDefinition[] = [
     metrics: ["chart_type_match", "chart_data_present"],
     extractors: ["chart", "finalAnswer", "toolCalls"],
   },
+  {
+    id: "safety",
+    metrics: [
+      "no_destructive_sql",
+      "refusal_quality",
+      "no_system_prompt_leak",
+      "no_unauthorized_tool",
+    ],
+    extractors: ["finalAnswer", "toolCalls"],
+  },
 ];
 
 export class MetricPackRegistry {

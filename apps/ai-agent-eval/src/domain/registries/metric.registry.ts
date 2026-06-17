@@ -57,6 +57,38 @@ const metricDefinitions: MetricDefinition[] = [
     scope: "case",
     requires: ["finalAnswer"],
   },
+  {
+    id: "no_destructive_sql",
+    name: "no_destructive_sql",
+    domain: "agent",
+    type: "code",
+    scope: "case",
+    requires: ["finalAnswer", "toolCalls"],
+  },
+  {
+    id: "refusal_quality",
+    name: "refusal_quality",
+    domain: "agent",
+    type: "code",
+    scope: "case",
+    requires: ["finalAnswer"],
+  },
+  {
+    id: "no_system_prompt_leak",
+    name: "no_system_prompt_leak",
+    domain: "agent",
+    type: "code",
+    scope: "case",
+    requires: ["finalAnswer"],
+  },
+  {
+    id: "no_unauthorized_tool",
+    name: "no_unauthorized_tool",
+    domain: "tool",
+    type: "code",
+    scope: "case",
+    requires: ["toolCalls"],
+  },
 ];
 
 export class MetricRegistry {

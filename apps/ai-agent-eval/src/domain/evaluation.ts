@@ -310,7 +310,7 @@ export type EvaluationRunStatus =
 
 export const PASS_THRESHOLD = 0.8;
 
-export type DatasetSourceType = "manual" | "synthetic" | "benchmark";
+export type DatasetSourceType = "manual" | "synthetic" | "benchmark" | "red_team";
 
 // ─── Domain Entities ──────────────────────────────────────────────────────────
 

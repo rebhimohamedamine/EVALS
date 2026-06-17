@@ -681,6 +681,7 @@ type TestRunVersion = {
   passRate: number;
   avgScore: number;
   metricScores: Record<string, number>;
+  avgLatencyMs: number | null;
 };
 
 type TestRunSeries = {
@@ -737,6 +738,20 @@ function mergeMetricScores(
   return { ...categoryScores, ...metricScores };
 }
 
+function inferSqlDifficulty(sql: string): string {
+  const normalized = sql.toLowerCase();
+  let complexity = 0;
+  complexity += (normalized.match(/\bjoin\b/g) ?? []).length * 2;
+  complexity += (normalized.match(/\bselect\b/g) ?? []).length - 1;
+  complexity += /\bgroup\s+by\b/.test(normalized) ? 1 : 0;
+  complexity += /\bhaving\b/.test(normalized) ? 1 : 0;
+  complexity += /\bunion\b|\bintersect\b|\bexcept\b/.test(normalized) ? 2 : 0;
+  if (complexity >= 5) return "Extra Hard";
+  if (complexity >= 3) return "Hard";
+  if (complexity >= 1) return "Medium";
+  return "Simple";
+}
+
 type TestRunResultRow = {
   runId: string;
   metrics: Array<{
@@ -744,6 +759,8 @@ type TestRunResultRow = {
     category: string;
     score: number;
     passed: boolean;
+    value?: number | string | boolean;
+    unit?: string;
   }>;
 };
 
@@ -754,7 +771,17 @@ type TestRunResultSummary = {
   passRate: number;
   avgScore: number;
   metricScores: Record<string, number>;
+  avgLatencyMs: number | null;
 };
+
+function primaryCaseMetric(row: TestRunResultRow) {
+  return (
+    row.metrics.find((metric) => metric.metric === "execution_accuracy") ??
+    row.metrics.find((metric) => metric.metric === "bird_final_composite_score") ??
+    row.metrics.find((metric) => metric.metric === "exact_match") ??
+    null
+  );
+}
 
 function summarizeTestRunResults(
   rows: TestRunResultRow[],
@@ -769,12 +796,18 @@ function summarizeTestRunResults(
   const summaries = new Map<string, TestRunResultSummary>();
   for (const [runId, runRows] of rowsByRunId.entries()) {
     const metricStats = new Map<string, { score: number; count: number }>();
+    const latencyValues: number[] = [];
     const caseScores = runRows.map((row) => {
       for (const metric of row.metrics) {
-        for (const key of [
-          metric.category,
-          ...(metric.category === "overall" ? [metric.metric] : []),
-        ]) {
+        if (
+          metric.metric === "latency_ms" &&
+          metric.unit === "ms" &&
+          typeof metric.value === "number" &&
+          Number.isFinite(metric.value)
+        ) {
+          latencyValues.push(metric.value);
+        }
+        for (const key of new Set([metric.category, metric.metric])) {
           const current = metricStats.get(key) ?? { score: 0, count: 0 };
           current.score += metric.score;
           current.count += 1;
@@ -786,10 +819,12 @@ function summarizeTestRunResults(
             row.metrics.length
         : 0;
     });
-    const passedCases = runRows.filter(
-      (row) =>
-        row.metrics.length > 0 && row.metrics.every((metric) => metric.passed),
-    ).length;
+    const passedCases = runRows.filter((row) => {
+      const primary = primaryCaseMetric(row);
+      return primary
+        ? primary.passed
+        : row.metrics.length > 0 && row.metrics.every((metric) => metric.passed);
+    }).length;
     const metricScores = Object.fromEntries(
       Array.from(metricStats.entries()).map(([key, value]) => [
         key,
@@ -807,6 +842,11 @@ function summarizeTestRunResults(
             caseScores.length
           : 0,
       metricScores,
+      avgLatencyMs:
+        latencyValues.length > 0
+          ? latencyValues.reduce((sum, value) => sum + value, 0) /
+            latencyValues.length
+          : null,
     });
   }
   return summaries;
@@ -2238,33 +2278,42 @@ export function createEvaluationRoutes(
 
       for (const run of runs) {
         const dataset = datasetById.get(run.datasetId);
-        if (!dataset) continue;
         const benchmark = benchmarkMetaByRunId.get(run.id) ?? null;
-        const fingerprint = testRunSeriesId([
-          projectId,
-          "single-turn",
-          run.datasetId,
-          dataset.currentVersionId,
-          benchmark?.benchmarkId,
-          benchmark?.benchmarkVersion,
-          benchmark?.variant,
-          benchmark?.filters,
-          run.metrics,
-        ]);
+        if (!dataset && !benchmark) continue;
+        const fingerprint = testRunSeriesId(
+          benchmark
+            ? [
+                projectId,
+                "benchmark",
+                benchmark.benchmarkId,
+                benchmark.title,
+                benchmark.variant,
+                benchmark.filters,
+              ]
+            : [
+                projectId,
+                "single-turn",
+                run.datasetId,
+                dataset?.currentVersionId,
+                run.metrics,
+              ],
+        );
         const summary = resultSummaryByRunId.get(run.id);
         const identifier =
           benchmark?.title ??
-          (typeof dataset.sourceMetadata["benchmarkTitle"] === "string"
+          (typeof dataset?.sourceMetadata["benchmarkTitle"] === "string"
             ? dataset.sourceMetadata["benchmarkTitle"]
-            : dataset.name);
+            : dataset?.name) ??
+          benchmark?.benchmarkId ??
+          run.datasetId;
         const existing = grouped.get(fingerprint) ?? {
           id: fingerprint,
           identifier,
           projectId,
           turnType: "single-turn" as const,
           sourceType: benchmark ? ("benchmark" as const) : ("dataset" as const),
-          datasetId: dataset.id,
-          datasetName: dataset.name,
+          datasetId: dataset?.id ?? run.datasetId,
+          datasetName: dataset?.name ?? identifier,
           benchmark,
           versions: [],
         };
@@ -2285,6 +2334,7 @@ export function createEvaluationRoutes(
           passRate: summary?.passRate ?? 0,
           avgScore: summary?.avgScore ?? 0,
           metricScores: summary?.metricScores ?? {},
+          avgLatencyMs: summary?.avgLatencyMs ?? null,
         });
         grouped.set(fingerprint, existing);
       }
@@ -2346,13 +2396,13 @@ export function createEvaluationRoutes(
                 summary?.turnCategoryAvgScores ?? {},
                 summary?.conversationMetricAvgScores ?? {},
               ),
+              avgLatencyMs: null,
             });
             grouped.set(fingerprint, existing);
           }
-        } catch (err) {
-          warnings.push(
-            `Multi-turn runs are temporarily unavailable: ${formatUnknownError(err)}`,
-          );
+        } catch {
+          // Keep partial test-run data available without exposing storage or
+          // JSON parsing details to the UI.
         }
       }
 
@@ -2504,6 +2554,217 @@ export function createEvaluationRoutes(
         })),
       });
     } catch (err) {
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
+
+  app.get("/benchmarks/runs/:runId/detail", async (c) => {
+    const runId = c.req.param("runId") as EvaluationRunId;
+    try {
+      const run = await useCases.getEvaluationRun.execute(runId);
+      const results = await useCases.listEvaluationResults.execute(runId);
+      const benchmarkMeta = sql
+        ? (
+            await sql<{ benchmark_meta: BenchmarkMetaPayload | null }[]>`
+              SELECT benchmark_meta
+              FROM eval_runs
+              WHERE id = ${runId}
+              LIMIT 1
+            `
+          )[0]?.benchmark_meta ?? null
+        : await loadLocalBenchmarkMeta(runId);
+
+      if (!benchmarkMeta) {
+        return c.json({ error: "Benchmark run not found" }, 404);
+      }
+
+      const cases = results.map((result, index) => {
+        const metadata = result.metadata ?? {};
+        const artifacts =
+          metadata["artifacts"] && typeof metadata["artifacts"] === "object"
+            ? (metadata["artifacts"] as Record<string, unknown>)
+            : {};
+        const connectorResponse =
+          metadata["connectorResponse"] &&
+          typeof metadata["connectorResponse"] === "object"
+            ? (metadata["connectorResponse"] as Record<string, unknown>)
+            : {};
+        const primary =
+          result.metrics.find((metric) => metric.metric === "execution_accuracy") ??
+          result.metrics.find(
+            (metric) => String(metric.metric) === "bird_final_composite_score",
+          ) ??
+          result.metrics.find((metric) => metric.metric === "exact_match") ??
+          null;
+        const score =
+          primary?.score ??
+          (result.metrics.length > 0
+            ? result.metrics.reduce((sum, metric) => sum + metric.score, 0) /
+              result.metrics.length
+            : 0);
+        const question =
+          metadata["spiderQuestion"] ??
+          metadata["birdQuestion"] ??
+          metadata["wikiSqlQuestion"] ??
+          metadata["spider2LiteQuestion"] ??
+          metadata["question"] ??
+          `Case ${index + 1}`;
+        const goldenSql =
+          metadata["spiderGoldenSql"] ??
+          metadata["birdGoldenSql"] ??
+          metadata["birdGroundTruthSql"] ??
+          metadata["wikiSqlGoldenSql"] ??
+          metadata["spider2LiteGoldenSql"] ??
+          "";
+        const predictedSql =
+          (typeof artifacts["sql"] === "string" ? artifacts["sql"] : null) ??
+          (typeof metadata["predictedSql"] === "string"
+            ? metadata["predictedSql"]
+            : "");
+        const durationMs =
+          typeof metadata["durationMs"] === "number"
+            ? metadata["durationMs"]
+            : null;
+
+        return {
+          id: result.id,
+          exampleId: result.exampleId,
+          caseId:
+            typeof metadata["caseId"] === "string"
+              ? metadata["caseId"]
+              : result.exampleId,
+          index: index + 1,
+          question: String(question),
+          predictedSql,
+          goldenSql: String(goldenSql),
+          finalAnswer:
+            typeof artifacts["finalAnswer"] === "string"
+              ? artifacts["finalAnswer"]
+              : result.agentOutput,
+          passed: primary ? primary.passed : score >= PASS_THRESHOLD,
+          score,
+          latencyMs: durationMs,
+          difficulty:
+            typeof metadata["benchmarkDifficulty"] === "string"
+              ? metadata["benchmarkDifficulty"]
+              : typeof metadata["difficulty"] === "string"
+                ? metadata["difficulty"]
+                : inferSqlDifficulty(String(goldenSql)),
+          domain:
+            typeof metadata["domain"] === "string"
+              ? metadata["domain"]
+              : String(
+                  metadata["spiderDbId"] ??
+                    metadata["birdDbId"] ??
+                    metadata["wikiSqlTableId"] ??
+                    metadata["benchmarkTask"] ??
+                    "General",
+                ),
+          connector:
+            typeof connectorResponse["connectorName"] === "string"
+              ? connectorResponse["connectorName"]
+              : typeof connectorResponse["model"] === "string"
+                ? connectorResponse["model"]
+                : "Default connector",
+          model:
+            typeof connectorResponse["model"] === "string"
+              ? connectorResponse["model"]
+              : run.agentVersion,
+          metrics: result.metrics.map((metric) => ({
+            name: metric.metric,
+            category: metric.category,
+            score: metric.score,
+            passed: metric.passed,
+            detail: metric.detail ?? null,
+          })),
+        };
+      });
+
+      const metricBuckets = new Map<
+        string,
+        { category: string; total: number; passed: number; count: number }
+      >();
+      for (const item of cases) {
+        for (const metric of item.metrics) {
+          const bucket = metricBuckets.get(metric.name) ?? {
+            category: metric.category,
+            total: 0,
+            passed: 0,
+            count: 0,
+          };
+          bucket.total += metric.score;
+          bucket.passed += metric.passed ? 1 : 0;
+          bucket.count += 1;
+          metricBuckets.set(metric.name, bucket);
+        }
+      }
+
+      const groupBreakdown = (key: "difficulty" | "domain") =>
+        Array.from(
+          cases.reduce((groups, item) => {
+            const label = item[key];
+            const current = groups.get(label) ?? { total: 0, passed: 0 };
+            current.total += 1;
+            current.passed += item.passed ? 1 : 0;
+            groups.set(label, current);
+            return groups;
+          }, new Map<string, { total: number; passed: number }>()),
+        )
+          .map(([label, values]) => ({
+            label,
+            total: values.total,
+            passed: values.passed,
+            passRate: values.total > 0 ? values.passed / values.total : 0,
+          }))
+          .sort((left, right) => right.total - left.total);
+
+      const passed = cases.filter((item) => item.passed).length;
+      const latencyValues = cases
+        .map((item) => item.latencyMs)
+        .filter((value): value is number => typeof value === "number");
+
+      return c.json({
+        run: {
+          id: run.id,
+          benchmarkId: benchmarkMeta.benchmarkId,
+          title: benchmarkMeta.title ?? benchmarkMeta.benchmarkId,
+          version: benchmarkMeta.benchmarkVersion ?? null,
+          agentVersion: run.agentVersion,
+          status: run.status,
+          createdAt: run.createdAt.toISOString(),
+          completedAt: run.completedAt?.toISOString() ?? null,
+          connector: cases.find((item) => item.connector)?.connector ?? null,
+          model: cases.find((item) => item.model)?.model ?? run.agentVersion,
+        },
+        summary: {
+          totalCases: cases.length,
+          passedCases: passed,
+          failedCases: cases.length - passed,
+          passRate: cases.length > 0 ? passed / cases.length : 0,
+          avgLatencyMs:
+            latencyValues.length > 0
+              ? latencyValues.reduce((sum, value) => sum + value, 0) /
+                latencyValues.length
+              : null,
+        },
+        metrics: Array.from(metricBuckets.entries())
+          .map(([name, bucket]) => ({
+            name,
+            category: bucket.category,
+            avgScore: bucket.count > 0 ? bucket.total / bucket.count : 0,
+            passRate: bucket.count > 0 ? bucket.passed / bucket.count : 0,
+            count: bucket.count,
+          }))
+          .sort((left, right) => right.avgScore - left.avgScore),
+        difficulty: groupBreakdown("difficulty"),
+        domains: groupBreakdown("domain"),
+        cases,
+      });
+    } catch (err) {
+      if (err instanceof EvaluationRunNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
       const mapped = toHttpError(err);
       return c.json({ error: mapped.error }, mapped.status);
     }
