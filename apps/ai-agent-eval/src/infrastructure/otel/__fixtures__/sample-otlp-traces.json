@@ -1,0 +1,57 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": { "stringValue": "demo-agent" }
+          },
+          {
+            "key": "qwery.project_id",
+            "value": { "stringValue": "demo" }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "scope": { "name": "qwery-eval-fixture" },
+          "spans": [
+            {
+              "traceId": "AAAAAAAAAAAAAAAAAAAAAA==",
+              "spanId": "AAAAAAAAAAA=",
+              "name": "agent.run",
+              "kind": 1,
+              "startTimeUnixNano": "1000000000000000000",
+              "endTimeUnixNano": "1000000005000000000",
+              "attributes": [
+                { "key": "input.value", "value": { "stringValue": "hello otlp" } },
+                { "key": "output.value", "value": { "stringValue": "world otlp" } },
+                { "key": "llm.model_name", "value": { "stringValue": "gpt-5-mini" } },
+                { "key": "agent.version", "value": { "stringValue": "1.0.0" } }
+              ],
+              "status": { "code": 1 }
+            },
+            {
+              "traceId": "AAAAAAAAAAAAAAAAAAAAAA==",
+              "spanId": "AAAAAAAAAAE=",
+              "parentSpanId": "AAAAAAAAAAA=",
+              "name": "gpt-5-mini",
+              "kind": 1,
+              "startTimeUnixNano": "1000000000100000000",
+              "endTimeUnixNano": "1000000000400000000",
+              "attributes": [
+                { "key": "openinference.span.kind", "value": { "stringValue": "LLM" } },
+                { "key": "llm.model_name", "value": { "stringValue": "gpt-5-mini" } },
+                { "key": "llm.token_count.prompt", "value": { "intValue": "100" } },
+                { "key": "llm.token_count.completion", "value": { "intValue": "50" } },
+                { "key": "llm.token_count.total", "value": { "intValue": "150" } }
+              ],
+              "status": { "code": 1 }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
