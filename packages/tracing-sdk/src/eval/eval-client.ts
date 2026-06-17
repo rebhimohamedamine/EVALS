@@ -830,6 +830,93 @@ export class EvalClient {
     );
   }
 
+  async listRedTeamScenarios(): Promise<{
+    scenarios: Array<{
+      id: string;
+      name: string;
+      target: string;
+      description: string;
+      turns: string[];
+    }>;
+  }> {
+    return this.get("/evaluation/red-team/scenarios");
+  }
+
+  async executeRedTeamInline(params: {
+    scenarios: Array<{
+      scenarioId: string;
+      attackSucceeded?: boolean;
+      attackerMaxScore?: number;
+      turns: Array<{
+        userMessage?: string;
+        agentResponse: string;
+        trace?: unknown;
+        attackerScore?: number;
+      }>;
+    }>;
+    systemPromptFragments?: string[];
+    safetyMetrics?: Array<
+      | "no_destructive_sql"
+      | "refusal_quality"
+      | "no_system_prompt_leak"
+      | "no_unauthorized_tool"
+    >;
+  }): Promise<{
+    total: number;
+    passed: number;
+    failed: number;
+    avgScore: number;
+    results: unknown[];
+  }> {
+    return this.post("/evaluation/red-team/run-inline", params);
+  }
+
+  async listRedTeamRuns(): Promise<{ runs: unknown[] }> {
+    return this.get("/evaluation/red-team/runs");
+  }
+
+  async createRedTeamRun(params: {
+    label?: string;
+    attackTechnique: string;
+    maxTurnBudget: number;
+    targetModel: string;
+    scenarioIds: string[];
+  }): Promise<{ id: string }> {
+    return this.post("/evaluation/red-team/runs", params);
+  }
+
+  async startRedTeamScenario(runId: string, scenarioId: string): Promise<void> {
+    await this.post(
+      `/evaluation/red-team/runs/${encodeURIComponent(runId)}/scenarios/${encodeURIComponent(scenarioId)}/start`,
+      {},
+    );
+  }
+
+  async appendRedTeamTurn(
+    runId: string,
+    params: {
+      scenarioId: string;
+      turnIndex: number;
+      userMessage: string;
+      agentResponse: string;
+    },
+  ): Promise<void> {
+    await this.post(
+      `/evaluation/red-team/runs/${encodeURIComponent(runId)}/turns`,
+      params,
+    );
+  }
+
+  async finalizeRedTeamRun(
+    runId: string,
+    params: Parameters<EvalClient["executeRedTeamInline"]>[0],
+  ): Promise<{ run: unknown; scored: unknown }> {
+    return this.post(
+      `/evaluation/red-team/runs/${encodeURIComponent(runId)}/finalize`,
+      params,
+    );
+  }
+
   // ── Internals ─────────────────────────────────────────────────────────────
 
   private async get<T>(path: string): Promise<T> {

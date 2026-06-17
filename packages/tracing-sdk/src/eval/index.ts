@@ -31,6 +31,19 @@ export {
   listDatasetVersions,
 } from "./eval-dataset";
 export * from "./prompt-optimizer";
+export { redTeamSuite } from "./red-team";
+export { redTeamCrescendo, redTeamGoat } from "./red-team";
+export type {
+  RedTeamAttackerConfig,
+  RedTeamAttackerMode,
+  RedTeamAgentFn,
+  RedTeamCheck,
+  RedTeamHttpConnector,
+  RedTeamScenario,
+  RedTeamSuiteOptions,
+  RedTeamSuiteResult,
+  SafetyMetricName,
+} from "./red-team";
 export type {
   EvalConnector,
   EvalCase,
