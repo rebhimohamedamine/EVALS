@@ -11,6 +11,7 @@ import { createPromptStudioRoutes } from "./infrastructure/http/prompt-studio.co
 import { createRepositoryExperimentRoutes } from "./infrastructure/http/repository-experiments.controller";
 import { createLLMJudgeIntegrationRoutes } from "./infrastructure/http/llm-judge-integrations.controller";
 import { createAlertRoutes } from "./infrastructure/http/alerts.controller";
+import { createRedTeamRoutes } from "./infrastructure/http/red-team.controller";
 import {
   createAnnotationRoutes,
   createTraceAnnotationRoutes,
@@ -207,6 +208,20 @@ export function createApp() {
 
   // Project-scoped alert rule configuration. Delivery channels are added later.
   app.route("/alerts", createAlertRoutes(observabilityMetricStore));
+
+  app.route(
+    "/evaluation/red-team",
+    createRedTeamRoutes({
+      listRedTeamScenarios: useCases.listRedTeamScenarios,
+      executeRedTeamInline: useCases.executeRedTeamInline,
+      listRedTeamRuns: useCases.listRedTeamRuns,
+      getRedTeamRun: useCases.getRedTeamRun,
+      createRedTeamRun: useCases.createRedTeamRun,
+      startRedTeamScenario: useCases.startRedTeamScenario,
+      appendRedTeamTurn: useCases.appendRedTeamTurn,
+      finalizeRedTeamRun: useCases.finalizeRedTeamRun,
+    }),
+  );
 
   return app;
 }

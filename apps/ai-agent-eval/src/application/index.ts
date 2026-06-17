@@ -38,6 +38,18 @@ export { ListConversationEvalRunSummariesUseCase } from "./use-cases/list-conver
 export { ListConversationEvalResultsUseCase } from "./use-cases/list-conversation-eval-results.use-case";
 export { CompareConversationVersionsUseCase } from "./use-cases/compare-conversation-versions.use-case";
 export {
+  ExecuteRedTeamInlineUseCase,
+  ListRedTeamScenariosUseCase,
+} from "./use-cases/execute-red-team-inline.use-case";
+export {
+  AppendRedTeamTurnUseCase,
+  CreateRedTeamRunUseCase,
+  FinalizeRedTeamRunUseCase,
+  GetRedTeamRunUseCase,
+  ListRedTeamRunsUseCase,
+  StartRedTeamScenarioUseCase,
+} from "./use-cases/red-team-runs.use-case";
+export {
   DatasetNotFoundError,
   EvaluationRunNotFoundError,
   DatasetQualityGateError,

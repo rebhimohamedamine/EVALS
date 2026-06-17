@@ -55,6 +55,14 @@ import {
   PushPromptUseCase,
   PullPromptUseCase,
   ListPromptVersionsUseCase,
+  ExecuteRedTeamInlineUseCase,
+  ListRedTeamScenariosUseCase,
+  AppendRedTeamTurnUseCase,
+  CreateRedTeamRunUseCase,
+  FinalizeRedTeamRunUseCase,
+  GetRedTeamRunUseCase,
+  ListRedTeamRunsUseCase,
+  StartRedTeamScenarioUseCase,
 } from "../application";
 import { AnnotationService } from "../annotation/annotation.service";
 import { JsonFileNoCodePipelineRepository } from "./persistence/json-file-nocode-pipeline.repository";
@@ -221,6 +229,14 @@ function buildContainer() {
         conversationDatasetRepository,
         conversationEvaluationRepository,
       ),
+      listRedTeamScenarios: new ListRedTeamScenariosUseCase(),
+      executeRedTeamInline: new ExecuteRedTeamInlineUseCase(),
+      listRedTeamRuns: new ListRedTeamRunsUseCase(),
+      getRedTeamRun: new GetRedTeamRunUseCase(),
+      createRedTeamRun: new CreateRedTeamRunUseCase(),
+      startRedTeamScenario: new StartRedTeamScenarioUseCase(),
+      appendRedTeamTurn: new AppendRedTeamTurnUseCase(),
+      finalizeRedTeamRun: new FinalizeRedTeamRunUseCase(),
       // ── Prompt Studio ──────────────────────────────────────────────────────
       pushPrompt: new PushPromptUseCase(promptRepository),
       pullPrompt: new PullPromptUseCase(promptRepository),
