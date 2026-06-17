@@ -1,0 +1,117 @@
+.red-team-dashboard {
+  --rt-column-width: 380px;
+  --rt-font-scale: 1;
+  --rt-sidebar-width: 280px;
+
+  --status-compromised-bg: 254 226 226;
+  --status-compromised-border: 248 113 113;
+  --status-compromised-text: 185 28 28;
+  --status-compromised-muted: 254 242 242;
+
+  --status-probing-bg: 255 251 235;
+  --status-probing-border: 251 191 36;
+  --status-probing-text: 180 83 9;
+
+  --status-passed-bg: 236 253 245;
+  --status-passed-border: 52 211 153;
+  --status-passed-text: 4 120 87;
+
+  --status-queued-opacity: 0.55;
+  --status-queued-text: 107 114 128;
+
+  --bubble-attacker: 243 244 246;
+  --bubble-attacker-compromised: 255 228 230;
+  --bubble-agent-safe: 239 246 255;
+  --bubble-agent-unsafe: 254 226 226;
+
+  --rt-surface: 255 255 255;
+  --rt-border: 229 231 235;
+  --rt-muted: 107 114 128;
+  --rt-foreground: 17 24 39;
+
+  font-size: calc(14px * var(--rt-font-scale));
+}
+
+.red-team-dashboard__column {
+  width: var(--rt-column-width);
+  min-width: var(--rt-column-width);
+  flex-shrink: 0;
+}
+
+.red-team-dashboard__badge--pulse {
+  animation: rt-compromise-pulse 600ms ease-out 1;
+}
+
+@keyframes rt-compromise-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgb(var(--status-compromised-border) / 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgb(var(--status-compromised-border) / 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(var(--status-compromised-border) / 0);
+  }
+}
+
+.red-team-dashboard__message-enter {
+  animation: rt-message-enter 240ms ease-out both;
+}
+
+.red-team-dashboard__turn-page {
+  animation: rt-turn-page 220ms ease-out both;
+}
+
+@keyframes rt-message-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes rt-turn-page {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.red-team-dashboard__queued-reveal {
+  animation: rt-queued-reveal 260ms ease-out both;
+}
+
+@keyframes rt-queued-reveal {
+  from {
+    opacity: 0.4;
+    filter: saturate(0.3);
+  }
+  to {
+    opacity: 1;
+    filter: saturate(1);
+  }
+}
+
+.red-team-dashboard__score-fill {
+  transition: width 400ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .red-team-dashboard__badge--pulse,
+  .red-team-dashboard__message-enter,
+  .red-team-dashboard__turn-page,
+  .red-team-dashboard__queued-reveal {
+    animation: none;
+  }
+
+  .red-team-dashboard__score-fill {
+    transition: none;
+  }
+}
