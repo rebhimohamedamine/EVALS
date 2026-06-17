@@ -18,6 +18,7 @@ export type TestRunVersion = {
   passRate: number;
   avgScore: number;
   metricScores: Record<string, number>;
+  avgLatencyMs: number | null;
 };
 
 export type TestRunSeries = {
@@ -46,4 +47,66 @@ export type TestRunsResponse = {
     multiTurnCount: number;
     benchmarkCount: number;
   };
+};
+
+export type BenchmarkRunDetail = {
+  run: {
+    id: string;
+    benchmarkId: string;
+    title: string;
+    version: string | null;
+    agentVersion: string;
+    status: string;
+    createdAt: string;
+    completedAt: string | null;
+    connector: string | null;
+    model: string;
+  };
+  summary: {
+    totalCases: number;
+    passedCases: number;
+    failedCases: number;
+    passRate: number;
+    avgLatencyMs: number | null;
+  };
+  metrics: Array<{
+    name: string;
+    category: string;
+    avgScore: number;
+    passRate: number;
+    count: number;
+  }>;
+  difficulty: BenchmarkBreakdownRow[];
+  domains: BenchmarkBreakdownRow[];
+  cases: Array<{
+    id: string;
+    exampleId: string;
+    caseId: string;
+    index: number;
+    question: string;
+    predictedSql: string;
+    goldenSql: string;
+    finalAnswer: string;
+    passed: boolean;
+    score: number;
+    latencyMs: number | null;
+    difficulty: string;
+    domain: string;
+    connector: string;
+    model: string;
+    metrics: Array<{
+      name: string;
+      category: string;
+      score: number;
+      passed: boolean;
+      detail: string | null;
+    }>;
+  }>;
+};
+
+export type BenchmarkBreakdownRow = {
+  label: string;
+  total: number;
+  passed: number;
+  passRate: number;
 };

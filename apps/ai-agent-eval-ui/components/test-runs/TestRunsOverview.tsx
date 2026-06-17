@@ -21,6 +21,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { BenchmarkRunsView } from "@/components/test-runs/BenchmarkRunsView";
 import { cn } from "@/lib/utils";
 import type {
   TestRunSeries,
@@ -84,6 +85,25 @@ function formatDate(value: string) {
     hour: "numeric",
     minute: "2-digit",
   }).format(new Date(value));
+}
+
+function formatRelativeTime(value: string) {
+  const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);
+  const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const ranges: Array<[Intl.RelativeTimeFormatUnit, number]> = [
+    ["year", 31_536_000],
+    ["month", 2_592_000],
+    ["week", 604_800],
+    ["day", 86_400],
+    ["hour", 3_600],
+    ["minute", 60],
+  ];
+  for (const [unit, divisor] of ranges) {
+    if (Math.abs(seconds) >= divisor) {
+      return formatter.format(Math.round(seconds / divisor), unit);
+    }
+  }
+  return formatter.format(seconds, "second");
 }
 
 function runTypeLabel(series: TestRunSeries) {
@@ -194,9 +214,6 @@ function PerformanceChart({
               stroke="#2563eb"
               strokeWidth="3"
             />
-            <title>
-              {point.identifier} v{point.version}: {formatPercent(point.avgScore)}
-            </title>
           </g>
         ))}
       </svg>
@@ -216,6 +233,7 @@ export function TestRunsOverview({
   const [breakdownMode, setBreakdownMode] =
     useState<BreakdownMode>("heatmap");
   const [scoreMode, setScoreMode] = useState<"score" | "pass-rate">("score");
+  const [benchmarkDetailOpen, setBenchmarkDetailOpen] = useState(false);
 
   const filteredSeries = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
@@ -243,6 +261,20 @@ export function TestRunsOverview({
     (sum, series) => sum + series.visibleVersions.length,
     0,
   );
+  const benchmarkSeries = filteredSeries.filter(
+    (series) => series.sourceType === "benchmark",
+  );
+  const benchmarkRunCount = benchmarkSeries.reduce(
+    (sum, series) => sum + series.visibleVersions.length,
+    0,
+  );
+  const latestBenchmarkRun = benchmarkSeries
+    .flatMap((series) => series.visibleVersions)
+    .sort(
+      (left, right) =>
+        new Date(right.createdAt).getTime() -
+        new Date(left.createdAt).getTime(),
+    )[0];
   const metricRows = useMemo(() => {
     const stats = new Map<string, { total: number; count: number }>();
     for (const series of filteredSeries) {
@@ -279,7 +311,8 @@ export function TestRunsOverview({
 
   return (
     <div className="space-y-5">
-      <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
+      {!benchmarkDetailOpen ? (
+      <header>
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <div className="flex items-center gap-2">
@@ -292,18 +325,36 @@ export function TestRunsOverview({
               Track benchmark, single-turn, and multi-turn evaluation results.
               Repeated evaluations are grouped as versions of the same test.
             </p>
-            <div className="mt-4 flex flex-wrap gap-2 text-xs text-gray-600">
-              <Badge>{initialData.summary.seriesCount} tests</Badge>
-              <Badge>{initialData.summary.runCount} versions</Badge>
-              <Badge>{initialData.summary.benchmarkCount} benchmarks</Badge>
-            </div>
+            {typeFilter === "benchmark" ? (
+              !benchmarkDetailOpen &&
+              benchmarkSeries.length > 0 ? (
+                <div className="mt-4 flex flex-wrap gap-2 text-xs text-gray-600">
+                  <Badge>{benchmarkSeries.length} benchmarks</Badge>
+                  <Badge>{benchmarkRunCount} total runs</Badge>
+                  <Badge>
+                    Last run{" "}
+                    {latestBenchmarkRun
+                      ? formatRelativeTime(latestBenchmarkRun.createdAt)
+                      : "—"}
+                  </Badge>
+                </div>
+              ) : null
+            ) : (
+              <div className="mt-4 flex flex-wrap gap-2 text-xs text-gray-600">
+                <Badge>{initialData.summary.seriesCount} tests</Badge>
+                <Badge>{initialData.summary.runCount} versions</Badge>
+                <Badge>{initialData.summary.benchmarkCount} benchmarks</Badge>
+              </div>
+            )}
           </div>
-          <Button asChild>
-            <Link href={`/dashboard/pipelines?projectId=${encodeURIComponent(projectId)}`}>
-              <Play className="mr-2 h-4 w-4" />
-              Evaluate
-            </Link>
-          </Button>
+          {typeFilter !== "benchmark" ? (
+            <Button asChild>
+              <Link href={`/dashboard/pipelines?projectId=${encodeURIComponent(projectId)}`}>
+                <Play className="mr-2 h-4 w-4" />
+                Evaluate
+              </Link>
+            </Button>
+          ) : null}
         </div>
 
         <div className="mt-6 flex flex-wrap gap-2">
@@ -322,7 +373,9 @@ export function TestRunsOverview({
               {preset.value === "all" ? (
                 <CalendarDays className="mr-2 h-4 w-4" />
               ) : null}
-              {preset.label}
+              {preset.value === "all" && typeFilter === "benchmark"
+                ? "All versions"
+                : preset.label}
             </button>
           ))}
         </div>
@@ -352,15 +405,18 @@ export function TestRunsOverview({
             </button>
           ))}
         </div>
-      </section>
-
-      {initialData.warnings?.length ? (
-        <section className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          {initialData.warnings.join(" ")}
-        </section>
+      </header>
       ) : null}
 
-      <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
+      {typeFilter === "benchmark" ? (
+        <BenchmarkRunsView
+          projectId={projectId}
+          series={benchmarkSeries}
+          onDetailChange={setBenchmarkDetailOpen}
+        />
+      ) : (
+        <>
+          <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
         <button
           type="button"
           onClick={() => setFiltersOpen((value) => !value)}
@@ -390,9 +446,9 @@ export function TestRunsOverview({
             </div>
           </div>
         ) : null}
-      </section>
+          </section>
 
-      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+          <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
         <div className="border-b border-gray-200 px-5 py-4">
           <h2 className="text-base font-semibold text-gray-950">
             Test Run Performance
@@ -405,9 +461,9 @@ export function TestRunsOverview({
         <div className="px-4 py-3">
           <PerformanceChart series={filteredSeries} />
         </div>
-      </section>
+          </section>
 
-      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+          <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
         <div className="flex flex-col gap-4 border-b border-gray-200 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-base font-semibold text-gray-950">
@@ -495,9 +551,9 @@ export function TestRunsOverview({
             ))
           )}
         </div>
-      </section>
+          </section>
 
-      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+          <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
         <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
           <div>
             <h2 className="text-base font-semibold text-gray-950">Test runs</h2>
@@ -547,7 +603,9 @@ export function TestRunsOverview({
             </tbody>
           </table>
         </div>
-      </section>
+          </section>
+        </>
+      )}
     </div>
   );
 }

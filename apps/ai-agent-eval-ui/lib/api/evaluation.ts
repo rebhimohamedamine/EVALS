@@ -20,6 +20,7 @@ import type {
   UpdateEvalPipelineInput,
 } from "@/types/nocode-pipeline";
 import type { TestRunsResponse } from "@/types/evaluation-run-series";
+import type { BenchmarkRunDetail } from "@/types/evaluation-run-series";
 
 const DEFAULT_API_BASE_URL = "http://localhost:4097";
 
@@ -476,6 +477,12 @@ export async function fetchProjectTestRuns(projectId: string) {
   return fetchEvaluationJson<TestRunsResponse>("/test-runs", { projectId });
 }
 
+export async function fetchBenchmarkRunDetail(runId: string) {
+  return fetchEvaluationJson<BenchmarkRunDetail>(
+    `/benchmarks/runs/${encodeURIComponent(runId)}/detail`,
+  );
+}
+
 export async function createEvalDataset(input: {
   projectId?: string;
   name: string;
@@ -736,6 +743,13 @@ export async function fetchEvalPipelineRuns(pipelineId?: string) {
   );
 
   return data.runs;
+}
+
+export async function fetchEvalPipelineRun(runId: string) {
+  const data = await fetchEvaluationJson<{ run: EvalPipelineRunRecord }>(
+    `/pipeline-runs/${encodeURIComponent(runId)}`,
+  );
+  return data.run;
 }
 
 export async function runEvalPipeline(
