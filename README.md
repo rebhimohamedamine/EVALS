@@ -147,6 +147,8 @@ await session.complete({ output: finalAnswer });
 | `POST` | `/evaluation/llm-judge/metric-runs/estimate` | Estimate LLM judge calls and cost |
 | `POST` | `/evaluation/llm-judge/metric-runs` | Start a confirmed background metric run |
 | `GET` | `/evaluation/runs/:id/results` | Get evaluation results |
+| `GET` | `/evaluation/red-team/scenarios` | List built-in red team scenarios |
+| `POST` | `/evaluation/red-team/run-inline` | Score red team agent responses |
 | `GET` | `/datasource/benchmark` | List importable benchmark datasources |
 | `POST` | `/datasource/benchmark/bird` | Import BIRD questions into a benchmark eval dataset |
 
