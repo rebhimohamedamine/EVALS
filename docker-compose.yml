@@ -1,6 +1,32 @@
-version: "3.9"
-
 services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    ports:
+      # Host 5434 — 5432 (LangWatch) and 5433 (local Windows Postgres) are often taken
+      - "5434:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: qwery_eval
+    volumes:
+      - qwery-postgres-data:/var/lib/postgresql/data
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    restart: unless-stopped
+    ports:
+      # Host 8124 avoids conflict with LangWatch ClickHouse on 8123
+      - "8124:8123"
+      - "9001:9000"
+    environment:
+      CLICKHOUSE_DB: qwery_eval
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - qwery-clickhouse-data:/var/lib/clickhouse
+
   web:
     build:
       context: .
@@ -41,4 +67,6 @@ services:
       - server
 
 volumes:
+  qwery-postgres-data:
+  qwery-clickhouse-data:
   server-storage:
