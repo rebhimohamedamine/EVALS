@@ -1,3 +1,4 @@
+import { withAuthHeaders } from "@/lib/api/auth-headers";
 import {
   ConversationDataset,
   ConversationExample,
@@ -66,6 +67,7 @@ async function fetchEvaluationJson<T>(
 ) {
   const response = await fetch(buildEvaluationApiUrl(path, query), {
     cache: "no-store",
+    headers: withAuthHeaders(),
   });
 
   if (!response.ok) {
@@ -87,9 +89,9 @@ async function sendEvaluationJson<T>(
 ) {
   const response = await fetch(buildEvaluationApiUrl(path), {
     method: options.method,
-    headers: {
+    headers: withAuthHeaders({
       "Content-Type": "application/json",
-    },
+    }),
     body: JSON.stringify(options.body),
   });
 
@@ -269,6 +271,7 @@ export async function fetchLLMMetricRun(id: string) {
 async function fetchDatasourceJson<T>(path: string) {
   const response = await fetch(buildDatasourceApiUrl(path), {
     cache: "no-store",
+    headers: withAuthHeaders(),
   });
 
   if (!response.ok) {
@@ -290,9 +293,9 @@ async function sendDatasourceJson<T>(
 ) {
   const response = await fetch(buildDatasourceApiUrl(path), {
     method: options.method,
-    headers: {
+    headers: withAuthHeaders({
       "Content-Type": "application/json",
-    },
+    }),
     body: JSON.stringify(options.body),
   });
 
@@ -761,9 +764,9 @@ export async function runEvalPipeline(
     buildEvaluationApiUrl(`/pipelines/${encodeURIComponent(pipelineId)}/run`),
     {
       method: "POST",
-      headers: {
+      headers: withAuthHeaders({
         "Content-Type": "application/json",
-      },
+      }),
       body: JSON.stringify(input),
       signal: options?.signal,
     },
@@ -811,9 +814,9 @@ export async function runEvalPipelineStream(
     }),
     {
       method: "POST",
-      headers: {
+      headers: withAuthHeaders({
         "Content-Type": "application/json",
-      },
+      }),
       body: JSON.stringify(input),
       signal: options?.signal,
     },

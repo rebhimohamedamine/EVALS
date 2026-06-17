@@ -1,3 +1,4 @@
+import { withAuthHeaders } from "@/lib/api/auth-headers";
 import type { DashboardRun } from "@/types/red-team-dashboard";
 
 const DEFAULT_API_BASE_URL = "http://localhost:4097";
@@ -19,6 +20,7 @@ function buildUrl(path: string) {
 export async function fetchRedTeamRuns(): Promise<{ runs: DashboardRun[] }> {
   const res = await fetch(buildUrl("/evaluation/red-team/runs"), {
     cache: "no-store",
+    headers: withAuthHeaders(),
   });
   if (!res.ok) {
     throw new Error(`Failed to load red team runs (${res.status})`);

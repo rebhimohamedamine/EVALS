@@ -56,6 +56,12 @@ DATABASE_URL=postgresql://postgres:password@localhost:5432/qwery_eval
 # Must match the TRACING_API_KEY used by agents sending traces
 DASHBOARD_API_KEY=local-dev
 
+# Optional — strict project binding per API key (JSON map)
+# PROJECT_API_KEYS={"team-a-key":"project-a","team-b-key":"project-b"}
+
+# Optional — admin key for future destructive operations
+# ADMIN_API_KEY=replace-with-admin-secret
+
 # Required before saving LLM provider API keys.
 # Use a long random value or a base64-encoded 32-byte key.
 QWERY_EVAL_CREDENTIALS_KEY=replace-with-a-secure-secret
@@ -84,6 +90,57 @@ pnpm dev:ui
 ```
 
 Open `http://localhost:5090` in your browser.
+
+### 6. Start the background worker
+
+Eval runs, LLM judge metric runs, OTLP trace ingest, and online interaction judging are processed asynchronously:
+
+```bash
+pnpm worker
+```
+
+Dashboard and API routes under `/dashboard/api/*` and `/evaluation/*` require:
+
+```http
+Authorization: Bearer local-dev
+```
+
+See [docs/architecture-upgrade/01-phase1.md](docs/architecture-upgrade/01-phase1.md) for Phase 1 details.
+
+### Phase 2 — OTLP, cost enrichment, SSE
+
+- **OTLP ingest:** `POST /v1/traces` (OTLP/JSON) — also accepts `x-api-key` header
+- **Cost enrichment:** dashboard traces include `cost.usd` from `src/config/llm-models.json`
+- **Live UI:** `GET /dashboard/api/events?projectId=...&apiKey=...` (SSE)
+
+See [docs/architecture-upgrade/02-phase2.md](docs/architecture-upgrade/02-phase2.md).
+
+### Phase 3 — ClickHouse telemetry split
+
+- **Traces/spans** → ClickHouse when `CLICKHOUSE_URL` is set
+- **Config** (datasets, eval runs, keys) → Postgres/JSON unchanged
+- **Feature flag:** `STORAGE_BACKEND=postgres|clickhouse|dual` (dual = write both, read CH)
+- **Migrate:** `pnpm migrate:clickhouse` then `pnpm migrate:traces-to-clickhouse`
+
+Local infra (Postgres **5434**, ClickHouse **8124** — avoids LangWatch on 5432/8123):
+
+```bash
+docker compose up -d postgres clickhouse
+```
+
+Set vars in `apps/ai-agent-eval/.env` (recommended on Windows):
+
+```env
+DATABASE_URL=postgresql://postgres:password@localhost:5434/qwery_eval
+CLICKHOUSE_URL=http://localhost:8124
+CLICKHOUSE_USER=default
+CLICKHOUSE_PASSWORD=password
+STORAGE_BACKEND=dual
+```
+
+PowerShell session vars: `$env:CLICKHOUSE_URL = "http://localhost:8124"` (not `export`).
+
+See [docs/architecture-upgrade/03-phase3.md](docs/architecture-upgrade/03-phase3.md).
 
 ## Using the Tracing SDK
 
@@ -158,6 +215,7 @@ await session.complete({ output: finalAnswer });
 |---|---|
 | `pnpm dev:backend` | Start the backend in watch mode |
 | `pnpm dev:ui` | Start the frontend dev server |
+| `pnpm worker` | Start unified background worker (queue) |
 | `pnpm migrate` | Apply the Postgres schema |
 | `pnpm typecheck` | Type-check all packages |
 | `pnpm test` | Run all tests |

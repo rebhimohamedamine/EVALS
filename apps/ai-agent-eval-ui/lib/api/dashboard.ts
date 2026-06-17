@@ -1,3 +1,4 @@
+import { withAuthHeaders } from "@/lib/api/auth-headers";
 import { Project } from "@/types/project";
 import {
   DashboardMetricItem,
@@ -5,6 +6,7 @@ import {
   DashboardSpan,
   DashboardTraceDetail,
   DashboardTraceListItem,
+  DashboardProjectSpanListItem,
   ExperimentSummary,
   ObservabilityStream,
   ObservabilityTrace,
@@ -81,6 +83,7 @@ function buildDashboardApiUrl(path: string, query?: Record<string, string | numb
 async function fetchJson<T>(path: string, query?: Record<string, string | number | undefined>) {
   const response = await fetch(buildDashboardApiUrl(path, query), {
     cache: "no-store",
+    headers: withAuthHeaders(),
   });
 
   if (!response.ok) {
@@ -103,6 +106,7 @@ async function fetchFirstAvailableJson<T>(
     try {
       const response = await fetch(buildDashboardApiUrl(path), {
         cache: "no-store",
+        headers: withAuthHeaders(),
       });
 
       if (response.status === 404) {
@@ -736,6 +740,26 @@ export async function fetchDashboardTraceDetail(traceId: string): Promise<Dashbo
   return fetchJson<DashboardTraceDetail>(`/traces/${encodeURIComponent(traceId)}`);
 }
 
+type DashboardProjectSpansResponse = {
+  spans: DashboardProjectSpanListItem[];
+};
+
+export async function fetchDashboardProjectSpans(
+  projectId: string,
+  options: { lookback?: string; limit?: number; offset?: number } = {},
+): Promise<DashboardProjectSpanListItem[]> {
+  const data = await fetchJson<DashboardProjectSpansResponse>(
+    `/projects/${encodeURIComponent(projectId)}/spans`,
+    {
+      lookback: options.lookback ?? "all",
+      limit: options.limit ?? 10_000,
+      offset: options.offset ?? 0,
+    },
+  );
+
+  return data.spans;
+}
+
 export async function fetchDashboardMetrics(): Promise<DashboardMetricItem[]> {
   const { data } = await fetchFirstAvailableJson<unknown>(DASHBOARD_METRIC_LIST_PATHS);
 
@@ -780,7 +804,7 @@ export async function fetchProjectObservabilityTraces(
   const traces = await fetchDashboardTraces({
     projectId,
     lookback: options.lookback ?? "all",
-    limit: options.limit ?? 500,
+    limit: options.limit ?? 10_000,
   });
 
   return traces.map(toObservabilityTrace);
@@ -795,7 +819,7 @@ export async function fetchTraceDetailsAndMetricsForTraces(
   const detailMetricsByTraceId: Record<string, TraceDetailMetrics> = {};
   const traceDetailsByTraceId: Record<string, DashboardTraceDetail> = {};
 
-  await runWithConcurrency(traces, 10, async (trace) => {
+  await runWithConcurrency(traces.slice(0, 250), 10, async (trace) => {
     try {
       const detail = await fetchDashboardTraceDetail(trace.traceId);
       traceDetailsByTraceId[trace.traceId] = detail;

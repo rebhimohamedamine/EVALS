@@ -38,6 +38,16 @@ export type DashboardTraceDetail = {
   spans: DashboardSpan[];
 };
 
+export type DashboardProjectSpanListItem = {
+  traceId: string;
+  spanId: string;
+  sequence: number;
+  operationName: string;
+  durationMs: number;
+  status: "ok" | "error";
+  startedAt: string;
+};
+
 export type ObservabilityStream = {
   id: string;
   name: string;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   BarChart3,
@@ -22,6 +22,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BenchmarkRunsView } from "@/components/test-runs/BenchmarkRunsView";
+import { fetchProjectTestRuns } from "@/lib/api/evaluation";
+import { subscribeDashboardStream } from "@/lib/api/dashboard-events";
 import { cn } from "@/lib/utils";
 import type {
   TestRunSeries,
@@ -225,6 +227,7 @@ export function TestRunsOverview({
   projectId,
   initialData,
 }: TestRunsOverviewProps) {
+  const [data, setData] = useState(initialData);
   const [typeFilter, setTypeFilter] = useState<RunTypeFilter>("all");
   const [datePreset, setDatePreset] = useState<DatePreset>("all");
   const [search, setSearch] = useState("");
@@ -235,9 +238,22 @@ export function TestRunsOverview({
   const [scoreMode, setScoreMode] = useState<"score" | "pass-rate">("score");
   const [benchmarkDetailOpen, setBenchmarkDetailOpen] = useState(false);
 
+  useEffect(() => {
+    const unsubscribe = subscribeDashboardStream({
+      projectId,
+      onEvent: (event) => {
+        if (event.type !== "eval.run.completed") return;
+        void fetchProjectTestRuns(projectId)
+          .then(setData)
+          .catch(() => undefined);
+      },
+    });
+    return unsubscribe;
+  }, [projectId]);
+
   const filteredSeries = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
-    return initialData.series
+    return data.series
       .filter((series) => seriesMatchesType(series, typeFilter))
       .map((series) => ({
         ...series,
@@ -255,7 +271,7 @@ export function TestRunsOverview({
             version.agentVersion.toLowerCase().includes(normalizedSearch),
           ),
       );
-  }, [datePreset, initialData.series, search, typeFilter]);
+  }, [datePreset, data.series, search, typeFilter]);
 
   const visibleRunCount = filteredSeries.reduce(
     (sum, series) => sum + series.visibleVersions.length,
@@ -341,9 +357,9 @@ export function TestRunsOverview({
               ) : null
             ) : (
               <div className="mt-4 flex flex-wrap gap-2 text-xs text-gray-600">
-                <Badge>{initialData.summary.seriesCount} tests</Badge>
-                <Badge>{initialData.summary.runCount} versions</Badge>
-                <Badge>{initialData.summary.benchmarkCount} benchmarks</Badge>
+                <Badge>{data.summary.seriesCount} tests</Badge>
+                <Badge>{data.summary.runCount} versions</Badge>
+                <Badge>{data.summary.benchmarkCount} benchmarks</Badge>
               </div>
             )}
           </div>

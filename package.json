@@ -30,6 +30,9 @@
     "dev:backend": "pnpm --filter ai-agent-eval dev",
     "dev:ui": "pnpm --filter ai-agent-eval-ui dev",
     "migrate": "pnpm --filter ai-agent-eval db:migrate",
+    "migrate:clickhouse": "pnpm --filter ai-agent-eval db:migrate:clickhouse",
+    "migrate:traces-to-clickhouse": "pnpm --filter ai-agent-eval migrate:traces-to-clickhouse",
+    "worker": "pnpm --filter ai-agent-eval worker",
     "eval:prepare:bird-duckdb": "bun run scripts/convert-benchmark-sqlite-to-duckdb.ts --benchmark bird",
     "eval:prepare:wikisql-duckdb": "bun run scripts/convert-benchmark-sqlite-to-duckdb.ts --benchmark wikisql",
     "eval:prepare:spider-duckdb": "bun run scripts/convert-benchmark-sqlite-to-duckdb.ts --benchmark spider",
@@ -37,7 +40,8 @@
     "eval:prepare:benchmarks-duckdb": "bun run scripts/convert-benchmark-sqlite-to-duckdb.ts --benchmark all",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
-    "test": "pnpm -r test"
+    "test": "pnpm -r test",
+    "check": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "packageManager": "pnpm@10.18.1",
   "engines": {

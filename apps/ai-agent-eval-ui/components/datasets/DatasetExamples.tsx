@@ -12,6 +12,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { withAuthHeaders } from "@/lib/api/auth-headers";
 import { cn } from "@/lib/utils";
 import { ConversationExample, DatasetExample } from "@/types/evaluation";
 
@@ -275,7 +276,7 @@ export function SingleTurnExamplesTable({
         `${getApiBaseUrl()}/evaluation/datasets/${encodeURIComponent(selected.datasetId)}/examples`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: withAuthHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ examples: nextRows }),
         },
       );
@@ -535,7 +536,7 @@ export function ConversationExamplesList({
         `${getApiBaseUrl()}/evaluation/conversations/datasets/${encodeURIComponent(selected.datasetId)}/examples`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: withAuthHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ examples: nextRows }),
         },
       );

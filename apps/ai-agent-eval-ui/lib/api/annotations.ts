@@ -1,3 +1,4 @@
+import { withAuthHeaders } from "@/lib/api/auth-headers";
 import {
   CreateRuntimeAnnotationInput,
   RuntimeAnnotation,
@@ -32,12 +33,12 @@ async function fetchAnnotationJson<T>(path: string, init?: RequestInit): Promise
   const response = await fetch(buildApiUrl(path), {
     cache: "no-store",
     ...init,
-    headers: {
+    headers: withAuthHeaders({
       "content-type": "application/json",
       "x-user-id": "local-user",
       "x-user-role": "annotator",
       ...(init?.headers ?? {}),
-    },
+    }),
   });
 
   if (!response.ok) {

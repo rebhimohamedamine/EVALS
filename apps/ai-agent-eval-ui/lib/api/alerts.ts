@@ -1,3 +1,5 @@
+import { withAuthHeaders } from "@/lib/api/auth-headers";
+
 const DEFAULT_API_BASE_URL = "http://localhost:4097";
 
 export type AlertMetricLevel = "span" | "trace" | "session";
@@ -80,9 +82,11 @@ async function request<T>(
   const response = await fetch(buildAlertsUrl(path, query), {
     cache: "no-store",
     ...options,
-    headers: options?.body
-      ? { "Content-Type": "application/json", ...options.headers }
-      : options?.headers,
+    headers: withAuthHeaders(
+      options?.body
+        ? { "Content-Type": "application/json", ...options.headers }
+        : options?.headers,
+    ),
   });
   if (!response.ok) {
     const message = await response.text();

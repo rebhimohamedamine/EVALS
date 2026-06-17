@@ -30,11 +30,14 @@ import { TrendsView } from "@/components/observability/TrendsView";
 import { AlertsView } from "@/components/observability/AlertsView";
 import {
   buildObservabilityStreams,
+  fetchDashboardProjectSpans,
   fetchProjectObservabilityTraces,
   fetchTraceDetailsAndMetricsForTraces,
   filterTracesByStream,
   getProjectNameFromId,
 } from "@/lib/api/dashboard";
+import type { DashboardProjectSpanListItem } from "@/types/observability";
+import { subscribeDashboardStream } from "@/lib/api/dashboard-events";
 import {
   addExamplesToDataset,
   computeObservabilityMetrics,
@@ -380,6 +383,7 @@ export default function ObservabilityLogsPage() {
   );
   const [detailMetricsByTraceId, setDetailMetricsByTraceId] = useState<Record<string, TraceDetailMetrics>>({});
   const [traceDetailsByTraceId, setTraceDetailsByTraceId] = useState<Record<string, DashboardTraceDetail>>({});
+  const [projectSpans, setProjectSpans] = useState<DashboardProjectSpanListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -404,6 +408,16 @@ export default function ObservabilityLogsPage() {
 
         setTraces(data);
         finishOperation(operationId);
+
+        void fetchDashboardProjectSpans(params.id, { lookback: "all", limit: 20_000 })
+          .then((spans) => {
+            if (!subscribed) return;
+            setProjectSpans(spans);
+          })
+          .catch(() => {
+            if (!subscribed) return;
+            setProjectSpans([]);
+          });
 
         void fetchTraceDetailsAndMetricsForTraces(data)
           .then(
@@ -448,6 +462,20 @@ export default function ObservabilityLogsPage() {
     params.id,
     startOperation,
   ]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeDashboardStream({
+      projectId: params.id,
+      onEvent: (event) => {
+        if (event.type !== "trace.completed") return;
+        observabilityTraceRequests.delete(params.id);
+        void fetchProjectObservabilityTraces(params.id).then((data) => {
+          setTraces(data);
+        });
+      },
+    });
+    return unsubscribe;
+  }, [params.id]);
 
   const streams = useMemo(() => buildObservabilityStreams(traces), [traces]);
   const stream = useMemo(
@@ -764,7 +792,34 @@ export default function ObservabilityLogsPage() {
   }, [searchColumn, searchQuery, sessionRowsBase]);
 
   const spanRowsBase = useMemo<SpanExecutionRow[]>(() => {
+    const visibleTraceIds = new Set(orderedTracesBase.map((trace) => trace.traceId));
     const rows: SpanExecutionRow[] = [];
+
+    for (const span of projectSpans) {
+      if (!visibleTraceIds.has(span.traceId)) {
+        continue;
+      }
+
+      rows.push({
+        id: `${span.traceId}-${span.spanId}`,
+        traceId: span.traceId,
+        spanId: span.spanId,
+        time: span.startedAt,
+        operation: span.operationName,
+        toolCall: span.operationName.startsWith("tool.")
+          ? span.operationName.slice("tool.".length)
+          : span.operationName.includes("tool")
+            ? span.operationName
+            : "",
+        durationMs: span.durationMs,
+        status: span.status,
+        details: span.operationName,
+      });
+    }
+
+    if (rows.length > 0) {
+      return rows.sort((left, right) => safeDateMs(right.time) - safeDateMs(left.time));
+    }
 
     for (const trace of orderedTracesBase) {
       const detail = traceDetailsByTraceId[trace.traceId];
@@ -789,7 +844,17 @@ export default function ObservabilityLogsPage() {
     }
 
     return rows.sort((left, right) => safeDateMs(right.time) - safeDateMs(left.time));
-  }, [orderedTracesBase, traceDetailsByTraceId]);
+  }, [orderedTracesBase, projectSpans, traceDetailsByTraceId]);
+
+  const aggregateSpanCount = useMemo(
+    () =>
+      filteredTraceRows.reduce(
+        (total, trace) =>
+          total + (detailMetricsByTraceId[trace.traceId]?.spanCount ?? trace.spanCount),
+        0,
+      ),
+    [detailMetricsByTraceId, filteredTraceRows],
+  );
 
   const selectedInspectorTrace = useMemo(() => {
     if (!inspectorSelection) {
@@ -1763,7 +1828,7 @@ export default function ObservabilityLogsPage() {
             searchColumn={searchColumn}
             sessionCount={filteredSessionRows.length}
             traceCount={filteredTraceRows.length}
-            spanCount={filteredSpanRows.length}
+            spanCount={filteredSpanRows.length > 0 ? filteredSpanRows.length : aggregateSpanCount}
             selectedCount={activeSelection.size}
             actionPending={selectionAction}
             datasets={datasets}

@@ -1,3 +1,4 @@
+import { withAuthHeaders } from "@/lib/api/auth-headers";
 import type {
   ExperimentWorkspaceData,
   RepositoryExperimentRun,
@@ -20,7 +21,7 @@ function getApiBaseUrl() {
 async function fetchRepositoryJson<T>(path: string) {
   const response = await fetch(
     new URL(`/repositories${path}`, `${getApiBaseUrl()}/`),
-    { cache: "no-store" },
+    { cache: "no-store", headers: withAuthHeaders() },
   );
 
   if (!response.ok) {
