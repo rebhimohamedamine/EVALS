@@ -1,0 +1,95 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Hono } from "hono";
+
+describe("trace ingest integration", () => {
+  let tempDir: string;
+  let app: Hono;
+  const originalEnv = { ...process.env };
+
+  beforeAll(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "qwery-eval-phase1-"));
+    process.env = {
+      ...originalEnv,
+      DASHBOARD_API_KEY: "local-dev",
+      DATA_DIR: tempDir,
+    };
+    delete process.env.DATABASE_URL;
+    delete process.env.PROJECT_API_KEYS;
+    vi.resetModules();
+    const { createApp } = await import("../../../server");
+    app = createApp();
+  }, 30_000);
+
+  beforeEach(() => {
+    delete process.env.PROJECT_API_KEYS;
+  });
+
+  afterEach(async () => {
+    process.env.PROJECT_API_KEYS = originalEnv.PROJECT_API_KEYS;
+  });
+
+  afterAll(async () => {
+    process.env = originalEnv;
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("rejects unauthenticated dashboard reads", async () => {
+    const response = await app.request("/dashboard/api/traces");
+    expect(response.status).toBe(401);
+  });
+
+  it("creates a trace and lists it on the dashboard for project demo", async () => {
+    const headers = {
+      Authorization: "Bearer local-dev",
+      "Content-Type": "application/json",
+    };
+
+    const createResponse = await app.request("/traces", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId: "demo",
+        agentVersion: "1.0.0",
+        modelName: "gpt-5-mini",
+        input: "hello",
+      }),
+    });
+    expect(createResponse.status).toBe(201);
+    const created = (await createResponse.json()) as { id: string };
+
+    const completeResponse = await app.request(`/traces/${created.id}/complete`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ output: "world" }),
+    });
+    expect(completeResponse.status).toBe(200);
+
+    const listResponse = await app.request(
+      "/dashboard/api/traces?projectId=demo&lookback=all",
+      { headers },
+    );
+    expect(listResponse.status).toBe(200);
+    const payload = (await listResponse.json()) as {
+      traces: Array<{ traceId: string; inputValue: string }>;
+    };
+    expect(payload.traces.some((trace) => trace.traceId === created.id)).toBe(
+      true,
+    );
+  });
+
+  it("returns forbidden when a key requests another mapped project", async () => {
+    process.env.PROJECT_API_KEYS = JSON.stringify({
+      "key-a": "project-a",
+      "key-b": "project-b",
+    });
+
+    const response = await app.request(
+      "/dashboard/api/traces?projectId=project-b&lookback=all",
+      { headers: { Authorization: "Bearer key-a" } },
+    );
+    expect(response.status).toBe(403);
+  });
+});
