@@ -2,29 +2,20 @@ import { createHash, randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import {
-  computeSessionMetrics,
-  computeSpanMetrics,
-  computeTraceMetrics,
-  type EvalSessionEvidence,
-  type EvalSpanEvidence,
-  type EvalTraceEvidence,
-  type SessionMetricName,
-  type SpanMetricName,
-  type TraceMetricName,
-} from "../../domain/evaluation";
 import type {
   LLMJudgeProvider,
   LLMMetricCostEstimate,
   LLMMetricEvaluationRun,
 } from "../../domain/llm-judge-integration";
-import { scoreLlmJudgedMetrics } from "../../application/use-cases/score-llm-metrics";
+import { evaluationInputSchema } from "../../application/use-cases/execute-llm-judge-metric-run.use-case";
 import {
   createConfiguredLLMJudgeClient,
   listConfiguredJudgeModels,
 } from "../adapters/configured-llm-judge-client.adapter";
 import { LLMJudgeIntegrationStore } from "../persistence/llm-judge-integration.store";
 import { ObservabilityMetricStore } from "../persistence/observability-metric.store";
+import { enqueueJob } from "../queue/queue.client";
+import { JOB_NAMES } from "../queue/queue.types";
 
 const providerSchema = z.enum([
   "openai",
@@ -61,26 +52,6 @@ const integrationSchema = z.object({
     .optional(),
   enabled: z.boolean().optional(),
   isDefault: z.boolean().optional(),
-});
-
-const evaluationInputSchema = z.object({
-  projectId: z.string().min(1),
-  integrationId: z.string().optional(),
-  model: z.string().optional(),
-  level: z.enum(["span", "trace", "session"]),
-  metrics: z.array(z.string()).min(1),
-  items: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        spans: z.array(z.record(z.string(), z.unknown())).optional(),
-        goldenOutput: z.string().optional(),
-        agentOutput: z.string().optional(),
-        trace: z.record(z.string(), z.unknown()).optional(),
-        session: z.record(z.string(), z.unknown()).optional(),
-      }),
-    )
-    .min(1),
 });
 
 const createRunSchema = evaluationInputSchema.extend({
@@ -143,152 +114,6 @@ async function resolveIntegration(
     row,
     credentials: await store.credentials(row.id),
   };
-}
-
-async function computeItem(params: {
-  level: "span" | "trace" | "session";
-  metrics: string[];
-  item: z.infer<typeof evaluationInputSchema>["items"][number];
-  judgeClient: ReturnType<typeof createConfiguredLLMJudgeClient>;
-}) {
-  function requireJudgeSuccess<T extends { metric: string; detail?: string }>(results: T[]): T[] {
-    const failed = results.find(
-      (metric) =>
-        LLM_METRICS.has(metric.metric) &&
-        (metric.detail?.startsWith("LLM judge failed:") ||
-          metric.detail === "LLM judge did not return this metric" ||
-          metric.detail === "Metric requires LLM judge execution"),
-    );
-    if (failed) throw new Error(failed.detail);
-    return results;
-  }
-  if (params.level === "span") {
-    const spans = (params.item.spans ?? []) as EvalSpanEvidence[];
-    const local = computeSpanMetrics({
-      spans,
-      metrics: params.metrics as SpanMetricName[],
-    });
-    return requireJudgeSuccess(await scoreLlmJudgedMetrics({
-      metrics: local,
-      judgeClient: params.judgeClient,
-      goldenOutput: params.item.goldenOutput ?? "",
-      agentOutput: params.item.agentOutput ?? String(spans[0]?.output ?? ""),
-      trace: { spans },
-    }));
-  }
-  if (params.level === "trace") {
-    const trace = params.item.trace as EvalTraceEvidence | undefined;
-    const local = computeTraceMetrics({
-      goldenOutput: params.item.goldenOutput ?? "",
-      agentOutput: params.item.agentOutput ?? "",
-      trace,
-      metrics: params.metrics as TraceMetricName[],
-    });
-    return requireJudgeSuccess(await scoreLlmJudgedMetrics({
-      metrics: local,
-      judgeClient: params.judgeClient,
-      goldenOutput: params.item.goldenOutput ?? "",
-      agentOutput: params.item.agentOutput ?? trace?.finalOutput ?? "",
-      trace,
-    }));
-  }
-  const session = params.item.session as EvalSessionEvidence;
-  const local = computeSessionMetrics({
-    session,
-    metrics: params.metrics as SessionMetricName[],
-  });
-  return requireJudgeSuccess(await scoreLlmJudgedMetrics({
-    metrics: local,
-    judgeClient: params.judgeClient,
-    goldenOutput: "",
-    agentOutput: session.traces?.at(-1)?.finalOutput ?? "",
-    session,
-  }));
-}
-
-async function executeRun(
-  store: LLMJudgeIntegrationStore,
-  observabilityMetricStore: ObservabilityMetricStore,
-  run: LLMMetricEvaluationRun,
-  input: z.infer<typeof evaluationInputSchema>,
-) {
-  const stored = await store.getStored(run.integrationId);
-  if (!stored) return;
-  const credentials = await store.credentials(stored.id);
-  const judgeClient = createConfiguredLLMJudgeClient({
-    provider: stored.provider,
-    config: { ...stored.config, model: run.model },
-    credentials,
-  });
-  run.status = "running";
-  run.updatedAt = new Date().toISOString();
-  await store.saveRun(run);
-
-  let cursor = 0;
-  let cancelled = false;
-  async function worker() {
-    while (cursor < input.items.length && !cancelled) {
-      const storedRun = await store.getRun(run.id);
-      if (storedRun?.status === "cancelled") {
-        cancelled = true;
-        break;
-      }
-      if (cursor >= input.items.length) break;
-      const index = cursor++;
-      const item = input.items[index]!;
-      const target = run.items[index]!;
-      target.status = "running";
-      await store.saveRun({ ...run, updatedAt: new Date().toISOString() });
-      try {
-        target.metrics = (await computeItem({
-          level: input.level,
-          metrics: input.metrics,
-          item,
-          judgeClient,
-        })).map((metric) => ({
-          metric: metric.metric,
-          score: metric.score,
-          passed: metric.passed,
-          detail: metric.detail,
-          labels: metric.labels,
-          details: metric.details,
-        }));
-        target.status = "completed";
-        run.completedItems += 1;
-      } catch (error) {
-        target.status = "failed";
-        target.error = error instanceof Error ? error.message : "Evaluation failed.";
-        run.failedItems += 1;
-      }
-      run.updatedAt = new Date().toISOString();
-      await store.saveRun(run);
-      if (target.metrics.length > 0) {
-        await observabilityMetricStore.saveResults({
-          projectId: run.projectId,
-          level: run.level,
-          results: [{ id: target.id, metrics: target.metrics }],
-        });
-      }
-    }
-  }
-  await Promise.all(
-    Array.from({ length: Math.min(2, input.items.length) }, () => worker()),
-  );
-  if (cancelled) {
-    run.status = "cancelled";
-  } else {
-    run.status =
-      run.failedItems === 0
-        ? "completed"
-        : run.completedItems > 0
-          ? "partially_completed"
-          : "failed";
-  }
-  run.actualCostUsd = Number(
-    (run.estimatedCostUsd * (run.completedItems / Math.max(1, run.totalItems))).toFixed(6),
-  );
-  run.updatedAt = new Date().toISOString();
-  await store.saveRun(run);
 }
 
 export function createLLMJudgeIntegrationRoutes(
@@ -439,11 +264,14 @@ export function createLLMJudgeIntegrationRoutes(
     };
     await store.saveRun(run);
     estimates.delete(estimateId);
-    setTimeout(
-      () => void executeRun(store, observabilityMetricStore, run, input),
-      0,
-    );
-    return c.json(run, 202);
+    const jobId = await enqueueJob({
+      name: JOB_NAMES.LLM_JUDGE_METRIC_RUN,
+      payload: {
+        runId: run.id,
+        input,
+      },
+    });
+    return c.json({ ...run, jobId, status: "queued" }, 202);
   });
 
   app.get("/metric-runs/:id", async (c) => {

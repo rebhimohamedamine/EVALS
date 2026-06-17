@@ -7,6 +7,7 @@ export type ListTracesFilter = {
   conversationId?: string;
   status?: 'running' | 'completed' | 'failed';
   since?: Date;
+  until?: Date;
   limit?: number;
   offset?: number;
 };

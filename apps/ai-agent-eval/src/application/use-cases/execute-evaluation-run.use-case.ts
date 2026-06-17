@@ -14,6 +14,9 @@ import {
   EvaluationRunNotFoundError,
 } from "../evaluation-errors";
 import { getLogger } from "../../lib/logger";
+import { publishDashboardEvent } from "../../infrastructure/events/dashboard-event-bus";
+import { getClickHouseClient } from "../../infrastructure/clickhouse/client";
+import { writeEvalResultsToClickHouse } from "../../infrastructure/clickhouse/clickhouse-eval-results.writer";
 
 function contextToString(context: string | Record<string, unknown> | null): string | null {
   if (context === null) return null;
@@ -49,9 +52,12 @@ export class ExecuteEvaluationRunUseCase {
     });
 
     const examples = await this.datasetRepo.listExamples(run.datasetId);
+    const dataset = await this.datasetRepo.findDatasetById(run.datasetId);
+    const projectId = dataset?.projectId ?? "default";
     let completed = 0;
     let failed = 0;
     let firstResponseOutput: string | null = null;
+    const savedResults: EvaluationResult[] = [];
 
     if (examples.length === 0) {
       await this.evalRepo.updateRunStatus(runId, "failed", {
@@ -110,6 +116,7 @@ export class ExecuteEvaluationRunUseCase {
           createdAt: new Date(),
         };
         await this.evalRepo.saveResult(result);
+        savedResults.push(result);
         completed++;
       } catch (err) {
         failed++;
@@ -121,12 +128,29 @@ export class ExecuteEvaluationRunUseCase {
     }
 
     const fullyFailed = completed === 0 && failed > 0;
-    await this.evalRepo.updateRunStatus(runId, fullyFailed ? "failed" : "completed", {
+    const finalStatus = fullyFailed ? "failed" : "completed";
+    await this.evalRepo.updateRunStatus(runId, finalStatus, {
       completedAt: new Date(),
       ...(fullyFailed
         ? { errorMessage: "All examples failed during execution." }
         : {}),
     });
+    publishDashboardEvent({
+      type: "eval.run.completed",
+      projectId,
+      runId,
+      status: finalStatus,
+    });
+
+    const clickhouse = getClickHouseClient();
+    if (clickhouse && savedResults.length > 0) {
+      await writeEvalResultsToClickHouse({
+        client: clickhouse,
+        projectId,
+        results: savedResults,
+      });
+    }
+
     return { runId, total: examples.length, completed, failed };
   }
 }

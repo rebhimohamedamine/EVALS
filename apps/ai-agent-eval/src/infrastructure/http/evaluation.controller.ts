@@ -82,6 +82,8 @@ import type {
   LocalInteractionEvalRow,
   LocalInteractionRow,
 } from "../persistence/json-file-interaction.store";
+import { enqueueJob } from "../queue/queue.client";
+import { JOB_NAMES } from "../queue/queue.types";
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -2853,9 +2855,12 @@ export function createEvaluationRoutes(
   app.post("/runs/:runId/execute", async (c) => {
     const runId = c.req.param("runId") as EvaluationRunId;
     try {
-      // fire-and-forget so the response returns immediately
-      const result = await useCases.executeEvaluationRun.execute(runId);
-      return c.json(result);
+      await useCases.getEvaluationRun.execute(runId);
+      const jobId = await enqueueJob({
+        name: JOB_NAMES.EVAL_RUN_EXECUTE,
+        payload: { runId },
+      });
+      return c.json({ jobId, status: "queued", runId }, 202);
     } catch (err) {
       if (err instanceof EvaluationRunNotFoundError)
         return c.json({ error: err.message }, 404);

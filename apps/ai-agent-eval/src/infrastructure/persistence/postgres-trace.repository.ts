@@ -4,6 +4,7 @@ import type {
   ListTracesFilter,
 } from "../../domain/ports/trace-repository.port";
 import type { Trace, TraceId, TraceStep, TokenUsage } from "../../domain/trace";
+import { expandProjectIdsForQuery } from "./project-id-aliases";
 import { withDbRetry } from "./db-retry";
 
 // ─── Row shapes ───────────────────────────────────────────────────────────────
@@ -165,11 +166,13 @@ async function ensureTraceSchema(sql: postgres.Sql): Promise<void> {
         id           TEXT        NOT NULL,
         name         TEXT        NOT NULL,
         description  TEXT        NOT NULL DEFAULT '',
+        retention_days INTEGER   NOT NULL DEFAULT 90,
         created_at   TIMESTAMPTZ NOT NULL,
         updated_at   TIMESTAMPTZ NOT NULL,
         PRIMARY KEY (api_key, id)
       )
     `;
+    await sql`ALTER TABLE eval_projects ADD COLUMN IF NOT EXISTS retention_days INTEGER NOT NULL DEFAULT 90`;
     await sql`
       CREATE INDEX IF NOT EXISTS idx_eval_projects_api_key_updated_at
       ON eval_projects (api_key, updated_at DESC)
@@ -312,7 +315,7 @@ export class PostgresTraceRepository implements TraceRepository {
         FROM traces t
         LEFT JOIN trace_steps s ON s.trace_id = t.id
         WHERE t.api_key = ${apiKey}
-          ${filter?.projectId ? this.sql`AND t.project_id = ${filter.projectId}` : this.sql``}
+          ${filter?.projectId ? this.sql`AND t.project_id IN ${this.sql(expandProjectIdsForQuery(filter.projectId))}` : this.sql``}
           ${filter?.conversationId ? this.sql`AND t.conversation_id = ${filter.conversationId}` : this.sql``}
           ${filter?.status ? this.sql`AND t.status = ${filter.status}` : this.sql``}
           ${filter?.since ? this.sql`AND t.started_at >= ${filter.since}` : this.sql``}

@@ -3,6 +3,7 @@ import type {
   ListTracesFilter,
 } from "../../domain/ports/trace-repository.port";
 import type { Trace, TraceId, TraceStep } from "../../domain/trace";
+import { matchesProjectFilter } from "./project-id-aliases";
 import {
   copyFile,
   mkdir,
@@ -59,7 +60,9 @@ export class JsonFileTraceRepository implements TraceRepository {
     let results = (await this.loadAll()).filter((t) => t.apiKey === apiKey);
 
     if (filter?.projectId) {
-      results = results.filter((t) => t.projectId === filter.projectId);
+      results = results.filter((t) =>
+        matchesProjectFilter(t.projectId, filter.projectId!),
+      );
     }
     if (filter?.conversationId) {
       results = results.filter((t) => t.conversationId === filter.conversationId);

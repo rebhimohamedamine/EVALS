@@ -12,10 +12,13 @@ import {
   TraceAccessDeniedError,
 } from "../../application/errors";
 import { TraceDomainError } from "../../domain/trace";
+import { ProjectAccessDeniedError } from "../../infrastructure/persistence/project-scope";
+import { assertProjectAccess } from "../../infrastructure/persistence/project-scope";
+import type { AuthVariables } from "./auth.middleware";
 
 // ─── Hono typed variables ─────────────────────────────────────────────────────
 
-type HonoVariables = { apiKey: string };
+type TracingVariables = AuthVariables;
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -90,18 +93,14 @@ type TracingUseCases = {
   listTraces: ListTracesUseCase;
 };
 
-function extractApiKey(authHeader: string | undefined): string | null {
-  if (!authHeader) return null;
-  const [scheme, token] = authHeader.split(" ");
-  if (scheme?.toLowerCase() !== "bearer" || !token) return null;
-  return token;
-}
-
 function handleError(error: unknown): Response {
   if (error instanceof TraceNotFoundError) {
     return Response.json({ error: error.message }, { status: 404 });
   }
   if (error instanceof TraceAccessDeniedError) {
+    return Response.json({ error: "Forbidden" }, { status: 403 });
+  }
+  if (error instanceof ProjectAccessDeniedError) {
     return Response.json({ error: "Forbidden" }, { status: 403 });
   }
   if (error instanceof TraceDomainError) {
@@ -113,23 +112,14 @@ function handleError(error: unknown): Response {
 }
 
 export function createTracingRoutes(useCases: TracingUseCases) {
-  const app = new Hono<{ Variables: HonoVariables }>();
-
-  // ─── Auth middleware ────────────────────────────────────────────────────────
-  app.use("*", async (c, next) => {
-    const apiKey = extractApiKey(c.req.header("Authorization"));
-    if (!apiKey) {
-      return c.json({ error: "Missing or invalid Authorization header" }, 401);
-    }
-    c.set("apiKey", apiKey);
-    await next();
-  });
+  const app = new Hono<{ Variables: TracingVariables }>();
 
   // ─── POST /traces ───────────────────────────────────────────────────────────
   app.post("/", zValidator("json", createTraceSchema), async (c) => {
     try {
       const body = c.req.valid("json");
       const apiKey = c.get("apiKey");
+      assertProjectAccess({ apiKey, projectId: body.projectId });
       const trace = await useCases.createTrace.execute({ ...body, apiKey });
       return c.json(trace, 201);
     } catch (e) {
@@ -142,6 +132,9 @@ export function createTracingRoutes(useCases: TracingUseCases) {
     try {
       const query = c.req.valid("query");
       const apiKey = c.get("apiKey");
+      if (query.projectId) {
+        assertProjectAccess({ apiKey, projectId: query.projectId });
+      }
       const traces = await useCases.listTraces.execute({
         apiKey,
         filter: query,

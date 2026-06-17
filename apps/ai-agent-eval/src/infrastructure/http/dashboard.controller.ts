@@ -8,6 +8,18 @@ import {
   DatabaseConnectivityError,
   isTransientDbError,
 } from "../persistence/db-retry";
+import {
+  assertOptionalProjectAccess,
+  ProjectAccessDeniedError,
+} from "../persistence/project-scope";
+import type { AuthVariables } from "./auth.middleware";
+import { subscribeDashboardEvents } from "../events/dashboard-event-bus";
+import { readTraceCostUsd } from "../../application/enrichment/cost-enrichment";
+import { getClickHouseClient } from "../clickhouse/client";
+import { listProjectStatsFromClickHouse } from "../clickhouse/clickhouse-project-stats";
+import { listProjectSpansFromClickHouse } from "../clickhouse/list-project-spans";
+import { expandProjectIdsForQuery } from "../persistence/project-id-aliases";
+import { streamSSE } from "hono/streaming";
 
 // ─── Types matching the dashboard's expected wire format ─────────────────────
 
@@ -33,7 +45,8 @@ type DashboardTraceListItem = {
   spanCount: number;
   durationMs: number;
   status: "ok" | "error";
-  tokens: { total: number };
+  tokens: { total: number; prompt?: number; completion?: number };
+  cost: { usd: number | null };
   toolCalls: string[];
 };
 
@@ -116,10 +129,18 @@ function toListItem(trace: Trace): DashboardTraceListItem {
     inputValue: stringify(trace.input),
     outputValue: stringify(trace.output),
     model: trace.modelName,
-    spanCount: trace.steps.length + 1,
+    spanCount:
+      typeof trace.metadata["spanCount"] === "number"
+        ? trace.metadata["spanCount"]
+        : trace.steps.length + 1,
     durationMs: trace.totalLatencyMs,
     status: trace.status === "failed" || hasStepError ? "error" : "ok",
-    tokens: { total: trace.totalTokenUsage.totalTokens },
+    tokens: {
+      total: trace.totalTokenUsage.totalTokens,
+      prompt: trace.totalTokenUsage.promptTokens,
+      completion: trace.totalTokenUsage.completionTokens,
+    },
+    cost: { usd: readTraceCostUsd(trace) },
     toolCalls: trace.steps.filter((s) => s.type === 'tool_call').map((s) => s.name),
   };
 }
@@ -687,6 +708,9 @@ function setCache<T>(cache: Map<string, CacheEntry<T>>, key: string, value: T): 
 }
 
 function dashboardErrorResponse(c: any, err: unknown) {
+  if (err instanceof ProjectAccessDeniedError) {
+    return c.json({ error: "Forbidden" }, 403);
+  }
   if (err instanceof DatabaseConnectivityError || isTransientDbError(err)) {
     return c.json(
       {
@@ -720,6 +744,29 @@ async function ensureEvalProjectsTable(sql: postgres.Sql): Promise<void> {
     ON eval_projects (api_key, updated_at DESC)
   `;
   ensuredProjectTables.add(sql);
+}
+
+function mergeProjectsFromClickHouseStats(
+  storedProjects: DashboardProjectRow[],
+  stats: Array<{ projectId: string; traceCount: number; lastActive: string | null }>,
+): DashboardProjectItem[] {
+  const nameById = new Map(
+    storedProjects.map((project) => [project.id, project.name?.trim() || formatProjectName(project.id)]),
+  );
+
+  return stats
+    .map((stat) => ({
+      projectId: stat.projectId,
+      name: nameById.get(stat.projectId) ?? formatProjectName(stat.projectId),
+      traceCount: stat.traceCount,
+      lastActive: stat.lastActive,
+    }))
+    .sort((a, b) => {
+      const aMs = a.lastActive ? Date.parse(a.lastActive) : 0;
+      const bMs = b.lastActive ? Date.parse(b.lastActive) : 0;
+      if (aMs !== bMs) return bMs - aMs;
+      return a.name.localeCompare(b.name);
+    });
 }
 
 function mergeProjectsFromRows(
@@ -760,7 +807,7 @@ export function createDashboardRoutes(
   useCases: DashboardUseCases,
   sql?: postgres.Sql,
 ) {
-  const app = new Hono();
+  const app = new Hono<{ Variables: AuthVariables }>();
 
   // ─── Serve dashboard UI ────────────────────────────────────────────────────
   app.get("/", (c) => c.html(DASHBOARD_HTML));
@@ -772,6 +819,66 @@ export function createDashboardRoutes(
     return c.body(DASHBOARD_JS);
   });
 
+  subscribeDashboardEvents({
+    listener: (event) => {
+      if (event.type !== "trace.completed") return;
+      for (const key of listCache.keys()) {
+        if (key.endsWith(`::${event.projectId}`) || key.includes(`::${event.projectId}::`)) {
+          listCache.delete(key);
+        }
+      }
+      for (const key of detailCache.keys()) {
+        if (key.includes(event.traceId)) {
+          detailCache.delete(key);
+        }
+      }
+    },
+  });
+
+  app.get("/api/events", async (c) => {
+    const projectId = (c.req.query("projectId") ?? "").trim() || undefined;
+    const apiKey = c.get("apiKey");
+    try {
+      assertOptionalProjectAccess({ apiKey, projectId });
+    } catch (error) {
+      return dashboardErrorResponse(c, error);
+    }
+
+    return streamSSE(c, async (stream) => {
+      await stream.writeSSE({
+        event: "connected",
+        data: JSON.stringify({ projectId: projectId ?? null }),
+      });
+
+      const unsubscribe = subscribeDashboardEvents({
+        projectId,
+        listener: (event) => {
+          void stream.writeSSE({
+            event: event.type,
+            data: JSON.stringify(event),
+          });
+        },
+      });
+
+      const heartbeatMs = Number(process.env["SSE_HEARTBEAT_MS"] ?? "15000");
+      const interval = setInterval(() => {
+        void stream.writeSSE({
+          event: "heartbeat",
+          data: JSON.stringify({ at: new Date().toISOString() }),
+        });
+      }, heartbeatMs);
+
+      stream.onAbort(() => {
+        clearInterval(interval);
+        unsubscribe();
+      });
+
+      while (true) {
+        await stream.sleep(60_000);
+      }
+    });
+  });
+
   // In-flight deduplication: if two requests arrive for the same cache key before
   // the DB query completes, the second one waits for the first promise instead of
   // firing a second concurrent query (which the cloud DB sometimes rejects).
@@ -779,11 +886,16 @@ export function createDashboardRoutes(
 
   // ─── List traces (dashboard API — no auth, read-only) ─────────────────────
   app.get('/api/traces', async (c) => {
-    const limit = Math.min(Number(c.req.query('limit') ?? '50'), 500);
+    const limit = Math.min(Number(c.req.query('limit') ?? '50'), 10_000);
     const lookback = c.req.query('lookback') ?? '14d';
     const projectId = (c.req.query('projectId') ?? '').trim() || undefined;
     const lookbackMs = parseLookback(lookback);
-    const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+    const apiKey = c.get('apiKey');
+    try {
+      assertOptionalProjectAccess({ apiKey, projectId });
+    } catch (e) {
+      return dashboardErrorResponse(c, e);
+    }
     const listCacheKey = `${apiKey}::${lookback}::${limit}::${projectId ?? 'all-projects'}`;
 
     const cached = getFromCache(listCache, listCacheKey);
@@ -799,7 +911,7 @@ export function createDashboardRoutes(
           apiKey,
           filter:
             lookbackMs == null
-              ? { limit, projectId }
+              ? { limit, projectId, since: new Date(0) }
               : { limit, since: new Date(Date.now() - lookbackMs), projectId },
         });
         const items = traces.map(toListItem);
@@ -826,7 +938,7 @@ export function createDashboardRoutes(
     const limit = Math.min(Number(c.req.query('limit') ?? '2000'), 5000);
     const lookback = c.req.query('lookback') ?? 'all';
     const lookbackMs = parseLookback(lookback);
-    const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+    const apiKey = c.get('apiKey');
     const cacheKey = `${apiKey}::projects::${lookback}::${limit}`;
     const cached = getFromCache(projectCache, cacheKey);
     if (cached) {
@@ -834,9 +946,9 @@ export function createDashboardRoutes(
     }
 
     try {
+      const clickhouse = getClickHouseClient();
       if (sql) {
         await ensureEvalProjectsTable(sql);
-        const since = lookbackMs == null ? null : new Date(Date.now() - lookbackMs);
         const storedProjects = await sql<DashboardProjectRow[]>`
           SELECT id, name, created_at, updated_at
           FROM eval_projects
@@ -844,6 +956,20 @@ export function createDashboardRoutes(
           ORDER BY updated_at DESC
           LIMIT ${limit}
         `;
+
+        if (clickhouse) {
+          const chStats = await listProjectStatsFromClickHouse({
+            client: clickhouse,
+            apiKey,
+          });
+          const payload = {
+            projects: mergeProjectsFromClickHouseStats(storedProjects, chStats),
+          };
+          setCache(projectCache, cacheKey, payload);
+          return c.json(payload);
+        }
+
+        const since = lookbackMs == null ? null : new Date(Date.now() - lookbackMs);
         const traceStats = await sql<DashboardProjectStatsRow[]>`
           SELECT
             project_id,
@@ -858,6 +984,18 @@ export function createDashboardRoutes(
         `;
 
         const payload = { projects: mergeProjectsFromRows(storedProjects, traceStats) };
+        setCache(projectCache, cacheKey, payload);
+        return c.json(payload);
+      }
+
+      if (clickhouse) {
+        const chStats = await listProjectStatsFromClickHouse({
+          client: clickhouse,
+          apiKey,
+        });
+        const payload = {
+          projects: mergeProjectsFromClickHouseStats([], chStats),
+        };
         setCache(projectCache, cacheKey, payload);
         return c.json(payload);
       }
@@ -895,7 +1033,7 @@ export function createDashboardRoutes(
       if (!projectId) {
         return c.json({ error: 'projectId is required' }, 400);
       }
-      const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+      const apiKey = c.get('apiKey');
       const deletedRows = await sql`
         DELETE FROM eval_projects
         WHERE api_key = ${apiKey}
@@ -937,7 +1075,7 @@ export function createDashboardRoutes(
       }
 
       const now = new Date();
-      const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+      const apiKey = c.get('apiKey');
       const name = nameInput.trim() || formatProjectName(projectId);
       const description = descriptionInput.trim();
 
@@ -967,9 +1105,90 @@ export function createDashboardRoutes(
     }
   });
 
+  // ─── List spans for a project (bulk — avoids N+1 trace detail fetches) ───
+  app.get('/api/projects/:projectId/spans', async (c) => {
+    const projectId = normalizeProjectId(c.req.param('projectId') ?? '');
+    if (!projectId) {
+      return c.json({ error: 'projectId is required' }, 400);
+    }
+
+    const limit = Math.min(Number(c.req.query('limit') ?? '5000'), 20_000);
+    const offset = Math.max(Number(c.req.query('offset') ?? '0'), 0);
+    const lookback = c.req.query('lookback') ?? '14d';
+    const lookbackMs = parseLookback(lookback);
+    const apiKey = c.get('apiKey');
+
+    try {
+      assertOptionalProjectAccess({ apiKey, projectId });
+    } catch (e) {
+      return dashboardErrorResponse(c, e);
+    }
+
+    const since =
+      lookbackMs == null ? new Date(0) : new Date(Date.now() - lookbackMs);
+    const until = new Date();
+
+    const clickhouse = getClickHouseClient();
+    if (clickhouse) {
+      try {
+        const spans = await listProjectSpansFromClickHouse({
+          client: clickhouse,
+          projectId,
+          apiKey,
+          since,
+          until,
+          limit,
+          offset,
+        });
+        return c.json({ spans });
+      } catch (error) {
+        console.warn('[dashboard] ClickHouse span list failed; falling back to Postgres', error);
+      }
+    }
+
+    if (!sql) {
+      return c.json({ spans: [] });
+    }
+
+    const projectIds = expandProjectIdsForQuery(projectId);
+    const rows = await sql<
+      {
+        id: string;
+        trace_id: string;
+        sequence: string;
+        name: string;
+        latency_ms: string;
+        error: string | null;
+        started_at: Date;
+      }[]
+    >`
+      SELECT s.id, s.trace_id, s.sequence, s.name, s.latency_ms, s.error, s.started_at
+      FROM trace_steps s
+      INNER JOIN traces t ON t.id = s.trace_id
+      WHERE t.api_key = ${apiKey}
+        AND t.project_id IN ${sql(projectIds)}
+        ${lookbackMs == null ? sql`` : sql`AND t.started_at >= ${since}`}
+      ORDER BY s.started_at DESC
+      LIMIT ${limit}
+      OFFSET ${offset}
+    `;
+
+    return c.json({
+      spans: rows.map((row) => ({
+        traceId: row.trace_id,
+        spanId: row.id,
+        sequence: Number(row.sequence),
+        operationName: row.name,
+        durationMs: Math.max(1, Number(row.latency_ms)),
+        status: row.error ? 'error' : 'ok',
+        startedAt: row.started_at.toISOString(),
+      })),
+    });
+  });
+
   // ─── Get trace detail (dashboard API — no auth, read-only) ────────────────
   app.get('/api/traces/:traceId', async (c) => {
-    const apiKey = process.env['DASHBOARD_API_KEY'] ?? 'local-dev';
+    const apiKey = c.get('apiKey');
     const traceId = c.req.param('traceId') as TraceId;
     const detailCacheKey = `${apiKey}::${traceId}`;
 

@@ -17,6 +17,8 @@ import {
   createTraceAnnotationRoutes,
 } from "./annotation/annotation.controller";
 import { getContainer } from "./infrastructure/container";
+import { createOtlpRoutes } from "./infrastructure/otel/otlp.controller";
+import { bearerAuthMiddleware } from "./infrastructure/http/auth.middleware";
 import {
   DatabaseConnectivityError,
   isTransientDbError,
@@ -166,7 +168,14 @@ export function createApp() {
     }
   });
 
-  // Dashboard — explicit paths, no ambiguity
+  const auth = bearerAuthMiddleware();
+
+  // OTLP HTTP ingest (Bearer or x-api-key)
+  app.use("/v1/*", auth);
+  app.route("/v1", createOtlpRoutes());
+
+  // Dashboard — legacy HTML is public; API routes require Bearer auth
+  app.use("/dashboard/api/*", auth);
   const dashboard = createDashboardRoutes(useCases, sql);
   app.route("/dashboard", dashboard);
 
@@ -174,16 +183,20 @@ export function createApp() {
   app.get("/", (c) => c.redirect("/dashboard"));
 
   // Write API at /traces (requires Bearer auth)
+  app.use("/traces/*", auth);
   app.route("/traces", createTraceAnnotationRoutes(annotationService));
   app.route("/traces", createTracingRoutes(useCases));
 
   // Annotation API
+  app.use("/annotations/*", auth);
   app.route("/annotations", createAnnotationRoutes(annotationService));
 
   // Online interactions ingestion API
+  app.use("/interactions/*", auth);
   app.route("/interactions", createInteractionIngestRoutes(sql));
 
   // Evaluation API
+  app.use("/evaluation/*", auth);
   app.route(
     "/evaluation",
     createEvaluationRoutes(useCases, sql, observabilityMetricStore),
@@ -198,15 +211,19 @@ export function createApp() {
   );
 
   // Datasource benchmark imports
+  app.use("/datasource/*", auth);
   app.route("/datasource", createDatasourceRoutes(useCases));
 
   // Prompt Studio API
+  app.use("/prompt-studio/*", auth);
   app.route("/prompt-studio", createPromptStudioRoutes(useCases));
 
   // Repository-scoped experiment definitions and suite registries
+  app.use("/repositories/*", auth);
   app.route("/repositories", createRepositoryExperimentRoutes());
 
   // Project-scoped alert rule configuration. Delivery channels are added later.
+  app.use("/alerts/*", auth);
   app.route("/alerts", createAlertRoutes(observabilityMetricStore));
 
   app.route(

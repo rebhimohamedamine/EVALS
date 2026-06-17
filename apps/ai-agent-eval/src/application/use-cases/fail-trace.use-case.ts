@@ -4,8 +4,13 @@ import {
   type Trace,
   type TraceId,
 } from "../../domain/trace";
+import {
+  enrichTraceWithCost,
+  readTraceCostUsd,
+} from "../enrichment/cost-enrichment";
 import type { TraceRepository } from "../../domain/ports/trace-repository.port";
 import { TraceNotFoundError, TraceAccessDeniedError } from "../errors";
+import { publishDashboardEvent } from "../../infrastructure/events/dashboard-event-bus";
 
 export type FailTraceCommand = {
   traceId: TraceId;
@@ -25,7 +30,15 @@ export class FailTraceUseCase {
     if (trace.apiKey !== apiKey) throw new TraceAccessDeniedError(traceId);
 
     const failed = failTrace(trace, params);
-    await this.repository.save(failed);
-    return failed;
+    const enriched = enrichTraceWithCost(failed);
+    await this.repository.save(enriched);
+    publishDashboardEvent({
+      type: "trace.completed",
+      projectId: enriched.projectId,
+      traceId: enriched.id,
+      status: enriched.status,
+      costUsd: readTraceCostUsd(enriched),
+    });
+    return enriched;
   }
 }

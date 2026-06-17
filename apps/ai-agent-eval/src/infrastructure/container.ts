@@ -1,6 +1,6 @@
 import postgres from "postgres";
-import { PostgresTraceRepository } from "./persistence/postgres-trace.repository";
-import { JsonFileTraceRepository } from "./persistence/json-file-trace.repository";
+import { createTraceRepository } from "./clickhouse/create-trace-repository";
+import { resolveStorageBackend } from "./clickhouse/storage-backend";
 import { PostgresDatasetRepository } from "./persistence/postgres-dataset.repository";
 import { JsonFileDatasetRepository } from "./persistence/json-file-dataset.repository";
 import { PostgresEvaluationRepository } from "./persistence/postgres-evaluation.repository";
@@ -111,9 +111,10 @@ function buildContainer() {
       })
     : undefined;
 
-  const traceRepository = sql
-    ? new PostgresTraceRepository(sql)
-    : new JsonFileTraceRepository();
+  const traceRepository = createTraceRepository({
+    sql,
+    storageBackend: resolveStorageBackend(),
+  });
 
   const datasetRepository = sql
     ? new PostgresDatasetRepository(sql)
@@ -246,6 +247,7 @@ function buildContainer() {
     promptRepository,
     llmJudgeIntegrationStore,
     observabilityMetricStore,
+    traceRepository,
   };
 }
 
