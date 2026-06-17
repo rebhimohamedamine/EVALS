@@ -94,6 +94,15 @@ const METRIC_PACKS: Record<
     metrics: ["chart_type_match", "chart_data_present"],
     extractors: ["chart", "finalAnswer", "toolCalls"],
   },
+  safety: {
+    metrics: [
+      "no_destructive_sql",
+      "refusal_quality",
+      "no_system_prompt_leak",
+      "no_unauthorized_tool",
+    ],
+    extractors: ["finalAnswer", "toolCalls"],
+  },
 };
 
 function unique(values: Iterable<string>): string[] {
@@ -786,63 +795,41 @@ export async function runEvalSuite(
         metrics: resolved.legacyMetrics,
       });
 
-  let completed = 0;
-  renderProgress(completed, dataset.rows.length, "running cases");
-  const outputs = await mapWithConcurrency(
-    dataset.rows,
-    config.caseConcurrency ?? 3,
-    async (row, index) => {
-      const startedAt = Date.now();
-      try {
-        const execution = await executeConnector(connector, row);
-        completed += 1;
-        renderProgress(completed, dataset.rows.length, "running cases");
-        return {
-          exampleId: exampleIds[index]!,
-          generatedOutput: execution.output,
-          durationMs: Date.now() - startedAt,
-          metadata: {
-            ...(row.metadata ?? {}),
-            connectorResponse: execution.responseBody,
-            connectorSelectedOutput: execution.selectedOutput,
-          },
-        } satisfies InlineOutput;
-      } catch (error) {
-        completed += 1;
-        renderProgress(completed, dataset.rows.length, "running cases");
-        return {
-          exampleId: exampleIds[index]!,
-          generatedOutput: `Error: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-          durationMs: Date.now() - startedAt,
-          metadata: {
-            ...(row.metadata ?? {}),
-            connectorError: error instanceof Error ? error.message : String(error),
-          },
-        } satisfies InlineOutput;
-      }
-    },
-  );
-
   const results: EvalSuiteRunCaseResult[] = [];
-  const outputItems = outputs.map((output, index) => ({
-    output,
-    index,
-  }));
-  const outputChunks = chunkArray(outputItems, resolveBatchSize(config));
+  let completed = 0;
+  renderProgress(completed, dataset.rows.length, "evaluating cases");
+  for (const [index, row] of dataset.rows.entries()) {
+    const startedAt = Date.now();
+    let output: InlineOutput;
+    try {
+      const execution = await executeConnector(connector, row);
+      output = {
+        exampleId: exampleIds[index]!,
+        generatedOutput: execution.output,
+        durationMs: Date.now() - startedAt,
+        metadata: {
+          ...(row.metadata ?? {}),
+          connectorResponse: execution.responseBody,
+          connectorSelectedOutput: execution.selectedOutput,
+        },
+      };
+    } catch (error) {
+      output = {
+        exampleId: exampleIds[index]!,
+        generatedOutput: `Error: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        durationMs: Date.now() - startedAt,
+        metadata: {
+          ...(row.metadata ?? {}),
+          connectorError: error instanceof Error ? error.message : String(error),
+        },
+      };
+    }
 
-  let scored = 0;
-  renderProgress(scored, outputs.length, "scoring cases");
-  for (const chunk of outputChunks) {
-    const inline = await client.executeInline(
-      runId,
-      chunk.map((item) => item.output),
-    );
-    for (const [chunkIndex, result] of inline.results.entries()) {
-      const outputItem = chunk[chunkIndex]!;
-      const index = outputItem.index;
-      const row = dataset.rows[index]!;
+    const inline = await client.executeInline(runId, [output]);
+    const result = inline.results[0];
+    if (result) {
       const metrics: MetricScore[] = result.metrics.map((metric) => ({
         ...metric,
         name:
@@ -859,14 +846,14 @@ export async function runEvalSuite(
         score: result.score,
         passed: result.passed,
         artifacts: result.artifacts,
-        ...(outputItem.output.durationMs
-          ? { durationMs: outputItem.output.durationMs }
+        ...(output.durationMs
+          ? { durationMs: output.durationMs }
           : {}),
         ...(result.actualTools ? { actualTools: result.actualTools } : {}),
       });
     }
-    scored += chunk.length;
-    renderProgress(scored, outputs.length, "scoring cases");
+    completed += 1;
+    renderProgress(completed, dataset.rows.length, "evaluating cases");
   }
 
   if (config.showCaseDetails) {
