@@ -340,6 +340,19 @@ export type EvalSuiteOptions = {
 
   /** The evaluation cases. */
   cases: EvalCase[];
+
+  /**
+   * The shell command that runs this exact evalSuite() call (e.g.
+   * `bun run scripts/run-bird.ts`), recorded on the run so the backend can
+   * later replay it scoped to specific case ids via
+   * `POST /runs/:runId/rerun-cases`. Omit if this run shouldn't be
+   * rerunnable from the UI (e.g. one-off local experimentation).
+   */
+  sourceCommand?: {
+    command: string;
+    workingDirectory?: string;
+    timeoutMs?: number;
+  };
 };
 
 // ─── Results ─────────────────────────────────────────────────────────────────
@@ -479,6 +492,12 @@ export type EvalSuiteRunConfig = {
   caseConcurrency?: number;
   resultSubmissionBatchSize?: number;
   showCaseDetails?: boolean;
+  /** See EvalSuiteOptions.sourceCommand — enables case-scoped reruns from the UI. */
+  sourceCommand?: {
+    command: string;
+    workingDirectory?: string;
+    timeoutMs?: number;
+  };
 };
 
 export type EvalSuiteRunCaseResult = EvalCaseResult & {
@@ -558,6 +577,24 @@ export type EvalRunRow = {
   startedAt?: string | null;
   completedAt?: string | null;
   benchmarkMeta?: BenchmarkRunMeta | null;
+};
+
+/** A single previously-scored case, as returned by GET /runs/:runId/results. */
+export type EvalResultRow = {
+  id: string;
+  runId: string;
+  exampleId: string;
+  agentOutput: string;
+  metrics: Array<{
+    metric: string;
+    category: string;
+    score: number;
+    passed: boolean;
+    detail?: string;
+  }>;
+  metadata?: FreeformMetadata;
+  createdAt: string;
+  updatedAt?: string;
 };
 
 export type InlineOutput = {

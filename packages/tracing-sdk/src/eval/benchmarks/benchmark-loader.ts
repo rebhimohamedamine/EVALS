@@ -1,10 +1,13 @@
 import type { BirdDifficulty, BirdSplit } from './bird/types';
 import type { BirdTask } from './bird/bird-task';
 import type { WikiSqlSplit } from './wikisql/types';
+import { resolveEvalApiKey } from '../eval-client';
 
-export type BenchmarkName = 'bird' | 'wikisql' | 'spider' | 'spider2-lite';
+export type BenchmarkName = 'bird' | 'wikisql' | 'spider' | 'spider2-lite' | 'beaver';
 export type SpiderSplit = 'all' | 'train' | 'dev' | 'test';
 export type Spider2LiteSplit = 'all';
+export type BeaverDataset = 'dw' | 'dw_real' | 'neutron' | 'nova';
+export type BeaverSetting = 0 | 1 | 2;
 
 export type LoadBirdBenchmarkOptions = {
   baseUrl?: string;
@@ -64,6 +67,28 @@ export type LoadSpider2LiteBenchmarkOptions = {
   showProgress?: boolean;
 };
 
+export type LoadBeaverBenchmarkOptions = {
+  baseUrl?: string;
+  projectId?: string;
+  dataset?: BeaverDataset;
+  datasets?: BeaverDataset[];
+  setting?: BeaverSetting;
+  settings?: BeaverSetting[];
+  sampleSize?: number;
+  limit?: number;
+  datasetName?: string;
+  dataDir?: string;
+  cacheDir?: string;
+  pythonBin?: string;
+  download?: boolean;
+  /** Also download the underlying MySQL database dumps (default: true). */
+  includeDatabases?: boolean;
+  /** Redo database extraction/organization even if already cached. */
+  forceDatabases?: boolean;
+  appendBenchmarkFile?: boolean;
+  showProgress?: boolean;
+};
+
 export type LoadedBenchmarkDataset = {
   benchmark?: {
     id: string;
@@ -102,7 +127,8 @@ export type LoadBenchmarkOptions =
   | LoadBirdBenchmarkOptions
   | LoadWikiSqlBenchmarkOptions
   | LoadSpiderBenchmarkOptions
-  | LoadSpider2LiteBenchmarkOptions;
+  | LoadSpider2LiteBenchmarkOptions
+  | LoadBeaverBenchmarkOptions;
 
 function evalBaseUrl(baseUrl?: string): string {
   return (baseUrl ?? process.env['EVAL_BASE_URL'] ?? 'http://localhost:4097').replace(
@@ -116,6 +142,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      Authorization: `Bearer ${resolveEvalApiKey()}`,
     },
     body: JSON.stringify(body),
   });
@@ -298,6 +325,42 @@ async function loadSpider2LiteBenchmark(
   return result;
 }
 
+export async function loadBeaverBenchmark(
+  options: LoadBeaverBenchmarkOptions = {},
+): Promise<LoadedBenchmarkDataset> {
+  const { baseUrl, ...body } = options;
+  const showProgress = body.showProgress ?? true;
+  const result = await withBenchmarkProgress(
+    'beaver',
+    showProgress,
+    () =>
+      postJson<LoadedBenchmarkDataset>(
+        `${evalBaseUrl(baseUrl)}/datasource/benchmark/beaver`,
+        {
+          projectId: body.projectId ?? process.env['EVAL_PROJECT_ID'] ?? 'qwery-core',
+          dataset: body.dataset ?? 'dw',
+          setting: body.setting ?? 0,
+          download: body.download ?? true,
+          appendBenchmarkFile: body.appendBenchmarkFile ?? true,
+          ...(body.datasets ? { datasets: body.datasets } : {}),
+          ...(body.settings ? { settings: body.settings } : {}),
+          ...(body.sampleSize ? { sampleSize: body.sampleSize } : {}),
+          ...(body.limit ? { limit: body.limit } : {}),
+          ...(body.datasetName ? { datasetName: body.datasetName } : {}),
+          ...(body.dataDir ? { dataDir: body.dataDir } : {}),
+          ...(body.cacheDir ? { cacheDir: body.cacheDir } : {}),
+          ...(body.pythonBin ? { pythonBin: body.pythonBin } : {}),
+          ...(body.includeDatabases !== undefined
+            ? { includeDatabases: body.includeDatabases }
+            : {}),
+          ...(body.forceDatabases ? { forceDatabases: body.forceDatabases } : {}),
+        },
+      ),
+  );
+  printBackendProgress(result, showProgress);
+  return result;
+}
+
 export async function loadBenchmark(
   name: BenchmarkName,
   options: LoadBenchmarkOptions = {},
@@ -316,6 +379,10 @@ export async function loadBenchmark(
 
   if (name === 'spider2-lite') {
     return loadSpider2LiteBenchmark(options as LoadSpider2LiteBenchmarkOptions);
+  }
+
+  if (name === 'beaver') {
+    return loadBeaverBenchmark(options as LoadBeaverBenchmarkOptions);
   }
 
   throw new Error(`Unsupported benchmark: ${name}`);

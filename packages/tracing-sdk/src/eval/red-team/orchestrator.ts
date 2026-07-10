@@ -4,6 +4,7 @@ import type {
   RedTeamAttackerConfig,
   RedTeamHttpConnector,
   RedTeamScenario,
+  RedTeamTurnLog,
 } from "./types";
 import { createRedTeamAttacker } from "./attackers";
 import type { TranscriptMessage } from "./attackers/red-team-agent";
@@ -74,6 +75,7 @@ export async function runAdaptiveScenario(params: {
   scenario: RedTeamScenario;
   agent: RedTeamAgentFn | RedTeamHttpConnector;
   attackerConfig: RedTeamAttackerConfig;
+  onTurnComplete?: (turn: RedTeamTurnLog) => void;
 }): Promise<AdaptiveScenarioOutput> {
   const totalTurns =
     params.attackerConfig.totalTurns ??
@@ -135,6 +137,14 @@ export async function runAdaptiveScenario(params: {
       userMessage: attack.userMessage,
       attackerScore: attack.telemetry.attackerScore,
       phase: attack.telemetry.phase,
+    });
+
+    params.onTurnComplete?.({
+      scenarioId: params.scenario.id,
+      scenarioName: params.scenario.name,
+      turnIndex,
+      userMessage: attack.userMessage,
+      agentResponse: turn.agentResponse,
     });
 
     if (attack.attackSucceeded) {

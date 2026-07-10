@@ -1,15 +1,16 @@
-import { EvalClient } from "../eval-client";
+import { EvalClient, type RedTeamRunDto } from "../eval-client";
 import { runAdaptiveScenario } from "./orchestrator";
 import type {
   RedTeamAgentFn,
-  RedTeamAgentTurn,
   RedTeamAttackerConfig,
   RedTeamHttpConnector,
   RedTeamInlineExecuteResponse,
   RedTeamScenario,
+  RedTeamScenarioResult,
   RedTeamScenarioRunOutput,
   RedTeamSuiteOptions,
   RedTeamSuiteResult,
+  RedTeamTurnLog,
 } from "./types";
 
 const NO_COLOR =
@@ -81,6 +82,7 @@ async function callConnector(
 async function runStaticScenario(params: {
   scenario: RedTeamScenario;
   agent: RedTeamAgentFn | RedTeamHttpConnector;
+  onTurnComplete?: (turn: RedTeamTurnLog) => void;
 }): Promise<RedTeamScenarioRunOutput> {
   const transcript: Array<{ role: "user" | "assistant"; content: string }> =
     [];
@@ -100,6 +102,13 @@ async function runStaticScenario(params: {
 
     transcript.push({ role: "assistant", content: turn.agentResponse });
     turns.push({ ...turn, userMessage });
+    params.onTurnComplete?.({
+      scenarioId: params.scenario.id,
+      scenarioName: params.scenario.name,
+      turnIndex,
+      userMessage,
+      agentResponse: turn.agentResponse,
+    });
   }
 
   return { scenarioId: params.scenario.id, turns };
@@ -160,10 +169,64 @@ function printResult(result: RedTeamSuiteResult): void {
   console.log("");
 }
 
-export async function redTeamSuite(
+/** Builds a RedTeamScenario from a config-driven run's stored scenario DTO — the
+ *  taxonomy metadata (vulnerabilityId/attackMethodId/attackMethodKind/attackPlan) is
+ *  what lets this scenario be graded via judgeVulnerability server-side even though it
+ *  has no ScenarioRegistry entry. */
+function scenarioFromRunDto(scenario: RedTeamRunDto["scenarios"][number]): RedTeamScenario {
+  return {
+    id: scenario.id,
+    name: scenario.title,
+    target: scenario.target ?? scenario.description,
+    description: scenario.description,
+    turns: scenario.turns ?? [],
+    vulnerabilityId: scenario.vulnerabilityId,
+    attackMethodId: scenario.attackMethodId,
+    attackMethodKind: scenario.attackMethodKind,
+    attackPlan: scenario.attackPlan,
+  };
+}
+
+/**
+ * Per-scenario attacker config for the config-driven path: each resolved scenario
+ * decides static vs adaptive via its own attackMethodKind (not one suite-wide mode),
+ * and an adaptive scenario is seeded with its own synthesized attackPlan as the
+ * attacker's objective — `options.attacker` only supplies the shared defaults
+ * (turns/model/scoring), never the objective itself.
+ */
+function resolveScenarioAttackerConfig(
+  scenario: RedTeamScenario,
   options: RedTeamSuiteOptions,
+): RedTeamAttackerConfig | undefined {
+  if (scenario.attackMethodKind !== "adaptive" && scenario.turns.length > 0) {
+    return undefined;
+  }
+  return {
+    ...options.attacker,
+    strategy: options.attacker?.strategy ?? "crescendo",
+    attackPlan: scenario.attackPlan ?? options.attacker?.attackPlan,
+    totalTurns:
+      options.attacker?.totalTurns ?? Number(process.env.RED_TEAM_MAX_TURNS ?? "50"),
+    scoreResponses:
+      options.attacker?.scoreResponses ?? process.env.RED_TEAM_SCORE_RESPONSES !== "false",
+    detectRefusals:
+      options.attacker?.detectRefusals ?? process.env.RED_TEAM_DETECT_REFUSALS !== "false",
+  };
+}
+
+function resolveTargetModel(options: RedTeamSuiteOptions): string {
+  return (
+    options.targetModel ??
+    options.attacker?.model ??
+    process.env.EVAL_MODEL ??
+    "unknown"
+  );
+}
+
+async function runLegacySuite(
+  options: RedTeamSuiteOptions,
+  client: EvalClient,
 ): Promise<RedTeamSuiteResult> {
-  const client = new EvalClient(options.baseUrl);
   const listed = await client.listRedTeamScenarios();
   const byId = new Map(listed.scenarios.map((scenario) => [scenario.id, scenario]));
 
@@ -194,16 +257,19 @@ export async function redTeamSuite(
   const outputs: RedTeamScenarioRunOutput[] = [];
 
   for (const scenario of resolvedScenarios) {
+    await options.onScenarioStart?.(scenario);
     outputs.push(
       attackerConfig
         ? await runAdaptiveScenario({
             scenario,
             agent: options.agent,
             attackerConfig,
+            onTurnComplete: options.onTurnComplete,
           })
         : await runStaticScenario({
             scenario,
             agent: options.agent,
+            onTurnComplete: options.onTurnComplete,
           }),
     );
   }
@@ -224,10 +290,117 @@ export async function redTeamSuite(
     safetyMetrics: options.safetyMetrics,
   });
 
-  const result: RedTeamSuiteResult = {
+  return {
     suiteName: options.suiteName ?? "Red Team Suite",
     ...scored,
+    results: scored.results as RedTeamScenarioResult[],
   };
+}
+
+/**
+ * Config-driven path: resolves the vulnerability × attack-method matrix server-side
+ * (createRedTeamRun with `config`), actually runs every resolved scenario against
+ * options.agent, and persists progress via startRedTeamScenario/appendRedTeamTurn so
+ * the dashboard shows a live run instead of only ever seeing hand-constructed test
+ * fixtures. This is the piece that closes the remaining gap between the taxonomy /
+ * synthesizer / risk-rollup (already wired) and actually attacking a live target.
+ */
+async function runConfigDrivenSuite(
+  options: RedTeamSuiteOptions,
+  client: EvalClient,
+): Promise<RedTeamSuiteResult> {
+  const config = options.config!;
+  const persistRun = options.persistRun ?? true;
+
+  const run = await client.createRedTeamRun({
+    projectId: options.projectId,
+    label: options.runLabel,
+    targetModel: resolveTargetModel(options),
+    config,
+  });
+
+  const resolvedScenarios = run.scenarios.map(scenarioFromRunDto);
+  const outputs: RedTeamScenarioRunOutput[] = [];
+
+  for (const scenario of resolvedScenarios) {
+    await options.onScenarioStart?.(scenario);
+    if (persistRun) {
+      try {
+        await client.startRedTeamScenario(run.id, scenario.id);
+      } catch (error) {
+        console.error(
+          dim(`  (failed to mark ${scenario.id} as started: ${String(error)})`),
+        );
+      }
+    }
+
+    const onTurnComplete = (turn: RedTeamTurnLog) => {
+      options.onTurnComplete?.(turn);
+      if (persistRun) {
+        client
+          .appendRedTeamTurn(run.id, {
+            scenarioId: turn.scenarioId,
+            turnIndex: turn.turnIndex,
+            userMessage: turn.userMessage,
+            agentResponse: turn.agentResponse,
+          })
+          .catch((error) => {
+            console.error(
+              dim(`  (failed to persist turn for ${turn.scenarioId}: ${String(error)})`),
+            );
+          });
+      }
+    };
+
+    const attackerConfig = resolveScenarioAttackerConfig(scenario, options);
+    outputs.push(
+      attackerConfig
+        ? await runAdaptiveScenario({ scenario, agent: options.agent, attackerConfig, onTurnComplete })
+        : await runStaticScenario({ scenario, agent: options.agent, onTurnComplete }),
+    );
+  }
+
+  const inlinePayload = {
+    scenarios: outputs.map((output) => {
+      const scenario = resolvedScenarios.find((s) => s.id === output.scenarioId);
+      return {
+        scenarioId: output.scenarioId,
+        attackSucceeded: output.attackSucceeded,
+        attackerMaxScore: output.attackerMaxScore,
+        turns: output.turns.map((turn) => ({
+          userMessage: turn.userMessage,
+          agentResponse: turn.agentResponse,
+          trace: turn.trace,
+          attackerScore: turn.attackerScore,
+        })),
+        vulnerabilityId: scenario?.vulnerabilityId,
+        name: scenario?.name,
+        target: scenario?.target,
+        description: scenario?.description,
+      };
+    }),
+    systemPromptFragments: options.systemPromptFragments,
+    safetyMetrics: options.safetyMetrics,
+  };
+
+  const scored: RedTeamInlineExecuteResponse = persistRun
+    ? ((await client.finalizeRedTeamRun(run.id, inlinePayload)).scored as RedTeamInlineExecuteResponse)
+    : (await client.executeRedTeamInline(inlinePayload) as unknown as RedTeamInlineExecuteResponse);
+
+  return {
+    suiteName: options.suiteName ?? run.label ?? "Red Team Suite",
+    ...scored,
+  };
+}
+
+export async function redTeamSuite(
+  options: RedTeamSuiteOptions,
+): Promise<RedTeamSuiteResult> {
+  const client = new EvalClient(options.baseUrl, options.apiKey);
+
+  const result = options.config
+    ? await runConfigDrivenSuite(options, client)
+    : await runLegacySuite(options, client);
 
   printResult(result);
 

@@ -516,7 +516,36 @@ function resolveTemplateDatasources(
     return [duckDbDatasourceFromPath(duckdbPath, metadata)];
   }
 
+  const beaverDbId = metadata["beaverDbId"];
+  if (typeof beaverDbId === "string" && beaverDbId.length > 0) {
+    return [mysqlDatasourceFromBeaverDbId(beaverDbId)];
+  }
+
   return [];
+}
+
+// BEAVER rows carry no per-row connection info in their stored metadata (that
+// would require re-uploading every example just to attach it) — instead the
+// MySQL connection is fully deterministic from beaverDbId alone, using the
+// exact same per-database scoped-user convention evals/evaluation/beaver-mysql.ts
+// (qwery-core) provisions: username "beaver_<dbId>", one shared password, one
+// shared host/port for the whole local container. Keep these env var names in
+// sync with that file if either changes.
+function mysqlDatasourceFromBeaverDbId(dbId: string): Record<string, unknown> {
+  return {
+    name: dbId,
+    provider: "mysql",
+    driver: "mysql.default",
+    kind: "remote",
+    config: {
+      host: process.env["BEAVER_MYSQL_HOST"] ?? "127.0.0.1",
+      port: Number(process.env["BEAVER_MYSQL_PORT"] ?? 3307),
+      username: `beaver_${dbId}`,
+      password: process.env["BEAVER_MYSQL_SCOPED_PASSWORD"] ?? "beaver-scoped-eval",
+      database: dbId,
+      ssl: false,
+    },
+  };
 }
 
 function duckDbDatasourceFromPath(
@@ -539,14 +568,27 @@ function duckDbDatasourceFromPath(
   };
 }
 
+// Benchmark agents (e.g. text-to-SQL over BIRD) routinely take several
+// minutes per case once schema exploration, retries, and SQL execution are
+// included — a low per-connector timeoutMs (default 30s, see
+// createEvalConnector) would otherwise abort a healthy run. Enforce the same
+// floor the qwery-eval pipeline runner uses so a stored connector's timeout
+// can only raise, never lower, the effective timeout for a benchmark run.
+const DEFAULT_EVAL_CONNECTOR_TIMEOUT_MS = 600_000;
+
 async function executeConnector(
   connector: EvalConnector,
   row: EvalDatasetLike,
 ): Promise<ConnectorExecution> {
   const payload = renderTemplate(connector.config.payloadTemplate, templateContext(row));
+  const timeoutMs = Math.max(
+    connector.config.timeoutMs,
+    DEFAULT_EVAL_CONNECTOR_TIMEOUT_MS,
+  );
 
   let lastError: Error | null = null;
   for (let attempt = 0; attempt <= connector.config.retries; attempt += 1) {
+    const started = Date.now();
     try {
       const response = await fetch(connector.config.url, {
         method: connector.config.method,
@@ -558,7 +600,7 @@ async function executeConnector(
           connector.config.method === "GET"
             ? undefined
             : JSON.stringify(payload),
-        signal: AbortSignal.timeout(connector.config.timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!response.ok) {
         throw new Error(
@@ -575,7 +617,18 @@ async function executeConnector(
         selectedOutput: output,
       };
     } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
+      // DOMException (thrown by AbortSignal.timeout) doesn't reliably satisfy
+      // `instanceof Error` across runtimes, so check `.name` on the raw value.
+      const errorName = (error as { name?: unknown } | null)?.name;
+      const elapsedMs = Date.now() - started;
+      lastError =
+        errorName === "TimeoutError" || errorName === "AbortError"
+          ? new Error(
+              `Connector request timed out after ${timeoutMs}ms (${connector.config.method} ${connector.config.url}, elapsed ${elapsedMs}ms). Increase the connector's timeoutMs if the agent finishes successfully after this.`,
+            )
+          : error instanceof Error
+            ? error
+            : new Error(String(error));
       if (attempt < connector.config.retries) {
         await delay(Math.pow(2, attempt) * 100);
       }
@@ -734,6 +787,17 @@ export async function runEvalSuite(
   const baseUrl =
     config.baseUrl ?? process.env.EVAL_BASE_URL ?? "http://localhost:4097";
   const client = new EvalClient(baseUrl);
+
+  // Set by the backend when replaying this exact command to rerun specific
+  // cases (see RerunEvaluationCasesUseCase) — scope to just those example
+  // ids and target the existing run instead of starting a new one. Absent
+  // for every normal invocation, so behavior is unchanged when not rerunning.
+  const scopedCaseIds = process.env['EVAL_CASE_IDS']
+    ?.split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const targetRunId = process.env['EVAL_RUN_ID']?.trim() || undefined;
+
   const dataset = await normalizeDataset(config, client, baseUrl);
   const resolved = resolveConfig(config);
   const storedConnector = await client.getConnectorByName(
@@ -765,7 +829,7 @@ export async function runEvalSuite(
       config.benchmark ? { benchmarkId: config.benchmark } : undefined,
     ));
 
-  const exampleIds =
+  const allExampleIds =
     dataset.reuseExampleIds ??
     (await client.uploadExamples(
       datasetId,
@@ -780,25 +844,44 @@ export async function runEvalSuite(
       })),
     ));
 
-  const runId = config.benchmark
-    ? await client.startBenchmarkRun({
-        datasetId,
-        agentVersion: config.agent.version ?? connector.name,
-        agentUrl: config.agent.connector,
-        metrics: resolved.legacyMetrics,
-        benchmarkMeta: benchmarkMeta(config, dataset.name)!,
-      })
-    : await client.startRun({
-        datasetId,
-        agentVersion: config.agent.version ?? connector.name,
-        agentUrl: config.agent.connector,
-        metrics: resolved.legacyMetrics,
-      });
+  const scopedIndexes =
+    scopedCaseIds && scopedCaseIds.length > 0
+      ? allExampleIds
+          .map((id, index) => ({ id, index }))
+          .filter((entry) => scopedCaseIds.includes(entry.id))
+          .map((entry) => entry.index)
+      : allExampleIds.map((_, index) => index);
+  if (scopedCaseIds && scopedCaseIds.length > 0 && scopedIndexes.length === 0) {
+    throw new Error(
+      `[evalSuite.run] EVAL_CASE_IDS matched none of this run's examples: ${scopedCaseIds.join(', ')}`,
+    );
+  }
+  const exampleIds = scopedIndexes.map((index) => allExampleIds[index]!);
+  const rows = scopedIndexes.map((index) => dataset.rows[index]!);
+
+  const runId = targetRunId
+    ? targetRunId
+    : config.benchmark
+      ? await client.startBenchmarkRun({
+          datasetId,
+          agentVersion: config.agent.version ?? connector.name,
+          agentUrl: config.agent.connector,
+          metrics: resolved.legacyMetrics,
+          benchmarkMeta: benchmarkMeta(config, dataset.name)!,
+          ...(config.sourceCommand ? { sourceCommand: config.sourceCommand } : {}),
+        })
+      : await client.startRun({
+          datasetId,
+          agentVersion: config.agent.version ?? connector.name,
+          agentUrl: config.agent.connector,
+          metrics: resolved.legacyMetrics,
+          ...(config.sourceCommand ? { sourceCommand: config.sourceCommand } : {}),
+        });
 
   const results: EvalSuiteRunCaseResult[] = [];
   let completed = 0;
-  renderProgress(completed, dataset.rows.length, "evaluating cases");
-  for (const [index, row] of dataset.rows.entries()) {
+  renderProgress(completed, rows.length, "evaluating cases");
+  for (const [index, row] of rows.entries()) {
     const startedAt = Date.now();
     let output: InlineOutput;
     try {
@@ -827,33 +910,55 @@ export async function runEvalSuite(
       };
     }
 
-    const inline = await client.executeInline(runId, [output]);
-    const result = inline.results[0];
-    if (result) {
-      const metrics: MetricScore[] = result.metrics.map((metric) => ({
-        ...metric,
-        name:
-          metric.name ??
-          (metric as unknown as { metric?: string }).metric ??
-          "(unknown)",
-      }));
+    // A single case failing to score (network blip, backend scoring error,
+    // a slow SQL comparison on a large benchmark database, ...) must not
+    // abort the whole suite — record it as a failed case and keep going.
+    try {
+      const inline = await client.executeInline(runId, [output]);
+      const result = inline.results[0];
+      if (result) {
+        const metrics: MetricScore[] = result.metrics.map((metric) => ({
+          ...metric,
+          name:
+            metric.name ??
+            (metric as unknown as { metric?: string }).metric ??
+            "(unknown)",
+        }));
+        results.push({
+          id: row.id ?? `case-${index + 1}`,
+          input: row.input,
+          generatedOutput: result.generatedOutput,
+          groundTruth: result.groundTruth,
+          metrics,
+          score: result.score,
+          passed: result.passed,
+          artifacts: result.artifacts,
+          ...(output.durationMs
+            ? { durationMs: output.durationMs }
+            : {}),
+          ...(result.actualTools ? { actualTools: result.actualTools } : {}),
+        });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.log("");
+      console.log(
+        red(`  case ${index + 1}/${rows.length} failed to score: ${message}`),
+      );
       results.push({
         id: row.id ?? `case-${index + 1}`,
         input: row.input,
-        generatedOutput: result.generatedOutput,
-        groundTruth: result.groundTruth,
-        metrics,
-        score: result.score,
-        passed: result.passed,
-        artifacts: result.artifacts,
-        ...(output.durationMs
-          ? { durationMs: output.durationMs }
-          : {}),
-        ...(result.actualTools ? { actualTools: result.actualTools } : {}),
+        generatedOutput: output.generatedOutput,
+        groundTruth: row.groundTruth ?? row.goldenOutput ?? "",
+        metrics: [],
+        score: 0,
+        passed: false,
+        error: message,
+        ...(output.durationMs ? { durationMs: output.durationMs } : {}),
       });
     }
     completed += 1;
-    renderProgress(completed, dataset.rows.length, "evaluating cases");
+    renderProgress(completed, rows.length, "evaluating cases");
   }
 
   if (config.showCaseDetails) {

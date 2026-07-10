@@ -9,6 +9,7 @@ import type {
   MetricScore,
 } from './types';
 import { extractSqlFromText } from './sql-extract';
+import { inferSourceCommand } from './infer-source-command';
 
 // ─── Colour helpers (ANSI, graceful fallback) ─────────────────────────────────
 
@@ -467,7 +468,8 @@ export async function evalSuite(
     agentVersion = process.env['AGENT_VERSION'] ?? '1.0.0',
     benchmarkMeta,
     metrics = { overall: ['string_similarity'] },
-    cases,
+    cases: allCases,
+    sourceCommand,
   } = options;
 
   const maxCaseConcurrency = parseConcurrency(
@@ -475,6 +477,25 @@ export async function evalSuite(
     process.env['EVAL_CASE_CONCURRENCY'],
     1,
   );
+
+  // Set by the backend when replaying this exact command to rerun specific
+  // cases (see RerunEvaluationCasesUseCase) — scope to just those case ids
+  // and target the existing run instead of starting a new one. Absent for
+  // every normal invocation, so behavior is unchanged when not rerunning.
+  const scopedCaseIds = process.env['EVAL_CASE_IDS']
+    ?.split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const cases =
+    scopedCaseIds && scopedCaseIds.length > 0
+      ? allCases.filter((c) => scopedCaseIds.includes(c.id))
+      : allCases;
+  if (scopedCaseIds && scopedCaseIds.length > 0 && cases.length === 0) {
+    throw new Error(
+      `[evalSuite] EVAL_CASE_IDS matched none of this suite's cases: ${scopedCaseIds.join(', ')}`,
+    );
+  }
+  const targetRunId = process.env['EVAL_RUN_ID']?.trim() || undefined;
 
   const client = new EvalClient(baseUrl);
 
@@ -503,20 +524,34 @@ export async function evalSuite(
     })),
   );
 
-  // 3 — Start an evaluation run
+  // 3 — Start an evaluation run, or target an existing one for a scoped rerun
   const effectiveBenchmarkMeta = buildExperimentBenchmarkMeta(
     suiteName,
     benchmarkMeta,
   );
-  const runId = effectiveBenchmarkMeta
-    ? await client.startBenchmarkRun({
-        datasetId,
-        agentVersion,
-        metrics,
-        benchmarkMeta: effectiveBenchmarkMeta,
-      })
-    : await client.startRun({ datasetId, agentVersion, metrics });
-  console.log(dim(`  Run ${runId} started`));
+  const runId = targetRunId
+    ? targetRunId
+    : effectiveBenchmarkMeta
+      ? await client.startBenchmarkRun({
+          datasetId,
+          agentVersion,
+          metrics,
+          benchmarkMeta: effectiveBenchmarkMeta,
+          ...(sourceCommand ? { sourceCommand } : {}),
+        })
+      : await client.startRun({
+          datasetId,
+          agentVersion,
+          metrics,
+          ...(sourceCommand ? { sourceCommand } : {}),
+        });
+  console.log(
+    dim(
+      targetRunId
+        ? `  Rerunning ${cases.length} case(s) into existing run ${runId}`
+        : `  Run ${runId} started`,
+    ),
+  );
   console.log('');
 
   // 4 — Run all agent functions concurrently, capturing latency per case

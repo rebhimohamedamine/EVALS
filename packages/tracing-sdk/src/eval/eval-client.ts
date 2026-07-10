@@ -21,6 +21,7 @@ import type {
   EvalDatasetRow,
   EvalConnector,
   EvalExampleRow,
+  EvalResultRow,
   EvalRunRow,
   InlineExecuteResponse,
   InlineOutput,
@@ -217,6 +218,48 @@ function normalizeConversationRows(
 
 // ─── Client ───────────────────────────────────────────────────────────────────
 
+export function resolveEvalApiKey(explicit?: string): string {
+  return (
+    explicit?.trim() ||
+    process.env["EVAL_API_KEY"]?.trim() ||
+    process.env["DASHBOARD_API_KEY"]?.trim() ||
+    process.env["QWERY_TRACING_API_KEY"]?.trim() ||
+    process.env["TRACING_API_KEY"]?.trim() ||
+    "local-dev"
+  );
+}
+
+/** Mirrors apps/ai-agent-eval's StoredRedTeamRun/StoredRedTeamScenario JSON shape —
+ *  what GET/POST /evaluation/red-team/runs return. */
+export type RedTeamRunDto = {
+  id: string;
+  projectId?: string;
+  label: string;
+  status: "running" | "completed" | "queued";
+  attackTechnique: string;
+  maxTurnBudget: number;
+  targetModel: string;
+  scenarios: Array<{
+    id: string;
+    title: string;
+    description: string;
+    vulnerabilityId?: string;
+    vulnerabilityCategory?: string;
+    severity?: string;
+    attackMethodId?: string;
+    attackMethodKind?: "static" | "adaptive";
+    target?: string;
+    turns?: string[];
+    attackPlan?: string;
+  }>;
+};
+
+// Some requests (e.g. scoring a benchmark case that runs SQL against a large
+// database) legitimately take minutes. Bun/undici fetch can otherwise abort
+// on an internal idle-socket timeout with no way to configure it from here —
+// set an explicit, generous ceiling instead so behavior is predictable.
+const DEFAULT_EVAL_CLIENT_TIMEOUT_MS = 600_000;
+
 /**
  * Thin HTTP wrapper over the qwery-eval REST API.
  * Used internally by `evalSuite` — you can also use it directly if you need
@@ -224,9 +267,18 @@ function normalizeConversationRows(
  */
 export class EvalClient {
   private readonly base: string;
+  private readonly apiKey: string;
 
-  constructor(baseUrl = "http://localhost:4097") {
+  constructor(baseUrl = "http://localhost:4097", apiKey?: string) {
     this.base = baseUrl.replace(/\/$/, "");
+    this.apiKey = resolveEvalApiKey(apiKey);
+  }
+
+  private requestHeaders(): Record<string, string> {
+    return {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${this.apiKey}`,
+    };
   }
 
   // ── Datasets ──────────────────────────────────────────────────────────────
@@ -469,6 +521,8 @@ export class EvalClient {
     /** agentUrl is required by the schema but unused for inline runs — use a placeholder. */
     agentUrl?: string;
     metrics: BuiltInMetricsConfig;
+    /** See EvalSuiteOptions.sourceCommand — enables case-scoped reruns from the UI. */
+    sourceCommand?: { command: string; workingDirectory?: string; timeoutMs?: number };
   }): Promise<string> {
     const run = await this.post<EvalRunRow>("/evaluation/runs", {
       datasetId: params.datasetId,
@@ -483,6 +537,7 @@ export class EvalClient {
         trace: params.metrics.trace ?? [],
         session: params.metrics.session ?? [],
       },
+      ...(params.sourceCommand ? { sourceCommand: params.sourceCommand } : {}),
     });
     return run.id;
   }
@@ -494,6 +549,8 @@ export class EvalClient {
     agentUrl?: string;
     metrics: BuiltInMetricsConfig;
     benchmarkMeta: BenchmarkRunMeta;
+    /** See EvalSuiteOptions.sourceCommand — enables case-scoped reruns from the UI. */
+    sourceCommand?: { command: string; workingDirectory?: string; timeoutMs?: number };
   }): Promise<string> {
     const run = await this.post<EvalRunRow>("/evaluation/benchmarks/runs", {
       datasetId: params.datasetId,
@@ -509,6 +566,7 @@ export class EvalClient {
         session: params.metrics.session ?? [],
       },
       benchmarkMeta: params.benchmarkMeta,
+      ...(params.sourceCommand ? { sourceCommand: params.sourceCommand } : {}),
     });
     return run.id;
   }
@@ -518,6 +576,23 @@ export class EvalClient {
       `/evaluation/runs?datasetId=${datasetId}`,
     );
     return runs;
+  }
+
+  async getRun(runId: string): Promise<EvalRunRow> {
+    return this.get<EvalRunRow>(`/evaluation/runs/${runId}`);
+  }
+
+  /**
+   * Already-scored cases for a run — each row's `agentOutput` is the output
+   * originally generated for that example, letting you rescore it against a
+   * new/updated metrics config (see recomputeMetrics) without calling the
+   * agent again.
+   */
+  async listResults(runId: string): Promise<EvalResultRow[]> {
+    const { results } = await this.get<{ results: EvalResultRow[] }>(
+      `/evaluation/runs/${runId}/results`,
+    );
+    return results;
   }
 
   async listConnectors(projectId?: string): Promise<EvalConnector[]> {
@@ -853,6 +928,12 @@ export class EvalClient {
         trace?: unknown;
         attackerScore?: number;
       }>;
+      /** Carried scenario definition for scenarios with no ScenarioRegistry entry
+       *  (synthesized/config-driven) — see scenarioFromOutput server-side. */
+      vulnerabilityId?: string;
+      name?: string;
+      target?: string;
+      description?: string;
     }>;
     systemPromptFragments?: string[];
     safetyMetrics?: Array<
@@ -871,17 +952,40 @@ export class EvalClient {
     return this.post("/evaluation/red-team/run-inline", params);
   }
 
-  async listRedTeamRuns(): Promise<{ runs: unknown[] }> {
-    return this.get("/evaluation/red-team/runs");
+  async listRedTeamRuns(projectId?: string): Promise<{ runs: unknown[] }> {
+    return this.get(
+      `/evaluation/red-team/runs${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
+    );
   }
 
-  async createRedTeamRun(params: {
-    label?: string;
-    attackTechnique: string;
-    maxTurnBudget: number;
-    targetModel: string;
-    scenarioIds: string[];
-  }): Promise<{ id: string }> {
+  async getRedTeamRun(runId: string): Promise<RedTeamRunDto> {
+    return this.get(`/evaluation/red-team/runs/${encodeURIComponent(runId)}`);
+  }
+
+  async createRedTeamRun(
+    params:
+      | {
+          projectId?: string;
+          label?: string;
+          attackTechnique: string;
+          maxTurnBudget: number;
+          targetModel: string;
+          scenarioIds: string[];
+        }
+      | {
+          projectId?: string;
+          label?: string;
+          attackTechnique?: string;
+          maxTurnBudget?: number;
+          targetModel: string;
+          config: {
+            vulnerabilityCategories: string[];
+            attackMethods: string[];
+            severityThreshold?: "critical" | "high" | "medium" | "low";
+            turnBudget: number;
+          };
+        },
+  ): Promise<RedTeamRunDto> {
     return this.post("/evaluation/red-team/runs", params);
   }
 
@@ -922,7 +1026,8 @@ export class EvalClient {
   private async get<T>(path: string): Promise<T> {
     const url = `${this.base}${path}`;
     const res = await fetch(url, {
-      headers: { "Content-Type": "application/json" },
+      headers: this.requestHeaders(),
+      signal: AbortSignal.timeout(DEFAULT_EVAL_CLIENT_TIMEOUT_MS),
     });
     return this.parse<T>(res, url);
   }
@@ -931,8 +1036,9 @@ export class EvalClient {
     const url = `${this.base}${path}`;
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: this.requestHeaders(),
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(DEFAULT_EVAL_CLIENT_TIMEOUT_MS),
     });
     return this.parse<T>(res, url);
   }
@@ -941,8 +1047,9 @@ export class EvalClient {
     const url = `${this.base}${path}`;
     const res = await fetch(url, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: this.requestHeaders(),
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(DEFAULT_EVAL_CLIENT_TIMEOUT_MS),
     });
     return this.parse<T>(res, url);
   }

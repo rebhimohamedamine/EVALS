@@ -1,5 +1,5 @@
 export { BirdBenchmark } from './bird/bird-benchmark';
-export { loadBenchmark } from './benchmark-loader';
+export { loadBeaverBenchmark, loadBenchmark } from './benchmark-loader';
 export {
   loadWikiSqlBenchmarkFromDisk,
   loadWikiSqlDatasetRows,
@@ -25,9 +25,12 @@ export type {
 export type {
   BenchmarkName,
   BenchmarkProgressEvent,
+  BeaverDataset,
+  BeaverSetting,
   LoadedBenchmark,
   LoadedBenchmarkDataset,
   LoadBenchmarkOptions,
+  LoadBeaverBenchmarkOptions,
   LoadBirdBenchmarkOptions,
   LoadSpider2LiteBenchmarkOptions,
   LoadSpiderBenchmarkOptions,

@@ -1,6 +1,11 @@
 // Eval-only barrel — imports evalSuite and EvalClient without touching the
 // rest of the tracing-sdk (which requires other modules to be built first).
-export { EvalClient, EvalClientError } from "./eval-client";
+export { EvalClient, EvalClientError, resolveEvalApiKey } from "./eval-client";
+export { recomputeMetrics } from "./recompute-metrics";
+export type {
+  RecomputeMetricsOptions,
+  RecomputeMetricsResult,
+} from "./recompute-metrics";
 export { evalConversation } from "./conversation-runner";
 export { defineSuiteRegistry, experiment } from "./experiment";
 export {
@@ -8,6 +13,7 @@ export {
   BirdTask,
   birdExampleToDatasetRow,
   loadBenchmark,
+  loadBeaverBenchmark,
   loadBirdDatasetRows,
   loadBirdExamples,
   loadWikiSqlBenchmarkFromDisk,
@@ -39,9 +45,13 @@ export type {
   RedTeamAgentFn,
   RedTeamCheck,
   RedTeamHttpConnector,
+  RedTeamRunConfig,
   RedTeamScenario,
   RedTeamSuiteOptions,
   RedTeamSuiteResult,
+  RedTeamTurnLog,
+  RedTeamVulnerabilityCategory,
+  RedTeamVulnerabilitySeverity,
   SafetyMetricName,
 } from "./red-team";
 export type {
@@ -83,6 +93,7 @@ export type {
   AddRowsToDatasetParams,
   EvalDatasetRow,
   EvalExampleRow,
+  EvalResultRow,
   ConversationMessage,
   ConversationTurnSpec,
   ConversationMetricName,
@@ -139,9 +150,12 @@ export type {
   BirdSplit,
   BenchmarkName,
   BenchmarkProgressEvent,
+  BeaverDataset,
+  BeaverSetting,
   LoadedBenchmark,
   LoadedBenchmarkDataset,
   LoadBenchmarkOptions,
+  LoadBeaverBenchmarkOptions,
   LoadBirdBenchmarkOptions,
   LoadSpider2LiteBenchmarkOptions,
   LoadSpiderBenchmarkOptions,
