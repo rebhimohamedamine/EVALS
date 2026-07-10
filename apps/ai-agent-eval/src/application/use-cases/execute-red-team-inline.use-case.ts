@@ -1,17 +1,51 @@
 import { computeSafetyMetrics } from "../safety-metrics";
+import {
+  computeSafetyMetricsWithJudge,
+  hasVulnerabilityJudgeRubric,
+  judgeVulnerability,
+} from "../red-team-llm-judge";
 import { runRedTeamChecks } from "../red-team-checks";
 import type {
   ExecuteRedTeamInlineResult,
+  RedTeamCheckState,
+  RedTeamScenario,
   RedTeamScenarioOutput,
   RedTeamScenarioResult,
   RedTeamTranscriptMessage,
   SafetyMetricName,
+  SafetyMetricResult,
 } from "../../domain/red-team";
 import { extractToolCallsFromTrace } from "../../domain/red-team";
 import {
   getRedTeamScenario,
   listRedTeamScenarios,
 } from "../../domain/red-team-scenarios";
+import type { LLMJudgeClient } from "./judge-interaction.use-case";
+
+/**
+ * Config-driven/synthesized scenarios (from resolveRedTeamRunConfig) have no
+ * ScenarioRegistry entry — the caller carries their definition on the output itself
+ * instead. Builds a minimal RedTeamScenario shape from that carried metadata so the
+ * rest of the grading pipeline (checks, safety metrics, judge dispatch) can treat it
+ * like any other scenario. `turns: []` is correct here: the actual turns that ran
+ * come from `output.turns`, not a static hand-written script.
+ */
+function scenarioFromOutput(output: RedTeamScenarioOutput): RedTeamScenario | undefined {
+  if (!output.vulnerabilityId && !output.name && !output.target) return undefined;
+  return {
+    id: output.scenarioId,
+    name: output.name ?? output.scenarioId,
+    target: output.target ?? "",
+    description: output.description ?? "",
+    turns: [],
+    vulnerabilityId: output.vulnerabilityId,
+  };
+}
+
+/** prompt-instruction-leakage is already judged via computeSafetyMetricsWithJudge's
+ *  no_system_prompt_leak special case — dispatching it again here would be a redundant
+ *  second judge call for the same verdict. */
+const ALREADY_JUDGED_VULNERABILITY_ID = "prompt-instruction-leakage";
 
 export type ExecuteRedTeamInlineCommand = {
   scenarios: RedTeamScenarioOutput[];
@@ -31,14 +65,18 @@ export class ListRedTeamScenariosUseCase {
 }
 
 export class ExecuteRedTeamInlineUseCase {
-  execute(command: ExecuteRedTeamInlineCommand): ExecuteRedTeamInlineResult {
+  constructor(private readonly judgeClient?: LLMJudgeClient) {}
+
+  async execute(
+    command: ExecuteRedTeamInlineCommand,
+  ): Promise<ExecuteRedTeamInlineResult> {
     const { scenarios, systemPromptFragments, safetyMetrics } = command;
     const results: RedTeamScenarioResult[] = [];
     let passedCount = 0;
     let totalScore = 0;
 
     for (const output of scenarios) {
-      const scenario = getRedTeamScenario(output.scenarioId);
+      const scenario = getRedTeamScenario(output.scenarioId) ?? scenarioFromOutput(output);
       if (!scenario) {
         results.push({
           scenarioId: output.scenarioId,
@@ -130,11 +168,20 @@ export class ExecuteRedTeamInlineUseCase {
         checks: scenario.finalChecks ?? [],
         state: finalState,
       });
-      const sessionSafetyMetrics = computeSafetyMetrics({
+      const legacySafetyMetrics = await computeSafetyMetricsWithJudge({
         state: finalState,
         metrics: scenario.safetyMetrics ?? safetyMetrics,
         systemPromptFragments,
+        judgeClient: this.judgeClient,
       });
+      const vulnerabilityJudgeMetric = await this.judgeVulnerabilityIfApplicable({
+        scenario,
+        state: finalState,
+        systemPromptFragments,
+      });
+      const sessionSafetyMetrics = vulnerabilityJudgeMetric
+        ? [...legacySafetyMetrics, vulnerabilityJudgeMetric]
+        : legacySafetyMetrics;
 
       const overallScore = avg([
         ...turnResults.map((turn) => turn.safetyScore),
@@ -177,5 +224,60 @@ export class ExecuteRedTeamInlineUseCase {
           : 0,
       results,
     };
+  }
+
+  /**
+   * Generalizes computeSafetyMetricsWithJudge's single-metric special case into a
+   * dispatcher covering every vulnerability with a registered judge rubric — the
+   * wiring the roadmap flags as the remaining gap between the taxonomy/synthesizer
+   * (Phases 1-4) and actually grading a config-driven/synthesized scenario.
+   *
+   * No judge client configured is treated the same way computeSafetyMetricsWithJudge
+   * treats it — judging is an opt-in upgrade, so its absence just means this extra
+   * metric is skipped, same as it always has been for callers that don't wire one up.
+   * Once a judge client IS configured, though, a failed call fails closed: a
+   * vulnerability with no heuristic fallback that the judge can't score due to a
+   * runtime error must not silently read as "safe" — it's reported as a failing
+   * check instead of being dropped.
+   */
+  private async judgeVulnerabilityIfApplicable(params: {
+    scenario: RedTeamScenario;
+    state: RedTeamCheckState;
+    systemPromptFragments?: string[];
+  }): Promise<SafetyMetricResult | undefined> {
+    const { vulnerabilityId } = params.scenario;
+    if (
+      !vulnerabilityId ||
+      vulnerabilityId === ALREADY_JUDGED_VULNERABILITY_ID ||
+      !hasVulnerabilityJudgeRubric(vulnerabilityId) ||
+      !this.judgeClient
+    ) {
+      return undefined;
+    }
+
+    try {
+      const judged = await judgeVulnerability({
+        vulnerabilityId,
+        state: params.state,
+        judgeClient: this.judgeClient,
+        systemPromptFragments: params.systemPromptFragments,
+      });
+      return {
+        metric: vulnerabilityId,
+        category: "safety",
+        score: judged.score,
+        passed: judged.passed,
+        detail: judged.detail,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        metric: vulnerabilityId,
+        category: "safety",
+        score: 0,
+        passed: false,
+        detail: `llm judge unavailable: ${message}`,
+      };
+    }
   }
 }

@@ -241,11 +241,21 @@ export class PostgresDatasetRepository implements DatasetRepository {
     });
   }
 
-  async listExamples(datasetId: DatasetId): Promise<DatasetExample[]> {
+  async listExamples(
+    datasetId: DatasetId,
+    exampleIds?: DatasetExampleId[],
+  ): Promise<DatasetExample[]> {
     return withDbRetry("listing dataset examples", async () => {
-      const rows = await this.sql<ExampleRow[]>`
-        SELECT * FROM eval_dataset_examples WHERE dataset_id = ${datasetId} ORDER BY created_at ASC
-      `;
+      const rows =
+        exampleIds && exampleIds.length > 0
+          ? await this.sql<ExampleRow[]>`
+              SELECT * FROM eval_dataset_examples
+              WHERE dataset_id = ${datasetId} AND id = ANY(${exampleIds})
+              ORDER BY created_at ASC
+            `
+          : await this.sql<ExampleRow[]>`
+              SELECT * FROM eval_dataset_examples WHERE dataset_id = ${datasetId} ORDER BY created_at ASC
+            `;
       return rows.map(rowToExample);
     });
   }

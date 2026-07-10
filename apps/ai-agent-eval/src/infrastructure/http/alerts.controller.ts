@@ -7,10 +7,13 @@ import type {
   AlertRule,
 } from "../../domain/alert-rule";
 import { AlertRuleStore } from "../persistence/alert-rule.store";
+import type { AlertHistoryStore } from "../persistence/alert-history.store";
 import type {
   ObservabilityMetricPayload,
   ObservabilityMetricStore,
 } from "../persistence/observability-metric.store";
+import type { AuthVariables } from "./auth.middleware";
+import { requireProjectAccess } from "./project-auth";
 
 const levelSchema = z.enum(["span", "trace", "session"]);
 const aggregationSchema = z.enum([
@@ -38,6 +41,16 @@ const createRuleSchema = z.object({
   severity: z.enum(["info", "warning", "critical"]).default("warning"),
   windowMinutes: z.number().int().min(1).max(43_200),
   enabled: z.boolean().default(true),
+  triggerType: z
+    .enum([
+      "metric.threshold",
+      "eval.score.below",
+      "error.rate.above",
+      "red_team.fail",
+    ])
+    .default("metric.threshold"),
+  webhookUrl: z.string().url().optional(),
+  scoreThreshold: z.number().finite().optional(),
   conditions: z.array(conditionSchema).min(1),
 });
 
@@ -105,14 +118,16 @@ function metricOption(
 export function createAlertRoutes(
   metricStore: ObservabilityMetricStore,
   ruleStore = new AlertRuleStore(),
+  historyStore?: AlertHistoryStore,
 ) {
-  const app = new Hono();
+  const app = new Hono<{ Variables: AuthVariables }>();
 
   app.get("/metrics", async (c) => {
     const projectId = c.req.query("projectId");
     if (!projectId) {
       return c.json({ error: "projectId is required." }, 400);
     }
+    requireProjectAccess(c, projectId);
 
     const levels: AlertMetricLevel[] = ["span", "trace", "session"];
     const saved = await Promise.all(
@@ -149,6 +164,7 @@ export function createAlertRoutes(
     if (!projectId) {
       return c.json({ error: "projectId is required." }, 400);
     }
+    requireProjectAccess(c, projectId);
     return c.json({ rules: await ruleStore.list(projectId, streamId) });
   });
 
@@ -157,6 +173,7 @@ export function createAlertRoutes(
     zValidator("json", createRuleSchema),
     async (c) => {
       const input = c.req.valid("json");
+      requireProjectAccess(c, input.projectId);
       const now = new Date().toISOString();
       const rule: AlertRule = {
         ...input,
@@ -177,22 +194,43 @@ export function createAlertRoutes(
     zValidator("json", updateRuleSchema),
     async (c) => {
       const input = c.req.valid("json");
-      const rule = await ruleStore.update(c.req.param("id"), {
+      const existing = await ruleStore.findById(c.req.param("id"));
+      if (!existing) return c.json({ error: "Alert rule not found." }, 404);
+      requireProjectAccess(c, existing.projectId);
+      const rule = await ruleStore.update(existing.id, {
         ...input,
         conditions: input.conditions?.map((condition) => ({
           ...condition,
           id: condition.id ?? crypto.randomUUID(),
         })),
       });
-      if (!rule) return c.json({ error: "Alert rule not found." }, 404);
       return c.json({ rule });
     },
   );
 
   app.delete("/rules/:id", async (c) => {
-    const deleted = await ruleStore.delete(c.req.param("id"));
+    const existing = await ruleStore.findById(c.req.param("id"));
+    if (!existing) return c.json({ error: "Alert rule not found." }, 404);
+    requireProjectAccess(c, existing.projectId);
+    const deleted = await ruleStore.delete(existing.id);
     if (!deleted) return c.json({ error: "Alert rule not found." }, 404);
     return c.json({ deleted: true });
+  });
+
+  app.get("/history", async (c) => {
+    if (!historyStore) {
+      return c.json({ error: "Alert history store is not configured." }, 503);
+    }
+    const projectId = c.req.query("projectId");
+    if (!projectId) return c.json({ error: "projectId is required." }, 400);
+    requireProjectAccess(c, projectId);
+    const limit = Number(c.req.query("limit") ?? "50");
+    return c.json({
+      history: await historyStore.list(
+        projectId,
+        Number.isFinite(limit) ? limit : 50,
+      ),
+    });
   });
 
   return app;

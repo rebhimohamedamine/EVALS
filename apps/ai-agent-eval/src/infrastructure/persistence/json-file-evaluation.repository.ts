@@ -30,6 +30,9 @@ function reviveResult(raw: EvaluationResult): EvaluationResult {
     ...raw,
     metadata: raw.metadata ?? {},
     createdAt: new Date(raw.createdAt as unknown as string),
+    ...(raw.updatedAt
+      ? { updatedAt: new Date(raw.updatedAt as unknown as string) }
+      : {}),
   };
 }
 
@@ -64,9 +67,24 @@ export class JsonFileEvaluationRepository implements EvaluationRepository {
     return datasetId ? sorted.filter((r) => r.datasetId === datasetId) : sorted;
   }
 
+  // Upserts by (runId, exampleId) so resubmitting a case's result (e.g.
+  // rerunning one previously failed case) replaces the prior row instead of
+  // accumulating a duplicate — mirrors the Postgres repo's ON CONFLICT.
   async saveResult(result: EvaluationResult): Promise<void> {
     const all = await this.loadResults();
-    all.push(result);
+    const idx = all.findIndex(
+      (r) => r.runId === result.runId && r.exampleId === result.exampleId,
+    );
+    const withUpdatedAt = { ...result, updatedAt: new Date() };
+    if (idx >= 0) {
+      all[idx] = {
+        ...withUpdatedAt,
+        id: all[idx]!.id,
+        createdAt: all[idx]!.createdAt,
+      };
+    } else {
+      all.push(withUpdatedAt);
+    }
     await writeCollection(RESULTS_FILE, all);
   }
 

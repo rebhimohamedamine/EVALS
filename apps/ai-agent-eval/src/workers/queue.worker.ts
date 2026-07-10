@@ -6,6 +6,7 @@ import {
   isPostgresQueueEnabled,
 } from "../infrastructure/queue/queue.client";
 import { JOB_NAMES, type JobName } from "../infrastructure/queue/queue.types";
+import { safeJobPayloadSummary } from "../infrastructure/queue/safe-job-payload";
 import {
   recordPgBossDeadLetter,
   startPgBossWorker,
@@ -72,6 +73,18 @@ async function runPgBossWorkers() {
             });
             throw err;
           }
+        },
+        onComplete: (payload) => {
+          logger.info(
+            { name, payload: safeJobPayloadSummary(payload) },
+            "[queue-worker] Completed job",
+          );
+        },
+        onError: (payload, err) => {
+          logger.warn(
+            { name, payload: safeJobPayloadSummary(payload), err },
+            "[queue-worker] Job failed",
+          );
         },
       }),
     ),

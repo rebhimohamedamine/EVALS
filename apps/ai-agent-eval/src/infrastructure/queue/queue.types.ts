@@ -1,8 +1,12 @@
 export const JOB_NAMES = {
   JUDGE_INTERACTION: "judge.interaction",
   EVAL_RUN_EXECUTE: "eval.run.execute",
+  EVAL_RUN_RERUN_CASES: "eval.run.rerun-cases",
   LLM_JUDGE_METRIC_RUN: "llm-judge.metric-run",
   TRACE_INGEST_OTLP: "trace.ingest.otlp",
+  MONITOR_EVAL: "monitor.eval",
+  METRIC_RETUNE: "metric.retune",
+  METRIC_RECALCULATE: "metric.recalculate",
 } as const;
 
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
@@ -14,6 +18,16 @@ export type JudgeInteractionJobPayload = {
 
 export type EvalRunExecuteJobPayload = {
   runId: string;
+  /** When set, only these dataset example ids are (re)executed — the run's
+   *  overall status still reflects whether *all* dataset examples are scored,
+   *  not just this subset (see hasScoredAllExamples in
+   *  execute-evaluation-inline.use-case.ts, mirrored for this path). */
+  exampleIds?: string[];
+};
+
+export type EvalRunRerunCasesJobPayload = {
+  runId: string;
+  exampleIds: string[];
 };
 
 export type LlmJudgeMetricRunJobPayload = {
@@ -22,16 +36,40 @@ export type LlmJudgeMetricRunJobPayload = {
 };
 
 export type OtlpIngestJobPayload = {
-  apiKey: string;
+  apiKeyId: string;
   projectId?: string;
   request: Record<string, unknown>;
+};
+
+export type MonitorEvalJobPayload = {
+  monitorId: string;
+  traceId: string;
+  apiKeyId: string;
+};
+
+export type MetricRetuneJobPayload = {
+  projectId: string;
+  metricName: string;
+  createdBy?: string;
+};
+
+export type MetricRecalculateJobPayload = {
+  projectId: string;
+  metricName: string;
+  apiKeyId: string;
+  createdBy?: string;
+  versionId?: string;
 };
 
 export type JobPayloadByName = {
   [JOB_NAMES.JUDGE_INTERACTION]: JudgeInteractionJobPayload;
   [JOB_NAMES.EVAL_RUN_EXECUTE]: EvalRunExecuteJobPayload;
+  [JOB_NAMES.EVAL_RUN_RERUN_CASES]: EvalRunRerunCasesJobPayload;
   [JOB_NAMES.LLM_JUDGE_METRIC_RUN]: LlmJudgeMetricRunJobPayload;
   [JOB_NAMES.TRACE_INGEST_OTLP]: OtlpIngestJobPayload;
+  [JOB_NAMES.MONITOR_EVAL]: MonitorEvalJobPayload;
+  [JOB_NAMES.METRIC_RETUNE]: MetricRetuneJobPayload;
+  [JOB_NAMES.METRIC_RECALCULATE]: MetricRecalculateJobPayload;
 };
 
 export type QueueJobRecord = {

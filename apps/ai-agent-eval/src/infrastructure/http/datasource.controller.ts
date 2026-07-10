@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
@@ -6,7 +6,8 @@ import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import type { CreateDatasetUseCase } from "../../application/use-cases/create-dataset.use-case";
-import type { ListDatasetsUseCase } from "../../application/use-cases/list-datasets.use-case";
+import type { GetDatasetUseCase } from "../../application/use-cases/get-dataset.use-case";
+import type { DatasetSummary, ListDatasetsUseCase } from "../../application/use-cases/list-datasets.use-case";
 import type { UploadExamplesUseCase } from "../../application/use-cases/upload-examples.use-case";
 import type { Dataset, DatasetId } from "../../domain/evaluation";
 import { duckdbSiblingPathFromSqlite } from "../duckdb/sqlite-to-duckdb";
@@ -32,6 +33,10 @@ const SPIDER2_LITE_JSONL_URL =
 const SPIDER2_LITE_GOLD_SQL_BASE_URL =
   "https://raw.githubusercontent.com/xlang-ai/Spider2/main/spider2-lite/evaluation_suite/gold/sql";
 const DEFAULT_SPIDER2_LITE_SPLIT = "all";
+const RELBENCH_DATASET = "relbench";
+const DEFAULT_RELBENCH_DATASET = "rel-f1";
+const DEFAULT_RELBENCH_TASK = "driver-position";
+const DEFAULT_RELBENCH_SPLIT = "test";
 const PAGE_SIZE = 100;
 const DEFAULT_BIRD_DATASOURCE_ROOT = resolve(
   dirname(getDataFilePath("benchmark.json")),
@@ -62,12 +67,37 @@ const wikiSqlAggregators = ["", "MAX", "MIN", "COUNT", "SUM", "AVG"] as const;
 const wikiSqlOperators = ["=", ">", "<", "OP"] as const;
 const spiderSplits = ["all", "train", "dev", "test"] as const;
 const spider2LiteSplits = ["all"] as const;
+const relbenchDatasets = [
+  "rel-amazon",
+  "rel-avito",
+  "rel-event",
+  "rel-f1",
+  "rel-hm",
+  "rel-stack",
+  "rel-trial",
+  "rel-salt",
+  "rel-ratebeer",
+  "rel-arxiv",
+  "rel-mimic",
+] as const;
+const relbenchSplits = ["train", "val", "test", "all"] as const;
+
+const BEAVER_DATASET = "beaverbench/beaver-query";
+const BEAVER_TABLE_DATASET = "beaverbench/beaver-table";
+const DEFAULT_BEAVER_DATASET = "dw";
+const DEFAULT_BEAVER_SETTING = 0;
+const beaverDatasets = ["dw", "dw_real", "neutron", "nova"] as const;
+const beaverSettings = [0, 1, 2] as const;
 
 type BirdTask = (typeof birdTasks)[number];
 type BirdDifficulty = (typeof birdDifficulties)[number];
 type WikiSqlSplit = (typeof wikiSqlSplits)[number];
 type SpiderSplit = (typeof spiderSplits)[number];
 type Spider2LiteSplit = (typeof spider2LiteSplits)[number];
+type RelBenchDataset = (typeof relbenchDatasets)[number];
+type RelBenchSplit = (typeof relbenchSplits)[number];
+type BeaverDataset = (typeof beaverDatasets)[number];
+type BeaverSetting = (typeof beaverSettings)[number];
 
 type BenchmarkFilterDefinition = {
   id: string;
@@ -83,6 +113,7 @@ type DatasourceUseCases = {
   createDataset: CreateDatasetUseCase;
   listDatasets: ListDatasetsUseCase;
   uploadExamples: UploadExamplesUseCase;
+  getDataset: GetDatasetUseCase;
 };
 
 type DatasetServerRow = {
@@ -117,6 +148,7 @@ type NlToSqlBenchmarkResponseParams = {
   benchmarkId: string;
   benchmarkTitle: string;
   benchmarkDataset: string;
+  benchmarkFamily?: string;
   split: string;
   dataset: Dataset;
   versionId: string;
@@ -130,6 +162,8 @@ type NlToSqlBenchmarkResponseParams = {
     datasourceRoot?: string | null;
     archivePath?: string | null;
     downloaded?: boolean;
+    databasesRoot?: string | null;
+    databasesAvailable?: number;
   };
 };
 
@@ -138,7 +172,7 @@ function nlToSqlBenchmarkResponse(params: NlToSqlBenchmarkResponseParams) {
     benchmark: {
       id: params.benchmarkId,
       title: params.benchmarkTitle,
-      family: "nl-to-sql",
+      family: params.benchmarkFamily ?? "nl-to-sql",
       dataset: params.benchmarkDataset,
       split: params.split,
     },
@@ -215,6 +249,103 @@ const importSpider2LiteSchema = z.object({
 
 type ImportSpider2LiteCommand = z.infer<typeof importSpider2LiteSchema>;
 
+const importRelBenchSchema = z.object({
+  projectId: z.string().min(1).optional(),
+  datasetName: z.string().min(1).optional(),
+  dataset: z.enum(relbenchDatasets).optional().default(DEFAULT_RELBENCH_DATASET),
+  split: z.enum(relbenchSplits).optional().default(DEFAULT_RELBENCH_SPLIT),
+  task: z.string().min(1).optional(),
+  tasks: z.array(z.string().min(1)).optional(),
+  limit: z.number().int().positive().optional(),
+  dataDir: z.string().min(1).optional(),
+  cacheDir: z.string().min(1).optional(),
+  pythonBin: z.string().min(1).optional(),
+  download: z.boolean().optional().default(true),
+  appendBenchmarkFile: z.boolean().optional(),
+});
+
+type ImportRelBenchCommand = z.infer<typeof importRelBenchSchema>;
+
+const importBeaverSchema = z.object({
+  projectId: z.string().min(1).optional(),
+  datasetName: z.string().min(1).optional(),
+  dataset: z.enum(beaverDatasets).optional().default(DEFAULT_BEAVER_DATASET),
+  datasets: z.array(z.enum(beaverDatasets)).optional(),
+  setting: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional().default(DEFAULT_BEAVER_SETTING),
+  settings: z.array(z.union([z.literal(0), z.literal(1), z.literal(2)])).optional(),
+  sampleSize: z.number().int().positive().optional(),
+  limit: z.number().int().positive().optional(),
+  dataDir: z.string().min(1).optional(),
+  cacheDir: z.string().min(1).optional(),
+  pythonBin: z.string().min(1).optional(),
+  download: z.boolean().optional().default(true),
+  // The underlying database content (anonymized MySQL dumps) lives in a
+  // separate ~262MB gated archive alongside the question/schema metadata.
+  // Downloaded by default so SQL can actually be executed and graded, not
+  // just read; opt out for quick metadata-only imports.
+  includeDatabases: z.boolean().optional().default(true),
+  forceDatabases: z.boolean().optional().default(false),
+  appendBenchmarkFile: z.boolean().optional(),
+  // Re-upload examples and rewrite task files even if this dataset/version
+  // was already imported. Off by default: re-importing the same
+  // datasets+setting combo is otherwise a no-op that reuses existing rows,
+  // since every example upload used to be a blind, unbounded append.
+  forceReimport: z.boolean().optional().default(false),
+});
+
+type ImportBeaverCommand = z.infer<typeof importBeaverSchema>;
+
+type BeaverRawExample = {
+  question?: unknown;
+  sql?: unknown;
+  query?: unknown;
+  db_id?: unknown;
+  db_source?: unknown;
+  dataset?: unknown;
+  question_id?: unknown;
+  tables?: unknown;
+  join_keys?: unknown;
+  column_mapping?: unknown;
+  domain_knowledge?: unknown;
+  subquery_decomposition?: unknown;
+};
+
+type BeaverExportFile = {
+  dev?: unknown;
+  devTables?: unknown;
+  devSampled?: unknown;
+  databaseIds?: string[];
+  missingDatabaseIds?: string[];
+};
+
+type BeaverExportDataset = {
+  name: string;
+  rowCount?: number;
+  tableCount?: number;
+  files?: BeaverExportFile;
+};
+
+type BeaverDatabaseManifestEntry = {
+  format?: string;
+  files: string[];
+  tables?: string[];
+  sizeBytes?: number;
+};
+
+type BeaverDatabases = {
+  dir: string;
+  manifest: string;
+  count: number;
+  databases: Record<string, BeaverDatabaseManifestEntry>;
+};
+
+type BeaverExport = {
+  datasets: BeaverExportDataset[];
+  outputDir: string;
+  cacheDir?: string | null;
+  databases?: BeaverDatabases;
+};
+
 type WikiSqlRawExample = {
   phase?: unknown;
   question?: unknown;
@@ -267,6 +398,47 @@ type Spider2LiteRawExample = {
   query?: unknown;
   external_knowledge?: unknown;
   temporal?: unknown;
+};
+
+type RelBenchExportTask = {
+  name: string;
+  type?: unknown;
+  entityTable?: unknown;
+  targetColumn?: unknown;
+  timeColumn?: unknown;
+  evalMetric?: unknown;
+  splits?: Array<{
+    name?: unknown;
+    path?: unknown;
+    rowCount?: unknown;
+    columns?: unknown;
+  }>;
+  examples?: Array<{
+    caseId?: unknown;
+    input?: unknown;
+    groundTruth?: unknown;
+    split?: unknown;
+    rowIndex?: unknown;
+    row?: unknown;
+  }>;
+};
+
+type RelBenchExport = {
+  dataset: string;
+  outputDir: string;
+  cacheDir?: string | null;
+  availableTasks?: string[];
+  datasource?: {
+    root?: unknown;
+    tablesDir?: unknown;
+    tables?: Array<{
+      name?: unknown;
+      path?: unknown;
+      rowCount?: unknown;
+      columns?: unknown;
+    }>;
+  };
+  tasks: RelBenchExportTask[];
 };
 
 type BenchmarkProgressEvent = {
@@ -1484,23 +1656,532 @@ async function loadSpider2LiteRows(params: {
   };
 }
 
+function defaultRelBenchRoot(): string {
+  return resolve(dirname(getDataFilePath("benchmark.json")), "relbench");
+}
+
+function resolveRelBenchDataDir(command: ImportRelBenchCommand): string {
+  return resolve(command.dataDir ?? process.env["RELBENCH_QWERY_DATA_DIR"] ?? defaultRelBenchRoot());
+}
+
+function relBenchExporterPath(): string {
+  const candidates = [
+    resolve(process.cwd(), "apps", "ai-agent-eval", "src", "scripts", "export-relbench.py"),
+    resolve(process.cwd(), "src", "scripts", "export-relbench.py"),
+  ];
+  return candidates.find((path) => existsSync(path)) ?? candidates[0];
+}
+
+async function runRelBenchExporter(command: ImportRelBenchCommand): Promise<RelBenchExport> {
+  const dataset = command.dataset ?? DEFAULT_RELBENCH_DATASET;
+  const tasks = command.tasks ?? (command.task ? [command.task] : [DEFAULT_RELBENCH_TASK]);
+  const split = command.split ?? DEFAULT_RELBENCH_SPLIT;
+  const outputDir = resolve(resolveRelBenchDataDir(command), "datasets", dataset);
+  const python =
+    command.pythonBin ??
+    process.env["PYTHON"] ??
+    process.env["PYTHON_BIN"] ??
+    (process.platform === "win32" ? "python" : "python3");
+  const args = [
+    relBenchExporterPath(),
+    "--dataset",
+    dataset,
+    "--tasks",
+    tasks.join(","),
+    "--split",
+    split,
+    "--output-dir",
+    outputDir,
+  ];
+  if (command.cacheDir) {
+    args.push("--cache-dir", resolve(command.cacheDir));
+  }
+  if (command.download ?? true) {
+    args.push("--download");
+  }
+  if (command.limit != null) {
+    args.push("--limit", String(command.limit));
+  }
+
+  const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>(
+    (resolvePromise, reject) => {
+      let stdout = "";
+      let stderr = "";
+      const child = spawn(python, args, { stdio: ["ignore", "pipe", "pipe"] });
+      child.stdout.on("data", (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on("error", reject);
+      child.on("exit", (code) => {
+        if (code === 0) {
+          resolvePromise({ stdout, stderr });
+          return;
+        }
+        let message = stderr.trim() || stdout.trim() || `RelBench exporter exited with code ${code}.`;
+        try {
+          const parsed = JSON.parse(message) as { error?: string; detail?: string };
+          message = [parsed.error, parsed.detail].filter(Boolean).join(" ");
+        } catch {
+          // keep raw stderr
+        }
+        reject(new Error(message));
+      });
+    },
+  );
+
+  const trimmed = stdout.trim();
+  if (!trimmed) {
+    throw new Error(`RelBench exporter produced no output.${stderr ? ` ${stderr}` : ""}`);
+  }
+  const jsonLine = trimmed
+    .split(/\r?\n/g)
+    .reverse()
+    .find((line) => line.trim().startsWith("{"));
+  if (!jsonLine) {
+    throw new Error(`RelBench exporter did not return JSON.${stderr ? ` ${stderr}` : ""}`);
+  }
+  return JSON.parse(jsonLine) as RelBenchExport;
+}
+
+function normalizeRelBenchTasks(command: ImportRelBenchCommand): string[] {
+  if (command.tasks) return command.tasks;
+  return command.task ? [command.task] : [DEFAULT_RELBENCH_TASK];
+}
+
+async function loadRelBenchRows(params: {
+  command: ImportRelBenchCommand;
+  progress: BenchmarkProgress;
+}): Promise<{
+  rows: BenchmarkImportRow[];
+  dataset: RelBenchDataset;
+  split: RelBenchSplit;
+  tasks: string[];
+  dataDir: string;
+  datasourceRoot: string | null;
+  datasourceDownloaded: boolean;
+  export: RelBenchExport;
+}> {
+  const dataset = params.command.dataset ?? DEFAULT_RELBENCH_DATASET;
+  const split = params.command.split ?? DEFAULT_RELBENCH_SPLIT;
+  const requestedTasks = normalizeRelBenchTasks(params.command);
+  params.progress.step("exporting RelBench database and task tables");
+  const exported = await runRelBenchExporter(params.command);
+
+  const datasourceRoot =
+    typeof exported.datasource?.root === "string"
+      ? exported.datasource.root
+      : exported.outputDir;
+  const rows: BenchmarkImportRow[] = [];
+  for (const task of exported.tasks ?? []) {
+    const taskName = task.name;
+    const splitSummary = Array.isArray(task.splits) ? task.splits : [];
+    for (const example of task.examples ?? []) {
+      const splitName = typeof example.split === "string" ? example.split : split;
+      const rowIndex =
+        typeof example.rowIndex === "number" ? example.rowIndex : rows.length;
+      rows.push({
+        input:
+          typeof example.input === "string"
+            ? example.input
+            : `Predict RelBench target for ${dataset}/${taskName}.`,
+        output: null,
+        groundTruth:
+          typeof example.groundTruth === "string"
+            ? example.groundTruth
+            : JSON.stringify(example.groundTruth ?? null),
+        metadata: {
+          caseId:
+            typeof example.caseId === "string"
+              ? example.caseId
+              : `relbench:${dataset}:${taskName}:${splitName}:${rowIndex}`,
+          benchmarkId: "relbench",
+          benchmarkName: "relbench",
+          benchmarkTitle: "RelBench",
+          benchmarkDataset: RELBENCH_DATASET,
+          benchmarkSplit: splitName,
+          benchmarkTask: taskName,
+          datasourceKind: "benchmark",
+          datasourceBenchmark: "relbench",
+          datasourcePath: datasourceRoot,
+          datasourceRoot,
+          relbenchDataset: dataset,
+          relbenchTask: taskName,
+          relbenchTaskType: task.type,
+          relbenchEntityTable: task.entityTable,
+          relbenchTargetColumn: task.targetColumn,
+          relbenchTimeColumn: task.timeColumn,
+          relbenchEvalMetric: task.evalMetric,
+          relbenchSplit: splitName,
+          relbenchRowIndex: rowIndex,
+          relbenchTaskSplits: splitSummary,
+          relbenchDatasourceTables: exported.datasource?.tables ?? [],
+          rawBenchmarkRow: example.row ?? example,
+        },
+      });
+      if (params.command.limit != null && rows.length >= params.command.limit) break;
+    }
+    if (params.command.limit != null && rows.length >= params.command.limit) break;
+  }
+
+  if (rows.length === 0) {
+    throw new Error("No RelBench rows matched the requested import filters.");
+  }
+
+  params.progress.step(`prepared ${rows.length} RelBench rows`);
+
+  const exportedTasks = (exported.tasks ?? [])
+    .map((task) => task.name)
+    .filter((task) => typeof task === "string" && task.length > 0);
+
+  return {
+    rows,
+    dataset,
+    split,
+    tasks: requestedTasks.length > 0 ? requestedTasks : exportedTasks,
+    dataDir: exported.outputDir,
+    datasourceRoot,
+    datasourceDownloaded: params.command.download ?? true,
+    export: exported,
+  };
+}
+
+function defaultBeaverRoot(): string {
+  return resolve(dirname(getDataFilePath("benchmark.json")), "beaver");
+}
+
+function resolveBeaverDataDir(command: ImportBeaverCommand): string {
+  return resolve(
+    command.dataDir ?? process.env["BEAVER_DATA_DIR"] ?? process.env["BEAVER_ROOT"] ?? defaultBeaverRoot(),
+  );
+}
+
+function beaverDownloaderPath(): string {
+  const candidates = [
+    resolve(process.cwd(), "apps", "ai-agent-eval", "src", "scripts", "download-beaver.py"),
+    resolve(process.cwd(), "src", "scripts", "download-beaver.py"),
+  ];
+  return candidates.find((path) => existsSync(path)) ?? candidates[0];
+}
+
+function normalizeBeaverDatasets(command: ImportBeaverCommand): BeaverDataset[] {
+  if (command.datasets && command.datasets.length > 0) return command.datasets;
+  return [command.dataset ?? DEFAULT_BEAVER_DATASET];
+}
+
+function normalizeBeaverSettings(command: ImportBeaverCommand): BeaverSetting[] {
+  if (command.settings && command.settings.length > 0) return command.settings;
+  return [command.setting ?? DEFAULT_BEAVER_SETTING];
+}
+
+async function runBeaverDownloader(command: ImportBeaverCommand): Promise<BeaverExport> {
+  const datasets = normalizeBeaverDatasets(command);
+  const outputDir = resolveBeaverDataDir(command);
+  const python =
+    command.pythonBin ??
+    process.env["PYTHON"] ??
+    process.env["PYTHON_BIN"] ??
+    (process.platform === "win32" ? "python" : "python3");
+  const args = [
+    beaverDownloaderPath(),
+    "--dataset",
+    datasets.join(","),
+    "--output-dir",
+    outputDir,
+  ];
+  if (command.cacheDir) {
+    args.push("--cache-dir", resolve(command.cacheDir));
+  }
+  if (command.sampleSize != null) {
+    args.push("--sample", String(command.sampleSize));
+  }
+  if (!command.includeDatabases) {
+    args.push("--skip-databases");
+  }
+  if (command.forceDatabases) {
+    args.push("--force-databases");
+  }
+
+  const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>(
+    (resolvePromise, reject) => {
+      let stdout = "";
+      let stderr = "";
+      const child = spawn(python, args, { stdio: ["ignore", "pipe", "pipe"] });
+      child.stdout.on("data", (chunk) => {
+        stdout += String(chunk);
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      child.on("error", reject);
+      child.on("exit", (code) => {
+        if (code === 0) {
+          resolvePromise({ stdout, stderr });
+          return;
+        }
+        let message =
+          stderr.trim() || stdout.trim() || `Beaver downloader exited with code ${code}.`;
+        try {
+          const parsed = JSON.parse(message) as { error?: string; detail?: string };
+          message = [parsed.error, parsed.detail].filter(Boolean).join(" ");
+        } catch {
+          // keep raw stderr
+        }
+        reject(new Error(message));
+      });
+    },
+  );
+
+  const trimmed = stdout.trim();
+  if (!trimmed) {
+    throw new Error(`Beaver downloader produced no output.${stderr ? ` ${stderr}` : ""}`);
+  }
+  const jsonLine = trimmed
+    .split(/\r?\n/g)
+    .reverse()
+    .find((line) => line.trim().startsWith("{"));
+  if (!jsonLine) {
+    throw new Error(`Beaver downloader did not return JSON.${stderr ? ` ${stderr}` : ""}`);
+  }
+  return JSON.parse(jsonLine) as BeaverExport;
+}
+
+function beaverDatabasesDir(outputDir: string): string {
+  return resolve(outputDir, "datasources");
+}
+
+function readBeaverDatabaseManifest(outputDir: string): BeaverDatabases | null {
+  const dir = beaverDatabasesDir(outputDir);
+  const manifestPath = resolve(dir, "manifest.json");
+  if (!existsSync(manifestPath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      databases?: Record<string, BeaverDatabaseManifestEntry>;
+    };
+    const databases = parsed.databases ?? {};
+    return {
+      dir,
+      manifest: manifestPath,
+      count: Object.keys(databases).length,
+      databases,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function cachedBeaverExport(command: ImportBeaverCommand): BeaverExport | null {
+  const outputDir = resolveBeaverDataDir(command);
+  const datasets = normalizeBeaverDatasets(command);
+  const cachedDatasets: BeaverExport["datasets"] = [];
+
+  const databases = command.includeDatabases ? readBeaverDatabaseManifest(outputDir) : undefined;
+  if (command.includeDatabases && !databases) return null;
+
+  for (const dataset of datasets) {
+    const dsDir = resolve(outputDir, dataset);
+    const dev = resolve(dsDir, "dev.json");
+    const devTables = resolve(dsDir, "dev_tables.json");
+    if (!existsSync(dev)) return null;
+
+    const files: BeaverExportDataset["files"] = {
+      dev,
+      devTables,
+    };
+    cachedDatasets.push({
+      name: dataset,
+      rowCount: 0,
+      tableCount: 0,
+      files,
+    });
+  }
+
+  return {
+    datasets: cachedDatasets,
+    outputDir,
+    cacheDir: command.cacheDir,
+    ...(databases ? { databases } : {}),
+  };
+}
+
+function arrayFromFirst<T = unknown>(row: Record<string, unknown>, keys: string[]): T[] {
+  for (const key of keys) {
+    const value = row[key];
+    if (Array.isArray(value)) return value as T[];
+  }
+  return [];
+}
+
+function beaverSettingContext(setting: BeaverSetting, row: BeaverRawExample): string | null {
+  if (setting === 0) return null;
+  const rawRecord = row as Record<string, unknown>;
+  const parts: string[] = [];
+  const tables = arrayFromFirst<unknown>(rawRecord, ["tables", "tables_used"]);
+  if (tables.length > 0) parts.push(`Tables: ${JSON.stringify(tables)}`);
+  if (setting >= 1) {
+    const columnMapping = rawRecord.column_mapping;
+    const joinKeys = rawRecord.join_keys;
+    if (columnMapping) parts.push(`Column mapping: ${JSON.stringify(columnMapping)}`);
+    if (joinKeys) parts.push(`Join keys: ${JSON.stringify(joinKeys)}`);
+  }
+  if (setting >= 2) {
+    const domainKnowledge = rawRecord.domain_knowledge;
+    const decomposition = rawRecord.subquery_decomposition;
+    if (domainKnowledge) parts.push(`Domain knowledge: ${JSON.stringify(domainKnowledge)}`);
+    if (decomposition) parts.push(`Subquery decomposition: ${JSON.stringify(decomposition)}`);
+  }
+  return parts.length > 0 ? parts.join("\n") : null;
+}
+
+function parseBeaverRow(
+  row: BeaverRawExample,
+  {
+    dataset,
+    setting,
+    databases,
+  }: { dataset: BeaverDataset; setting: BeaverSetting; databases: BeaverDatabases | null },
+): BenchmarkImportRow | null {
+  const rawRecord = row as Record<string, unknown>;
+  const question = stringFromFirst(rawRecord, ["question"]);
+  const sql = stringFromFirst(rawRecord, ["sql", "query", "gold_sql"]);
+  if (!question || !sql) return null;
+  const dbId = stringFromFirst(rawRecord, ["db_id", "db_source", "dataset"]) || dataset;
+  const questionId = stringFromFirst(rawRecord, ["question_id", "id"]) || `${dbId}__${question.slice(0, 40)}`;
+  const databaseEntry = databases?.databases[dbId];
+  const databaseDumpFiles = databaseEntry?.files.map((file) => resolve(databases!.dir, file)) ?? null;
+  return {
+    input: question,
+    output: null,
+    groundTruth: sql,
+    metadata: {
+      caseId: `${dbId}__${questionId}`,
+      benchmarkId: "beaver",
+      benchmarkName: "beaver",
+      benchmarkTitle: "BEAVER",
+      benchmarkDataset: BEAVER_DATASET,
+      benchmarkSplit: dataset,
+      benchmarkTask: `setting${setting}`,
+      benchmarkSetting: setting,
+      datasourceKind: "benchmark",
+      datasourceBenchmark: "beaver",
+      // Raw content only (a MySQL dump); unlike bird/wikisql/spider there is
+      // no execution-ready sqlitePath/duckdbPath here yet.
+      datasourceRoot: databases ? resolve(databases.dir, dbId) : null,
+      beaverDataset: dataset,
+      beaverDbId: dbId,
+      beaverSetting: setting,
+      beaverTablesUsed: (row as Record<string, unknown>).tables ?? [],
+      beaverJoinKeys: (row as Record<string, unknown>).join_keys ?? [],
+      beaverColumnMappings: (row as Record<string, unknown>).column_mapping ?? [],
+      beaverDomainKnowledge: (row as Record<string, unknown>).domain_knowledge ?? null,
+      beaverSubqueryDecomposition: (row as Record<string, unknown>).subquery_decomposition ?? null,
+      beaverDatabaseAvailable: Boolean(databaseEntry),
+      beaverDatabaseFormat: databaseEntry?.format ?? null,
+      beaverDatabaseDumpFiles: databaseDumpFiles,
+      beaverDatabaseTables: databaseEntry?.tables ?? null,
+      rawBenchmarkRow: row,
+    },
+  };
+}
+
+async function loadBeaverRows(params: {
+  command: ImportBeaverCommand;
+  progress: BenchmarkProgress;
+}): Promise<{
+  rows: BenchmarkImportRow[];
+  datasets: BeaverDataset[];
+  settings: BeaverSetting[];
+  dataDir: string;
+  datasourceDownloaded: boolean;
+  databasesDir: string | null;
+  databasesAvailable: number;
+  export: BeaverExport;
+}> {
+  const requestedDatasets = normalizeBeaverDatasets(params.command);
+  const requestedSettings = normalizeBeaverSettings(params.command);
+
+  const cached = cachedBeaverExport(params.command);
+  params.progress.step(
+    cached
+      ? "loading cached BEAVER dataset files"
+      : "downloading BEAVER dataset (and database dumps) from Hugging Face",
+  );
+  if (!cached && params.command.download === false) {
+    throw new Error(
+      `Cached BEAVER files were not found in ${resolveBeaverDataDir(params.command)}. ` +
+        "Run once with download enabled or set BEAVER_DATA_DIR to an existing cache.",
+    );
+  }
+  const exported = cached ?? (await runBeaverDownloader(params.command));
+  const databases = params.command.includeDatabases ? exported.databases ?? null : null;
+
+  const rows: BenchmarkImportRow[] = [];
+  const usedFileTo = resolveBeaverDataDir(params.command);
+  for (const exportedDataset of exported.datasets ?? []) {
+    const datasetName = exportedDataset.name as BeaverDataset;
+    if (!requestedDatasets.includes(datasetName)) continue;
+    const devPath = typeof exportedDataset.files?.dev === "string" ? exportedDataset.files.dev : resolve(usedFileTo, datasetName, "dev.json");
+    if (!existsSync(devPath)) continue;
+    const raw = JSON.parse(await readFile(devPath, "utf8")) as BeaverRawExample[];
+    const exampleList = Array.isArray(raw) ? raw : [];
+    for (const example of exampleList) {
+      for (const setting of requestedSettings) {
+        const parsed = parseBeaverRow(example, { dataset: datasetName, setting, databases });
+        if (parsed) {
+          if (params.command.setting != null || params.command.settings != null) {
+            parsed.metadata["context"] = beaverSettingContext(setting, example);
+          }
+          rows.push(parsed);
+        }
+      }
+      if (params.command.limit != null && rows.length >= params.command.limit) break;
+    }
+    if (params.command.limit != null && rows.length >= params.command.limit) break;
+  }
+
+  if (rows.length === 0) {
+    throw new Error("No BEAVER rows matched the requested import filters.");
+  }
+
+  params.progress.step(`prepared ${rows.length} BEAVER rows`);
+
+  return {
+    rows,
+    datasets: requestedDatasets,
+    settings: requestedSettings,
+    dataDir: exported.outputDir,
+    datasourceDownloaded: params.command.download ?? true,
+    databasesDir: databases?.dir ?? null,
+    databasesAvailable: databases?.count ?? 0,
+    export: exported,
+  };
+}
+
 async function findOrCreateBenchmarkDataset(params: {
   useCases: DatasourceUseCases;
   projectId?: string;
   datasetName: string;
   sourceMetadata: Record<string, unknown>;
-}): Promise<Dataset> {
-  const datasets = await params.useCases.listDatasets.execute(params.projectId);
+}): Promise<DatasetSummary> {
+  // includeExampleCounts lets callers (e.g. the BEAVER import route) check
+  // dataset.exampleCount to decide whether this benchmark was already
+  // imported, instead of blindly re-uploading every time.
+  const datasets = await params.useCases.listDatasets.execute(params.projectId, {
+    includeExampleCounts: true,
+  });
   const existing = datasets.find((dataset) => dataset.name === params.datasetName);
   if (existing) return existing;
 
-  return params.useCases.createDataset.execute({
+  const created = await params.useCases.createDataset.execute({
     projectId: params.projectId,
     name: params.datasetName,
     description: `Benchmark dataset imported from ${params.sourceMetadata["benchmarkId"]}`,
     sourceType: "benchmark",
     sourceMetadata: params.sourceMetadata,
   });
+  return { ...created, exampleCount: 0 };
 }
 
 function rowKey(row: BenchmarkImportRow): string {
@@ -1678,6 +2359,76 @@ function benchmarkFilters(id: string): BenchmarkFilterDefinition[] {
     ];
   }
 
+  if (id === "relbench") {
+    return [
+      {
+        id: "dataset",
+        label: "Dataset",
+        type: "select",
+        requestKey: "dataset",
+        options: relbenchDatasets,
+        defaultValue: DEFAULT_RELBENCH_DATASET,
+      },
+      {
+        id: "split",
+        label: "Split",
+        type: "select",
+        requestKey: "split",
+        options: relbenchSplits,
+        defaultValue: DEFAULT_RELBENCH_SPLIT,
+      },
+      {
+        id: "tasks",
+        label: "Tasks",
+        type: "text",
+        requestKey: "tasks",
+        placeholder: `Comma-separated tasks, e.g. ${DEFAULT_RELBENCH_TASK}`,
+      },
+      {
+        id: "limit",
+        label: "Limit",
+        type: "text",
+        requestKey: "limit",
+        placeholder: "Optional row limit",
+      },
+    ];
+  }
+
+  if (id === "beaver") {
+    return [
+      {
+        id: "dataset",
+        label: "Dataset",
+        type: "select",
+        requestKey: "dataset",
+        options: beaverDatasets,
+        defaultValue: DEFAULT_BEAVER_DATASET,
+      },
+      {
+        id: "setting",
+        label: "Setting",
+        type: "select",
+        requestKey: "setting",
+        options: beaverSettings.map((s) => String(s)),
+        defaultValue: String(DEFAULT_BEAVER_SETTING),
+      },
+      {
+        id: "sampleSize",
+        label: "Sample size",
+        type: "text",
+        requestKey: "sampleSize",
+        placeholder: "Optional per-dataset sample size",
+      },
+      {
+        id: "limit",
+        label: "Limit",
+        type: "text",
+        requestKey: "limit",
+        placeholder: "Optional row limit",
+      },
+    ];
+  }
+
   return [];
 }
 
@@ -1725,6 +2476,27 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
           tasks: [],
           difficulty: [],
           filters: benchmarkFilters("spider2-lite"),
+        },
+        {
+          id: "relbench",
+          name: "RelBench",
+          dataset: RELBENCH_DATASET,
+          defaultSplit: DEFAULT_RELBENCH_SPLIT,
+          splits: relbenchSplits,
+          tasks: [],
+          difficulty: [],
+          filters: benchmarkFilters("relbench"),
+        },
+        {
+          id: "beaver",
+          name: "BEAVER",
+          dataset: BEAVER_DATASET,
+          defaultSplit: DEFAULT_BEAVER_DATASET,
+          datasets: beaverDatasets,
+          settings: beaverSettings,
+          tasks: [],
+          difficulty: [],
+          filters: benchmarkFilters("beaver"),
         },
       ],
     }),
@@ -1820,6 +2592,66 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
     }),
   );
 
+  app.get("/benchmark/relbench", (c) =>
+    c.json({
+      benchmark: {
+        id: "relbench",
+        name: "RelBench",
+        dataset: RELBENCH_DATASET,
+        defaultDataset: DEFAULT_RELBENCH_DATASET,
+        defaultTask: DEFAULT_RELBENCH_TASK,
+        defaultSplit: DEFAULT_RELBENCH_SPLIT,
+        splits: relbenchSplits,
+        datasets: relbenchDatasets,
+        tasks: [],
+        difficulty: [],
+        filters: benchmarkFilters("relbench"),
+        importPath: "/datasource/benchmark/relbench",
+        method: "POST",
+        assetRequirements: {
+          files: [
+            "datasets/{relbench_dataset}/tables/*.csv",
+            "datasets/{relbench_dataset}/tasks/{task}/{split}.jsonl",
+          ],
+          cache: "RelBench cache, controlled by RELBENCH_CACHE_DIR or cacheDir",
+        },
+      },
+    }),
+  );
+
+  app.get("/benchmark/beaver", (c) =>
+    c.json({
+      benchmark: {
+        id: "beaver",
+        name: "BEAVER",
+        dataset: BEAVER_DATASET,
+        defaultDataset: DEFAULT_BEAVER_DATASET,
+        defaultSetting: DEFAULT_BEAVER_SETTING,
+        defaultSplit: DEFAULT_BEAVER_DATASET,
+        datasets: beaverDatasets,
+        settings: beaverSettings,
+        tasks: [],
+        difficulty: [],
+        filters: benchmarkFilters("beaver"),
+        importPath: "/datasource/benchmark/beaver",
+        method: "POST",
+        assetRequirements: {
+          files: [
+            "{dataset}/dev.json",
+            "{dataset}/dev_tables.json",
+            "datasources/<db_id>/*.sql",
+            "datasources/manifest.json",
+          ],
+          gated: "BEAVER is a gated Hugging Face dataset; run `huggingface-cli login` before importing.",
+          databases:
+            "Underlying MySQL dumps are downloaded from beaverbench/beaver-table (beaver_db.zip) " +
+            "by default; pass includeDatabases: false to skip (metadata-only) or forceDatabases: true " +
+            "to redo the extraction.",
+        },
+      },
+    }),
+  );
+
   app.post("/benchmark/bird", zValidator("json", importBirdSchema), async (c) => {
     const body = c.req.valid("json");
     try {
@@ -1849,6 +2681,7 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
       const versionId = `benchmark:bird:${loaded.split}:${loaded.tasks.join(",")}:${loaded.difficulties.join(",")}`;
       const examples = await useCases.uploadExamples.execute({
         datasetId: dataset.id as DatasetId,
+        skipExistingLookup: true,
         examples: loaded.rows.map((row) => ({
           versionId,
           input: row.input,
@@ -1932,6 +2765,7 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
       progress.step("uploading WikiSQL examples");
       const examples = await useCases.uploadExamples.execute({
         datasetId: dataset.id as DatasetId,
+        skipExistingLookup: true,
         examples: loaded.rows.map((row) => ({
           versionId,
           input: row.input,
@@ -2021,6 +2855,7 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
       progress.step("uploading Spider examples");
       const examples = await useCases.uploadExamples.execute({
         datasetId: dataset.id as DatasetId,
+        skipExistingLookup: true,
         examples: loaded.rows.map((row) => ({
           versionId,
           input: row.input,
@@ -2111,6 +2946,7 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
       progress.step("uploading Spider 2.0 Lite examples");
       const examples = await useCases.uploadExamples.execute({
         datasetId: dataset.id as DatasetId,
+        skipExistingLookup: true,
         examples: loaded.rows.map((row) => ({
           versionId,
           input: row.input,
@@ -2155,6 +2991,221 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
             dataDir: loaded.dataDir,
             archivePath: loaded.dataPath,
             downloaded: loaded.datasourceDownloaded,
+          },
+        }),
+        201,
+      );
+    } catch (error) {
+      return c.json(
+        { error: error instanceof Error ? error.message : "Internal error" },
+        500,
+      );
+    }
+  });
+
+  app.post("/benchmark/relbench", zValidator("json", importRelBenchSchema), async (c) => {
+    const body = c.req.valid("json");
+    const progress = new BenchmarkProgress("relbench", 7);
+    try {
+      const loaded = await loadRelBenchRows({ command: body, progress });
+      const datasetName =
+        body.datasetName ??
+        `benchmark-relbench-${loaded.dataset}-${loaded.split}-${loaded.tasks.join("-")}`;
+      const datasourceTables = loaded.export.datasource?.tables ?? [];
+      const sourceMetadata = {
+        benchmarkId: "relbench",
+        benchmarkName: "relbench",
+        benchmarkTitle: "RelBench",
+        benchmarkDataset: RELBENCH_DATASET,
+        benchmarkSplit: loaded.split,
+        benchmarkTasks: loaded.tasks,
+        relbenchDataset: loaded.dataset,
+        datasourceRoot: loaded.datasourceRoot,
+        datasourceDownloaded: loaded.datasourceDownloaded,
+        dataDir: loaded.dataDir,
+        cacheDir: loaded.export.cacheDir,
+        rowCount: loaded.rows.length,
+        relbenchAvailableTasks: loaded.export.availableTasks ?? [],
+        relbenchDatasourceTables: datasourceTables,
+      };
+
+      progress.step("creating or reusing RelBench dataset");
+      const dataset = await findOrCreateBenchmarkDataset({
+        useCases,
+        projectId: body.projectId,
+        datasetName,
+        sourceMetadata,
+      });
+      const versionId = `benchmark:relbench:${loaded.dataset}:${loaded.split}:${loaded.tasks.join(",")}`;
+
+      progress.step("uploading RelBench examples");
+      const examples = await useCases.uploadExamples.execute({
+        datasetId: dataset.id as DatasetId,
+        skipExistingLookup: true,
+        examples: loaded.rows.map((row) => ({
+          versionId,
+          input: row.input,
+          output: null,
+          goldenOutput: row.groundTruth,
+          metadata: {
+            ...row.metadata,
+            datasetName,
+            datasetSourceType: "benchmark",
+            datasetVersionId: versionId,
+          },
+        })),
+      });
+
+      progress.step("writing RelBench benchmark task files");
+      const benchmarkFiles = await writeBenchmarkTaskFiles({
+        name: "relbench",
+        loadedAt: new Date().toISOString(),
+        datasetName,
+        datasetId: dataset.id,
+        versionId,
+        sourceMetadata,
+        examples: loaded.rows,
+      }, { append: body.appendBenchmarkFile });
+
+      progress.done(`imported ${examples.length} RelBench examples`);
+
+      return c.json(
+        nlToSqlBenchmarkResponse({
+          benchmarkId: "relbench",
+          benchmarkTitle: "RelBench",
+          benchmarkDataset: RELBENCH_DATASET,
+          benchmarkFamily: "relational-ml",
+          split: loaded.split,
+          dataset,
+          versionId,
+          imported: examples.length,
+          benchmarkFiles,
+          sourceMetadata,
+          examples,
+          progress: progress.events,
+          assets: {
+            dataDir: loaded.dataDir,
+            datasourceRoot: loaded.datasourceRoot,
+            downloaded: loaded.datasourceDownloaded,
+          },
+        }),
+        201,
+      );
+    } catch (error) {
+      return c.json(
+        { error: error instanceof Error ? error.message : "Internal error" },
+        500,
+      );
+    }
+  });
+
+  app.post("/benchmark/beaver", zValidator("json", importBeaverSchema), async (c) => {
+    const body = c.req.valid("json");
+    const progress = new BenchmarkProgress("beaver", 6);
+    try {
+      const loaded = await loadBeaverRows({ command: body, progress });
+      const datasetName =
+        body.datasetName ??
+        `benchmark-beaver-${loaded.datasets.join("-")}-${loaded.settings.map((s) => `setting${s}`).join("-")}`;
+      const sourceMetadata = {
+        benchmarkId: "beaver",
+        benchmarkName: "beaver",
+        benchmarkTitle: "BEAVER",
+        benchmarkDataset: BEAVER_DATASET,
+        benchmarkSplit: loaded.datasets.join(","),
+        benchmarkDatasets: loaded.datasets,
+        benchmarkSettings: loaded.settings,
+        datasourceRoot: loaded.dataDir,
+        datasourceDownloaded: loaded.datasourceDownloaded,
+        dataDir: loaded.dataDir,
+        databasesRoot: loaded.databasesDir,
+        databasesAvailable: loaded.databasesAvailable,
+        rowCount: loaded.rows.length,
+      };
+
+      progress.step("creating or reusing BEAVER dataset");
+      const dataset = await findOrCreateBenchmarkDataset({
+        useCases,
+        projectId: body.projectId,
+        datasetName,
+        sourceMetadata,
+      });
+      const versionId = `benchmark:beaver:${loaded.datasets.join(",")}:setting${loaded.settings.join(",")}`;
+
+      // Re-importing the same datasets+setting combo used to blindly append
+      // another full copy of every example on top of whatever was already
+      // there (no dedup), silently growing the dataset (and the task JSON
+      // file below) without bound on every repeated run. If this dataset
+      // already has examples and the caller didn't ask for a fresh
+      // re-upload, just reuse what's there.
+      const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
+
+      let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
+      let benchmarkFiles: string[];
+
+      if (alreadyImported) {
+        progress.step("reusing previously imported BEAVER examples");
+        const { examples: existingExamples } = await useCases.getDataset.execute(
+          dataset.id as DatasetId,
+        );
+        examples = existingExamples.filter((example) => example.versionId === versionId);
+        benchmarkFiles = [];
+        progress.done(
+          `reused ${examples.length} previously imported BEAVER examples ` +
+            "(pass forceReimport to re-upload)",
+        );
+      } else {
+        progress.step("uploading BEAVER examples");
+        examples = await useCases.uploadExamples.execute({
+          datasetId: dataset.id as DatasetId,
+          skipExistingLookup: true,
+          examples: loaded.rows.map((row) => ({
+            versionId,
+            input: row.input,
+            output: null,
+            goldenOutput: row.groundTruth,
+            metadata: {
+              ...row.metadata,
+              datasetName,
+              datasetSourceType: "benchmark",
+              datasetVersionId: versionId,
+            },
+          })),
+        });
+
+        progress.step("writing BEAVER benchmark task files");
+        benchmarkFiles = await writeBenchmarkTaskFiles({
+          name: "beaver",
+          loadedAt: new Date().toISOString(),
+          datasetName,
+          datasetId: dataset.id,
+          versionId,
+          sourceMetadata,
+          examples: loaded.rows,
+        }, { append: body.appendBenchmarkFile });
+
+        progress.done(`imported ${examples.length} BEAVER examples`);
+      }
+
+      return c.json(
+        nlToSqlBenchmarkResponse({
+          benchmarkId: "beaver",
+          benchmarkTitle: "BEAVER",
+          benchmarkDataset: BEAVER_DATASET,
+          split: loaded.datasets.join(","),
+          dataset,
+          versionId,
+          imported: examples.length,
+          benchmarkFiles,
+          sourceMetadata,
+          examples,
+          progress: progress.events,
+          assets: {
+            dataDir: loaded.dataDir,
+            datasourceRoot: loaded.dataDir,
+            downloaded: loaded.datasourceDownloaded,
+            databasesRoot: loaded.databasesDir,
+            databasesAvailable: loaded.databasesAvailable,
           },
         }),
         201,

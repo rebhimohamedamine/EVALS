@@ -62,6 +62,7 @@ type DashboardProjectItem = {
   name: string;
   traceCount: number;
   lastActive: string | null;
+  bookmarked: boolean;
 };
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -254,6 +255,7 @@ function toProjectItems(traces: Trace[]): DashboardProjectItem[] {
       name: formatProjectName(projectId),
       traceCount: data.traceCount,
       lastActive: data.lastActiveMs == null ? null : new Date(data.lastActiveMs).toISOString(),
+      bookmarked: false,
     }))
     .sort((a, b) => {
       const aMs = a.lastActive ? Date.parse(a.lastActive) : 0;
@@ -660,6 +662,7 @@ type DashboardUseCases = {
 type DashboardProjectRow = {
   id: string;
   name: string;
+  bookmarked: boolean;
   created_at: Date;
   updated_at: Date;
 };
@@ -683,7 +686,17 @@ const DASHBOARD_CACHE_TTL_MS = Math.max(
 const listCache = new Map<string, CacheEntry<{ traces: DashboardTraceListItem[] }>>();
 const projectCache = new Map<string, CacheEntry<{ projects: DashboardProjectItem[] }>>();
 const detailCache = new Map<string, CacheEntry<DashboardTraceDetail>>();
+type MemoryProject = {
+  id: string;
+  name: string;
+  description: string;
+  bookmarked: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
 const ensuredProjectTables = new WeakSet<postgres.Sql>();
+const memoryProjectsByApiKey = new Map<string, Map<string, MemoryProject>>();
 
 function getFromCache<T>(cache: Map<string, CacheEntry<T>>, key: string): T | null {
   if (DASHBOARD_CACHE_TTL_MS === 0) return null;
@@ -734,11 +747,13 @@ async function ensureEvalProjectsTable(sql: postgres.Sql): Promise<void> {
       id           TEXT        NOT NULL,
       name         TEXT        NOT NULL,
       description  TEXT        NOT NULL DEFAULT '',
+      bookmarked   BOOLEAN     NOT NULL DEFAULT FALSE,
       created_at   TIMESTAMPTZ NOT NULL,
       updated_at   TIMESTAMPTZ NOT NULL,
       PRIMARY KEY (api_key, id)
     )
   `;
+  await sql`ALTER TABLE eval_projects ADD COLUMN IF NOT EXISTS bookmarked BOOLEAN NOT NULL DEFAULT FALSE`;
   await sql`
     CREATE INDEX IF NOT EXISTS idx_eval_projects_api_key_updated_at
     ON eval_projects (api_key, updated_at DESC)
@@ -750,23 +765,78 @@ function mergeProjectsFromClickHouseStats(
   storedProjects: DashboardProjectRow[],
   stats: Array<{ projectId: string; traceCount: number; lastActive: string | null }>,
 ): DashboardProjectItem[] {
-  const nameById = new Map(
-    storedProjects.map((project) => [project.id, project.name?.trim() || formatProjectName(project.id)]),
+  const storedById = new Map(
+    storedProjects.map((project) => [project.id, project]),
   );
+  const mergedById = new Map<string, DashboardProjectItem>();
 
-  return stats
-    .map((stat) => ({
+  for (const stat of stats) {
+    const stored = storedById.get(stat.projectId);
+    mergedById.set(stat.projectId, {
       projectId: stat.projectId,
-      name: nameById.get(stat.projectId) ?? formatProjectName(stat.projectId),
+      name: stored?.name?.trim() || formatProjectName(stat.projectId),
       traceCount: stat.traceCount,
       lastActive: stat.lastActive,
-    }))
-    .sort((a, b) => {
-      const aMs = a.lastActive ? Date.parse(a.lastActive) : 0;
-      const bMs = b.lastActive ? Date.parse(b.lastActive) : 0;
-      if (aMs !== bMs) return bMs - aMs;
-      return a.name.localeCompare(b.name);
+      bookmarked: stored?.bookmarked ?? false,
     });
+  }
+
+  for (const project of storedProjects) {
+    if (mergedById.has(project.id)) continue;
+    mergedById.set(project.id, {
+      projectId: project.id,
+      name: project.name?.trim() || formatProjectName(project.id),
+      traceCount: 0,
+      lastActive: null,
+      bookmarked: project.bookmarked,
+    });
+  }
+
+  return Array.from(mergedById.values()).sort((a, b) => {
+    const aMs = a.lastActive ? Date.parse(a.lastActive) : 0;
+    const bMs = b.lastActive ? Date.parse(b.lastActive) : 0;
+    if (aMs !== bMs) return bMs - aMs;
+    if (a.bookmarked !== b.bookmarked) return a.bookmarked ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+function mergeProjectsFromMemory(
+  storedProjects: MemoryProject[],
+  projectItems: DashboardProjectItem[],
+): DashboardProjectItem[] {
+  const storedById = new Map(
+    storedProjects.map((project) => [project.id, project]),
+  );
+  const mergedById = new Map<string, DashboardProjectItem>();
+
+  for (const item of projectItems) {
+    const stored = storedById.get(item.projectId);
+    mergedById.set(item.projectId, {
+      ...item,
+      name: stored?.name?.trim() || item.name,
+      bookmarked: stored?.bookmarked ?? item.bookmarked,
+    });
+  }
+
+  for (const project of storedProjects) {
+    if (mergedById.has(project.id)) continue;
+    mergedById.set(project.id, {
+      projectId: project.id,
+      name: project.name?.trim() || formatProjectName(project.id),
+      traceCount: 0,
+      lastActive: null,
+      bookmarked: project.bookmarked,
+    });
+  }
+
+  return Array.from(mergedById.values()).sort((a, b) => {
+    const aMs = a.lastActive ? Date.parse(a.lastActive) : 0;
+    const bMs = b.lastActive ? Date.parse(b.lastActive) : 0;
+    if (aMs !== bMs) return bMs - aMs;
+    if (a.bookmarked !== b.bookmarked) return a.bookmarked ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
 }
 
 function mergeProjectsFromRows(
@@ -793,14 +863,25 @@ function mergeProjectsFromRows(
         name: project.name?.trim() || formatProjectName(project.id),
         traceCount: stats?.traceCount ?? 0,
         lastActive: stats?.lastActive ?? null,
+        bookmarked: project.bookmarked,
       };
     })
     .sort((a, b) => {
       const aMs = a.lastActive ? Date.parse(a.lastActive) : 0;
       const bMs = b.lastActive ? Date.parse(b.lastActive) : 0;
       if (aMs !== bMs) return bMs - aMs;
+      if (a.bookmarked !== b.bookmarked) return a.bookmarked ? -1 : 1;
       return a.name.localeCompare(b.name);
     });
+}
+
+function getMemoryProjects(apiKey: string): Map<string, MemoryProject> {
+  let projects = memoryProjectsByApiKey.get(apiKey);
+  if (!projects) {
+    projects = new Map();
+    memoryProjectsByApiKey.set(apiKey, projects);
+  }
+  return projects;
 }
 
 export function createDashboardRoutes(
@@ -950,7 +1031,7 @@ export function createDashboardRoutes(
       if (sql) {
         await ensureEvalProjectsTable(sql);
         const storedProjects = await sql<DashboardProjectRow[]>`
-          SELECT id, name, created_at, updated_at
+          SELECT id, name, bookmarked, created_at, updated_at
           FROM eval_projects
           WHERE api_key = ${apiKey}
           ORDER BY updated_at DESC
@@ -993,8 +1074,12 @@ export function createDashboardRoutes(
           client: clickhouse,
           apiKey,
         });
+        const memoryProjects = Array.from(getMemoryProjects(apiKey).values());
         const payload = {
-          projects: mergeProjectsFromClickHouseStats([], chStats),
+          projects: mergeProjectsFromMemory(
+            memoryProjects,
+            mergeProjectsFromClickHouseStats([], chStats),
+          ),
         };
         setCache(projectCache, cacheKey, payload);
         return c.json(payload);
@@ -1007,7 +1092,8 @@ export function createDashboardRoutes(
             ? { limit }
             : { limit, since: new Date(Date.now() - lookbackMs) },
       });
-      const payload = { projects: toProjectItems(traces) };
+      const memoryProjects = Array.from(getMemoryProjects(apiKey).values());
+      const payload = { projects: mergeProjectsFromMemory(memoryProjects, toProjectItems(traces)) };
       setCache(projectCache, cacheKey, payload);
       return c.json(payload);
     } catch (e) {
@@ -1017,23 +1103,20 @@ export function createDashboardRoutes(
 
   // ─── Delete project from selector list (does not delete traces) ───────────
   app.delete('/api/projects/:projectId', async (c) => {
-    if (!sql) {
-      return c.json(
-        {
-          error:
-            'Project persistence requires PostgreSQL (DATABASE_URL). JSON mode is read-only for projects.',
-        },
-        503,
-      );
-    }
-
     try {
-      await ensureEvalProjectsTable(sql);
       const projectId = normalizeProjectId(c.req.param('projectId') ?? '');
       if (!projectId) {
         return c.json({ error: 'projectId is required' }, 400);
       }
       const apiKey = c.get('apiKey');
+
+      if (!sql) {
+        const deleted = getMemoryProjects(apiKey).delete(projectId);
+        projectCache.clear();
+        return c.json({ ok: true, projectId, deleted });
+      }
+
+      await ensureEvalProjectsTable(sql);
       const deletedRows = await sql`
         DELETE FROM eval_projects
         WHERE api_key = ${apiKey}
@@ -1048,26 +1131,17 @@ export function createDashboardRoutes(
 
   // ─── Create/update project in DB ──────────────────────────────────────────
   app.post('/api/projects', async (c) => {
-    if (!sql) {
-      return c.json(
-        {
-          error:
-            'Project persistence requires PostgreSQL (DATABASE_URL). JSON mode is read-only for projects.',
-        },
-        503,
-      );
-    }
-
     try {
-      await ensureEvalProjectsTable(sql);
       const body = await c.req.json().catch(() => ({})) as {
         projectId?: unknown;
         name?: unknown;
         description?: unknown;
+        bookmarked?: unknown;
       };
       const projectIdInput = typeof body.projectId === 'string' ? body.projectId : '';
       const nameInput = typeof body.name === 'string' ? body.name : '';
       const descriptionInput = typeof body.description === 'string' ? body.description : '';
+      const bookmarkedInput = typeof body.bookmarked === 'boolean' ? body.bookmarked : false;
 
       const projectId = normalizeProjectId(projectIdInput || nameInput);
       if (!projectId) {
@@ -1079,25 +1153,116 @@ export function createDashboardRoutes(
       const name = nameInput.trim() || formatProjectName(projectId);
       const description = descriptionInput.trim();
 
+      if (!sql) {
+        const memoryProjects = getMemoryProjects(apiKey);
+        const existing = memoryProjects.get(projectId);
+        const saved: MemoryProject = {
+          id: projectId,
+          name,
+          description,
+          bookmarked: existing?.bookmarked ?? bookmarkedInput,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        };
+        memoryProjects.set(projectId, saved);
+        projectCache.clear();
+        return c.json({
+          projectId: saved.id,
+          name: saved.name,
+          bookmarked: saved.bookmarked,
+          updatedAt: saved.updatedAt.toISOString(),
+        });
+      }
+
+      await ensureEvalProjectsTable(sql);
+
       const [saved] = await sql<{
         id: string;
         name: string;
+        bookmarked: boolean;
         updated_at: Date;
       }[]>`
-        INSERT INTO eval_projects (api_key, id, name, description, created_at, updated_at)
-        VALUES (${apiKey}, ${projectId}, ${name}, ${description}, ${now}, ${now})
+        INSERT INTO eval_projects (api_key, id, name, description, bookmarked, created_at, updated_at)
+        VALUES (${apiKey}, ${projectId}, ${name}, ${description}, ${bookmarkedInput}, ${now}, ${now})
         ON CONFLICT (api_key, id)
         DO UPDATE
           SET name = EXCLUDED.name,
               description = EXCLUDED.description,
               updated_at = EXCLUDED.updated_at
-        RETURNING id, name, updated_at
+        RETURNING id, name, bookmarked, updated_at
       `;
 
       projectCache.clear();
       return c.json({
         projectId: saved?.id ?? projectId,
         name: saved?.name ?? name,
+        bookmarked: saved?.bookmarked ?? bookmarkedInput,
+        updatedAt: (saved?.updated_at ?? now).toISOString(),
+      });
+    } catch (e) {
+      return dashboardErrorResponse(c, e);
+    }
+  });
+
+  app.patch('/api/projects/:projectId/bookmark', async (c) => {
+    try {
+      const projectId = normalizeProjectId(c.req.param('projectId') ?? '');
+      if (!projectId) {
+        return c.json({ error: 'projectId is required' }, 400);
+      }
+
+      const body = await c.req.json().catch(() => ({})) as {
+        bookmarked?: unknown;
+      };
+      if (typeof body.bookmarked !== 'boolean') {
+        return c.json({ error: 'bookmarked must be a boolean' }, 400);
+      }
+
+      const apiKey = c.get('apiKey');
+      const now = new Date();
+
+      if (!sql) {
+        const memoryProjects = getMemoryProjects(apiKey);
+        const existing = memoryProjects.get(projectId);
+        const saved: MemoryProject = {
+          id: projectId,
+          name: existing?.name ?? formatProjectName(projectId),
+          description: existing?.description ?? '',
+          bookmarked: body.bookmarked,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        };
+        memoryProjects.set(projectId, saved);
+        projectCache.clear();
+        return c.json({
+          projectId: saved.id,
+          name: saved.name,
+          bookmarked: saved.bookmarked,
+          updatedAt: saved.updatedAt.toISOString(),
+        });
+      }
+
+      await ensureEvalProjectsTable(sql);
+      const [saved] = await sql<{
+        id: string;
+        name: string;
+        bookmarked: boolean;
+        updated_at: Date;
+      }[]>`
+        INSERT INTO eval_projects (api_key, id, name, description, bookmarked, created_at, updated_at)
+        VALUES (${apiKey}, ${projectId}, ${formatProjectName(projectId)}, '', ${body.bookmarked}, ${now}, ${now})
+        ON CONFLICT (api_key, id)
+        DO UPDATE
+          SET bookmarked = EXCLUDED.bookmarked,
+              updated_at = EXCLUDED.updated_at
+        RETURNING id, name, bookmarked, updated_at
+      `;
+
+      projectCache.clear();
+      return c.json({
+        projectId: saved?.id ?? projectId,
+        name: saved?.name ?? formatProjectName(projectId),
+        bookmarked: saved?.bookmarked ?? body.bookmarked,
         updatedAt: (saved?.updated_at ?? now).toISOString(),
       });
     } catch (e) {

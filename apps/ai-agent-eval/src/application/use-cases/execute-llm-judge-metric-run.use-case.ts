@@ -18,6 +18,7 @@ import { createConfiguredLLMJudgeClient } from "../../infrastructure/adapters/co
 import { LLMJudgeIntegrationStore } from "../../infrastructure/persistence/llm-judge-integration.store";
 import { ObservabilityMetricStore } from "../../infrastructure/persistence/observability-metric.store";
 import { publishDashboardEvent } from "../../infrastructure/events/dashboard-event-bus";
+import type { AdaptiveMetricStore } from "../../infrastructure/persistence/adaptive-metric.store";
 
 const LLM_METRICS = new Set([
   "faithfulness",
@@ -28,6 +29,10 @@ const LLM_METRICS = new Set([
   "context_precision",
   "context_recall",
   "agentic_planning_quality",
+  "goal_completion",
+  "trajectory_quality",
+  "answer_correctness",
+  "final_answer_faithfulness",
   "session_satisfaction_proxy",
   "consistency",
   "context_retention",
@@ -37,6 +42,13 @@ export const evaluationInputSchema = z.object({
   projectId: z.string().min(1),
   integrationId: z.string().optional(),
   model: z.string().optional(),
+  promptOverrides: z
+    .object({
+      systemPrompt: z.string().min(1).optional(),
+      criteriaByMetric: z.record(z.string(), z.string()).optional(),
+      rubricVersion: z.string().min(1).optional(),
+    })
+    .optional(),
   level: z.enum(["span", "trace", "session"]),
   metrics: z.array(z.string()).min(1),
   items: z
@@ -55,11 +67,14 @@ export const evaluationInputSchema = z.object({
 
 export type EvaluationInput = z.infer<typeof evaluationInputSchema>;
 
-async function computeItem(params: {
+export async function computeItem(params: {
   level: "span" | "trace" | "session";
   metrics: string[];
   item: EvaluationInput["items"][number];
   judgeClient: ReturnType<typeof createConfiguredLLMJudgeClient>;
+  projectId: string;
+  adaptiveMetricStore?: AdaptiveMetricStore;
+  promptOverrides?: EvaluationInput["promptOverrides"];
 }) {
   function requireJudgeSuccess<T extends { metric: string; detail?: string }>(
     results: T[],
@@ -85,6 +100,9 @@ async function computeItem(params: {
       await scoreLlmJudgedMetrics({
         metrics: local,
         judgeClient: params.judgeClient,
+        projectId: params.projectId,
+        adaptiveMetricStore: params.adaptiveMetricStore,
+        promptOverrides: params.promptOverrides,
         goldenOutput: params.item.goldenOutput ?? "",
         agentOutput: params.item.agentOutput ?? String(spans[0]?.output ?? ""),
         trace: { spans },
@@ -103,6 +121,9 @@ async function computeItem(params: {
       await scoreLlmJudgedMetrics({
         metrics: local,
         judgeClient: params.judgeClient,
+        projectId: params.projectId,
+        adaptiveMetricStore: params.adaptiveMetricStore,
+        promptOverrides: params.promptOverrides,
         goldenOutput: params.item.goldenOutput ?? "",
         agentOutput: params.item.agentOutput ?? trace?.finalOutput ?? "",
         trace,
@@ -118,6 +139,9 @@ async function computeItem(params: {
     await scoreLlmJudgedMetrics({
       metrics: local,
       judgeClient: params.judgeClient,
+      projectId: params.projectId,
+      adaptiveMetricStore: params.adaptiveMetricStore,
+      promptOverrides: params.promptOverrides,
       goldenOutput: "",
       agentOutput: session.traces?.at(-1)?.finalOutput ?? "",
       session,
@@ -128,12 +152,24 @@ async function computeItem(params: {
 export async function executeLlmJudgeMetricRun(params: {
   store: LLMJudgeIntegrationStore;
   observabilityMetricStore: ObservabilityMetricStore;
+  adaptiveMetricStore?: AdaptiveMetricStore;
   run: LLMMetricEvaluationRun;
   input: EvaluationInput;
 }): Promise<void> {
-  const { store, observabilityMetricStore, run, input } = params;
+  const { store, observabilityMetricStore, adaptiveMetricStore, run, input } = params;
   const stored = await store.getStored(run.integrationId);
-  if (!stored) return;
+  if (!stored) {
+    run.status = "failed";
+    run.updatedAt = new Date().toISOString();
+    await store.saveRun(run);
+    throw new Error(`LLM judge integration not found: ${run.integrationId}`);
+  }
+  if (!stored.enabled) {
+    run.status = "failed";
+    run.updatedAt = new Date().toISOString();
+    await store.saveRun(run);
+    throw new Error(`LLM judge integration is disabled: ${stored.name}`);
+  }
 
   const credentials = await store.credentials(stored.id);
   const judgeClient = createConfiguredLLMJudgeClient({
@@ -169,6 +205,9 @@ export async function executeLlmJudgeMetricRun(params: {
             metrics: input.metrics,
             item,
             judgeClient,
+            projectId: input.projectId,
+            adaptiveMetricStore,
+            promptOverrides: input.promptOverrides,
           })
         ).map((metric) => ({
           metric: metric.metric,

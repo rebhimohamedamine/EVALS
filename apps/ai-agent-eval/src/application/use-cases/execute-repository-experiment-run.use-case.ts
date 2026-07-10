@@ -1,6 +1,15 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import {
+  type CommandExecution,
+  type SpawnResult,
+  MAX_LOG_LINES,
+  expandCommand,
+  shellArgs,
+  shellExecutable,
+  spawnCommand,
+} from "./shared/command-runner";
 import type {
   RegisteredExperimentRepository,
   RepositoryExperimentCaseComparison,
@@ -33,26 +42,14 @@ type ExecuteRepositoryExperimentRunInput = {
   compareVersions?: CompareVersionsUseCase;
 };
 
-type SpawnResult = {
-  exitCode: number | null;
-  logs: Array<{ stream: "stdout" | "stderr" | "system"; message: string }>;
-};
-
 type StartedServer = {
   child: ChildProcess | null;
   baseUrl: string;
   logs: SpawnResult["logs"];
 };
 
-type CommandExecution = {
-  command: string;
-  cwd: string;
-  timeoutMs: number;
-};
-
 const DEFAULT_TIMEOUT_MS = 45 * 60 * 1000;
 const DEFAULT_READY_TIMEOUT_MS = 90 * 1000;
-const MAX_LOG_LINES = 400;
 
 export class ExecuteRepositoryExperimentRunUseCase {
   async execute(input: ExecuteRepositoryExperimentRunInput): Promise<void> {
@@ -327,13 +324,6 @@ function resolveCommand(
   };
 }
 
-function expandCommand(command: string, env: NodeJS.ProcessEnv): string {
-  return command
-    .replace(/\$\{([A-Z0-9_]+)\}/gi, (_match, name: string) => env[name] ?? "")
-    .replace(/\$([A-Z0-9_]+)/gi, (_match, name: string) => env[name] ?? "")
-    .replace(/%([A-Z0-9_]+)%/gi, (_match, name: string) => env[name] ?? "");
-}
-
 function assertInsideWorktree(worktreePath: string, candidatePath: string): void {
   const root = resolve(worktreePath);
   const candidate = resolve(candidatePath);
@@ -344,55 +334,6 @@ function assertInsideWorktree(worktreePath: string, candidatePath: string): void
   ) {
     throw new Error(`Command workingDirectory escapes worktree: ${candidatePath}`);
   }
-}
-
-async function spawnCommand(
-  execution: CommandExecution,
-  env: NodeJS.ProcessEnv,
-): Promise<SpawnResult> {
-  return await new Promise((resolvePromise, reject) => {
-    const logs: SpawnResult["logs"] = [
-      { stream: "system", message: `Running: ${execution.command}` },
-    ];
-    const child = spawn(shellExecutable(), shellArgs(execution.command), {
-      cwd: execution.cwd,
-      env,
-      windowsHide: true,
-    });
-    const timer = setTimeout(() => {
-      child.kill();
-      logs.push({
-        stream: "system",
-        message: `Timed out after ${execution.timeoutMs}ms`,
-      });
-    }, execution.timeoutMs);
-
-    const addLog = (stream: "stdout" | "stderr") => (chunk: Buffer | string) => {
-      for (const line of String(chunk).split(/\r?\n/)) {
-        if (!line.trim()) continue;
-        logs.push({ stream, message: line });
-        if (logs.length > MAX_LOG_LINES) logs.shift();
-      }
-    };
-
-    child.stdout.on("data", addLog("stdout"));
-    child.stderr.on("data", addLog("stderr"));
-    child.on("error", reject);
-    child.on("close", (exitCode) => {
-      clearTimeout(timer);
-      resolvePromise({ exitCode, logs });
-    });
-  });
-}
-
-function shellExecutable(): string {
-  return process.platform === "win32" ? "cmd" : "sh";
-}
-
-function shellArgs(command: string): string[] {
-  return process.platform === "win32"
-    ? ["/d", "/s", "/c", command]
-    : ["-lc", command];
 }
 
 async function startServerAndWait(input: {
@@ -809,7 +750,7 @@ function conclusionFor(input: {
 }
 
 function pctDelta(before: number | null, after: number | null): number | null {
-  if (before === null || after === null || before === 0) return null;
+  if (before === null || after === null || Math.abs(before) < 0.001) return null;
   return Number((((after - before) / before) * 100).toFixed(2));
 }
 

@@ -38,10 +38,16 @@ export class InMemoryDatasetRepository implements DatasetRepository {
     for (const ex of examples) this.examples.set(ex.id, ex);
   }
 
-  async listExamples(datasetId: DatasetId): Promise<DatasetExample[]> {
-    return Array.from(this.examples.values()).filter(
+  async listExamples(
+    datasetId: DatasetId,
+    exampleIds?: DatasetExampleId[],
+  ): Promise<DatasetExample[]> {
+    const matches = Array.from(this.examples.values()).filter(
       (e) => e.datasetId === datasetId,
     );
+    if (!exampleIds || exampleIds.length === 0) return matches;
+    const wanted = new Set(exampleIds);
+    return matches.filter((e) => wanted.has(e.id));
   }
 
   async findExampleById(id: DatasetExampleId): Promise<DatasetExample | null> {

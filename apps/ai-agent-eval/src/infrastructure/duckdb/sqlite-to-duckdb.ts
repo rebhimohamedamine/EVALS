@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -342,5 +342,99 @@ async function buildDuckDbFromSQLiteUncached(
   } finally {
     connection.closeSync();
     instance.closeSync();
+  }
+}
+
+export type BuildDuckDbFromCsvParams = {
+  csvDir: string;
+  duckdbPath: string;
+  databaseId?: string;
+  allVarchar?: boolean;
+  allowEmpty?: boolean;
+};
+
+export async function buildDuckDbFromCsv(
+  params: BuildDuckDbFromCsvParams,
+): Promise<DuckDbConversionSummary> {
+  const { csvDir, duckdbPath, databaseId, allVarchar, allowEmpty } = params;
+  const cached = duckDbConversionCache.get(duckdbPath);
+  if (cached) return cached;
+
+  if (!existsSync(csvDir)) {
+    throw new Error(`CSV directory not found: ${csvDir}`);
+  }
+
+  const csvFiles = (await readdir(csvDir, { withFileTypes: true }))
+    .filter((entry) => entry.isFile() && /\.csv$/i.test(entry.name))
+    .map((entry) => ({ name: entry.name.replace(/\.csv$/i, ""), path: resolve(csvDir, entry.name) }));
+
+  if (csvFiles.length === 0) {
+    throw new Error(`No CSV files found in ${csvDir}.`);
+  }
+
+  const promise = (async () => {
+    const module = await importDuckDb();
+    const instance = await module.DuckDBInstance.create(duckdbPath);
+    const connection = await instance.connect();
+
+    try {
+      const tableSummaries: Array<{ name: string; rows: number }> = [];
+
+      for (const csv of csvFiles) {
+        const tableName = csv.name;
+        const quotedTable = quoteIdentifier(tableName);
+        const quotedPath = sqlLiteral(csv.path.replace(/\\/g, "/"));
+        const header = "HEADER";
+        const columnsSpec = allVarchar
+          ? "AUTO_DETECT=true all_varchar=true"
+          : "AUTO_DETECT=true";
+        try {
+          await connection.run(
+            `CREATE TABLE ${quotedTable} AS SELECT * FROM read_csv(${quotedPath}, ${header}=true, ${columnsSpec});`,
+          );
+          const countResult = await connection.run(
+            `SELECT COUNT(*)::INTEGER AS count FROM ${quotedTable};`,
+          );
+          const countRows = await countResult.getRowObjectsJS();
+          const rows = typeof countRows[0]?.["count"] === "number"
+            ? countRows[0]["count"]
+            : Number(countRows[0]?.["count"] ?? 0);
+          tableSummaries.push({ name: tableName, rows });
+        } catch (error) {
+          if (!allowEmpty) throw error;
+          console.warn(
+            `[duckdb-csv] skipped table ${tableName}: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }
+
+      const rowCount = tableSummaries.reduce((sum, table) => sum + table.rows, 0);
+      if (tableSummaries.length === 0 || (!allowEmpty && rowCount === 0)) {
+        throw new Error(
+          `DuckDB CSV conversion produced no rows for ${csvDir}. Refusing to use empty database.`,
+        );
+      }
+
+      return {
+        duckdbPath,
+        tableCount: tableSummaries.length,
+        rowCount,
+        relationshipCount: 0,
+        tables: tableSummaries,
+      };
+    } finally {
+      connection.closeSync();
+      instance.closeSync();
+    }
+  })();
+
+  duckDbConversionCache.set(duckdbPath, promise);
+  try {
+    return await promise;
+  } catch (error) {
+    duckDbConversionCache.delete(duckdbPath);
+    throw error;
   }
 }

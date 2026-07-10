@@ -182,4 +182,35 @@ describe("ConfiguredLLMJudgeClient", () => {
     const result = await client.judge(judgeInput);
     expect(result.metrics[0]?.score).toBe(0.87);
   });
+
+  it("accepts a fenced shorthand metric score map", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        providerResponse(
+          '```json\n{\n  "agentic_planning_quality": 0.42\n}\n```',
+        ),
+      ),
+    );
+
+    const client = createConfiguredLLMJudgeClient({
+      provider: "ollama",
+      config: {
+        endpoint: "https://ollama.com/v1",
+        model: "judge-model",
+      },
+      credentials: { apiKey: "secret" },
+    });
+
+    const result = await client.judge(judgeInput);
+    expect(result.metrics).toEqual([
+      {
+        metricName: "agentic_planning_quality",
+        score: 0.42,
+        label: "fail",
+        reason: null,
+        details: {},
+      },
+    ]);
+  });
 });

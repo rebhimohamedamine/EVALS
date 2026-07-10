@@ -5,6 +5,12 @@ import { enqueuePgBossJob } from "./pg-boss-queue";
 const jsonQueue = new JsonFileQueueStore();
 
 export function isPostgresQueueEnabled(): boolean {
+  if (
+    process.env["EVAL_FORCE_JSON_STORE"] === "1" ||
+    (process.env["QWERY_EVAL_STORAGE"] ?? "").trim().toLowerCase() === "json"
+  ) {
+    return false;
+  }
   return Boolean(process.env["DATABASE_URL"]?.trim());
 }
 

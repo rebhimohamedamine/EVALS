@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { enqueueJob } from "../queue/queue.client";
 import { JOB_NAMES } from "../queue/queue.types";
+import { apiKeyIdForSecret } from "../queue/api-key-reference";
 import { parseExportTraceServiceRequest } from "./otlp.parser";
 import type { AuthVariables } from "../http/auth.middleware";
 import { ProjectAccessDeniedError } from "../persistence/project-scope";
@@ -56,7 +57,7 @@ export function createOtlpRoutes() {
       const jobId = await enqueueJob({
         name: JOB_NAMES.TRACE_INGEST_OTLP,
         payload: {
-          apiKey,
+          apiKeyId: apiKeyIdForSecret(apiKey),
           projectId,
           request,
         },

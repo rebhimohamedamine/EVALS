@@ -3,6 +3,7 @@ import type {
   EvaluationRun,
   DatasetId,
   EvaluationMetricsConfig,
+  EvaluationRunSourceCommand,
 } from "../../domain/evaluation";
 import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
@@ -17,6 +18,7 @@ export type StartEvaluationRunCommand = {
   agentVersion: string;
   agentUrl: string;
   metrics: Partial<EvaluationMetricsConfig>;
+  sourceCommand?: EvaluationRunSourceCommand;
 };
 
 export class StartEvaluationRunUseCase {
@@ -37,6 +39,7 @@ export class StartEvaluationRunUseCase {
       agentVersion: command.agentVersion,
       agentUrl: command.agentUrl,
       metrics: command.metrics,
+      ...(command.sourceCommand ? { sourceCommand: command.sourceCommand } : {}),
     });
     await this.evalRepo.saveRun(run);
     return run;

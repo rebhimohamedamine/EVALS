@@ -5,6 +5,7 @@ import { DatasetNotFoundError } from "../evaluation-errors";
 
 export type UploadExamplesCommand = {
   datasetId: DatasetId;
+  skipExistingLookup?: boolean;
   examples: Array<{
     versionId?: string | null;
     input: string;
@@ -26,8 +27,10 @@ export class UploadExamplesUseCase {
       `${example.versionId ?? "legacy"}\u0000${example.input}`;
 
     // Fetch existing examples so retries for the same version reuse stable IDs.
-    // A different version id must create a new row so version history is preserved.
-    const existing = await this.repository.listExamples(command.datasetId);
+    // Benchmark imports can skip this in local JSON-store mode because the file can be very large.
+    const existing = command.skipExistingLookup
+      ? []
+      : await this.repository.listExamples(command.datasetId);
     const byVersionAndInput = new Map<string, DatasetExample>(existing.map((e) => [rowKey(e), e]));
 
     const examples: DatasetExample[] = command.examples.map((raw) => {
@@ -54,7 +57,14 @@ export class UploadExamplesUseCase {
       });
     });
 
-    await this.repository.saveExamples(examples);
+    if (
+      command.skipExistingLookup &&
+      typeof this.repository.appendExamples === "function"
+    ) {
+      await this.repository.appendExamples(examples);
+    } else {
+      await this.repository.saveExamples(examples);
+    }
     return examples;
   }
 }

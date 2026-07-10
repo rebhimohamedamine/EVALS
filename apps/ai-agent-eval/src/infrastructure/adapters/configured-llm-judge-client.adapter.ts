@@ -24,6 +24,8 @@ type RemoteJudgeResponse = {
   }>;
 };
 
+type RemoteJudgeMetric = NonNullable<RemoteJudgeResponse["metrics"]>[number];
+
 type ChatCompletionChoice = {
   finish_reason?: string | null;
   text?: string | null;
@@ -112,8 +114,64 @@ function parseRemoteJudgeResponse(text: string): RemoteJudgeResponse {
   throw new Error(`Judge returned malformed JSON: ${message}`);
 }
 
+function metricFromShorthand(
+  metricName: string,
+  value: unknown,
+): RemoteJudgeMetric | null {
+  if (typeof value === "number") {
+    return {
+      metric_name: metricName,
+      score: value,
+      label: value >= 0.5 ? "pass" : "fail",
+      reason: null,
+      details: {},
+    };
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate["score"] !== "number") {
+    return null;
+  }
+  return {
+    metric_name: metricName,
+    score: candidate["score"],
+    label:
+      typeof candidate["label"] === "string" ? candidate["label"] : undefined,
+    reason:
+      typeof candidate["reason"] === "string" ? candidate["reason"] : null,
+    details:
+      candidate["details"] &&
+      typeof candidate["details"] === "object" &&
+      !Array.isArray(candidate["details"])
+        ? (candidate["details"] as Record<string, MetricDetailValue>)
+        : {},
+  };
+}
+
+function normalizeRemoteJudgeResponse(
+  parsed: RemoteJudgeResponse,
+): RemoteJudgeResponse {
+  if (Array.isArray(parsed.metrics)) return parsed;
+
+  const shorthandMetrics = Object.entries(
+    parsed as Record<string, unknown>,
+  ).flatMap(([key, value]) => {
+    if (key === "model" || key === "overall_confidence" || key === "metrics") {
+      return [];
+    }
+    const metric = metricFromShorthand(key, value);
+    return metric ? [metric] : [];
+  });
+
+  return shorthandMetrics.length > 0
+    ? { ...parsed, metrics: shorthandMetrics }
+    : parsed;
+}
+
 function parseJudgeResponse(text: string, model: string): JudgeResponse {
-  const parsed = parseRemoteJudgeResponse(text);
+  const parsed = normalizeRemoteJudgeResponse(parseRemoteJudgeResponse(text));
   if (!Array.isArray(parsed.metrics)) {
     throw new Error("Judge response did not contain a metrics array.");
   }

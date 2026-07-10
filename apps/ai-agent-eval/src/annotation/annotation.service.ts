@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 import type { TraceRepository } from "../domain/ports/trace-repository.port";
 import type { TraceId } from "../domain/trace";
-import type { JsonFileAnnotationStore } from "../infrastructure/persistence/annotation.store";
+import type { AnnotationStore } from "../infrastructure/persistence/annotation.store";
 import {
   annotationRoleSchema,
   createAnnotationSchema,
@@ -58,7 +58,7 @@ function canModify(annotation: Annotation, actor: AnnotationActor): boolean {
 
 export class AnnotationService {
   constructor(
-    private readonly store: JsonFileAnnotationStore,
+    private readonly store: AnnotationStore,
     private readonly traceRepository: TraceRepository,
   ) {}
 

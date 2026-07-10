@@ -21,14 +21,18 @@
     "migrate:traces-to-clickhouse": "bun run src/scripts/migrate-traces-to-clickhouse.ts",
     "db:export-local": "bun run src/scripts/export-postgres-to-local.ts",
     "db:import-local": "bun run src/scripts/import-local-to-postgres.ts",
+    "db:import-json-stores": "bun run src/scripts/import-json-stores-to-postgres.ts",
     "db:import-traces-backup": "bun run src/scripts/import-traces-backup.ts",
     "db:reset-online-evals": "bun run src/scripts/reset-online-evals.ts",
+    "db:backfill-execution-rows": "bun run src/scripts/backfill-execution-result-rows.ts",
     "evals:generate-jtest": "bun run src/scripts/generate-jtest-from-ground-truth.ts",
-    "evals:run-jtest": "vitest run src/application/use-cases/__tests__/generated/jtest-ground-truth.generated.test.ts"
+    "evals:run-jtest": "vitest run src/application/use-cases/__tests__/generated/jtest-ground-truth.generated.test.ts",
+    "clhf:smoke": "bun run src/scripts/clhf-smoke.ts"
   },
   "dependencies": {
     "@hono/zod-validator": "^0.4.2",
     "hono": "^4.10.7",
+    "mysql2": "^3.22.5",
     "pg-boss": "^10.1.5",
     "pino": "^9.5.0",
     "postgres": "^3.4.5",

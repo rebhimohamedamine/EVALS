@@ -11,6 +11,7 @@ import type {
   RepositoryExperimentRunVariant,
 } from "../../domain/repository-experiments";
 import { getDataDir, readCollection } from "./json-file-store";
+import { getPostgresRepositoryExperimentRunStore } from "./postgres-repository-experiment-run.store";
 
 const LEGACY_RUNS_FILE = "repository-experiment-runs.json";
 
@@ -84,6 +85,12 @@ export function getRepositoryExperimentDatasetSnapshotPath(runId: string): strin
 export async function saveRepositoryExperimentRun(
   run: RepositoryExperimentRun,
 ): Promise<void> {
+  const postgres = getPostgresRepositoryExperimentRunStore();
+  if (postgres) {
+    await postgres.saveRun(run);
+    return;
+  }
+
   await writeJson(join(runDir(run.id), "run.json"), run);
 
   for (const variant of run.variants) {
@@ -107,6 +114,12 @@ export async function saveRepositoryExperimentVariant(
   runId: string,
   variant: RepositoryExperimentRunVariant,
 ): Promise<void> {
+  const postgres = getPostgresRepositoryExperimentRunStore();
+  if (postgres) {
+    await postgres.saveVariant(runId, variant);
+    return;
+  }
+
   await writeJson(join(variantDir(runId, variant.variantId), "variant.json"), variant);
   if (variant.result) {
     await saveRepositoryExperimentVariantResult(runId, variant.variantId, variant.result);
@@ -118,6 +131,12 @@ export async function saveRepositoryExperimentVariantResult(
   variantId: string,
   result: RepositoryExperimentResult,
 ): Promise<void> {
+  const postgres = getPostgresRepositoryExperimentRunStore();
+  if (postgres) {
+    await postgres.saveVariantResult(runId, variantId, result);
+    return;
+  }
+
   await writeJson(getRepositoryExperimentResultPath(runId, variantId), result);
 }
 
@@ -127,6 +146,12 @@ export async function saveRepositoryExperimentRepetitionResult(
   repetition: number,
   result: RepositoryExperimentResult,
 ): Promise<void> {
+  const postgres = getPostgresRepositoryExperimentRunStore();
+  if (postgres) {
+    await postgres.saveRepetitionResult(runId, variantId, repetition, result);
+    return;
+  }
+
   await writeJson(
     getRepositoryExperimentRepetitionResultPath(runId, variantId, repetition),
     result,
@@ -137,6 +162,12 @@ export async function saveRepositoryExperimentManifest(
   runId: string,
   manifest: RepositoryExperimentRunManifest,
 ): Promise<void> {
+  const postgres = getPostgresRepositoryExperimentRunStore();
+  if (postgres) {
+    await postgres.saveManifest(runId, manifest);
+    return;
+  }
+
   await writeJson(join(runDir(runId), "manifest.json"), manifest);
 }
 
@@ -144,6 +175,11 @@ export async function saveRepositoryExperimentDatasetSnapshot(
   runId: string,
   snapshot: unknown,
 ): Promise<string> {
+  const postgres = getPostgresRepositoryExperimentRunStore();
+  if (postgres) {
+    return postgres.saveDatasetSnapshot(runId, snapshot);
+  }
+
   const path = getRepositoryExperimentDatasetSnapshotPath(runId);
   await writeJson(path, snapshot);
   return path;
@@ -153,6 +189,12 @@ export async function saveRepositoryExperimentComparison(
   runId: string,
   comparison: RepositoryExperimentComparison,
 ): Promise<void> {
+  const postgres = getPostgresRepositoryExperimentRunStore();
+  if (postgres) {
+    await postgres.saveComparison(runId, comparison);
+    return;
+  }
+
   await writeJson(join(runDir(runId), "comparison.json"), comparison);
 }
 
@@ -160,6 +202,12 @@ export async function saveRepositoryExperimentCaseComparisons(
   runId: string,
   comparisons: RepositoryExperimentCaseComparison[],
 ): Promise<void> {
+  const postgres = getPostgresRepositoryExperimentRunStore();
+  if (postgres) {
+    await postgres.saveCaseComparisons(runId, comparisons);
+    return;
+  }
+
   await writeJson(join(runDir(runId), "case-comparisons.json"), comparisons);
 }
 
@@ -167,6 +215,12 @@ export async function saveRepositoryExperimentGuardrails(
   runId: string,
   guardrails: RepositoryExperimentGuardrailResult[],
 ): Promise<void> {
+  const postgres = getPostgresRepositoryExperimentRunStore();
+  if (postgres) {
+    await postgres.saveGuardrails(runId, guardrails);
+    return;
+  }
+
   await writeJson(join(runDir(runId), "guardrails.json"), guardrails);
 }
 
@@ -175,6 +229,12 @@ export async function appendRepositoryExperimentLog(
   variantId: string,
   entry: { time?: string; stream: "stdout" | "stderr" | "system"; message: string },
 ): Promise<void> {
+  const postgres = getPostgresRepositoryExperimentRunStore();
+  if (postgres) {
+    await postgres.appendLog(runId, variantId, entry);
+    return;
+  }
+
   const path = join(variantDir(runId, variantId), "logs.ndjson");
   await mkdir(dirname(path), { recursive: true });
   await appendFile(
@@ -187,6 +247,11 @@ export async function appendRepositoryExperimentLog(
 export async function listRepositoryExperimentRuns(): Promise<
   RepositoryExperimentRun[]
 > {
+  const postgres = getPostgresRepositoryExperimentRunStore();
+  if (postgres) {
+    return postgres.listRuns();
+  }
+
   const byId = new Map<string, RepositoryExperimentRun>();
 
   for (const run of await readLegacyRuns()) {
@@ -210,6 +275,11 @@ export async function listRepositoryExperimentRuns(): Promise<
 export async function getRepositoryExperimentRun(
   runId: string,
 ): Promise<RepositoryExperimentRun | null> {
+  const postgres = getPostgresRepositoryExperimentRunStore();
+  if (postgres) {
+    return postgres.getRun(runId);
+  }
+
   return (
     (await readRunFromFolder(runId)) ??
     (await readLegacyRuns()).find((run) => run.id === runId) ??

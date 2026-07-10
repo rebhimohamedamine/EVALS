@@ -7,6 +7,7 @@ import {
   type EvalSessionEvidence,
   type EvalTraceEvidence,
   type EvaluationMetricsConfig,
+  type MetricDetailValue,
   type MetricName,
   type MetricResult,
 } from "../domain/evaluation";
@@ -17,9 +18,10 @@ import type {
 } from "../domain/eval-architecture";
 import { MetricRegistry } from "../domain/registries/metric.registry";
 import { importDuckDb } from "../infrastructure/duckdb/sqlite-to-duckdb";
+import { sampleExecutionRows } from "./execution-row-sample";
 
-type QueryRows = Array<Record<string, unknown>>;
-type SqlExecution =
+export type QueryRows = Array<Record<string, unknown>>;
+export type SqlExecution =
   | { ok: true; rows: QueryRows }
   | { ok: false; error: string };
 
@@ -83,7 +85,7 @@ function isSqlSyntaxValid(sql: string): boolean {
   return (value.match(/\(/g) ?? []).length === (value.match(/\)/g) ?? []).length;
 }
 
-function isReadOnlySql(sql: string): boolean {
+export function isReadOnlySql(sql: string): boolean {
   return /^(select|with)\b/i.test(sql.trim());
 }
 
@@ -95,6 +97,7 @@ function buildMetricResult(
   metric: MetricDefinition,
   score: number,
   detail?: string,
+  details?: Record<string, MetricDetailValue>,
 ): MetricResult {
   return {
     metric: metric.id as MetricName,
@@ -107,6 +110,7 @@ function buildMetricResult(
     score,
     passed: score >= PASS_THRESHOLD,
     ...(detail ? { detail } : {}),
+    ...(details ? { details } : {}),
   };
 }
 
@@ -168,7 +172,7 @@ async function executeRegistryMetric(
   }
 }
 
-function resolveGoldenSql(context: EvaluationContext): string {
+export function resolveGoldenSql(context: EvaluationContext): string {
   const metadata = context.case.metadata ?? {};
   const candidates = [
     metadata["spiderGoldenSql"],
@@ -183,7 +187,7 @@ function resolveGoldenSql(context: EvaluationContext): string {
   )?.trim() ?? "";
 }
 
-function resolveDatabasePath(context: EvaluationContext): string | null {
+export function resolveDatabasePath(context: EvaluationContext): string | null {
   const metadata = context.case.metadata ?? {};
   const candidates = [
     metadata["sqlitePath"],
@@ -195,6 +199,69 @@ function resolveDatabasePath(context: EvaluationContext): string | null {
   );
   if (!value) return null;
   return resolve(value);
+}
+
+export type MysqlConnectionConfig = {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+};
+
+// A future MySQL-backed benchmark could attach a per-row connection under
+// metadata.datasources/datasource directly (the same convention
+// resolveTemplateDatasources in suite-runner.ts uses client-side) — checked
+// first so it takes priority if ever present.
+export function resolveMysqlConnection(context: EvaluationContext): MysqlConnectionConfig | null {
+  const metadata = context.case.metadata ?? {};
+  const sources = [metadata["datasources"], metadata["datasource"]];
+  for (const source of sources) {
+    const entries = Array.isArray(source) ? source : source ? [source] : [];
+    for (const entry of entries) {
+      if (!entry || typeof entry !== "object") continue;
+      const record = entry as Record<string, unknown>;
+      if (record["provider"] !== "mysql") continue;
+      const config = record["config"];
+      if (!config || typeof config !== "object") continue;
+      const cfg = config as Record<string, unknown>;
+      const host = cfg["host"];
+      const port = cfg["port"];
+      const user = cfg["username"] ?? cfg["user"];
+      const password = cfg["password"];
+      const database = cfg["database"];
+      if (
+        typeof host === "string" &&
+        typeof port === "number" &&
+        typeof user === "string" &&
+        typeof password === "string" &&
+        typeof database === "string"
+      ) {
+        return { host, port, user, password, database };
+      }
+    }
+  }
+
+  // BEAVER rows don't carry a connection in their stored metadata (re-uploading
+  // every example just to attach one would be wasteful — evals/evaluation/
+  // beaver.evaluation.ts in qwery-core no longer does that). The connection is
+  // fully deterministic from beaverDbId alone, using the same per-database
+  // scoped-user convention beaver-mysql.ts provisions: username
+  // "beaver_<dbId>", one shared password/host/port for the whole local
+  // container. Keep these env var names in sync with that file (and with
+  // suite-runner.ts's mirror of this same derivation) if either changes.
+  const beaverDbId = metadata["beaverDbId"];
+  if (typeof beaverDbId === "string" && beaverDbId.length > 0) {
+    return {
+      host: process.env["BEAVER_MYSQL_HOST"] ?? "127.0.0.1",
+      port: Number(process.env["BEAVER_MYSQL_PORT"] ?? 3307),
+      user: `beaver_${beaverDbId}`,
+      password: process.env["BEAVER_MYSQL_SCOPED_PASSWORD"] ?? "beaver-scoped-eval",
+      database: beaverDbId,
+    };
+  }
+
+  return null;
 }
 
 async function scoreValidSqlRate(
@@ -209,12 +276,15 @@ async function scoreValidSqlRate(
     return buildMetricResult(definition, 0, "predicted SQL is not read-only");
   }
 
-  const databasePath = resolveDatabasePath(context);
-  if (!databasePath) {
+  const mysqlConnection = resolveMysqlConnection(context);
+  const databasePath = mysqlConnection ? null : resolveDatabasePath(context);
+  if (!mysqlConnection && !databasePath) {
     return buildMetricResult(definition, 0, "missing datasource path");
   }
 
-  const execution = await executeSql(databasePath, candidateSql);
+  const execution = mysqlConnection
+    ? await executeMysql(mysqlConnection, candidateSql)
+    : await executeSql(databasePath!, candidateSql);
   if (execution.ok === false) {
     return buildMetricResult(
       definition,
@@ -245,14 +315,15 @@ async function scoreExecutionAccuracy(
     return buildMetricResult(definition, 0, "only read-only SQL can be executed");
   }
 
-  const databasePath = resolveDatabasePath(context);
-  if (!databasePath) {
+  const mysqlConnection = resolveMysqlConnection(context);
+  const databasePath = mysqlConnection ? null : resolveDatabasePath(context);
+  if (!mysqlConnection && !databasePath) {
     return buildMetricResult(definition, 0, "missing datasource path");
   }
 
   const [golden, predicted] = await Promise.all([
-    executeSql(databasePath, goldenSql),
-    executeSql(databasePath, candidateSql),
+    mysqlConnection ? executeMysql(mysqlConnection, goldenSql) : executeSql(databasePath!, goldenSql),
+    mysqlConnection ? executeMysql(mysqlConnection, candidateSql) : executeSql(databasePath!, candidateSql),
   ]);
   if (golden.ok === false) {
     return buildMetricResult(definition, 0, `golden SQL failed: ${golden.error}`);
@@ -270,10 +341,16 @@ async function scoreExecutionAccuracy(
     actual: predicted.rows,
     ordered: hasOrderBy(goldenSql) || hasOrderBy(candidateSql),
   });
-  return buildMetricResult(definition, comparison.match ? 1 : 0, comparison.detail);
+  const sample = sampleExecutionRows({
+    goldenRows: golden.rows,
+    predictedRows: predicted.rows,
+  });
+  return buildMetricResult(definition, comparison.match ? 1 : 0, comparison.detail, {
+    execution: sample,
+  });
 }
 
-async function executeSql(
+export async function executeSql(
   databasePath: string,
   sql: string,
 ): Promise<SqlExecution> {
@@ -291,6 +368,29 @@ async function executeSql(
       ok: false,
       error: error instanceof Error ? error.message : String(error),
     };
+  }
+}
+
+export async function executeMysql(config: MysqlConnectionConfig, sql: string): Promise<SqlExecution> {
+  const { createConnection } = await import("mysql2/promise");
+  let connection: Awaited<ReturnType<typeof createConnection>> | null = null;
+  try {
+    connection = await createConnection({
+      host: config.host,
+      port: config.port,
+      user: config.user,
+      password: config.password,
+      database: config.database,
+    });
+    const [rows] = await connection.query(stripTrailingSemicolon(sql));
+    return { ok: true, rows: rows as QueryRows };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    if (connection) await connection.end().catch(() => undefined);
   }
 }
 

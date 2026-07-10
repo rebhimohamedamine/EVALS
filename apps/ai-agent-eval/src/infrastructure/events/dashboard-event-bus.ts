@@ -19,6 +19,14 @@ export type DashboardEvent =
       projectId: string;
       runId: string;
       status: string;
+    }
+  | {
+      type: "monitor.eval.completed";
+      projectId: string;
+      monitorId: string;
+      traceId: string;
+      score: number;
+      passed: boolean;
     };
 
 type DashboardEventListener = (event: DashboardEvent) => void;

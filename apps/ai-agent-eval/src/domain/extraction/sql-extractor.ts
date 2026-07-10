@@ -22,8 +22,13 @@ function sqlFromJson(value: unknown, depth = 0): string | undefined {
   if (depth > 8 || value == null) return undefined;
 
   if (Array.isArray(value)) {
-    for (const item of value) {
-      const candidate = sqlFromJson(item, depth + 1);
+    // Agent traces (e.g. a tool-call history) are chronological: when an
+    // agent retries a query after a failure (wrong table case, a typo, etc.)
+    // and succeeds, the LAST entry is the one it actually concluded with.
+    // Scanning forward would return the first (possibly failed) attempt
+    // instead, scoring the agent against SQL it never actually ran.
+    for (let i = value.length - 1; i >= 0; i -= 1) {
+      const candidate = sqlFromJson(value[i], depth + 1);
       if (candidate) return candidate;
     }
     return undefined;

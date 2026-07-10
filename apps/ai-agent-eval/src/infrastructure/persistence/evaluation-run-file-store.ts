@@ -100,6 +100,7 @@ function databaseIdFrom(metadata: Record<string, unknown>): unknown {
   return (
     metadata["spiderDbId"] ??
     metadata["birdDbId"] ??
+    metadata["beaverDbId"] ??
     metadata["wikiSqlTableId"] ??
     metadata["spider2LiteDb"] ??
     metadata["benchmarkTask"]

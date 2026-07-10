@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Hono } from "hono";
 import { JOB_HANDLERS } from "../../queue/job-handlers";
 import { getJsonFileQueueStore } from "../../queue/queue.client";
+import { JOB_NAMES } from "../../queue/queue.types";
 
 const fixtureDir = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -44,6 +45,7 @@ describe("OTLP ingest integration", () => {
     const handler = JOB_HANDLERS[job.name as keyof typeof JOB_HANDLERS];
     await handler(job.payload as never);
     await queue.complete(job.id);
+    return job;
   }
 
   it("accepts OTLP JSON, queues ingest, and exposes trace on dashboard with cost", async () => {
@@ -63,7 +65,10 @@ describe("OTLP ingest integration", () => {
     expect(queued.status).toBe("queued");
     expect(queued.jobId).toBeTruthy();
 
-    await processNextQueueJob();
+    const job = await processNextQueueJob();
+    expect(job.name).toBe(JOB_NAMES.TRACE_INGEST_OTLP);
+    expect(job.payload).toMatchObject({ apiKeyId: expect.any(String) });
+    expect("apiKey" in (job.payload as Record<string, unknown>)).toBe(false);
 
     const listResponse = await app.request(
       "/dashboard/api/traces?projectId=demo&lookback=all",

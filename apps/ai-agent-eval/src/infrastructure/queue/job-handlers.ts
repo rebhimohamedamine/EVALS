@@ -10,11 +10,16 @@ import { SelectInteractionsForEvalUseCase } from "../../application/use-cases/se
 import { createLLMJudgeClient } from "../adapters/llm-judge-client.adapter";
 import { ingestOtlpBatch } from "../otel/ingest-otlp-batch";
 import { parseExportTraceServiceRequest } from "../otel/otlp.parser";
+import { resolveApiKeyId } from "./api-key-reference";
 import {
   JOB_NAMES,
   type EvalRunExecuteJobPayload,
+  type EvalRunRerunCasesJobPayload,
   type JudgeInteractionJobPayload,
   type LlmJudgeMetricRunJobPayload,
+  type MetricRecalculateJobPayload,
+  type MetricRetuneJobPayload,
+  type MonitorEvalJobPayload,
   type OtlpIngestJobPayload,
 } from "./queue.types";
 import {
@@ -28,6 +33,17 @@ import type { MetricResult } from "../../domain/evaluation";
 import type { LLMJudgeClient } from "../../application/use-cases/judge-interaction.use-case";
 import type { Logger } from "pino";
 import type { EvaluationRunId } from "../../domain/evaluation";
+
+type LegacyApiKeyPayload = {
+  apiKey?: string;
+  apiKeyId?: string;
+};
+
+function resolveJobApiKey(payload: LegacyApiKeyPayload): string {
+  if (payload.apiKeyId) return resolveApiKeyId(payload.apiKeyId);
+  if (payload.apiKey) return payload.apiKey;
+  throw new Error("Job payload is missing apiKeyId");
+}
 
 export async function handleJudgeInteractionJob(
   payload: JudgeInteractionJobPayload,
@@ -71,13 +87,28 @@ export async function handleEvalRunExecuteJob(
   payload: EvalRunExecuteJobPayload,
 ): Promise<void> {
   const { useCases } = getContainer();
-  await useCases.executeEvaluationRun.execute(payload.runId as EvaluationRunId);
+  await useCases.executeEvaluationRun.execute(
+    payload.runId as EvaluationRunId,
+    payload.exampleIds,
+  );
+}
+
+export async function handleEvalRunRerunCasesJob(
+  payload: EvalRunRerunCasesJobPayload,
+): Promise<void> {
+  const { useCases } = getContainer();
+  await useCases.rerunEvaluationCases.execute({
+    runId: payload.runId as EvaluationRunId,
+    exampleIds: payload.exampleIds,
+  });
 }
 
 export async function handleLlmJudgeMetricRunJob(
   payload: LlmJudgeMetricRunJobPayload,
 ): Promise<void> {
-  const { llmJudgeIntegrationStore, observabilityMetricStore } = getContainer();
+  const logger = await getLogger();
+  const { llmJudgeIntegrationStore, observabilityMetricStore, adaptiveMetricStore } =
+    getContainer();
   const run = await llmJudgeIntegrationStore.getRun(payload.runId);
   if (!run) {
     throw new Error(`LLM judge metric run not found: ${payload.runId}`);
@@ -86,20 +117,58 @@ export async function handleLlmJudgeMetricRunJob(
   await executeLlmJudgeMetricRun({
     store: llmJudgeIntegrationStore,
     observabilityMetricStore,
+    adaptiveMetricStore,
     run,
     input,
   });
+  const updatedRun = await llmJudgeIntegrationStore.getRun(payload.runId);
+  if (
+    updatedRun &&
+    (updatedRun.failedItems > 0 || updatedRun.status === "failed")
+  ) {
+    logger.warn(
+      {
+        runId: updatedRun.id,
+        status: updatedRun.status,
+        completedItems: updatedRun.completedItems,
+        failedItems: updatedRun.failedItems,
+        failedItemErrors: updatedRun.items
+          .filter((item) => item.status === "failed")
+          .map((item) => ({ id: item.id, error: item.error })),
+      },
+      "[queue-worker] LLM judge metric run completed with failed items",
+    );
+  }
 }
 
 export async function handleOtlpIngestJob(
   payload: OtlpIngestJobPayload,
 ): Promise<void> {
   const request = parseExportTraceServiceRequest(payload.request);
+  const apiKey = resolveJobApiKey(payload);
   await ingestOtlpBatch({
-    apiKey: payload.apiKey,
+    apiKey,
     projectId: payload.projectId,
     request,
   });
+}
+
+export async function handleMonitorEvalJob(
+  payload: MonitorEvalJobPayload,
+): Promise<void> {
+  const { monitorStore, evaluateTraceMonitor } = getContainer();
+  const monitor = await monitorStore.findById(payload.monitorId);
+  if (!monitor) {
+    throw new Error(`Monitor not found: ${payload.monitorId}`);
+  }
+  await evaluateTraceMonitor.execute(
+    {
+      monitorId: monitor.id,
+      traceId: payload.traceId as never,
+      apiKey: resolveJobApiKey(payload),
+    },
+    monitor,
+  );
 }
 
 async function judgeLocalBatch(params: {
@@ -195,9 +264,37 @@ async function judgeLocalInteraction(
   void metrics;
 }
 
+export async function handleMetricRetuneJob(
+  payload: MetricRetuneJobPayload,
+): Promise<void> {
+  const { retuneAdaptiveMetric } = getContainer();
+  await retuneAdaptiveMetric.execute({
+    projectId: payload.projectId,
+    metricName: payload.metricName,
+    createdBy: payload.createdBy ?? "system",
+  });
+}
+
+export async function handleMetricRecalculateJob(
+  payload: MetricRecalculateJobPayload,
+): Promise<void> {
+  const { recalculateAdaptiveMetric } = getContainer();
+  await recalculateAdaptiveMetric.execute({
+    projectId: payload.projectId,
+    metricName: payload.metricName,
+    apiKey: resolveJobApiKey(payload),
+    createdBy: payload.createdBy ?? "system",
+    versionId: payload.versionId,
+  });
+}
+
 export const JOB_HANDLERS = {
   [JOB_NAMES.JUDGE_INTERACTION]: handleJudgeInteractionJob,
   [JOB_NAMES.EVAL_RUN_EXECUTE]: handleEvalRunExecuteJob,
+  [JOB_NAMES.EVAL_RUN_RERUN_CASES]: handleEvalRunRerunCasesJob,
   [JOB_NAMES.LLM_JUDGE_METRIC_RUN]: handleLlmJudgeMetricRunJob,
   [JOB_NAMES.TRACE_INGEST_OTLP]: handleOtlpIngestJob,
+  [JOB_NAMES.MONITOR_EVAL]: handleMonitorEvalJob,
+  [JOB_NAMES.METRIC_RETUNE]: handleMetricRetuneJob,
+  [JOB_NAMES.METRIC_RECALCULATE]: handleMetricRecalculateJob,
 } as const;

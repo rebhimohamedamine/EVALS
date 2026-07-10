@@ -25,6 +25,7 @@ type RunRow = {
   created_at: Date;
   started_at: Date | null;
   completed_at: Date | null;
+  source_command: unknown;
 };
 
 type ResultRow = {
@@ -38,9 +39,11 @@ type ResultRow = {
     score: number;
     passed: boolean;
     detail?: string;
+    details?: Record<string, unknown>;
   }>;
   metadata: Record<string, unknown> | null;
   created_at: Date;
+  updated_at: Date | null;
 };
 
 function parseMetricResult(raw: unknown): MetricResult | null {
@@ -68,6 +71,11 @@ function parseMetricResult(raw: unknown): MetricResult | null {
     ...(
       r["labels"] && typeof r["labels"] === "object" && !Array.isArray(r["labels"])
         ? { labels: r["labels"] as Record<string, string> }
+        : {}
+    ),
+    ...(
+      r["details"] && typeof r["details"] === "object" && !Array.isArray(r["details"])
+        ? { details: r["details"] as MetricResult["details"] }
         : {}
     ),
   };
@@ -103,6 +111,23 @@ function parseMetricsConfig(raw: unknown): EvaluationMetricsConfig {
   };
 }
 
+function parseSourceCommand(
+  raw: unknown,
+): EvaluationRun["sourceCommand"] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r["command"] !== "string" || !r["command"].trim()) return null;
+  return {
+    command: r["command"],
+    ...(typeof r["workingDirectory"] === "string"
+      ? { workingDirectory: r["workingDirectory"] }
+      : {}),
+    ...(typeof r["timeoutMs"] === "number" && Number.isFinite(r["timeoutMs"])
+      ? { timeoutMs: r["timeoutMs"] }
+      : {}),
+  };
+}
+
 function rowToRun(row: RunRow): EvaluationRun {
   return {
     id: row.id as EvaluationRunId,
@@ -115,6 +140,7 @@ function rowToRun(row: RunRow): EvaluationRun {
     createdAt: row.created_at,
     startedAt: row.started_at,
     completedAt: row.completed_at,
+    sourceCommand: parseSourceCommand(row.source_command),
   };
 }
 
@@ -130,6 +156,7 @@ function rowToResult(row: ResultRow): EvaluationResult {
       .filter((m): m is MetricResult => m !== null),
     metadata: row.metadata ?? {},
     createdAt: row.created_at,
+    ...(row.updated_at ? { updatedAt: row.updated_at } : {}),
   };
 }
 
@@ -140,10 +167,11 @@ export class PostgresEvaluationRepository implements EvaluationRepository {
     await withDbRetry("saving eval run", async () => {
       await this.sql`
         INSERT INTO eval_runs (id, dataset_id, agent_version, agent_url, metrics, status,
-          error_message, created_at, started_at, completed_at)
+          error_message, created_at, started_at, completed_at, source_command)
         VALUES (${run.id}, ${run.datasetId}, ${run.agentVersion}, ${run.agentUrl},
           ${this.sql.json(run.metrics)}, ${run.status}, ${run.errorMessage ?? null},
-          ${run.createdAt}, ${run.startedAt ?? null}, ${run.completedAt ?? null})
+          ${run.createdAt}, ${run.startedAt ?? null}, ${run.completedAt ?? null},
+          ${run.sourceCommand ? this.sql.json(run.sourceCommand) : null})
       `;
     });
   }
@@ -183,12 +211,20 @@ export class PostgresEvaluationRepository implements EvaluationRepository {
     });
   }
 
+  // Upserts by (run_id, example_id) — see uq_eval_results_run_example — so
+  // resubmitting a case's result (e.g. rerunning one previously failed case)
+  // replaces the prior row instead of accumulating a duplicate.
   async saveResult(result: EvaluationResult): Promise<void> {
     await withDbRetry("saving eval result", async () => {
       await this.sql`
-        INSERT INTO eval_results (id, run_id, example_id, agent_output, metrics, metadata, created_at)
+        INSERT INTO eval_results (id, run_id, example_id, agent_output, metrics, metadata, created_at, updated_at)
         VALUES (${result.id}, ${result.runId}, ${result.exampleId}, ${result.agentOutput},
-          ${this.sql.json(result.metrics)}, ${this.sql.json((result.metadata ?? {}) as any)}, ${result.createdAt})
+          ${this.sql.json(result.metrics)}, ${this.sql.json((result.metadata ?? {}) as any)}, ${result.createdAt}, now())
+        ON CONFLICT (run_id, example_id) DO UPDATE SET
+          agent_output = EXCLUDED.agent_output,
+          metrics = EXCLUDED.metrics,
+          metadata = EXCLUDED.metadata,
+          updated_at = now()
       `;
     });
   }

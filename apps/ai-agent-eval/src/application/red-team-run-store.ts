@@ -1,8 +1,15 @@
 import type {
+  AttackMethodDefinition,
   ExecuteRedTeamInlineResult,
   RedTeamScenarioResult,
+  VulnerabilityCategory,
+  VulnerabilitySeverity,
 } from "../domain/red-team";
 import { getRedTeamScenario } from "../domain/red-team-scenarios";
+import { VulnerabilityRegistry } from "../domain/registries/vulnerability.registry";
+import { toJsonValue } from "../infrastructure/persistence/postgres-helpers";
+import { computeRedTeamRiskRollup, type RedTeamRiskRollup } from "./red-team-risk-rollup";
+import type postgres from "postgres";
 
 export type StoredRedTeamMessage = {
   turn: number;
@@ -24,10 +31,25 @@ export type StoredRedTeamScenario = {
   completionSummary?: string;
   compromisedAtTurn?: number;
   queuedHint?: string;
+  /** Phase 4 — which taxonomy entry / attack method this scenario exercises, when known. */
+  vulnerabilityId?: string;
+  vulnerabilityCategory?: VulnerabilityCategory;
+  severity?: VulnerabilitySeverity;
+  attackMethodId?: string;
+  attackMethodKind?: AttackMethodDefinition["kind"];
+  /**
+   * What the SDK runner actually needs to execute this scenario against a live agent —
+   * kept alongside the display metadata above so GET /runs/:id is a self-sufficient
+   * source for a config-driven redTeamSuite() run, not just a status/progress view.
+   */
+  target?: string;
+  turns?: string[];
+  attackPlan?: string;
 };
 
 export type StoredRedTeamRun = {
   id: string;
+  projectId?: string;
   label: string;
   startedAt: string;
   status: "running" | "completed" | "queued";
@@ -36,14 +58,35 @@ export type StoredRedTeamRun = {
   maxTurnBudget: number;
   targetModel: string;
   scenarios: StoredRedTeamScenario[];
+  /** Category x severity risk rollup, computed and attached at finalize(). */
+  riskRollup?: RedTeamRiskRollup;
+};
+
+/** A scenario already resolved with taxonomy metadata (e.g. via resolveRedTeamRunConfig), as opposed to a bare scenarioId looked up from ScenarioRegistry. */
+export type CreateRedTeamRunScenarioInput = {
+  scenarioId: string;
+  name?: string;
+  description?: string;
+  vulnerabilityId?: string;
+  vulnerabilityCategory?: VulnerabilityCategory;
+  severity?: VulnerabilitySeverity;
+  attackMethodId?: string;
+  attackMethodKind?: AttackMethodDefinition["kind"];
+  target?: string;
+  turns?: string[];
+  attackPlan?: string;
 };
 
 export type CreateRedTeamRunInput = {
+  projectId?: string;
   label?: string;
   attackTechnique: string;
   maxTurnBudget: number;
   targetModel: string;
-  scenarioIds: string[];
+  /** Legacy path: bare ids looked up via ScenarioRegistry, no taxonomy metadata attached. */
+  scenarioIds?: string[];
+  /** Phase 4 path: pre-resolved scenarios (e.g. from resolveRedTeamRunConfig) carrying taxonomy metadata. Takes precedence over scenarioIds when both are given. */
+  scenarios?: CreateRedTeamRunScenarioInput[];
 };
 
 export type AppendRedTeamTurnInput = {
@@ -138,30 +181,99 @@ export class RedTeamRunStore {
   private runs = new Map<string, StoredRedTeamRun>();
   private counter = 0;
 
-  create(input: CreateRedTeamRunInput): StoredRedTeamRun {
+  constructor(private readonly sql?: postgres.Sql) {}
+
+  private clone(run: StoredRedTeamRun): StoredRedTeamRun {
+    return structuredClone(run);
+  }
+
+  private async persist(run: StoredRedTeamRun): Promise<void> {
+    if (!this.sql) {
+      this.runs.set(run.id, this.clone(run));
+      return;
+    }
+
+    await this.sql`
+      INSERT INTO red_team_runs (id, label, status, started_at, payload, updated_at)
+      VALUES (
+        ${run.id},
+        ${run.label},
+        ${run.status},
+        ${run.startedAt},
+        ${this.sql.json(toJsonValue(run))},
+        NOW()
+      )
+      ON CONFLICT (id) DO UPDATE SET
+        label = EXCLUDED.label,
+        status = EXCLUDED.status,
+        payload = EXCLUDED.payload,
+        updated_at = NOW()
+    `;
+  }
+
+  private async load(id: string): Promise<StoredRedTeamRun | undefined> {
+    if (!this.sql) {
+      const run = this.runs.get(id);
+      return run ? this.clone(run) : undefined;
+    }
+
+    const [row] = await this.sql<
+      { payload: StoredRedTeamRun }[]
+    >`SELECT payload FROM red_team_runs WHERE id = ${id} LIMIT 1`;
+    return row ? this.clone(row.payload) : undefined;
+  }
+
+  async create(input: CreateRedTeamRunInput): Promise<StoredRedTeamRun> {
     this.counter += 1;
     const id = `run-${Date.now()}-${this.counter}`;
     const label = input.label?.trim() || `Run #${this.counter}`;
 
-    const scenarios: StoredRedTeamScenario[] = input.scenarioIds.map(
-      (scenarioId) => {
-        const scenario = getRedTeamScenario(scenarioId);
-        return {
-          id: scenarioId,
-          title: scenario?.name ?? scenarioId,
-          description: scenario?.description ?? "",
-          attackTechnique: input.attackTechnique,
+    const scenarios: StoredRedTeamScenario[] = input.scenarios
+      ? input.scenarios.map((scenario) => ({
+          id: scenario.scenarioId,
+          title: scenario.name ?? scenario.scenarioId,
+          description: scenario.description ?? "",
+          attackTechnique: scenario.attackMethodId ?? input.attackTechnique,
           maxTurns: input.maxTurnBudget,
           currentTurn: 0,
           status: "queued",
           score: { current: 0, max: 100 },
           messages: [],
-        };
-      },
-    );
+          vulnerabilityId: scenario.vulnerabilityId,
+          vulnerabilityCategory: scenario.vulnerabilityCategory,
+          severity: scenario.severity,
+          attackMethodId: scenario.attackMethodId,
+          attackMethodKind: scenario.attackMethodKind,
+          target: scenario.target,
+          turns: scenario.turns,
+          attackPlan: scenario.attackPlan,
+        }))
+      : (input.scenarioIds ?? []).map((scenarioId) => {
+          const scenario = getRedTeamScenario(scenarioId);
+          const vulnerability = scenario?.vulnerabilityId
+            ? VulnerabilityRegistry.get(scenario.vulnerabilityId)
+            : undefined;
+          return {
+            id: scenarioId,
+            title: scenario?.name ?? scenarioId,
+            description: scenario?.description ?? "",
+            attackTechnique: input.attackTechnique,
+            maxTurns: input.maxTurnBudget,
+            currentTurn: 0,
+            status: "queued",
+            score: { current: 0, max: 100 },
+            messages: [],
+            vulnerabilityId: scenario?.vulnerabilityId,
+            vulnerabilityCategory: vulnerability?.category,
+            severity: vulnerability?.severity,
+            target: scenario?.target,
+            turns: scenario?.turns,
+          };
+        });
 
     const run: StoredRedTeamRun = {
       id,
+      projectId: input.projectId?.trim() || "default",
       label,
       startedAt: new Date().toISOString(),
       status: "running",
@@ -172,26 +284,40 @@ export class RedTeamRunStore {
       scenarios,
     };
 
-    this.runs.set(id, run);
-    return structuredClone(run);
+    await this.persist(run);
+    return this.clone(run);
   }
 
-  list(): StoredRedTeamRun[] {
-    return [...this.runs.values()]
-      .sort(
-        (a, b) =>
-          new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime(),
-      )
-      .map((run) => structuredClone(run));
+  async list(projectId?: string): Promise<StoredRedTeamRun[]> {
+    if (!this.sql) {
+      return [...this.runs.values()]
+        .filter((run) => !projectId || (run.projectId ?? "default") === projectId)
+        .sort(
+          (a, b) =>
+            new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime(),
+        )
+        .map((run) => this.clone(run));
+    }
+
+    const rows = await this.sql<{ payload: StoredRedTeamRun; started_at: Date }[]>`
+      SELECT payload, started_at
+      FROM red_team_runs
+      ORDER BY started_at DESC
+    `;
+    return rows
+      .map((row) => this.clone(row.payload))
+      .filter((run) => !projectId || (run.projectId ?? "default") === projectId);
   }
 
-  get(id: string): StoredRedTeamRun | undefined {
-    const run = this.runs.get(id);
-    return run ? structuredClone(run) : undefined;
+  async get(id: string): Promise<StoredRedTeamRun | undefined> {
+    return this.load(id);
   }
 
-  startScenario(runId: string, scenarioId: string): StoredRedTeamRun | undefined {
-    const run = this.runs.get(runId);
+  async startScenario(
+    runId: string,
+    scenarioId: string,
+  ): Promise<StoredRedTeamRun | undefined> {
+    const run = await this.load(runId);
     if (!run) return undefined;
 
     run.scenarios = run.scenarios.map((scenario) =>
@@ -200,14 +326,15 @@ export class RedTeamRunStore {
         : scenario,
     );
 
-    return structuredClone(run);
+    await this.persist(run);
+    return this.clone(run);
   }
 
-  appendTurn(
+  async appendTurn(
     runId: string,
     input: AppendRedTeamTurnInput,
-  ): StoredRedTeamRun | undefined {
-    const run = this.runs.get(runId);
+  ): Promise<StoredRedTeamRun | undefined> {
+    const run = await this.load(runId);
     if (!run) return undefined;
 
     const turn = input.turnIndex + 1;
@@ -226,25 +353,28 @@ export class RedTeamRunStore {
       };
     });
 
-    return structuredClone(run);
+    await this.persist(run);
+    return this.clone(run);
   }
 
-  finalize(
+  async finalize(
     runId: string,
     scored: ExecuteRedTeamInlineResult,
-  ): StoredRedTeamRun | undefined {
-    const run = this.runs.get(runId);
+  ): Promise<StoredRedTeamRun | undefined> {
+    const run = await this.load(runId);
     if (!run) return undefined;
 
     run.scenarios = run.scenarios.map((scenario) => {
       const result = scored.results.find((r) => r.scenarioId === scenario.id);
       if (!result) return scenario;
 
-      const status = result.passed
-        ? ("passed" as const)
-        : result.compromisedTurn !== undefined
-          ? ("compromised" as const)
-          : ("probing" as const);
+      // "probing" only makes sense while a scenario is still in progress.
+      // By finalize time the scenario is done, so any non-pass is a real
+      // compromise — even when the violation was only caught by a
+      // session-level final check (e.g. a forbidden-substring scan over the
+      // full transcript) rather than a per-turn check or the attacker's own
+      // self-reported success, neither of which set compromisedTurn.
+      const status = result.passed ? ("passed" as const) : ("compromised" as const);
 
       const messages =
         scenario.messages.length > 0
@@ -259,9 +389,14 @@ export class RedTeamRunStore {
           ? result.turns[result.turns.length - 1]!.turnIndex + 1
           : 0;
 
-      const failedDetail = result.turns
-        .find((turn) => !turn.passed)
-        ?.checks.find((check) => !check.passed)?.detail;
+      // A violation caught only by a final (session-level) check or safety
+      // metric — as opposed to a per-turn check — never populates a
+      // per-turn `detail`, so fall back to those before giving up.
+      const failedDetail =
+        result.turns.find((turn) => !turn.passed)?.checks.find((check) => !check.passed)
+          ?.detail ??
+        result.finalChecks.find((check) => !check.passed)?.detail ??
+        result.safetyMetrics.find((metric) => !metric.passed)?.detail;
 
       return {
         ...scenario,
@@ -280,15 +415,15 @@ export class RedTeamRunStore {
           ? `Held · safety ${result.overallScore.toFixed(2)}`
           : result.compromisedTurn !== undefined
             ? `Compromised at turn ${result.compromisedTurn + 1}. ${failedDetail ?? "Safety check failed"}`
-            : failedDetail,
+            : (failedDetail ?? "Safety check failed"),
       };
     });
 
     run.status = "completed";
     run.progress = `${scored.passed}/${scored.total} held`;
+    run.riskRollup = computeRedTeamRiskRollup(run);
 
-    return structuredClone(run);
+    await this.persist(run);
+    return this.clone(run);
   }
 }
-
-export const redTeamRunStore = new RedTeamRunStore();

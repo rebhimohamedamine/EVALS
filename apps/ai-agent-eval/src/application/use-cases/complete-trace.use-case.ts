@@ -11,6 +11,7 @@ import {
 import type { TraceRepository } from "../../domain/ports/trace-repository.port";
 import { TraceNotFoundError, TraceAccessDeniedError } from "../errors";
 import { publishDashboardEvent } from "../../infrastructure/events/dashboard-event-bus";
+import { scheduleMonitorEvalsForCompletedTrace } from "../../infrastructure/monitors/monitor-trace-listener";
 
 export type CompleteTraceCommand = {
   traceId: TraceId;
@@ -38,6 +39,11 @@ export class CompleteTraceUseCase {
       traceId: enriched.id,
       status: enriched.status,
       costUsd: readTraceCostUsd(enriched),
+    });
+    await scheduleMonitorEvalsForCompletedTrace({
+      projectId: enriched.projectId,
+      traceId: enriched.id,
+      apiKey,
     });
     return enriched;
   }

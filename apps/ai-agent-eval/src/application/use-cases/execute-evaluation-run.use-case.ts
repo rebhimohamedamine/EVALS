@@ -42,7 +42,10 @@ export class ExecuteEvaluationRunUseCase {
     private readonly agentExecutor: AgentExecutorPort,
   ) {}
 
-  async execute(runId: EvaluationRunId): Promise<ExecuteEvaluationRunResult> {
+  async execute(
+    runId: EvaluationRunId,
+    exampleIds?: string[],
+  ): Promise<ExecuteEvaluationRunResult> {
     const logger = await getLogger();
     const run = await this.evalRepo.findRunById(runId);
     if (!run) throw new EvaluationRunNotFoundError(runId);
@@ -51,7 +54,15 @@ export class ExecuteEvaluationRunUseCase {
       startedAt: new Date(),
     });
 
-    const examples = await this.datasetRepo.listExamples(run.datasetId);
+    // Fetched unfiltered so the completeness check below (which decides the
+    // run's final status) always reflects the *whole* dataset, even when
+    // `exampleIds` scopes this particular execution to a handful of cases
+    // (e.g. rerunning cases that failed to produce output earlier).
+    const allExamples = await this.datasetRepo.listExamples(run.datasetId);
+    const examples =
+      exampleIds && exampleIds.length > 0
+        ? allExamples.filter((example) => exampleIds.includes(example.id))
+        : allExamples;
     const dataset = await this.datasetRepo.findDatasetById(run.datasetId);
     const projectId = dataset?.projectId ?? "default";
     let completed = 0;
@@ -59,13 +70,21 @@ export class ExecuteEvaluationRunUseCase {
     let firstResponseOutput: string | null = null;
     const savedResults: EvaluationResult[] = [];
 
-    if (examples.length === 0) {
+    if (allExamples.length === 0) {
       await this.evalRepo.updateRunStatus(runId, "failed", {
         completedAt: new Date(),
         errorMessage: "Dataset has no examples to execute.",
       });
       throw new EvaluationPreflightFailedError(
         "Dataset has no examples to execute.",
+      );
+    }
+
+    // A scoped rerun with stale/typo'd example ids shouldn't clobber the
+    // status of an otherwise-healthy run — error out without touching it.
+    if (examples.length === 0) {
+      throw new EvaluationPreflightFailedError(
+        "None of the given exampleIds match this dataset.",
       );
     }
 
@@ -128,9 +147,24 @@ export class ExecuteEvaluationRunUseCase {
     }
 
     const fullyFailed = completed === 0 && failed > 0;
-    const finalStatus = fullyFailed ? "failed" : "completed";
+    // Status reflects the *whole* dataset, not just the (possibly scoped)
+    // subset just executed — otherwise rerunning 2 cases inside a 500-case
+    // run would incorrectly flip the run back to "completed" prematurely,
+    // or "failed" if only that small subset errored.
+    const savedResultsAfterRun = await this.evalRepo.listResults(runId);
+    const completedExampleIds = new Set(
+      savedResultsAfterRun.map((result) => result.exampleId as string),
+    );
+    const hasScoredAllExamples = allExamples.every((example) =>
+      completedExampleIds.has(example.id),
+    );
+    const finalStatus = fullyFailed
+      ? "failed"
+      : hasScoredAllExamples
+        ? "completed"
+        : "running";
     await this.evalRepo.updateRunStatus(runId, finalStatus, {
-      completedAt: new Date(),
+      ...(finalStatus !== "running" ? { completedAt: new Date() } : {}),
       ...(fullyFailed
         ? { errorMessage: "All examples failed during execution." }
         : {}),

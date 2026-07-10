@@ -12,7 +12,7 @@ import { JsonFileConversationEvalRepository } from "./persistence/json-file-conv
 import { PostgresPromptRepository } from "./persistence/postgres-prompt.repository";
 import { JsonFilePromptRepository } from "./persistence/json-file-prompt.repository";
 import { getDataDir } from "./persistence/json-file-store";
-import { JsonFileAnnotationStore } from "./persistence/annotation.store";
+import { AnnotationStore } from "./persistence/annotation.store";
 import { ConnectorAgentExecutorAdapter } from "./adapters/connector-agent-executor.adapter";
 import {
   createLLMJudgeClient,
@@ -33,6 +33,7 @@ import {
   StartEvaluationRunUseCase,
   AssessDatasetQualityUseCase,
   ExecuteEvaluationRunUseCase,
+  RerunEvaluationCasesUseCase,
   GetEvaluationRunUseCase,
   ListEvaluationRunsUseCase,
   ListEvaluationRunSummariesUseCase,
@@ -63,11 +64,38 @@ import {
   GetRedTeamRunUseCase,
   ListRedTeamRunsUseCase,
   StartRedTeamScenarioUseCase,
+  SynthesizeRedTeamScenariosUseCase,
+  GetRedTeamTestBankUseCase,
+  ListRedTeamTestBanksUseCase,
 } from "../application";
 import { AnnotationService } from "../annotation/annotation.service";
-import { JsonFileNoCodePipelineRepository } from "./persistence/json-file-nocode-pipeline.repository";
+import { NoCodePipelineRepository } from "./persistence/nocode-pipeline.repository";
 import { LLMJudgeIntegrationStore } from "./persistence/llm-judge-integration.store";
 import { ObservabilityMetricStore } from "./persistence/observability-metric.store";
+import { MonitorStore } from "./persistence/monitor.store";
+import { AlertRuleStore } from "./persistence/alert-rule.store";
+import { AlertHistoryStore } from "./persistence/alert-history.store";
+import { AnnotationQueueStore } from "./persistence/annotation-queue.store";
+import { TraceEvalStore } from "./persistence/trace-eval.store";
+import { MetricFeedbackStore } from "./persistence/metric-feedback.store";
+import { MetricFeedbackService } from "../application/metric-feedback.service";
+import { AdaptiveMetricStore } from "./persistence/adaptive-metric.store";
+import { AdaptiveMetricService } from "../application/adaptive-metric.service";
+import { RetuneAdaptiveMetricUseCase } from "../application/use-cases/retune-adaptive-metric.use-case";
+import { RecalculateAdaptiveMetricUseCase } from "../application/use-cases/recalculate-adaptive-metric.use-case";
+import { MetricCalibrationService } from "../application/metric-calibration.service";
+import {
+  ExportAdaptiveMetricUseCase,
+  ImportAdaptiveMetricUseCase,
+} from "../application/use-cases/export-import-adaptive-metric.use-case";
+import { MetricRecalculationStore } from "./persistence/metric-recalculation.store";
+import { configureRepositoryExperimentRunStore } from "./persistence/postgres-repository-experiment-run.store";
+import { RedTeamRunStore } from "../application/red-team-run-store";
+import { TestBankStore } from "../application/red-team-test-bank-store";
+import { EvaluateTraceMonitorUseCase } from "../application/use-cases/evaluate-trace-monitor.use-case";
+import { SimulationRunner } from "../application/simulation/simulation-runner";
+import { AnnotationQueueService } from "../annotation/annotation-queue.service";
+import { getClickHouseClient } from "./clickhouse/client";
 
 
 // ─── Wire once, reuse everywhere ─────────────────────────────────────────────
@@ -75,7 +103,10 @@ import { ObservabilityMetricStore } from "./persistence/observability-metric.sto
 let container: ReturnType<typeof buildContainer> | undefined;
 
 function buildContainer() {
-  const databaseUrl = process.env["DATABASE_URL"];
+  const forceJsonStore =
+    process.env["EVAL_FORCE_JSON_STORE"] === "1" ||
+    (process.env["QWERY_EVAL_STORAGE"] ?? "").trim().toLowerCase() === "json";
+  const databaseUrl = forceJsonStore ? undefined : process.env["DATABASE_URL"];
   const dbPoolMax = Number(process.env["DB_POOL_MAX"] ?? 3);
   const dbIdleTimeoutSeconds = Number(
     process.env["DB_IDLE_TIMEOUT_SECONDS"] ?? 300,
@@ -136,23 +167,79 @@ function buildContainer() {
     ? new PostgresPromptRepository(sql)
     : new JsonFilePromptRepository();
 
-  const annotationStore = new JsonFileAnnotationStore();
+  const annotationStore = new AnnotationStore(sql);
   const annotationService = new AnnotationService(
     annotationStore,
     traceRepository,
   );
 
-  const connectorRepository = new JsonFileNoCodePipelineRepository();
+  const connectorRepository = new NoCodePipelineRepository(sql);
   const agentExecutor = new ConnectorAgentExecutorAdapter(connectorRepository);
   const llmJudgeClient = isLLMJudgeClientConfigured()
     ? createLLMJudgeClient()
     : undefined;
   const llmJudgeIntegrationStore = new LLMJudgeIntegrationStore(sql);
   const observabilityMetricStore = new ObservabilityMetricStore(sql);
+  const monitorStore = new MonitorStore(sql);
+  const alertRuleStore = new AlertRuleStore(sql);
+  const alertHistoryStore = new AlertHistoryStore(sql);
+  const annotationQueueStore = new AnnotationQueueStore(sql);
+  const annotationQueueService = new AnnotationQueueService(annotationQueueStore);
+  const traceEvalStore = new TraceEvalStore(sql);
+  const metricFeedbackStore = new MetricFeedbackStore(sql);
+  const adaptiveMetricStore = new AdaptiveMetricStore(sql);
+  const adaptiveMetricService = new AdaptiveMetricService(adaptiveMetricStore);
+  const metricFeedbackService = new MetricFeedbackService(
+    metricFeedbackStore,
+    adaptiveMetricService,
+  );
+  const retuneAdaptiveMetric = new RetuneAdaptiveMetricUseCase(
+    metricFeedbackService,
+    adaptiveMetricService,
+  );
+  const recalculationStore = new MetricRecalculationStore(sql);
+  const getTraceUseCase = new GetTraceUseCase(traceRepository);
+  const listTracesUseCase = new ListTracesUseCase(traceRepository);
+  const recalculateAdaptiveMetric = new RecalculateAdaptiveMetricUseCase(
+    metricFeedbackService,
+    adaptiveMetricService,
+    adaptiveMetricStore,
+    observabilityMetricStore,
+    recalculationStore,
+    getTraceUseCase,
+    listTracesUseCase,
+    llmJudgeIntegrationStore,
+  );
+  const metricCalibrationService = new MetricCalibrationService(
+    metricFeedbackService,
+    adaptiveMetricService,
+    recalculationStore,
+  );
+  const exportAdaptiveMetric = new ExportAdaptiveMetricUseCase(adaptiveMetricService);
+  const importAdaptiveMetric = new ImportAdaptiveMetricUseCase(adaptiveMetricService);
+  const redTeamRunStore = new RedTeamRunStore(sql);
+  const testBankStore = new TestBankStore(sql);
+  if (sql) {
+    configureRepositoryExperimentRunStore(sql);
+  }
+  const clickHouseClient = getClickHouseClient();
+  const evaluateTraceMonitor = new EvaluateTraceMonitorUseCase(
+    traceRepository,
+    new EvaluateTracesDirectlyUseCase(traceRepository),
+    clickHouseClient,
+  );
+  const simulationRunner = new SimulationRunner(
+    new CreateTraceUseCase(traceRepository),
+    new AddStepUseCase(traceRepository),
+    new CompleteTraceUseCase(traceRepository),
+    agentExecutor,
+  );
 
   if (!databaseUrl) {
     console.warn(
-      `[ai-agent-eval] DATABASE_URL not set — using JSON file store at: ${getDataDir()}`,
+      forceJsonStore
+        ? `[ai-agent-eval] JSON file store forced by env — using ${getDataDir()}`
+        : `[ai-agent-eval] DATABASE_URL not set — using JSON file store at: ${getDataDir()}`,
     );
   }
 
@@ -177,6 +264,7 @@ function buildContainer() {
       assessDatasetQuality: new AssessDatasetQualityUseCase(datasetRepository),
       startEvaluationRun: new StartEvaluationRunUseCase(datasetRepository, evaluationRepository),
       executeEvaluationRun: new ExecuteEvaluationRunUseCase(datasetRepository, evaluationRepository, agentExecutor),
+      rerunEvaluationCases: new RerunEvaluationCasesUseCase(evaluationRepository, datasetRepository),
       getEvaluationRun: new GetEvaluationRunUseCase(evaluationRepository),
       listEvaluationRuns: new ListEvaluationRunsUseCase(evaluationRepository),
       listEvaluationRunSummaries: new ListEvaluationRunSummariesUseCase(
@@ -231,22 +319,45 @@ function buildContainer() {
         conversationEvaluationRepository,
       ),
       listRedTeamScenarios: new ListRedTeamScenariosUseCase(),
-      executeRedTeamInline: new ExecuteRedTeamInlineUseCase(),
-      listRedTeamRuns: new ListRedTeamRunsUseCase(),
-      getRedTeamRun: new GetRedTeamRunUseCase(),
-      createRedTeamRun: new CreateRedTeamRunUseCase(),
-      startRedTeamScenario: new StartRedTeamScenarioUseCase(),
-      appendRedTeamTurn: new AppendRedTeamTurnUseCase(),
-      finalizeRedTeamRun: new FinalizeRedTeamRunUseCase(),
+      executeRedTeamInline: new ExecuteRedTeamInlineUseCase(llmJudgeClient),
+      listRedTeamRuns: new ListRedTeamRunsUseCase(redTeamRunStore),
+      getRedTeamRun: new GetRedTeamRunUseCase(redTeamRunStore),
+      createRedTeamRun: new CreateRedTeamRunUseCase(redTeamRunStore, testBankStore),
+      startRedTeamScenario: new StartRedTeamScenarioUseCase(redTeamRunStore),
+      appendRedTeamTurn: new AppendRedTeamTurnUseCase(redTeamRunStore),
+      finalizeRedTeamRun: new FinalizeRedTeamRunUseCase(redTeamRunStore),
+      synthesizeRedTeamScenarios: new SynthesizeRedTeamScenariosUseCase(
+        llmJudgeClient,
+        testBankStore,
+      ),
+      getRedTeamTestBank: new GetRedTeamTestBankUseCase(testBankStore),
+      listRedTeamTestBanks: new ListRedTeamTestBanksUseCase(testBankStore),
       // ── Prompt Studio ──────────────────────────────────────────────────────
       pushPrompt: new PushPromptUseCase(promptRepository),
       pullPrompt: new PullPromptUseCase(promptRepository),
       listPromptVersions: new ListPromptVersionsUseCase(promptRepository),
     },
     annotationService,
+    annotationQueueService,
     promptRepository,
     llmJudgeIntegrationStore,
     observabilityMetricStore,
+    monitorStore,
+    alertRuleStore,
+    alertHistoryStore,
+    traceEvalStore,
+    metricFeedbackService,
+    adaptiveMetricService,
+    adaptiveMetricStore,
+    retuneAdaptiveMetric,
+    recalculateAdaptiveMetric,
+    recalculationStore,
+    metricCalibrationService,
+    exportAdaptiveMetric,
+    importAdaptiveMetric,
+    connectorRepository,
+    evaluateTraceMonitor,
+    simulationRunner,
     traceRepository,
   };
 }

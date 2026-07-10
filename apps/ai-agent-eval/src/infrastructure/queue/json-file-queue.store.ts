@@ -9,6 +9,10 @@ import type {
   JobPayloadByName,
   QueueJobRecord,
 } from "./queue.types";
+import {
+  normalizeLegacyPayloadForRetry,
+  redactSensitivePayload,
+} from "./safe-job-payload";
 
 const QUEUE_DIR = "queue";
 const PENDING_FILE = "pending.json";
@@ -89,6 +93,7 @@ export class JsonFileQueueStore {
     if (index < 0) return;
 
     const current = pending[index]!;
+    current.payload = normalizeLegacyPayloadForRetry(current.payload);
     current.lastError = error;
     current.updatedAt = new Date().toISOString();
 
@@ -112,7 +117,7 @@ export class JsonFileQueueStore {
     failed.push({
       jobId: job.id,
       name: job.name,
-      payload: job.payload,
+      payload: redactSensitivePayload(job.payload) as FailedJobRecord["payload"],
       attempts: job.attempts,
       lastError: error,
       failedAt: new Date().toISOString(),

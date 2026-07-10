@@ -43,10 +43,13 @@ CREATE TABLE IF NOT EXISTS eval_projects (
   id           TEXT        NOT NULL,
   name         TEXT        NOT NULL,
   description  TEXT        NOT NULL DEFAULT '',
+  bookmarked   BOOLEAN     NOT NULL DEFAULT FALSE,
   created_at   TIMESTAMPTZ NOT NULL,
   updated_at   TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (api_key, id)
 );
+
+ALTER TABLE eval_projects ADD COLUMN IF NOT EXISTS bookmarked BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_eval_projects_api_key_updated_at
   ON eval_projects (api_key, updated_at DESC);
@@ -148,8 +151,13 @@ CREATE TABLE IF NOT EXISTS eval_runs (
   error_message   TEXT,
   created_at      TIMESTAMPTZ NOT NULL,
   started_at      TIMESTAMPTZ,
-  completed_at    TIMESTAMPTZ
+  completed_at    TIMESTAMPTZ,
+  -- Shell invocation that produced this run's outputs (client-executed
+  -- benchmarks like BirdBenchmark), shaped as EvaluationRunSourceCommand.
+  -- Null for runs whose agentUrl the backend itself calls.
+  source_command  JSONB
 );
+ALTER TABLE eval_runs ADD COLUMN IF NOT EXISTS source_command JSONB;
 
 CREATE INDEX IF NOT EXISTS idx_eval_runs_dataset_id ON eval_runs (dataset_id);
 CREATE INDEX IF NOT EXISTS idx_eval_runs_status     ON eval_runs (status);
@@ -162,11 +170,23 @@ CREATE TABLE IF NOT EXISTS eval_results (
   agent_output TEXT        NOT NULL,
   metrics      JSONB       NOT NULL DEFAULT '[]',
   metadata     JSONB       NOT NULL DEFAULT '{}',
-  created_at   TIMESTAMPTZ NOT NULL
+  created_at   TIMESTAMPTZ NOT NULL,
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (run_id, example_id)
 );
 ALTER TABLE eval_results ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE eval_results ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+-- The UNIQUE(run_id, example_id) constraint above only takes effect for
+-- freshly created tables; pre-existing databases get it (after deduping any
+-- rows a prior non-upserting saveResult already produced) via
+-- migrations/20260707_eval_results_unique_run_example.sql.
 
 CREATE INDEX IF NOT EXISTS idx_eval_results_run_id ON eval_results (run_id);
+-- Without this, deleting/cascading eval_dataset_examples (e.g. dropping a
+-- dataset) makes Postgres verify the example_id FK with a full sequential
+-- scan of eval_results per deleted row — catastrophically slow once either
+-- table has more than a few thousand rows.
+CREATE INDEX IF NOT EXISTS idx_eval_results_example_id ON eval_results (example_id);
 
 -- ─── Online interactions: raw events ingested from agent hosts ────────────────
 CREATE TABLE IF NOT EXISTS interactions (
@@ -349,3 +369,44 @@ CREATE TABLE IF NOT EXISTS eval_run_prompts (
 
 CREATE INDEX IF NOT EXISTS idx_eval_run_prompts_run_id
   ON eval_run_prompts (eval_run_id);
+
+CREATE TABLE IF NOT EXISTS adaptive_metrics (
+  id              UUID        PRIMARY KEY,
+  project_id      TEXT        NOT NULL,
+  name            TEXT        NOT NULL,
+  level           TEXT        NOT NULL CHECK (level IN ('span', 'trace', 'session')),
+  base_rubric_id  TEXT        NOT NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (project_id, name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_adaptive_metrics_project
+  ON adaptive_metrics (project_id, name);
+
+CREATE TABLE IF NOT EXISTS adaptive_metric_versions (
+  id                  UUID        PRIMARY KEY,
+  metric_id           UUID        NOT NULL REFERENCES adaptive_metrics(id) ON DELETE CASCADE,
+  version             INTEGER     NOT NULL,
+  status              TEXT        NOT NULL CHECK (status IN ('draft', 'active', 'archived')),
+  system_prompt       TEXT        NOT NULL,
+  criteria_prompt     TEXT        NOT NULL,
+  few_shot_examples   JSONB       NOT NULL DEFAULT '[]',
+  configuration        JSONB       NOT NULL DEFAULT '{}',
+  parent_version_id   UUID        REFERENCES adaptive_metric_versions(id) ON DELETE SET NULL,
+  feedback_count      INTEGER     NOT NULL DEFAULT 0,
+  created_by          TEXT        NOT NULL,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  activated_at        TIMESTAMPTZ,
+  UNIQUE (metric_id, version)
+);
+
+ALTER TABLE adaptive_metric_versions
+  ADD COLUMN IF NOT EXISTS configuration JSONB NOT NULL DEFAULT '{}';
+
+CREATE INDEX IF NOT EXISTS idx_adaptive_metric_versions_metric_status
+  ON adaptive_metric_versions (metric_id, status);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_adaptive_metric_versions_one_active
+  ON adaptive_metric_versions (metric_id)
+  WHERE status = 'active';

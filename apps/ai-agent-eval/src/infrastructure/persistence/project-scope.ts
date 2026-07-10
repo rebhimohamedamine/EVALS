@@ -35,6 +35,14 @@ function parseProjectApiKeys(): Record<string, ProjectId> {
   }
 }
 
+export function listConfiguredApiKeys(): string[] {
+  return [
+    getDashboardApiKey(),
+    ...(getAdminApiKey() ? [getAdminApiKey()!] : []),
+    ...Object.keys(parseProjectApiKeys()),
+  ];
+}
+
 export function getDashboardApiKey(): string {
   return process.env["DASHBOARD_API_KEY"] ?? "local-dev";
 }

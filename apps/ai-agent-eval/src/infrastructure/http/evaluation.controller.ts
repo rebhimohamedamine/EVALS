@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { createHash } from "node:crypto";
@@ -11,6 +11,7 @@ import type { GetDatasetUseCase } from "../../application/use-cases/get-dataset.
 import type { StartEvaluationRunUseCase } from "../../application/use-cases/start-evaluation-run.use-case";
 import type { AssessDatasetQualityUseCase } from "../../application/use-cases/assess-dataset-quality.use-case";
 import type { ExecuteEvaluationRunUseCase } from "../../application/use-cases/execute-evaluation-run.use-case";
+import type { RerunEvaluationCasesUseCase } from "../../application/use-cases/rerun-evaluation-cases.use-case";
 import type { GetEvaluationRunUseCase } from "../../application/use-cases/get-evaluation-run.use-case";
 import type { ListEvaluationRunsUseCase } from "../../application/use-cases/list-evaluation-runs.use-case";
 import type { ListEvaluationRunSummariesUseCase } from "../../application/use-cases/list-evaluation-run-summaries.use-case";
@@ -56,7 +57,7 @@ import type { ListConversationEvalRunSummariesUseCase } from "../../application/
 import type { ListConversationEvalResultsUseCase } from "../../application/use-cases/list-conversation-eval-results.use-case";
 import type { CompareConversationVersionsUseCase } from "../../application/use-cases/compare-conversation-versions.use-case";
 
-import { saveTraceEval, loadTraceEval } from "../persistence/trace-eval.store";
+import { TraceEvalStore } from "../persistence/trace-eval.store";
 import {
   ObservabilityMetricStore,
   type ObservabilityLevel,
@@ -84,6 +85,8 @@ import type {
 } from "../persistence/json-file-interaction.store";
 import { enqueueJob } from "../queue/queue.client";
 import { JOB_NAMES } from "../queue/queue.types";
+import type { AuthVariables } from "./auth.middleware";
+import { requireOptionalProjectAccess, requireProjectAccess } from "./project-auth";
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -360,6 +363,16 @@ const startRunSchema = z.object({
       trace: [],
       session: [],
     }),
+  // The shell invocation that will (re)generate this run's outputs, for
+  // client-executed benchmarks (e.g. BirdBenchmark) — lets a later
+  // "rerun cases" request replay it scoped to specific example ids.
+  sourceCommand: z
+    .object({
+      command: z.string().min(1),
+      workingDirectory: z.string().min(1).optional(),
+      timeoutMs: z.number().positive().optional(),
+    })
+    .optional(),
 });
 
 const assessDatasetQualitySchema = z.object({
@@ -602,6 +615,10 @@ const startBenchmarkRunSchema = startRunSchema.extend({
   benchmarkMeta: benchmarkMetaSchema,
 });
 
+const rerunCasesSchema = z.object({
+  exampleIds: z.array(z.string().min(1)).min(1),
+});
+
 const localBenchmarkMetaByRunId = new Map<string, BenchmarkMetaPayload>();
 const LOCAL_BENCHMARK_META_FILE = "benchmark-meta.json";
 
@@ -731,6 +748,32 @@ function inferTestRunOrigin(params: {
     return "script";
   }
   return "evaluation";
+}
+
+// A run can be rerun (POST /runs/:runId/rerun-cases) if either the backend
+// itself can call its agent again (a real agentUrl, not inline:///
+// local:workflow — see inferTestRunOrigin) or the run stored the command
+// that originally generated its outputs (client-executed benchmarks that
+// opted into EvalSuiteOptions.sourceCommand).
+// `agentUrl` is sometimes a real HTTP(S) endpoint the backend can call
+// directly, and sometimes a label with no network meaning of its own —
+// `"inline://"`, `"local:workflow"`, or (for evalSuite.run's connector-based
+// runs, see suite-runner.ts) a stored *connector name* like
+// "qwery-core local API". Only the former is safe to hand to `fetch()`.
+function isCallableAgentUrl(agentUrl: string): boolean {
+  try {
+    const parsed = new URL(agentUrl);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function canRerunEvaluationRun(run: {
+  agentUrl: string;
+  sourceCommand?: unknown;
+}): boolean {
+  return Boolean(run.sourceCommand) || isCallableAgentUrl(run.agentUrl);
 }
 
 function mergeMetricScores(
@@ -867,6 +910,7 @@ type EvalUseCases = {
   assessDatasetQuality: AssessDatasetQualityUseCase;
   startEvaluationRun: StartEvaluationRunUseCase;
   executeEvaluationRun: ExecuteEvaluationRunUseCase;
+  rerunEvaluationCases: RerunEvaluationCasesUseCase;
   executeEvaluationInline: ExecuteEvaluationInlineUseCase;
   getEvaluationRun: GetEvaluationRunUseCase;
   listEvaluationRuns: ListEvaluationRunsUseCase;
@@ -886,6 +930,23 @@ type EvalUseCases = {
   listConversationEvalResults?: ListConversationEvalResultsUseCase;
   compareConversationVersions?: CompareConversationVersionsUseCase;
 };
+
+// Reads an optional `{ exampleIds: string[] }` body without requiring one —
+// callers that POST with no body (or a body without exampleIds) get
+// `undefined`, preserving today's "execute the whole dataset" behavior.
+async function parseOptionalExampleIds(c: Context): Promise<string[] | undefined> {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return undefined;
+  }
+  if (!body || typeof body !== "object") return undefined;
+  const raw = (body as Record<string, unknown>)["exampleIds"];
+  if (!Array.isArray(raw)) return undefined;
+  const ids = raw.filter((id): id is string => typeof id === "string");
+  return ids.length > 0 ? ids : undefined;
+}
 
 function parseNumber(value: string | undefined): number | undefined {
   if (!value) return undefined;
@@ -1140,8 +1201,57 @@ export function createEvaluationRoutes(
   useCases: EvalUseCases,
   sql: postgres.Sql | undefined,
   observabilityMetricStore: ObservabilityMetricStore,
+  traceEvalStore?: TraceEvalStore,
 ) {
-  const app = new Hono();
+  const app = new Hono<{ Variables: AuthVariables }>();
+  const traceEvals = traceEvalStore ?? new TraceEvalStore(sql);
+
+  async function getAuthorizedDataset(c: any, datasetId: DatasetId) {
+    const result = await useCases.getDataset.execute(datasetId);
+    requireProjectAccess(c, result.dataset.projectId);
+    return result;
+  }
+
+  async function authorizeDataset(c: any, datasetId: DatasetId) {
+    await getAuthorizedDataset(c, datasetId);
+  }
+
+  async function getAuthorizedEvaluationRun(c: any, runId: EvaluationRunId) {
+    const run = await useCases.getEvaluationRun.execute(runId);
+    await authorizeDataset(c, run.datasetId);
+    return run;
+  }
+
+  async function getAuthorizedConversationDataset(
+    c: any,
+    datasetId: ConversationDatasetId,
+  ) {
+    if (!hasConversationEvalUseCases(useCases)) {
+      throw new ConversationDatasetNotFoundError(datasetId);
+    }
+    const result = await useCases.getConversationDataset.execute(datasetId);
+    requireProjectAccess(c, result.dataset.projectId);
+    return result;
+  }
+
+  async function authorizeConversationDataset(
+    c: any,
+    datasetId: ConversationDatasetId,
+  ) {
+    await getAuthorizedConversationDataset(c, datasetId);
+  }
+
+  async function getAuthorizedConversationRun(
+    c: any,
+    runId: ConversationEvalRunId,
+  ) {
+    if (!hasConversationEvalUseCases(useCases)) {
+      throw new ConversationEvalRunNotFoundError(runId);
+    }
+    const run = await useCases.getConversationEvalRun.execute(runId);
+    await authorizeConversationDataset(c, run.datasetId);
+    return run;
+  }
 
   // ── Datasets ──────────────────────────────────────────────────────────────
 
@@ -1162,7 +1272,7 @@ export function createEvaluationRoutes(
         // Persist each result for later retrieval
         await Promise.all(
           result.results.map((r) =>
-            saveTraceEval({
+            traceEvals.save({
               traceId: r.traceId,
               savedAt: new Date().toISOString(),
               metrics: r.metrics,
@@ -1192,6 +1302,7 @@ export function createEvaluationRoutes(
     zValidator("json", computeObservabilityMetricsSchema),
     async (c) => {
       const body = c.req.valid("json");
+      requireProjectAccess(c, body.projectId);
       const llmMetrics = new Set([
         "faithfulness",
         "relevance",
@@ -1272,6 +1383,7 @@ export function createEvaluationRoutes(
     if (!projectId || !level || !["span", "trace", "session"].includes(level)) {
       return c.json({ error: "projectId and a valid level are required." }, 400);
     }
+    requireProjectAccess(c, projectId);
     return c.json({
       results: await observabilityMetricStore.listResults(projectId, level),
     });
@@ -1279,7 +1391,7 @@ export function createEvaluationRoutes(
 
   app.get("/traces/:traceId/eval", async (c) => {
     const traceId = c.req.param("traceId");
-    const saved = await loadTraceEval(traceId);
+    const saved = await traceEvals.load(traceId);
     if (!saved) return c.json({ result: null });
     return c.json({ result: saved });
   });
@@ -1673,6 +1785,8 @@ export function createEvaluationRoutes(
     }
 
     const projectId = c.req.query("projectId");
+    if (!projectId) return c.json({ error: "projectId is required." }, 400);
+    requireProjectAccess(c, projectId);
 
     if (!sql) {
       await writeCollection("conversation-datasets.json", []);
@@ -1734,6 +1848,7 @@ export function createEvaluationRoutes(
         return c.json(conversationEvalUnavailable(), 501);
       }
       const body = c.req.valid("json");
+      requireProjectAccess(c, body.projectId ?? "default");
       try {
         const dataset = await useCases.createConversationDataset.execute({
           projectId: body.projectId,
@@ -1756,6 +1871,7 @@ export function createEvaluationRoutes(
     }
     try {
       const projectId = c.req.query("projectId");
+      requireOptionalProjectAccess(c, projectId);
       const datasets =
         await useCases.listConversationDatasets.execute(projectId);
       return c.json({ datasets });
@@ -1772,7 +1888,7 @@ export function createEvaluationRoutes(
     const id = c.req.param("datasetId") as ConversationDatasetId;
     const startedAt = performance.now();
     try {
-      const result = await useCases.getConversationDataset.execute(id);
+      const result = await getAuthorizedConversationDataset(c, id);
       console.info("[evaluation] conversation dataset detail loaded", {
         datasetId: id,
         exampleCount: result.examples.length,
@@ -1802,6 +1918,7 @@ export function createEvaluationRoutes(
       const id = c.req.param("datasetId") as ConversationDatasetId;
       const body = c.req.valid("json");
       try {
+        await authorizeConversationDataset(c, id);
         const examples = await useCases.uploadConversationExamples.execute({
           datasetId: id,
           examples: body.examples.map((example) => ({
@@ -1826,8 +1943,21 @@ export function createEvaluationRoutes(
       return c.json(conversationEvalUnavailable(), 501);
     }
     const datasetId = c.req.query("datasetId");
+    const projectId = c.req.query("projectId");
     try {
-      const runs = await useCases.listConversationEvalRuns.execute(datasetId);
+      if (datasetId) {
+        await authorizeConversationDataset(c, datasetId as ConversationDatasetId);
+      } else if (projectId) {
+        requireProjectAccess(c, projectId);
+      } else {
+        return c.json({ error: "projectId or datasetId is required." }, 400);
+      }
+      let runs = await useCases.listConversationEvalRuns.execute(datasetId);
+      if (!datasetId && projectId) {
+        const datasets = await useCases.listConversationDatasets.execute(projectId);
+        const datasetIds = new Set(datasets.map((dataset) => dataset.id));
+        runs = runs.filter((run) => datasetIds.has(run.datasetId));
+      }
       return c.json({ runs });
     } catch (err) {
       const mapped = toHttpError(err);
@@ -1843,6 +1973,13 @@ export function createEvaluationRoutes(
     const projectId = c.req.query("projectId");
     const limit = parseNumber(c.req.query("limit")) ?? 6;
     try {
+      if (datasetId) {
+        await authorizeConversationDataset(c, datasetId as ConversationDatasetId);
+      } else if (projectId) {
+        requireProjectAccess(c, projectId);
+      } else {
+        return c.json({ error: "projectId or datasetId is required." }, 400);
+      }
       const summaries = await useCases.listConversationEvalRunSummaries.execute(
         {
           datasetId,
@@ -1866,6 +2003,7 @@ export function createEvaluationRoutes(
       }
       const body = c.req.valid("json");
       try {
+        await authorizeConversationDataset(c, body.datasetId as ConversationDatasetId);
         const run = await useCases.startConversationEvalRun.execute({
           datasetId: body.datasetId as ConversationDatasetId,
           agentVersion: body.agentVersion,
@@ -1896,6 +2034,7 @@ export function createEvaluationRoutes(
       const runId = c.req.param("runId") as ConversationEvalRunId;
       const body = c.req.valid("json");
       try {
+        await getAuthorizedConversationRun(c, runId);
         const result = await useCases.executeConversationEvalInline.execute({
           runId,
           outputs: body.outputs.map((output) => ({
@@ -1961,7 +2100,7 @@ export function createEvaluationRoutes(
     }
     const runId = c.req.param("runId") as ConversationEvalRunId;
     try {
-      const run = await useCases.getConversationEvalRun.execute(runId);
+      const run = await getAuthorizedConversationRun(c, runId);
       return c.json(run);
     } catch (err) {
       if (err instanceof ConversationEvalRunNotFoundError) {
@@ -1978,6 +2117,7 @@ export function createEvaluationRoutes(
     }
     const runId = c.req.param("runId") as ConversationEvalRunId;
     try {
+      await getAuthorizedConversationRun(c, runId);
       const results = await useCases.listConversationEvalResults.execute(runId);
       return c.json({ results });
     } catch (err) {
@@ -1999,6 +2139,7 @@ export function createEvaluationRoutes(
     async (c) => {
       const body = c.req.valid("json");
       const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
+      requireProjectAccess(c, body.projectId ?? "default");
       try {
         const result = await useCases.createDatasetFromTraces.execute({
           projectId: body.projectId,
@@ -2024,6 +2165,7 @@ export function createEvaluationRoutes(
 
   app.post("/datasets", zValidator("json", createDatasetSchema), async (c) => {
     const body = c.req.valid("json");
+    requireProjectAccess(c, body.projectId ?? "default");
     try {
       const dataset = await useCases.createDataset.execute({
         projectId: body.projectId,
@@ -2047,6 +2189,7 @@ export function createEvaluationRoutes(
 
   app.get("/datasets", async (c) => {
     const projectId = c.req.query("projectId");
+    requireOptionalProjectAccess(c, projectId);
     const datasets = await useCases.listDatasets.execute(projectId);
     return c.json({ datasets });
   });
@@ -2055,7 +2198,7 @@ export function createEvaluationRoutes(
     const id = c.req.param("datasetId") as DatasetId;
     const startedAt = performance.now();
     try {
-      const result = await useCases.getDataset.execute(id);
+      const result = await getAuthorizedDataset(c, id);
       console.info("[evaluation] dataset detail loaded", {
         datasetId: id,
         exampleCount: result.examples.length,
@@ -2080,6 +2223,7 @@ export function createEvaluationRoutes(
       const id = c.req.param("datasetId") as DatasetId;
       const body = c.req.valid("json");
       try {
+        await authorizeDataset(c, id);
         const dataset = await useCases.updateDatasetSourceMetadata.execute({
           datasetId: id,
           sourceMetadata: body.sourceMetadata,
@@ -2101,6 +2245,8 @@ export function createEvaluationRoutes(
     }
 
     const projectId = c.req.query("projectId");
+    if (!projectId) return c.json({ error: "projectId is required." }, 400);
+    requireProjectAccess(c, projectId);
 
     // Local dev (JSON file store): clear dataset+example+run+result files.
     if (!sql) {
@@ -2167,6 +2313,7 @@ export function createEvaluationRoutes(
       const id = c.req.param("datasetId") as DatasetId;
       const body = c.req.valid("json");
       try {
+        await authorizeDataset(c, id);
         const examples = await useCases.uploadExamples.execute({
           datasetId: id,
           examples: body.examples.map((example) => ({
@@ -2199,6 +2346,7 @@ export function createEvaluationRoutes(
       const datasetId = c.req.param("datasetId") as DatasetId;
       const body = c.req.valid("json");
       try {
+        await authorizeDataset(c, datasetId);
         const report = await useCases.assessDatasetQuality.execute({
           datasetId,
           metrics: body.metrics,
@@ -2219,6 +2367,7 @@ export function createEvaluationRoutes(
 
   app.get("/test-runs", async (c) => {
     const projectId = c.req.query("projectId") ?? "default";
+    requireProjectAccess(c, projectId);
     const warnings: string[] = [];
 
     try {
@@ -2458,7 +2607,21 @@ export function createEvaluationRoutes(
 
   app.get("/runs", async (c) => {
     const datasetId = c.req.query("datasetId");
-    const runs = await useCases.listEvaluationRuns.execute(datasetId);
+    const projectId = c.req.query("projectId");
+    if (datasetId) {
+      await authorizeDataset(c, datasetId as DatasetId);
+      const runs = await useCases.listEvaluationRuns.execute(datasetId);
+      return c.json({ runs });
+    }
+    if (!projectId) {
+      return c.json({ error: "projectId is required." }, 400);
+    }
+    requireProjectAccess(c, projectId);
+    const datasets = await useCases.listDatasets.execute(projectId);
+    const datasetIds = new Set(datasets.map((dataset) => dataset.id));
+    const runs = (await useCases.listEvaluationRuns.execute()).filter((run) =>
+      datasetIds.has(run.datasetId),
+    );
     return c.json({ runs });
   });
 
@@ -2466,6 +2629,8 @@ export function createEvaluationRoutes(
     const projectId = c.req.query("projectId");
     const benchmarkId = c.req.query("benchmarkId");
     const datasetName = c.req.query("datasetName");
+    if (!projectId) return c.json({ error: "projectId is required." }, 400);
+    requireProjectAccess(c, projectId);
 
     try {
       if (!sql) {
@@ -2501,7 +2666,7 @@ export function createEvaluationRoutes(
 
         return c.json({
           runs: benchmarkRuns
-            .filter((run) => !projectId || run.projectId === projectId)
+            .filter((run) => run.projectId === projectId)
             .filter((run) => !datasetName || run.datasetName === datasetName)
             .sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1)),
         });
@@ -2535,7 +2700,7 @@ export function createEvaluationRoutes(
         FROM eval_runs r
         JOIN eval_datasets d ON d.id = r.dataset_id
         WHERE r.benchmark_meta IS NOT NULL
-          AND (${projectId ?? null}::text IS NULL OR d.project_id = ${projectId ?? null})
+          AND d.project_id = ${projectId}
           AND (${datasetName ?? null}::text IS NULL OR d.name = ${datasetName ?? null})
           AND (${benchmarkId ?? null}::text IS NULL OR r.benchmark_meta->>'benchmarkId' = ${benchmarkId ?? null})
         ORDER BY r.created_at DESC
@@ -2564,8 +2729,10 @@ export function createEvaluationRoutes(
   app.get("/benchmarks/runs/:runId/detail", async (c) => {
     const runId = c.req.param("runId") as EvaluationRunId;
     try {
-      const run = await useCases.getEvaluationRun.execute(runId);
+      const run = await getAuthorizedEvaluationRun(c, runId);
       const results = await useCases.listEvaluationResults.execute(runId);
+      const { examples } = await useCases.getDataset.execute(run.datasetId);
+      const exampleById = new Map(examples.map((example) => [example.id, example]));
       const benchmarkMeta = sql
         ? (
             await sql<{ benchmark_meta: BenchmarkMetaPayload | null }[]>`
@@ -2583,6 +2750,7 @@ export function createEvaluationRoutes(
 
       const cases = results.map((result, index) => {
         const metadata = result.metadata ?? {};
+        const example = exampleById.get(result.exampleId);
         const artifacts =
           metadata["artifacts"] && typeof metadata["artifacts"] === "object"
             ? (metadata["artifacts"] as Record<string, unknown>)
@@ -2611,6 +2779,7 @@ export function createEvaluationRoutes(
           metadata["wikiSqlQuestion"] ??
           metadata["spider2LiteQuestion"] ??
           metadata["question"] ??
+          (example?.input || null) ??
           `Case ${index + 1}`;
         const goldenSql =
           metadata["spiderGoldenSql"] ??
@@ -2618,6 +2787,7 @@ export function createEvaluationRoutes(
           metadata["birdGroundTruthSql"] ??
           metadata["wikiSqlGoldenSql"] ??
           metadata["spider2LiteGoldenSql"] ??
+          (example?.goldenOutput || null) ??
           "";
         const predictedSql =
           (typeof artifacts["sql"] === "string" ? artifacts["sql"] : null) ??
@@ -2659,6 +2829,7 @@ export function createEvaluationRoutes(
               : String(
                   metadata["spiderDbId"] ??
                     metadata["birdDbId"] ??
+                    metadata["beaverDbId"] ??
                     metadata["wikiSqlTableId"] ??
                     metadata["benchmarkTask"] ??
                     "General",
@@ -2679,6 +2850,7 @@ export function createEvaluationRoutes(
             score: metric.score,
             passed: metric.passed,
             detail: metric.detail ?? null,
+            details: metric.details ?? null,
           })),
         };
       });
@@ -2738,6 +2910,7 @@ export function createEvaluationRoutes(
           completedAt: run.completedAt?.toISOString() ?? null,
           connector: cases.find((item) => item.connector)?.connector ?? null,
           model: cases.find((item) => item.model)?.model ?? run.agentVersion,
+          rerunnable: canRerunEvaluationRun(run),
         },
         summary: {
           totalCases: cases.length,
@@ -2778,11 +2951,13 @@ export function createEvaluationRoutes(
     async (c) => {
       const body = c.req.valid("json");
       try {
+        await authorizeDataset(c, body.datasetId as DatasetId);
         const run = await useCases.startEvaluationRun.execute({
           datasetId: body.datasetId as DatasetId,
           agentVersion: body.agentVersion,
           agentUrl: body.agentUrl,
           metrics: body.metrics,
+          ...(body.sourceCommand ? { sourceCommand: body.sourceCommand } : {}),
         });
         await persistBenchmarkMeta({
           runId: run.id,
@@ -2805,6 +2980,13 @@ export function createEvaluationRoutes(
     const datasetId = c.req.query("datasetId");
     const projectId = c.req.query("projectId");
     const limit = parseNumber(c.req.query("limit")) ?? 6;
+    if (datasetId) {
+      await authorizeDataset(c, datasetId as DatasetId);
+    } else if (projectId) {
+      requireProjectAccess(c, projectId);
+    } else {
+      return c.json({ error: "projectId or datasetId is required." }, 400);
+    }
     const summaries = await useCases.listEvaluationRunSummaries.execute({
       datasetId,
       projectId,
@@ -2816,6 +2998,7 @@ export function createEvaluationRoutes(
   app.post("/runs/preflight", zValidator("json", startRunSchema), async (c) => {
     const body = c.req.valid("json");
     try {
+      await authorizeDataset(c, body.datasetId as DatasetId);
       const report = await useCases.assessDatasetQuality.execute({
         datasetId: body.datasetId as DatasetId,
         metrics: body.metrics,
@@ -2836,11 +3019,13 @@ export function createEvaluationRoutes(
   app.post("/runs", zValidator("json", startRunSchema), async (c) => {
     const body = c.req.valid("json");
     try {
+      await authorizeDataset(c, body.datasetId as DatasetId);
       const run = await useCases.startEvaluationRun.execute({
         datasetId: body.datasetId as DatasetId,
         agentVersion: body.agentVersion,
         agentUrl: body.agentUrl,
         metrics: body.metrics,
+        ...(body.sourceCommand ? { sourceCommand: body.sourceCommand } : {}),
       });
       return c.json(run, 201);
     } catch (err) {
@@ -2852,13 +3037,63 @@ export function createEvaluationRoutes(
     }
   });
 
+  // One entry point for "rerun these cases" regardless of how the run
+  // originally produced its outputs: runs with a stored sourceCommand
+  // (client-executed benchmarks like BirdBenchmark) replay that command
+  // scoped to the given ids; runs with a real callable agentUrl (not
+  // inline://, not local:workflow — see inferTestRunOrigin above) reuse the
+  // EVAL_RUN_EXECUTE path with an exampleIds filter. A run with neither
+  // (e.g. an inline evalSuite run that didn't opt into sourceCommand) has no
+  // way to be replayed, so this returns 422 instead of guessing.
+  app.post(
+    "/runs/:runId/rerun-cases",
+    zValidator("json", rerunCasesSchema),
+    async (c) => {
+      const runId = c.req.param("runId") as EvaluationRunId;
+      const body = c.req.valid("json");
+      try {
+        const run = await getAuthorizedEvaluationRun(c, runId);
+        if (!canRerunEvaluationRun(run)) {
+          return c.json(
+            {
+              error:
+                "This run can't be rerun — it has no stored command to replay " +
+                "and no callable agentUrl.",
+            },
+            422,
+          );
+        }
+        const jobId = run.sourceCommand
+          ? await enqueueJob({
+              name: JOB_NAMES.EVAL_RUN_RERUN_CASES,
+              payload: { runId, exampleIds: body.exampleIds },
+            })
+          : await enqueueJob({
+              name: JOB_NAMES.EVAL_RUN_EXECUTE,
+              payload: { runId, exampleIds: body.exampleIds },
+            });
+        return c.json({ jobId, status: "queued", runId }, 202);
+      } catch (err) {
+        if (err instanceof EvaluationRunNotFoundError)
+          return c.json({ error: err.message }, 404);
+        if (err instanceof EvaluationPreflightFailedError)
+          return c.json({ error: err.message }, 422);
+        throw err;
+      }
+    },
+  );
+
   app.post("/runs/:runId/execute", async (c) => {
     const runId = c.req.param("runId") as EvaluationRunId;
     try {
-      await useCases.getEvaluationRun.execute(runId);
+      await getAuthorizedEvaluationRun(c, runId);
+      // Body is optional — existing callers that POST with no body (a full
+      // dataset execution) must keep working unchanged, so parse leniently
+      // rather than requiring a schema-validated JSON payload.
+      const exampleIds = await parseOptionalExampleIds(c);
       const jobId = await enqueueJob({
         name: JOB_NAMES.EVAL_RUN_EXECUTE,
-        payload: { runId },
+        payload: { runId, ...(exampleIds ? { exampleIds } : {}) },
       });
       return c.json({ jobId, status: "queued", runId }, 202);
     } catch (err) {
@@ -2919,6 +3154,7 @@ export function createEvaluationRoutes(
       const runId = c.req.param("runId") as EvaluationRunId;
       const body = c.req.valid("json");
       try {
+        await getAuthorizedEvaluationRun(c, runId);
         const result = await useCases.executeEvaluationInline.execute({
           runId,
           outputs: body.outputs.map((output) => ({
@@ -2984,7 +3220,7 @@ export function createEvaluationRoutes(
   app.get("/runs/:runId", async (c) => {
     const runId = c.req.param("runId") as EvaluationRunId;
     try {
-      const run = await useCases.getEvaluationRun.execute(runId);
+      const run = await getAuthorizedEvaluationRun(c, runId);
       return c.json(run);
     } catch (err) {
       if (err instanceof EvaluationRunNotFoundError)
@@ -3000,8 +3236,8 @@ export function createEvaluationRoutes(
       const runId = c.req.param("runId") as EvaluationRunId;
       const body = c.req.valid("json");
       try {
+        await getAuthorizedEvaluationRun(c, runId);
         if (!sql) {
-          await useCases.getEvaluationRun.execute(runId);
           await persistBenchmarkMeta({
             runId,
             benchmarkMeta: body.benchmark_meta,
@@ -3036,11 +3272,11 @@ export function createEvaluationRoutes(
   );
 
   app.get("/runs/:runId/benchmark-meta", async (c) => {
-    const runId = c.req.param("runId") as EvaluationRunId;
-    try {
-      if (!sql) {
-        await useCases.getEvaluationRun.execute(runId);
-        return c.json({
+      const runId = c.req.param("runId") as EvaluationRunId;
+      try {
+        await getAuthorizedEvaluationRun(c, runId);
+        if (!sql) {
+          return c.json({
           benchmarkMeta: await loadLocalBenchmarkMeta(runId),
         });
       }
@@ -3070,6 +3306,7 @@ export function createEvaluationRoutes(
   app.get("/runs/:runId/results", async (c) => {
     const runId = c.req.param("runId") as EvaluationRunId;
     try {
+      await getAuthorizedEvaluationRun(c, runId);
       const results = await useCases.listEvaluationResults.execute(runId);
       return c.json({ results });
     } catch (err) {

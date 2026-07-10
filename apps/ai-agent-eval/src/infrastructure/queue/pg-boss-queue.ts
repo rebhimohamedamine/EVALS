@@ -1,9 +1,69 @@
-import { randomUUID } from "node:crypto";
 import PgBoss from "pg-boss";
-import type { JobName, JobPayloadByName } from "./queue.types";
+import { JOB_NAMES, type JobName, type JobPayloadByName } from "./queue.types";
+import {
+  normalizeLegacyPayloadForRetry,
+  redactSensitivePayload,
+} from "./safe-job-payload";
 
 let bossInstance: PgBoss | undefined;
 let bossStarted = false;
+let legacyPayloadsScrubbed = false;
+const ensuredQueues = new Set<string>();
+
+function quoteIdentifier(identifier: string): string {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(identifier)) {
+    throw new Error(`Invalid PostgreSQL identifier: ${identifier}`);
+  }
+  return `"${identifier}"`;
+}
+
+async function ensureQueue(boss: PgBoss, name: JobName): Promise<void> {
+  if (ensuredQueues.has(name)) return;
+  try {
+    await boss.createQueue(name);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!/already exists|duplicate/i.test(message)) {
+      throw err;
+    }
+  }
+  ensuredQueues.add(name);
+}
+
+async function ensureAllQueues(boss: PgBoss): Promise<void> {
+  for (const name of Object.values(JOB_NAMES)) {
+    await ensureQueue(boss, name);
+  }
+}
+
+async function scrubLegacyPgBossPayloads(): Promise<void> {
+  if (legacyPayloadsScrubbed) return;
+  legacyPayloadsScrubbed = true;
+
+  const connectionString = process.env["DATABASE_URL"];
+  if (!connectionString) return;
+
+  const postgres = (await import("postgres")).default;
+  const sql = postgres(connectionString, { max: 1 });
+  const schema = quoteIdentifier(process.env["PG_BOSS_SCHEMA"] ?? "pgboss");
+  const jobTable = `${schema}.job`;
+
+  try {
+    const rows = await sql.unsafe<
+      { id: string; data: JobPayloadByName[JobName] }[]
+    >(`SELECT id, data FROM ${jobTable} WHERE data ? 'apiKey'`);
+
+    for (const row of rows) {
+      const normalized = normalizeLegacyPayloadForRetry(row.data);
+      await sql.unsafe(`UPDATE ${jobTable} SET data = $1::jsonb WHERE id = $2`, [
+        JSON.stringify(normalized),
+        row.id,
+      ]);
+    }
+  } finally {
+    await sql.end();
+  }
+}
 
 async function getBoss(): Promise<PgBoss> {
   const connectionString = process.env["DATABASE_URL"];
@@ -25,6 +85,8 @@ async function getBoss(): Promise<PgBoss> {
 
   if (!bossStarted) {
     await bossInstance.start();
+    await ensureAllQueues(bossInstance);
+    await scrubLegacyPgBossPayloads();
     bossStarted = true;
   }
 
@@ -36,23 +98,37 @@ export async function enqueuePgBossJob<N extends JobName>(params: {
   payload: JobPayloadByName[N];
 }): Promise<string> {
   const boss = await getBoss();
+  await ensureQueue(boss, params.name);
   const jobId = await boss.send(params.name, params.payload, {
     retryLimit: 3,
     retryDelay: 5,
     retryBackoff: true,
   });
-  return jobId ?? randomUUID();
+  if (!jobId) {
+    throw new Error(`pg-boss did not enqueue job "${params.name}"`);
+  }
+  return jobId;
 }
 
 export async function startPgBossWorker(params: {
   name: JobName;
   handler: (payload: JobPayloadByName[JobName]) => Promise<void>;
+  onComplete?: (payload: JobPayloadByName[JobName]) => void;
+  onError?: (payload: JobPayloadByName[JobName], error: unknown) => void;
 }): Promise<void> {
   const boss = await getBoss();
+  await ensureQueue(boss, params.name);
   await boss.work(params.name, async (jobs) => {
     const batch = Array.isArray(jobs) ? jobs : [jobs];
     for (const job of batch) {
-      await params.handler(job.data as JobPayloadByName[JobName]);
+      const payload = job.data as JobPayloadByName[JobName];
+      try {
+        await params.handler(payload);
+        params.onComplete?.(payload);
+      } catch (error) {
+        params.onError?.(payload, error);
+        throw error;
+      }
     }
   });
 }
@@ -90,7 +166,7 @@ export async function recordPgBossDeadLetter(params: {
       VALUES (
         ${params.jobId},
         ${params.name},
-        ${sql.json(params.payload as never)},
+        ${sql.json(redactSensitivePayload(params.payload) as never)},
         ${params.error},
         NOW()
       )

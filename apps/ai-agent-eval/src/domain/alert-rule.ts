@@ -4,6 +4,12 @@ export type AlertAggregation = "average" | "minimum" | "maximum" | "sum" | "coun
 
 export type AlertOperator = "gt" | "gte" | "lt" | "lte" | "eq";
 
+export type AlertTriggerType =
+  | "metric.threshold"
+  | "eval.score.below"
+  | "error.rate.above"
+  | "red_team.fail";
+
 export type AlertCondition = {
   id: string;
   metric: string;
@@ -21,9 +27,25 @@ export type AlertRule = {
   severity: "info" | "warning" | "critical";
   windowMinutes: number;
   enabled: boolean;
+  triggerType?: AlertTriggerType;
+  webhookUrl?: string;
+  scoreThreshold?: number;
   conditions: AlertCondition[];
   createdAt: string;
   updatedAt: string;
+};
+
+export type AlertHistoryEntry = {
+  id: string;
+  ruleId: string;
+  projectId: string;
+  streamId: string;
+  triggerType: AlertTriggerType;
+  message: string;
+  payload: Record<string, unknown>;
+  firedAt: string;
+  webhookStatus?: "sent" | "failed" | "skipped";
+  webhookError?: string;
 };
 
 export type AlertMetricOption = {

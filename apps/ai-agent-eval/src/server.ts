@@ -12,13 +12,21 @@ import { createRepositoryExperimentRoutes } from "./infrastructure/http/reposito
 import { createLLMJudgeIntegrationRoutes } from "./infrastructure/http/llm-judge-integrations.controller";
 import { createAlertRoutes } from "./infrastructure/http/alerts.controller";
 import { createRedTeamRoutes } from "./infrastructure/http/red-team.controller";
+import { createMonitorRoutes } from "./infrastructure/http/monitors.controller";
+import { createSimulationRoutes } from "./infrastructure/http/simulations.controller";
+import { createAnnotationQueueRoutes } from "./annotation/annotation-queue.controller";
+import { registerMonitorTraceListener } from "./infrastructure/monitors/monitor-trace-listener";
 import {
   createAnnotationRoutes,
   createTraceAnnotationRoutes,
 } from "./annotation/annotation.controller";
+import { createAdaptiveMetricRoutes } from "./infrastructure/http/adaptive-metrics.controller";
+import { createMetricCalibrationRoutes } from "./infrastructure/http/metric-calibration.controller";
+import { createMetricFeedbackRoutes } from "./infrastructure/http/metric-feedback.controller";
 import { getContainer } from "./infrastructure/container";
 import { createOtlpRoutes } from "./infrastructure/otel/otlp.controller";
 import { bearerAuthMiddleware } from "./infrastructure/http/auth.middleware";
+import { ProjectAccessDeniedError } from "./infrastructure/persistence/project-scope";
 import {
   DatabaseConnectivityError,
   isTransientDbError,
@@ -59,6 +67,9 @@ export function createApp() {
   app.use("*", logger());
   app.use("*", cors());
   app.onError((err, c) => {
+    if (err instanceof ProjectAccessDeniedError) {
+      return c.json({ error: "Forbidden" }, 403);
+    }
     if (err instanceof DatabaseConnectivityError || isTransientDbError(err)) {
       return c.json(
         {
@@ -82,9 +93,32 @@ export function createApp() {
     useCases,
     sql,
     annotationService,
+    annotationQueueService,
     llmJudgeIntegrationStore,
     observabilityMetricStore,
+    monitorStore,
+    alertRuleStore,
+    alertHistoryStore,
+    evaluateTraceMonitor,
+    simulationRunner,
+    traceEvalStore,
+    metricFeedbackService,
+    adaptiveMetricService,
+    adaptiveMetricStore,
+    retuneAdaptiveMetric,
+    recalculateAdaptiveMetric,
+    recalculationStore,
+    metricCalibrationService,
+    exportAdaptiveMetric,
+    importAdaptiveMetric,
+    connectorRepository,
   } = getContainer();
+
+  registerMonitorTraceListener({
+    monitorStore,
+    ruleStore: alertRuleStore,
+    historyStore: alertHistoryStore,
+  });
 
   app.get("/health/db", async (c) => {
     if (!sql) {
@@ -190,6 +224,27 @@ export function createApp() {
   // Annotation API
   app.use("/annotations/*", auth);
   app.route("/annotations", createAnnotationRoutes(annotationService));
+  app.route("/annotations/queues", createAnnotationQueueRoutes(annotationQueueService));
+
+  // Metric feedback (CLHF phase 1)
+  app.use("/metrics/feedback/*", auth);
+  app.route("/metrics/feedback", createMetricFeedbackRoutes(metricFeedbackService));
+
+  app.use("/metrics/calibration/*", auth);
+  app.route("/metrics/calibration", createMetricCalibrationRoutes(metricCalibrationService));
+
+  app.use("/metrics/adaptive/*", auth);
+  app.route(
+    "/metrics/adaptive",
+    createAdaptiveMetricRoutes(
+      adaptiveMetricService,
+      retuneAdaptiveMetric,
+      recalculateAdaptiveMetric,
+      recalculationStore,
+      exportAdaptiveMetric,
+      importAdaptiveMetric,
+    ),
+  );
 
   // Online interactions ingestion API
   app.use("/interactions/*", auth);
@@ -199,9 +254,17 @@ export function createApp() {
   app.use("/evaluation/*", auth);
   app.route(
     "/evaluation",
-    createEvaluationRoutes(useCases, sql, observabilityMetricStore),
+    createEvaluationRoutes(useCases, sql, observabilityMetricStore, traceEvalStore),
   );
-  app.route("/evaluation", createNoCodePipelineRoutes(useCases));
+  app.route("/evaluation", createNoCodePipelineRoutes(useCases, connectorRepository));
+  app.route(
+    "/evaluation/monitors",
+    createMonitorRoutes({
+      monitorStore,
+      evaluateTraceMonitor,
+    }),
+  );
+  app.route("/evaluation/simulations", createSimulationRoutes(simulationRunner));
   app.route(
     "/evaluation/llm-judge",
     createLLMJudgeIntegrationRoutes(
@@ -224,7 +287,11 @@ export function createApp() {
 
   // Project-scoped alert rule configuration. Delivery channels are added later.
   app.use("/alerts/*", auth);
-  app.route("/alerts", createAlertRoutes(observabilityMetricStore));
+  app.route("/alerts", createAlertRoutes(
+    observabilityMetricStore,
+    alertRuleStore,
+    alertHistoryStore,
+  ));
 
   app.route(
     "/evaluation/red-team",
@@ -237,6 +304,9 @@ export function createApp() {
       startRedTeamScenario: useCases.startRedTeamScenario,
       appendRedTeamTurn: useCases.appendRedTeamTurn,
       finalizeRedTeamRun: useCases.finalizeRedTeamRun,
+      synthesizeRedTeamScenarios: useCases.synthesizeRedTeamScenarios,
+      getRedTeamTestBank: useCases.getRedTeamTestBank,
+      listRedTeamTestBanks: useCases.listRedTeamTestBanks,
     }),
   );
 

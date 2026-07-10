@@ -175,7 +175,11 @@ export type TraceMetricName =
   | "failure_mode"
   | "failure_recovery"
   | "tool_efficiency"
-  | "agentic_planning_quality";
+  | "agentic_planning_quality"
+  | "goal_completion"
+  | "trajectory_quality"
+  | "answer_correctness"
+  | "final_answer_faithfulness";
 
 export const TRACE_METRICS: TraceMetricName[] = [
   "exact_match",
@@ -189,6 +193,10 @@ export const TRACE_METRICS: TraceMetricName[] = [
   "failure_recovery",
   "tool_efficiency",
   "agentic_planning_quality",
+  "goal_completion",
+  "trajectory_quality",
+  "answer_correctness",
+  "final_answer_faithfulness",
 ];
 
 export type SessionMetricName =
@@ -338,6 +346,17 @@ export type DatasetExample = {
   readonly createdAt: Date;
 };
 
+// Captures the shell invocation that produced this run's outputs, for
+// benchmarks that execute client-side (e.g. BirdBenchmark) rather than via a
+// backend-called agentUrl. Lets a later "rerun these cases" request replay
+// the same script scoped to specific example ids — see
+// RerunEvaluationCasesUseCase.
+export type EvaluationRunSourceCommand = {
+  readonly command: string;
+  readonly workingDirectory?: string;
+  readonly timeoutMs?: number;
+};
+
 export type EvaluationRun = {
   readonly id: EvaluationRunId;
   readonly datasetId: DatasetId;
@@ -349,6 +368,7 @@ export type EvaluationRun = {
   readonly createdAt: Date;
   readonly startedAt: Date | null;
   readonly completedAt: Date | null;
+  readonly sourceCommand?: EvaluationRunSourceCommand | null;
 };
 
 export type MetricResult = {
@@ -382,6 +402,7 @@ export type EvaluationResult = {
   readonly metrics: MetricResult[];
   readonly metadata?: Record<string, unknown>;
   readonly createdAt: Date;
+  readonly updatedAt?: Date;
 };
 
 // ─── Factories ────────────────────────────────────────────────────────────────
@@ -441,6 +462,7 @@ export type CreateEvaluationRunParams = {
   agentVersion: string;
   agentUrl: string;
   metrics: Partial<EvaluationMetricsConfig>;
+  sourceCommand?: EvaluationRunSourceCommand;
 };
 
 export function createEvaluationRun(
@@ -465,6 +487,7 @@ export function createEvaluationRun(
     createdAt: new Date(),
     startedAt: null,
     completedAt: null,
+    sourceCommand: params.sourceCommand ?? null,
   };
 }
 

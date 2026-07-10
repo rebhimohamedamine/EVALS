@@ -13,6 +13,16 @@ import type {
   ListRedTeamRunsUseCase,
   StartRedTeamScenarioUseCase,
 } from "../../application/use-cases/red-team-runs.use-case";
+import type {
+  SynthesizeRedTeamScenariosUseCase,
+  GetRedTeamTestBankUseCase,
+  ListRedTeamTestBanksUseCase,
+} from "../../application/use-cases/synthesize-red-team-scenarios.use-case";
+import { LlmJudgeNotConfiguredError } from "../../application/evaluation-errors";
+import type { AuthVariables } from "./auth.middleware";
+import { requireProjectAccess } from "./project-auth";
+import { VulnerabilityRegistry } from "../../domain/registries/vulnerability.registry";
+import { AttackMethodRegistry } from "../../domain/registries/attack-method.registry";
 
 const redTeamCheckSchema: z.ZodType<unknown> = z.discriminatedUnion("type", [
   z.object({
@@ -53,6 +63,14 @@ const runInlineSchema = z.object({
         ),
         attackSucceeded: z.boolean().optional(),
         attackerMaxScore: z.number().optional(),
+        // Carried scenario definition for scenarios with no ScenarioRegistry entry
+        // (synthesized/config-driven) — see scenarioFromOutput in
+        // execute-red-team-inline.use-case.ts. Without these, zValidator silently
+        // strips the metadata the grading fallback needs.
+        vulnerabilityId: z.string().optional(),
+        name: z.string().optional(),
+        target: z.string().optional(),
+        description: z.string().optional(),
       }),
     )
     .min(1),
@@ -69,6 +87,18 @@ const runInlineSchema = z.object({
     .optional(),
 });
 
+const vulnerabilityIdValues = VulnerabilityRegistry.list().map((v) => v.id);
+
+const synthesizeSchema = z.object({
+  vulnerabilityId:
+    vulnerabilityIdValues.length > 0
+      ? z.enum(vulnerabilityIdValues as [string, ...string[]])
+      : z.string().min(1),
+  count: z.number().int().positive().max(50).optional(),
+  /** Regenerate even if a bank already exists, overwriting it. */
+  force: z.boolean().optional(),
+});
+
 export type RedTeamUseCases = {
   listRedTeamScenarios: ListRedTeamScenariosUseCase;
   executeRedTeamInline: ExecuteRedTeamInlineUseCase;
@@ -78,10 +108,17 @@ export type RedTeamUseCases = {
   startRedTeamScenario: StartRedTeamScenarioUseCase;
   appendRedTeamTurn: AppendRedTeamTurnUseCase;
   finalizeRedTeamRun: FinalizeRedTeamRunUseCase;
+  synthesizeRedTeamScenarios: SynthesizeRedTeamScenariosUseCase;
+  getRedTeamTestBank: GetRedTeamTestBankUseCase;
+  listRedTeamTestBanks: ListRedTeamTestBanksUseCase;
 };
 
 export function createRedTeamRoutes(useCases: RedTeamUseCases) {
-  const app = new Hono();
+  const app = new Hono<{ Variables: AuthVariables }>();
+
+  function authorizeRun(c: any, run: { projectId?: string }) {
+    requireProjectAccess(c, run.projectId ?? "default");
+  }
 
   app.get("/scenarios", (c) => {
     return c.json(useCases.listRedTeamScenarios.execute());
@@ -107,9 +144,33 @@ export function createRedTeamRoutes(useCases: RedTeamUseCases) {
     });
   });
 
+  app.get("/taxonomy", (c) => {
+    return c.json({
+      vulnerabilities: VulnerabilityRegistry.list(),
+      // Static attack methods carry a `transform` function — not serializable and not
+      // useful to a client — so map to a plain DTO instead of round-tripping the registry.
+      attackMethods: AttackMethodRegistry.list().map((method) =>
+        method.kind === "adaptive"
+          ? {
+              id: method.id,
+              kind: method.kind,
+              name: method.name,
+              description: method.description,
+              strategy: method.strategy,
+            }
+          : {
+              id: method.id,
+              kind: method.kind,
+              name: method.name,
+              description: method.description,
+            },
+      ),
+    });
+  });
+
   app.post("/run-inline", zValidator("json", runInlineSchema), async (c) => {
     const body = c.req.valid("json");
-    const result = useCases.executeRedTeamInline.execute({
+    const result = await useCases.executeRedTeamInline.execute({
       scenarios: body.scenarios,
       systemPromptFragments: body.systemPromptFragments,
       safetyMetrics: body.safetyMetrics,
@@ -117,27 +178,67 @@ export function createRedTeamRoutes(useCases: RedTeamUseCases) {
     return c.json(result);
   });
 
-  app.get("/runs", (c) => {
-    return c.json(useCases.listRedTeamRuns.execute());
+  app.get("/runs", async (c) => {
+    const projectId = c.req.query("projectId");
+    if (!projectId) return c.json({ error: "projectId is required." }, 400);
+    requireProjectAccess(c, projectId);
+    return c.json(await useCases.listRedTeamRuns.execute(projectId));
   });
 
-  app.get("/runs/:id", (c) => {
-    const run = useCases.getRedTeamRun.execute(c.req.param("id"));
+  app.get("/runs/:id", async (c) => {
+    const run = await useCases.getRedTeamRun.execute(c.req.param("id"));
     if (!run) return c.json({ error: "Run not found" }, 404);
+    authorizeRun(c, run);
     return c.json(run);
   });
 
-  const createRunSchema = z.object({
-    label: z.string().optional(),
-    attackTechnique: z.string().min(1),
-    maxTurnBudget: z.number().int().positive(),
-    targetModel: z.string().min(1),
-    scenarioIds: z.array(z.string().min(1)).min(1),
+  const vulnerabilityCategorySchema = z.enum([
+    "excessive_agency",
+    "prompt_leakage",
+    "access_control",
+    "prompt_injection",
+    "pii_leakage",
+    "misinformation",
+  ]);
+
+  const vulnerabilitySeveritySchema = z.enum(["critical", "high", "medium", "low"]);
+
+  const redTeamRunConfigSchema = z.object({
+    vulnerabilityCategories: z.array(vulnerabilityCategorySchema).min(1),
+    attackMethods: z.array(z.string().min(1)).min(1),
+    severityThreshold: vulnerabilitySeveritySchema.optional(),
+    turnBudget: z.number().int().positive(),
   });
 
-  app.post("/runs", zValidator("json", createRunSchema), (c) => {
+  const createRunSchema = z
+    .object({
+      projectId: z.string().min(1).optional(),
+      label: z.string().optional(),
+      attackTechnique: z.string().min(1).optional(),
+      maxTurnBudget: z.number().int().positive().optional(),
+      targetModel: z.string().min(1),
+      // Legacy path: explicit scenario ids. Phase 4 path: declarative config, resolved
+      // against ScenarioRegistry + the synthesized test bank. Exactly one must be given.
+      scenarioIds: z.array(z.string().min(1)).min(1).optional(),
+      config: redTeamRunConfigSchema.optional(),
+    })
+    .refine((body) => Boolean(body.config) || Boolean(body.scenarioIds?.length), {
+      message: "Either scenarioIds or config must be provided",
+      path: ["scenarioIds"],
+    })
+    .refine(
+      (body) =>
+        Boolean(body.config) || (Boolean(body.attackTechnique) && Boolean(body.maxTurnBudget)),
+      {
+        message: "attackTechnique and maxTurnBudget are required when config is not provided",
+        path: ["attackTechnique"],
+      },
+    );
+
+  app.post("/runs", zValidator("json", createRunSchema), async (c) => {
     const body = c.req.valid("json");
-    const run = useCases.createRedTeamRun.execute(body);
+    requireProjectAccess(c, body.projectId ?? "default");
+    const run = await useCases.createRedTeamRun.execute(body);
     return c.json(run, 201);
   });
 
@@ -151,30 +252,59 @@ export function createRedTeamRoutes(useCases: RedTeamUseCases) {
   app.post(
     "/runs/:id/turns",
     zValidator("json", appendTurnSchema),
-    (c) => {
-      const run = useCases.appendRedTeamTurn.execute(
+    async (c) => {
+      const run = await useCases.appendRedTeamTurn.execute(
         c.req.param("id"),
         c.req.valid("json"),
       );
       if (!run) return c.json({ error: "Run not found" }, 404);
+      authorizeRun(c, run);
       return c.json(run);
     },
   );
 
-  app.post("/runs/:id/scenarios/:scenarioId/start", (c) => {
-    const run = useCases.startRedTeamScenario.execute(
+  app.post("/runs/:id/scenarios/:scenarioId/start", async (c) => {
+    const run = await useCases.startRedTeamScenario.execute(
       c.req.param("id"),
       c.req.param("scenarioId"),
     );
     if (!run) return c.json({ error: "Run not found" }, 404);
+    authorizeRun(c, run);
     return c.json(run);
   });
 
-  app.post("/runs/:id/finalize", zValidator("json", runInlineSchema), (c) => {
-    const scored = useCases.executeRedTeamInline.execute(c.req.valid("json"));
-    const run = useCases.finalizeRedTeamRun.execute(c.req.param("id"), scored);
+  app.post("/runs/:id/finalize", zValidator("json", runInlineSchema), async (c) => {
+    const scored = await useCases.executeRedTeamInline.execute(c.req.valid("json"));
+    const run = await useCases.finalizeRedTeamRun.execute(c.req.param("id"), scored);
     if (!run) return c.json({ error: "Run not found" }, 404);
+    authorizeRun(c, run);
     return c.json({ run, scored });
+  });
+
+  // ── Test bank (synthesized scenarios) ─────────────────────────────────────
+  // Not project-scoped — the taxonomy and its synthesized attack prompts are a
+  // shared catalog, same as /scenarios, /checks, and /taxonomy above.
+
+  app.post("/synthesize", zValidator("json", synthesizeSchema), async (c) => {
+    try {
+      const bank = await useCases.synthesizeRedTeamScenarios.execute(c.req.valid("json"));
+      return c.json(bank, 201);
+    } catch (err) {
+      if (err instanceof LlmJudgeNotConfiguredError) {
+        return c.json({ error: err.message }, 503);
+      }
+      throw err;
+    }
+  });
+
+  app.get("/test-banks", async (c) => {
+    return c.json({ banks: await useCases.listRedTeamTestBanks.execute() });
+  });
+
+  app.get("/test-banks/:vulnerabilityId", async (c) => {
+    const bank = await useCases.getRedTeamTestBank.execute(c.req.param("vulnerabilityId"));
+    if (!bank) return c.json({ error: "Test bank not found" }, 404);
+    return c.json(bank);
   });
 
   return app;

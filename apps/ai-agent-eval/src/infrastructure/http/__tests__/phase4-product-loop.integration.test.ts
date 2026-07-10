@@ -1,0 +1,285 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import type { Hono } from "hono";
+import { JOB_HANDLERS } from "../../queue/job-handlers";
+import { getJsonFileQueueStore } from "../../queue/queue.client";
+import { JOB_NAMES } from "../../queue/queue.types";
+
+describe("Phase 4 product loop integration", () => {
+  let tempDir: string;
+  let app: Hono;
+  const originalEnv = { ...process.env };
+  const headers = {
+    Authorization: "Bearer local-dev",
+    "Content-Type": "application/json",
+  };
+
+  beforeAll(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "qwery-eval-phase4-"));
+    process.env = {
+      ...originalEnv,
+      DASHBOARD_API_KEY: "local-dev",
+      DATA_DIR: tempDir,
+    };
+    delete process.env.DATABASE_URL;
+    vi.resetModules();
+    const { createApp } = await import("../../../server");
+    app = createApp();
+  }, 30_000);
+
+  afterAll(async () => {
+    process.env = originalEnv;
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("creates a monitor and evaluates a completed trace via queue", async () => {
+    const monitorResponse = await app.request("/evaluation/monitors", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId: "demo",
+        streamId: "default",
+        name: "quality-gate",
+        rubricId: "trace_metrics_v1",
+        sampleRate: 1,
+        enabled: true,
+      }),
+    });
+    expect(monitorResponse.status).toBe(201);
+    const { monitor } = (await monitorResponse.json()) as {
+      monitor: { id: string };
+    };
+
+    const createResponse = await app.request("/traces", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId: "demo",
+        agentVersion: "1.0.0",
+        modelName: "gpt-5-mini",
+        input: "monitor me",
+      }),
+    });
+    const created = (await createResponse.json()) as { id: string };
+
+    await app.request(`/traces/${created.id}/complete`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ output: "done" }),
+    });
+
+    const queue = getJsonFileQueueStore();
+    const job = await queue.claimNext();
+    expect(job?.name).toBe(JOB_NAMES.MONITOR_EVAL);
+    expect(job?.payload).toMatchObject({ apiKeyId: expect.any(String) });
+    expect("apiKey" in (job!.payload as Record<string, unknown>)).toBe(false);
+    await JOB_HANDLERS[JOB_NAMES.MONITOR_EVAL](job!.payload as never);
+    await queue.complete(job!.id);
+
+    const resultsResponse = await app.request(
+      `/evaluation/monitors/${monitor.id}/results`,
+      { headers },
+    );
+    expect(resultsResponse.status).toBe(200);
+    const resultsPayload = (await resultsResponse.json()) as {
+      results: Array<{ traceId: string; score: number }>;
+    };
+    expect(resultsPayload.results.some((row) => row.traceId === created.id)).toBe(
+      true,
+    );
+  });
+
+  it("runs a multi-turn simulation and returns a traced verdict", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.startsWith("https://mock-agent.test/chat")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { message?: string };
+        return new Response(
+          JSON.stringify({
+            output: `tool_call lookup: ${body.message ?? ""}`,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const response = await app.request("/evaluation/simulations/run", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId: "demo",
+        scenarioDescription: "Help the user plan a database migration",
+        criteria: [{ id: "helpful", description: "Provides actionable migration steps" }],
+        target: { kind: "url", url: "https://mock-agent.test/chat" },
+        maxTurns: 3,
+      }),
+    });
+
+    fetchMock.mockRestore();
+    expect(response.status).toBe(201);
+    const payload = (await response.json()) as {
+      simulation: {
+        traceId: string;
+        turns: Array<{ toolCalls: unknown[] }>;
+        verdict: { passed: boolean; score: number };
+      };
+    };
+    expect(payload.simulation.turns).toHaveLength(3);
+    expect(payload.simulation.turns.some((turn) => turn.toolCalls.length > 0)).toBe(
+      true,
+    );
+    expect(typeof payload.simulation.verdict.score).toBe("number");
+
+    const traceResponse = await app.request(`/traces/${payload.simulation.traceId}`, {
+      headers,
+    });
+    expect(traceResponse.status).toBe(200);
+    const trace = (await traceResponse.json()) as {
+      steps: Array<{ type: string }>;
+    };
+    expect(trace.steps.some((step) => step.type === "llm_call")).toBe(true);
+    expect(trace.steps.some((step) => step.type === "tool_call")).toBe(true);
+  });
+
+  it("fires an alert webhook when monitor score is below threshold", async () => {
+    const webhookCalls: unknown[] = [];
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "https://hooks.test/alert") {
+        webhookCalls.push(JSON.parse(String(init?.body ?? "{}")));
+        return new Response("ok", { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const ruleResponse = await app.request("/alerts/rules", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId: "demo",
+        streamId: "default",
+        name: "low-score",
+        severity: "warning",
+        windowMinutes: 5,
+        enabled: true,
+        triggerType: "eval.score.below",
+        scoreThreshold: 0.9,
+        webhookUrl: "https://hooks.test/alert",
+        conditions: [
+          {
+            metric: "correctness",
+            level: "trace",
+            aggregation: "average",
+            operator: "lt",
+            threshold: 0.9,
+          },
+        ],
+      }),
+    });
+    expect(ruleResponse.status).toBe(201);
+
+    const monitorResponse = await app.request("/evaluation/monitors", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId: "demo",
+        streamId: "default",
+        name: "alert-monitor",
+        rubricId: "trace_metrics_v1",
+        sampleRate: 1,
+        enabled: true,
+      }),
+    });
+    const { monitor } = (await monitorResponse.json()) as { monitor: { id: string } };
+
+    const createResponse = await app.request("/traces", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId: "demo",
+        agentVersion: "1.0.0",
+        modelName: "gpt-5-mini",
+        input: "short",
+      }),
+    });
+    const created = (await createResponse.json()) as { id: string };
+    await app.request(`/traces/${created.id}/complete`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ output: "x" }),
+    });
+
+    const queue = getJsonFileQueueStore();
+    while (true) {
+      const job = await queue.claimNext();
+      if (!job) break;
+      await JOB_HANDLERS[job.name as keyof typeof JOB_HANDLERS](job.payload as never);
+      await queue.complete(job.id);
+    }
+
+    fetchMock.mockRestore();
+
+    const historyResponse = await app.request(
+      "/alerts/history?projectId=demo",
+      { headers },
+    );
+    expect(historyResponse.status).toBe(200);
+    const history = (await historyResponse.json()) as {
+      history: Array<{ ruleId: string; webhookStatus?: string }>;
+    };
+    expect(history.history.length).toBeGreaterThan(0);
+    expect(webhookCalls.length).toBeGreaterThan(0);
+
+    void monitor;
+  });
+
+  it("creates annotation queues and assigns traces", async () => {
+    const createResponse = await app.request("/annotations/queues", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId: "demo",
+        name: "safety-review",
+      }),
+    });
+    expect(createResponse.status).toBe(201);
+    const { queue } = (await createResponse.json()) as { queue: { id: string } };
+
+    const assignResponse = await app.request(`/annotations/queues/${queue.id}/assign`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ traceIds: ["trace-a", "trace-b"] }),
+    });
+    expect(assignResponse.status).toBe(200);
+    const assigned = (await assignResponse.json()) as {
+      queue: { items: Array<{ traceId: string; status: string }> };
+    };
+    expect(assigned.queue.items).toHaveLength(2);
+    expect(assigned.queue.items.every((item) => item.status === "pending")).toBe(
+      true,
+    );
+
+    const reviewResponse = await app.request(`/annotations/queues/${queue.id}/review`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ traceId: "trace-a", reviewedBy: "reviewer-1" }),
+    });
+    expect(reviewResponse.status).toBe(200);
+    const reviewed = (await reviewResponse.json()) as {
+      queue: { items: Array<{ traceId: string; status: string }> };
+    };
+    expect(
+      reviewed.queue.items.find((item) => item.traceId === "trace-a")?.status,
+    ).toBe("reviewed");
+  });
+});

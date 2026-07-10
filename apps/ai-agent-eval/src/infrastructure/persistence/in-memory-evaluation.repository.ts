@@ -29,8 +29,23 @@ export class InMemoryEvaluationRepository implements EvaluationRepository {
     return datasetId ? all.filter((r) => r.datasetId === datasetId) : all;
   }
 
+  // Upserts by (runId, exampleId) so resubmitting a case's result (e.g.
+  // rerunning one previously failed case) replaces the prior row instead of
+  // accumulating a duplicate — mirrors the Postgres repo's ON CONFLICT.
   async saveResult(result: EvaluationResult): Promise<void> {
-    this.results.push(result);
+    const idx = this.results.findIndex(
+      (r) => r.runId === result.runId && r.exampleId === result.exampleId,
+    );
+    const withUpdatedAt = { ...result, updatedAt: new Date() };
+    if (idx >= 0) {
+      this.results[idx] = {
+        ...withUpdatedAt,
+        id: this.results[idx]!.id,
+        createdAt: this.results[idx]!.createdAt,
+      };
+    } else {
+      this.results.push(withUpdatedAt);
+    }
   }
 
   async listResults(runId: EvaluationRunId): Promise<EvaluationResult[]> {

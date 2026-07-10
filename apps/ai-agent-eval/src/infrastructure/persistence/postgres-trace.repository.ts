@@ -166,12 +166,14 @@ async function ensureTraceSchema(sql: postgres.Sql): Promise<void> {
         id           TEXT        NOT NULL,
         name         TEXT        NOT NULL,
         description  TEXT        NOT NULL DEFAULT '',
+        bookmarked   BOOLEAN     NOT NULL DEFAULT FALSE,
         retention_days INTEGER   NOT NULL DEFAULT 90,
         created_at   TIMESTAMPTZ NOT NULL,
         updated_at   TIMESTAMPTZ NOT NULL,
         PRIMARY KEY (api_key, id)
       )
     `;
+    await sql`ALTER TABLE eval_projects ADD COLUMN IF NOT EXISTS bookmarked BOOLEAN NOT NULL DEFAULT FALSE`;
     await sql`ALTER TABLE eval_projects ADD COLUMN IF NOT EXISTS retention_days INTEGER NOT NULL DEFAULT 90`;
     await sql`
       CREATE INDEX IF NOT EXISTS idx_eval_projects_api_key_updated_at

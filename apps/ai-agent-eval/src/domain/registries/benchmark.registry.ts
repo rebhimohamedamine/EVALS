@@ -10,6 +10,16 @@ const benchmarks: BenchmarkDefinition[] = [
     metricPacks: ["sql"],
     extractors: ["sql", "finalAnswer"],
   },
+  {
+    id: "relbench",
+    metricPacks: ["exact-match"],
+    extractors: ["finalAnswer"],
+  },
+  {
+    id: "beaver",
+    metricPacks: ["sql"],
+    extractors: ["sql", "finalAnswer"],
+  },
 ];
 
 export class BenchmarkRegistry {

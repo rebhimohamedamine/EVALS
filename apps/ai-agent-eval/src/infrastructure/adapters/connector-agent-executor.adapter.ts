@@ -2,7 +2,7 @@ import type {
   AgentExecutorPort,
   AgentResponse,
 } from "../../domain/ports/agent-executor.port";
-import type { JsonFileNoCodePipelineRepository } from "../persistence/json-file-nocode-pipeline.repository";
+import type { NoCodePipelineRepository } from "../persistence/nocode-pipeline.repository";
 
 function renderTemplate(template: unknown, values: Record<string, unknown>): unknown {
   if (typeof template === "string") {
@@ -47,7 +47,7 @@ function isLikelyUrl(value: string): boolean {
 
 export class ConnectorAgentExecutorAdapter implements AgentExecutorPort {
   constructor(
-    private readonly connectorRepo: JsonFileNoCodePipelineRepository,
+    private readonly connectorRepo: NoCodePipelineRepository,
   ) {}
 
   async executeAgent(

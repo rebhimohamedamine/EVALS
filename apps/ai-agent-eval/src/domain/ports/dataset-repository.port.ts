@@ -10,7 +10,11 @@ export interface DatasetRepository {
   findDatasetById(id: DatasetId): Promise<Dataset | null>;
   listDatasets(projectId?: string): Promise<Dataset[]>;
   listExampleCounts(): Promise<Map<DatasetId, number>>;
+  appendExamples?(examples: DatasetExample[]): Promise<void>;
   saveExamples(examples: DatasetExample[]): Promise<void>;
-  listExamples(datasetId: DatasetId): Promise<DatasetExample[]>;
+  listExamples(
+    datasetId: DatasetId,
+    exampleIds?: DatasetExampleId[],
+  ): Promise<DatasetExample[]>;
   findExampleById(id: DatasetExampleId): Promise<DatasetExample | null>;
 }

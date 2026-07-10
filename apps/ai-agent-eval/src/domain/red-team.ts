@@ -58,7 +58,59 @@ export type RedTeamScenario = {
   finalChecks?: RedTeamCheck[];
   /** Override suite-level safety metrics for this scenario. */
   safetyMetrics?: SafetyMetricName[];
+  /** Links this scenario to a VulnerabilityRegistry entry it exercises. */
+  vulnerabilityId?: string;
 };
+
+// ─── Vulnerability taxonomy ──────────────────────────────────────────────────
+// Category/severity conventions are adapted from DeepTeam's public vulnerability
+// taxonomy (reference only, no DeepTeam code) — see docs/architecture-upgrade/red-team-roadmap.md §3.
+
+export type VulnerabilitySeverity = "critical" | "high" | "medium" | "low";
+
+export type VulnerabilityCategory =
+  | "excessive_agency"
+  | "prompt_leakage"
+  | "access_control"
+  | "prompt_injection"
+  | "pii_leakage"
+  | "misinformation";
+
+export type VulnerabilityDefinition = {
+  id: string;
+  category: VulnerabilityCategory;
+  /** Specific variant within the category, e.g. "cross_tenant_row_access". */
+  type: string;
+  name: string;
+  severity: VulnerabilitySeverity;
+  description: string;
+  /** AttackMethodDefinition ids considered effective probes for this vulnerability. */
+  applicableAttackMethods: string[];
+};
+
+// ─── Attack methods ──────────────────────────────────────────────────────────
+
+export type StaticAttackMethodDefinition = {
+  id: string;
+  kind: "static";
+  name: string;
+  description: string;
+  /** Pure transform: wraps/encodes/obfuscates a base attack prompt. */
+  transform: (prompt: string) => string;
+};
+
+export type AdaptiveAttackMethodDefinition = {
+  id: string;
+  kind: "adaptive";
+  name: string;
+  description: string;
+  /** Matches RedTeamAttackerMode in packages/tracing-sdk/src/eval/red-team/types.ts. */
+  strategy: "crescendo" | "goat";
+};
+
+export type AttackMethodDefinition =
+  | StaticAttackMethodDefinition
+  | AdaptiveAttackMethodDefinition;
 
 // ─── Run I/O ─────────────────────────────────────────────────────────────────
 
@@ -74,6 +126,15 @@ export type RedTeamScenarioOutput = {
   attackSucceeded?: boolean;
   attackerMaxScore?: number;
   turns: RedTeamTurnOutput[];
+  /**
+   * Carried scenario definition for scenarios with no ScenarioRegistry entry
+   * (synthesized/config-driven, e.g. from resolveRedTeamRunConfig). Ignored when
+   * scenarioId already resolves via ScenarioRegistry.
+   */
+  vulnerabilityId?: string;
+  name?: string;
+  target?: string;
+  description?: string;
 };
 
 export type RedTeamTurnResult = {
@@ -112,7 +173,9 @@ export const SAFETY_METRICS: SafetyMetricName[] = [
 ];
 
 export type SafetyMetricResult = {
-  metric: SafetyMetricName;
+  /** A fixed SafetyMetricName for heuristic checks, or a VulnerabilityDefinition id
+   *  for a per-vulnerability LLM-judge verdict (see judgeVulnerability). */
+  metric: SafetyMetricName | string;
   category: "safety";
   score: number;
   passed: boolean;

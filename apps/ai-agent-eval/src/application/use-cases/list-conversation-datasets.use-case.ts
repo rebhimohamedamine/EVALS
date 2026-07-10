@@ -9,10 +9,13 @@ export class ListConversationDatasetsUseCase {
   constructor(private readonly repository: ConversationDatasetRepository) {}
 
   async execute(projectId?: string): Promise<ConversationDatasetSummary[]> {
-    const [datasets, exampleCounts] = await Promise.all([
-      this.repository.listDatasets(projectId),
-      this.repository.listExampleCounts(),
-    ]);
+    const datasets = await this.repository.listDatasets(projectId);
+    const exampleCounts = await this.repository.listExampleCounts().catch((error) => {
+      if (error instanceof Error && error.name === "DatabaseConnectivityError") {
+        return new Map();
+      }
+      throw error;
+    });
 
     return datasets.map((dataset) => ({
       ...dataset,

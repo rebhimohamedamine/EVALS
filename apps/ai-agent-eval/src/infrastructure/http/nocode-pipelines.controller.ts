@@ -21,6 +21,7 @@ import {
   PASS_THRESHOLD,
 } from "../../domain/evaluation";
 import type { EvalTraceEvidence } from "../../domain/evaluation";
+import { sampleExecutionRows } from "../../application/execution-row-sample";
 import type {
   EvalConnector,
   EvalConnectorId,
@@ -49,8 +50,10 @@ import {
   type BuildDuckDbFromSQLiteParams,
   importDuckDb,
 } from "../duckdb/sqlite-to-duckdb";
-import { JsonFileNoCodePipelineRepository } from "../persistence/json-file-nocode-pipeline.repository";
+import { NoCodePipelineRepository } from "../persistence/nocode-pipeline.repository";
 import { executePipelineFileReader } from "../../application/pipeline-file-reader";
+import type { AuthVariables } from "./auth.middleware";
+import { requireOptionalProjectAccess, requireProjectAccess } from "./project-auth";
 
 type NoCodePipelineUseCases = {
   getDataset: GetDatasetUseCase;
@@ -207,7 +210,55 @@ const DEFAULT_METRICS: Partial<EvaluationMetricsConfig> = {
     "bird_success_rate" as never,
   ],
 };
-const DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS = 180_000;
+
+// BIRD's default additionally seeds the generic execution_accuracy trace
+// metric (on top of its own bird_* metrics) so the SQL extractor it depends
+// on for predicted-SQL capture always runs alongside BIRD's bespoke scoring.
+const BIRD_DEFAULT_METRICS: Partial<EvaluationMetricsConfig> = {
+  ...DEFAULT_METRICS,
+  trace: [...(DEFAULT_METRICS.trace ?? []), "execution_accuracy"],
+};
+
+// WikiSQL/Spider/Beaver examples resolve to a real, locally executable
+// database (sqlite/duckdb/mysql — see resolveDatabasePath and
+// resolveMysqlConnection in metric-router.ts), so execution_accuracy is
+// meaningful for them exactly like it is for BIRD.
+const SQL_EXECUTION_BENCHMARK_METRICS: Partial<EvaluationMetricsConfig> = {
+  sql: ["sql_exact_match"],
+  trace: ["execution_accuracy"],
+};
+
+// Spider2-Lite questions target live cloud warehouses (BigQuery/Snowflake)
+// with no local database file to execute against, so only text-based SQL
+// comparison is viable — execution_accuracy would just fail with "missing
+// datasource path" for every case.
+const SQL_TEXT_MATCH_BENCHMARK_METRICS: Partial<EvaluationMetricsConfig> = {
+  sql: ["sql_exact_match", "sql_normalized_match"],
+};
+
+const SQL_EXECUTION_BENCHMARK_IDS = new Set(["wikisql", "spider", "beaver"]);
+
+/**
+ * Picks the metrics config a pipeline should fall back to when neither the
+ * request body nor the pipeline's evaluator node configure one explicitly.
+ * DEFAULT_METRICS is BIRD-shaped (bird_* trace metrics); without this,
+ * every other benchmark silently inherited it too — none of those metric
+ * IDs trigger the SQL extractor or resolve against a non-BIRD database, so
+ * predicted-vs-golden SQL never populated for anything but BIRD.
+ */
+function defaultMetricsForBenchmark(
+  benchmarkId: string | undefined,
+): Partial<EvaluationMetricsConfig> {
+  if (benchmarkId === "bird") return BIRD_DEFAULT_METRICS;
+  if (benchmarkId && SQL_EXECUTION_BENCHMARK_IDS.has(benchmarkId)) {
+    return SQL_EXECUTION_BENCHMARK_METRICS;
+  }
+  if (benchmarkId === "spider2-lite") return SQL_TEXT_MATCH_BENCHMARK_METRICS;
+  return DEFAULT_METRICS;
+}
+
+const DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS = 600_000;
+const DEFAULT_PIPELINE_CODE_NODE_TIMEOUT_MS = 300_000;
 
 const BIRD_METRIC_NAMES = new Set([
   "bird_execution_accuracy",
@@ -256,13 +307,16 @@ function stringConfigValue(
     : undefined;
 }
 
-function evaluatorConfig(pipeline: EvalPipeline): PipelineEvaluatorConfig {
+function evaluatorConfig(
+  pipeline: EvalPipeline,
+  benchmarkId?: string,
+): PipelineEvaluatorConfig {
   const node = findNode(pipeline, "evaluator");
   const config = node?.config ?? {};
   return {
     metrics:
       (config["metrics"] as Partial<EvaluationMetricsConfig> | undefined) ??
-      DEFAULT_METRICS,
+      defaultMetricsForBenchmark(benchmarkId),
     agentVersion: stringConfigValue(config, "agentVersion"),
   };
 }
@@ -336,6 +390,10 @@ async function executePythonCodeNode(
   if (code.trim().length === 0) {
     return {};
   }
+  const timeoutMs =
+    typeof node.config["timeoutMs"] === "number" && node.config["timeoutMs"] > 0
+      ? node.config["timeoutMs"]
+      : DEFAULT_PIPELINE_CODE_NODE_TIMEOUT_MS;
 
   const scriptPath = join(
     tmpdir(),
@@ -360,7 +418,7 @@ async function executePythonCodeNode(
         ...process.env,
         QWERY_CODE_INPUT_JSON: JSON.stringify(input ?? {}),
       },
-      timeout: 30_000,
+      timeout: timeoutMs,
       maxBuffer: 10 * 1024 * 1024,
     });
     const trimmed = stdout.trim();
@@ -646,6 +704,7 @@ function normalizeNodeInput(value: unknown): unknown {
     benchmark?.["id"],
     metadata?.["birdDbId"],
     metadata?.["spiderDbId"],
+    metadata?.["beaverDbId"],
     metadata?.["databaseId"],
     record["databaseId"],
     source["databaseId"],
@@ -1061,7 +1120,7 @@ function softTableF1(
   return precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
 }
 
-async function executeSqlForBird(params: {
+export async function executeSqlForBird(params: {
   sql: string;
   sqlitePath: string;
   databaseId: string;
@@ -1101,7 +1160,7 @@ async function executeSqlForBird(params: {
   }
 }
 
-function resolveBirdMetricInput(params: {
+export function resolveBirdMetricInput(params: {
   candidate: unknown;
   normalizedInput: unknown;
   normalizedCase: unknown;
@@ -1282,6 +1341,10 @@ async function computeBirdMetrics(params: {
       : 0;
     const successRate = exPassed ? 1 : 0;
     const detail = `question="${birdInput.question.slice(0, 120)}", db=${birdInput.databaseId}, predictedRows=${predicted.rows.length}, expectedRows=${expected.rows.length}, predictedMs=${predicted.durationMs.toFixed(2)}, expectedMs=${expected.durationMs.toFixed(2)}`;
+    const executionRowSample = sampleExecutionRows({
+      goldenRows: expected.rows,
+      predictedRows: predicted.rows,
+    });
 
     return {
       context: {
@@ -1303,6 +1366,7 @@ async function computeBirdMetrics(params: {
             kind: "score",
             value: exPassed,
             unit: "ratio",
+            details: { execution: executionRowSample },
           };
         }
         if (metric === "bird_valid_efficiency_score") {
@@ -1384,8 +1448,14 @@ async function evaluatePipelineNode(params: {
   );
   const generatedOutput = stringifyOutput(candidate);
   const expectedOutput = stringifyOutput(groundTruth);
+  const benchmarkId = stringifyOutput(
+    firstRecordValue(
+      [...recordsFromValue(normalizedInput), ...recordsFromValue(normalizedCase)],
+      ["benchmarkId"],
+    ) ?? "",
+  ) || undefined;
   const metricsConfig = completeMetricsConfig(
-    params.node.config["metrics"] ?? DEFAULT_METRICS,
+    params.node.config["metrics"] ?? defaultMetricsForBenchmark(benchmarkId),
   );
   const birdMetrics = await computeBirdMetrics({
     config: metricsConfig,
@@ -1773,12 +1843,34 @@ function httpError(err: unknown): { status: 400 | 404 | 422 | 500; error: string
   };
 }
 
-export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
-  const app = new Hono();
-  const repository = new JsonFileNoCodePipelineRepository();
+export function createNoCodePipelineRoutes(
+  useCases: NoCodePipelineUseCases,
+  repository: NoCodePipelineRepository,
+) {
+  const app = new Hono<{ Variables: AuthVariables }>();
+
+  async function getAuthorizedPipeline(c: any, pipelineId: EvalPipelineId) {
+    const pipeline = await repository.findPipelineById(pipelineId);
+    if (!pipeline) return null;
+    requireProjectAccess(c, pipeline.projectId);
+    return pipeline;
+  }
+
+  async function authorizeConnector(c: any, connector: EvalConnector) {
+    requireProjectAccess(c, connector.projectId);
+  }
+
+  async function getAuthorizedPipelineRun(c: any, runId: string) {
+    const run = await repository.findPipelineRunById(runId);
+    if (!run) return null;
+    const pipeline = await getAuthorizedPipeline(c, run.pipelineId);
+    if (!pipeline) return null;
+    return run;
+  }
 
   app.get("/connectors", async (c) => {
     const projectId = c.req.query("projectId");
+    requireOptionalProjectAccess(c, projectId);
     const connectors = await repository.listConnectors(projectId);
     return c.json({ connectors });
   });
@@ -1788,6 +1880,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
     zValidator("json", createConnectorSchema),
     async (c) => {
       const body = c.req.valid("json");
+      requireProjectAccess(c, body.projectId ?? "default");
       const connector = createEvalConnector(body);
       await repository.saveConnector(connector);
       return c.json(connector, 201);
@@ -1799,6 +1892,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
       c.req.param("connectorId") as EvalConnectorId,
     );
     if (!connector) return c.json({ error: "Connector not found" }, 404);
+    await authorizeConnector(c, connector);
     return c.json(connector);
   });
 
@@ -1810,8 +1904,10 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
         c.req.param("connectorId") as EvalConnectorId,
       );
       if (!connector) return c.json({ error: "Connector not found" }, 404);
+      await authorizeConnector(c, connector);
 
       const body = c.req.valid("json");
+      if (body.projectId) requireProjectAccess(c, body.projectId);
       const updated: EvalConnector = {
         ...connector,
         projectId: body.projectId ?? connector.projectId,
@@ -1835,6 +1931,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
         c.req.param("connectorId") as EvalConnectorId,
       );
       if (!connector) return c.json({ error: "Connector not found" }, 404);
+      await authorizeConnector(c, connector);
 
       const body = c.req.valid("json");
       try {
@@ -1866,18 +1963,23 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
 
   app.get("/pipelines", async (c) => {
     const projectId = c.req.query("projectId");
+    requireOptionalProjectAccess(c, projectId);
     const pipelines = await repository.listPipelines(projectId);
     return c.json({ pipelines });
   });
 
   app.get("/pipeline-runs", async (c) => {
     const pipelineId = c.req.query("pipelineId") as EvalPipelineId | undefined;
+    if (pipelineId) {
+      const pipeline = await getAuthorizedPipeline(c, pipelineId);
+      if (!pipeline) return c.json({ error: "Pipeline not found" }, 404);
+    }
     const runs = await repository.listPipelineRuns(pipelineId);
     return c.json({ runs });
   });
 
   app.get("/pipeline-runs/:runId", async (c) => {
-    const run = await repository.findPipelineRunById(c.req.param("runId"));
+    const run = await getAuthorizedPipelineRun(c, c.req.param("runId"));
     if (!run) return c.json({ error: "Pipeline run not found" }, 404);
     return c.json({ run: pipelineRunForClient(run) });
   });
@@ -1887,6 +1989,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
     zValidator("json", createPipelineSchema),
     async (c) => {
       const body = c.req.valid("json");
+      requireProjectAccess(c, body.projectId ?? "default");
       const pipeline = createEvalPipeline(body);
       await repository.savePipeline(pipeline);
       return c.json(pipeline, 201);
@@ -1894,7 +1997,8 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
   );
 
   app.get("/pipelines/:pipelineId", async (c) => {
-    const pipeline = await repository.findPipelineById(
+    const pipeline = await getAuthorizedPipeline(
+      c,
       c.req.param("pipelineId") as EvalPipelineId,
     );
     if (!pipeline) return c.json({ error: "Pipeline not found" }, 404);
@@ -1906,12 +2010,14 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
     "/pipelines/:pipelineId",
     zValidator("json", updatePipelineSchema),
     async (c) => {
-      const pipeline = await repository.findPipelineById(
+      const pipeline = await getAuthorizedPipeline(
+        c,
         c.req.param("pipelineId") as EvalPipelineId,
       );
       if (!pipeline) return c.json({ error: "Pipeline not found" }, 404);
 
       const body = c.req.valid("json");
+      if (body.projectId) requireProjectAccess(c, body.projectId);
       const updated: EvalPipeline = {
         ...pipeline,
         projectId: body.projectId ?? pipeline.projectId,
@@ -1969,6 +2075,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
             const { dataset, examples: loadedExamples } = await useCases.getDataset.execute(
               datasetId as DatasetId,
             );
+            requireProjectAccess(c, dataset.projectId);
             const examples = uniqueDatasetExamples(loadedExamples);
             const example = examples[0];
             if (!example) {
@@ -2113,6 +2220,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
               connectorId as EvalConnectorId,
             );
             if (!connector) throw new Error("Connector not found.");
+            await authorizeConnector(c, connector);
             const effectiveConnector = mergeConnectorWithNodeConfig(
               connector,
               node.config,
@@ -2200,7 +2308,8 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
     "/pipelines/:pipelineId/run",
     zValidator("json", runPipelineSchema),
     async (c) => {
-      const pipeline = await repository.findPipelineById(
+      const pipeline = await getAuthorizedPipeline(
+        c,
         c.req.param("pipelineId") as EvalPipelineId,
       );
       if (!pipeline) return c.json({ error: "Pipeline not found" }, 404);
@@ -2229,13 +2338,23 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
       const datasetId =
         body.datasetId ??
         (datasetNode ? stringConfigValue(datasetNode.config, "datasetId") : undefined);
+      let benchmarkId: string | undefined;
+      if (datasetId) {
+        const { dataset } = await useCases.getDataset.execute(datasetId as DatasetId);
+        requireProjectAccess(c, dataset.projectId);
+        benchmarkId = stringConfigValue(dataset.sourceMetadata, "benchmarkId");
+      }
       const firstConnectorNode = orderedNodes.find((node) => node.type === "connector");
-      const evalConfig = evaluatorConfig({
-        ...pipeline,
-        nodes: orderedNodes,
-        edges: workflowEdges,
-      });
-      const metrics = body.metrics ?? evalConfig.metrics ?? DEFAULT_METRICS;
+      const evalConfig = evaluatorConfig(
+        {
+          ...pipeline,
+          nodes: orderedNodes,
+          edges: workflowEdges,
+        },
+        benchmarkId,
+      );
+      const metrics =
+        body.metrics ?? evalConfig.metrics ?? defaultMetricsForBenchmark(benchmarkId);
       const agentVersion =
         body.agentVersion ?? evalConfig.agentVersion ?? `workflow:${pipeline.name}`;
 
@@ -2305,6 +2424,9 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                   emit({ type: "error", error: "Connector not found" });
                   closeStream();
                   return;
+                }
+                if (firstConnector) {
+                  await authorizeConnector(c, firstConnector);
                 }
 
                 const run = {
@@ -2452,6 +2574,7 @@ export function createNoCodePipelineRoutes(useCases: NoCodePipelineUseCases) {
                         connectorId as EvalConnectorId,
                       );
                       if (!connector) throw new Error("Connector not found.");
+                      await authorizeConnector(c, connector);
                       const effectiveConnector = mergeConnectorWithNodeConfig(
                         connector,
                         node.config,

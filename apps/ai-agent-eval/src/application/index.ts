@@ -15,6 +15,7 @@ export { GetDatasetUseCase } from "./use-cases/get-dataset.use-case";
 export { StartEvaluationRunUseCase } from "./use-cases/start-evaluation-run.use-case";
 export { ExecuteEvaluationRunUseCase } from "./use-cases/execute-evaluation-run.use-case";
 export { ExecuteEvaluationInlineUseCase } from "./use-cases/execute-evaluation-inline.use-case";
+export { RerunEvaluationCasesUseCase } from "./use-cases/rerun-evaluation-cases.use-case";
 export { AssessDatasetQualityUseCase } from "./use-cases/assess-dataset-quality.use-case";
 
 export { GetEvaluationRunUseCase } from "./use-cases/get-evaluation-run.use-case";
@@ -49,6 +50,11 @@ export {
   ListRedTeamRunsUseCase,
   StartRedTeamScenarioUseCase,
 } from "./use-cases/red-team-runs.use-case";
+export {
+  SynthesizeRedTeamScenariosUseCase,
+  GetRedTeamTestBankUseCase,
+  ListRedTeamTestBanksUseCase,
+} from "./use-cases/synthesize-red-team-scenarios.use-case";
 export {
   DatasetNotFoundError,
   EvaluationRunNotFoundError,

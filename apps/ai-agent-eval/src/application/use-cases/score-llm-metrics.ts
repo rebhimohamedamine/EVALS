@@ -10,6 +10,8 @@ import {
 } from "../../domain/evaluation";
 import { newInteractionId, type InteractionEnv } from "../../domain/interaction";
 import { getRubric } from "../../rubrics";
+import { buildJudgePrompt } from "../../rubrics/llm-judge-prompt-builder";
+import type { AdaptiveMetricStore } from "../../infrastructure/persistence/adaptive-metric.store";
 
 type JudgeCategory = Extract<MetricCategory, "span" | "trace" | "session">;
 
@@ -34,6 +36,13 @@ type ScoreLlmMetricsParams = {
   trace?: EvalTraceEvidence;
   session?: EvalSessionEvidence;
   transcript?: TranscriptMessage[];
+  projectId?: string;
+  adaptiveMetricStore?: AdaptiveMetricStore;
+  promptOverrides?: {
+    systemPrompt?: string;
+    criteriaByMetric?: Record<string, string>;
+    rubricVersion?: string;
+  };
 };
 
 const JUDGE_REQUIRED_DETAIL = "Metric requires LLM judge execution";
@@ -48,7 +57,13 @@ const LLM_JUDGED_METRICS: Record<JudgeCategory, ReadonlySet<string>> = {
     "context_precision",
     "context_recall",
   ]),
-  trace: new Set(["agentic_planning_quality"]),
+  trace: new Set([
+    "agentic_planning_quality",
+    "goal_completion",
+    "trajectory_quality",
+    "answer_correctness",
+    "final_answer_faithfulness",
+  ]),
   session: new Set([
     "session_satisfaction_proxy",
     "consistency",
@@ -263,6 +278,7 @@ export async function scoreLlmJudgedMetrics(
       candidates.map((metric) => metric.metric),
     );
     const payload = buildPayload({ ...params, category });
+    const metricNameList = Array.from(candidateNames);
     const createdAt = new Date();
     const interactionId = newInteractionId();
     const domainInteraction = {
@@ -281,14 +297,52 @@ export async function scoreLlmJudgedMetrics(
       payload,
     };
 
-    const basePrompt = rubric.buildPrompt(domainInteraction);
+    let prompt: { system: string; user: string };
+    let rubricVersion = rubric.version;
+    let versionIdsByMetric: Record<string, string> = {};
+
+    if (params.promptOverrides) {
+      const built = buildJudgePrompt({
+        level: category,
+        payload,
+        metricNames: metricNameList,
+        criteriaByMetric: params.promptOverrides.criteriaByMetric,
+        systemPrompt: params.promptOverrides.systemPrompt,
+      });
+      prompt = {
+        ...built,
+        user: `${built.user}\n\nRequested metrics for this run: ${metricNameList.join(", ")}.\nReturn exactly these metrics and no others.`,
+      };
+      rubricVersion = params.promptOverrides.rubricVersion ?? "draft";
+    } else if (params.projectId && params.adaptiveMetricStore) {
+      const overrides = await params.adaptiveMetricStore.resolvePromptOverrides(
+        params.projectId,
+        metricNameList,
+      );
+      versionIdsByMetric = overrides.versionIdsByMetric;
+      const built = buildJudgePrompt({
+        level: category,
+        payload,
+        metricNames: metricNameList,
+        criteriaByMetric: overrides.criteriaByMetric,
+        systemPrompt: overrides.systemPrompt,
+      });
+      prompt = {
+        ...built,
+        user: `${built.user}\n\nRequested metrics for this run: ${metricNameList.join(", ")}.\nReturn exactly these metrics and no others.`,
+      };
+      rubricVersion = Object.values(versionIdsByMetric)[0] ?? rubric.version;
+    } else {
+      const basePrompt = rubric.buildPrompt(domainInteraction);
+      prompt = {
+        ...basePrompt,
+        user: `${basePrompt.user}\n\nRequested metrics for this run: ${metricNameList.join(", ")}.\nReturn exactly these metrics and no others.`,
+      };
+    }
+
     const selectedRubric = {
       ...rubric,
       metrics: rubric.metrics.filter((metric) => candidateNames.has(metric.name)),
-    };
-    const prompt = {
-      ...basePrompt,
-      user: `${basePrompt.user}\n\nRequested metrics for this run: ${Array.from(candidateNames).join(", ")}.\nReturn exactly these metrics and no others.`,
     };
 
     try {
@@ -334,7 +388,7 @@ export async function scoreLlmJudgedMetrics(
           model: response.model,
           overallConfidence: response.overallConfidence,
           details: judged.details,
-          rubricVersion: rubric.version,
+          rubricVersion: versionIdsByMetric[metric.metric] ?? rubricVersion,
         });
       });
     } catch (err) {

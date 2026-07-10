@@ -2,6 +2,7 @@ import type { EvaluationMetricsConfig } from "../domain/evaluation";
 import type { NormalizedRunConfig } from "../domain/eval-architecture";
 import { ExtractorRegistry } from "../domain/registries/extractor.registry";
 import { MetricPackRegistry } from "../domain/registries/metric-pack.registry";
+import { MetricRegistry } from "../domain/registries/metric.registry";
 
 function unique(values: Iterable<string>): string[] {
   return [...new Set(values)];
@@ -42,6 +43,14 @@ export function resolveRunConfig(params: {
   }
 
   for (const metricId of metrics) {
+    // MetricRegistry.get(id).requires is the authoritative source when a
+    // metric is registered (e.g. execution_accuracy and valid_sql_rate both
+    // declare requires: ["sql"], same as the sql_* metrics below). The
+    // prefix/name checks after it are a fallback for metric IDs that aren't
+    // registry-backed (chart_*, tool_*, and the legacy fallback metrics).
+    for (const requirement of MetricRegistry.get(metricId)?.requires ?? []) {
+      extractors.add(requirement);
+    }
     if (metricId.startsWith("sql_")) {
       extractors.add("sql");
     }

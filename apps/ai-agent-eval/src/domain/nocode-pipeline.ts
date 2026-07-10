@@ -145,7 +145,7 @@ export function createEvalConnector(
       headers: params.config.headers ?? {},
       payloadTemplate: params.config.payloadTemplate ?? {},
       responsePath: params.config.responsePath ?? null,
-      timeoutMs: params.config.timeoutMs ?? 30_000,
+      timeoutMs: params.config.timeoutMs ?? 300_000,
       retries: params.config.retries ?? 0,
     },
     createdAt: now,

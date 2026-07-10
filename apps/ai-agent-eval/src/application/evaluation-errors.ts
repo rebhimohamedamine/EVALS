@@ -51,3 +51,10 @@ export class ConversationEvalRunNotFoundError extends Error {
     this.name = "ConversationEvalRunNotFoundError";
   }
 }
+
+export class LlmJudgeNotConfiguredError extends Error {
+  constructor(message = "LLM judge is not configured on this server") {
+    super(message);
+    this.name = "LlmJudgeNotConfiguredError";
+  }
+}
