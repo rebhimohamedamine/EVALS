@@ -1,0 +1,147 @@
+# Phase 2 — OTLP, cost enrichment, SSE
+
+> Framework-agnostic ingest and real-time UI updates. Postgres/JSON storage unchanged.
+
+## OTLP HTTP ingest
+
+### Endpoint
+
+| Method | Path | Auth |
+|--------|------|------|
+| `POST` | `/v1/traces` | `Authorization: Bearer $DASHBOARD_API_KEY` **or** `x-api-key: $DASHBOARD_API_KEY` |
+
+Optional headers:
+
+| Header | Purpose |
+|--------|---------|
+| `x-qwery-project-id` | Default project when resource attributes omit `qwery.project_id` |
+| `Content-Type: application/json` | OTLP/JSON `ExportTraceServiceRequest` |
+
+### Response
+
+**202 Accepted**
+
+```json
+{ "jobId": "uuid", "status": "queued" }
+```
+
+Processing happens asynchronously via the `trace.ingest.otlp` queue job. Run `pnpm worker` to consume.
+
+Protobuf (`application/x-protobuf`) is not supported yet — use OTLP/JSON.
+
+### Project resolution order
+
+1. Resource attribute `qwery.project_id`
+2. Resource attribute `project.id`
+3. Span attribute `qwery.project_id` / `agent.id`
+4. Resource attribute `service.name`
+5. `x-qwery-project-id` header
+6. Fallback: `default`
+
+### curl example
+
+```bash
+curl -X POST http://localhost:4097/v1/traces \
+  -H "Authorization: Bearer local-dev" \
+  -H "Content-Type: application/json" \
+  --data @apps/ai-agent-eval/src/infrastructure/otel/__fixtures__/sample-otlp-traces.json
+```
+
+### OpenTelemetry exporter (minimal)
+
+Point any OTLP/HTTP JSON exporter at:
+
+```
+http://localhost:4097/v1/traces
+```
+
+Set headers:
+
+```
+Authorization=Bearer local-dev
+```
+
+Add resource attribute `qwery.project_id=demo` for project scoping.
+
+## Cost enrichment
+
+Model pricing lives in `apps/ai-agent-eval/src/config/llm-models.json`.
+
+After trace ingest (SDK `/traces` complete/fail **and** OTLP worker path):
+
+- Token totals are aggregated on the trace
+- Estimated `cost.usd` is computed from prompt/completion token counts
+- Stored under `trace.metadata.enrichment.costUsd`
+- Exposed in dashboard list items:
+
+```json
+{
+  "tokens": { "total": 150, "prompt": 100, "completion": 50 },
+  "cost": { "usd": 0.000125 }
+}
+```
+
+## SSE real-time updates
+
+### Endpoint
+
+```
+GET /dashboard/api/events?projectId=demo&apiKey=local-dev
+```
+
+Auth: Bearer, `x-api-key`, or `apiKey` query param (query param enables browser `EventSource`).
+
+### Event types
+
+| Event | When | Payload fields |
+|-------|------|----------------|
+| `trace.completed` | Trace completes or fails (SDK, OTLP) | `projectId`, `traceId`, `status`, `costUsd?` |
+| `eval.run.completed` | Dataset eval run finishes | `projectId`, `runId`, `status` |
+| `judge.metric.completed` | LLM judge metric run finishes | `projectId`, `runId`, `status` |
+| `heartbeat` | Keep-alive (default 15s) | `{ at: ISO timestamp }` |
+| `connected` | Stream opened | `{ projectId }` |
+
+### Implementation
+
+- In-process `EventEmitter` bus (`dashboard-event-bus.ts`)
+- Single API instance only (Redis pub/sub deferred)
+- UI hooks: observability trace list + test runs overview refetch on events
+
+## Job queue addition
+
+| Job name | Trigger | Handler |
+|----------|---------|---------|
+| `trace.ingest.otlp` | `POST /v1/traces` | Parse OTLP → save traces → enrich cost → publish SSE |
+
+## Local development
+
+```bash
+# Terminal 1 — API
+pnpm dev:backend
+
+# Terminal 2 — worker (required for OTLP + eval jobs)
+pnpm worker
+
+# Terminal 3 — UI
+pnpm dev:frontend
+```
+
+## SDK compatibility
+
+`@qwery/tracing-sdk` public API is unchanged. Existing `/traces` REST flow still works; cost enrichment and SSE events are added on complete/fail.
+
+## Verification
+
+```bash
+pnpm typecheck
+pnpm test
+
+# OTLP ingest
+curl -X POST http://localhost:4097/v1/traces \
+  -H "Authorization: Bearer local-dev" \
+  -H "Content-Type: application/json" \
+  --data @apps/ai-agent-eval/src/infrastructure/otel/__fixtures__/sample-otlp-traces.json
+
+# SSE (separate terminal)
+curl -N "http://localhost:4097/dashboard/api/events?projectId=demo&apiKey=local-dev"
+```

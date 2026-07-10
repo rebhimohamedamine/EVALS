@@ -210,3 +210,6 @@ apps/cli/build/
 apps/tui/docs/
 # TUI dev verification scripts (run locally, not shipped)
 apps/tui/scripts/verify-*.ts
+# Python
+__pycache__/
+*.pyc

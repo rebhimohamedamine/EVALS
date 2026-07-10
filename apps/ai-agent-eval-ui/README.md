@@ -1,36 +1,52 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ai-agent-eval-ui
 
-## Getting Started
+Next.js 14 dashboard for the **qwery-eval** AI-agent evaluation platform. Browse traces, datasets, metrics, experiments, pipelines, red-team runs, and LLM-judge integrations.
 
-First, run the development server:
+Part of the `qwery-eval` monorepo — see the root [`README.md`](../../README.md) and [`AGENTS.md`](../../AGENTS.md) for the full platform architecture.
+
+## Stack
+
+- **Next.js 14** (App Router) + **React 18.3** + **TypeScript** strict
+- **Tailwind CSS 3.4** + shadcn-style primitives (Radix UI + class-variance-authority)
+- **@tanstack/react-table** ^8, **lucide-react**
+
+## Development
+
+From the repository root:
 
 ```bash
-npm run dev
+pnpm dev:ui
 # or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm --filter ai-agent-eval-ui dev
 ```
 
-Open [http://localhost:3001](http://localhost:3001) with your browser to see the result.
+The dev server runs on **http://localhost:3001**.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Build / start / lint:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+pnpm --filter ai-agent-eval-ui build
+pnpm --filter ai-agent-eval-ui start
+pnpm --filter ai-agent-eval-ui lint
+```
 
-## Learn More
+> This package has no `typecheck` or `test` script. Run `pnpm typecheck` / `pnpm test` from the repo root to cover the whole monorepo.
 
-To learn more about Next.js, take a look at the following resources:
+## Environment
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Variable | Default | Purpose |
+|---|---|---|
+| `NEXT_PUBLIC_EVALS_API_BASE_URL` | `http://localhost:4097` | Backend (`apps/ai-agent-eval`) base URL |
+| `NEXT_PUBLIC_DASHBOARD_API_KEY` | `local-dev` | Bearer token sent on every request |
+| `NEXT_PUBLIC_EVALS_API_KEY` | (same as above) | Alternate key (kept for compat) |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The API key is exposed to the browser (`NEXT_PUBLIC_*`) — acceptable for a self-hosted, single-tenant tool but not a substitute for per-user auth.
 
-## Deploy on Vercel
+## Architecture notes
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- Hybrid Server / Client Components: `app/dashboard/**` pages fetch initial data server-side, then pass it to `"use client"` interactive components.
+- No global state library — component-local `useState`/`useReducer` + a single `ProgressJobsProvider` React Context for async-operation progress.
+- Live updates via `EventSource` on `/dashboard/api/events` (SSE).
+- API clients live in `lib/api/*` (one module per backend domain); all use `withAuthHeaders()` to inject the Bearer token.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+See [`AGENTS.md`](./AGENTS.md) in this folder for agent guidance.

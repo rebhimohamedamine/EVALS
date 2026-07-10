@@ -133,14 +133,14 @@ Each **Step** has a `type` (`llm_call`, `tool_call`, `retrieval`, `reasoning`, `
 
 ### The backend endpoints
 
-All write endpoints require a `Bearer` token (the project API key):
+All write endpoints require a `Bearer` token (the `DASHBOARD_API_KEY`, default `local-dev`):
 
 | Method | Path | Purpose |
 |---|---|---|
 | `POST` | `/traces` | Create a new trace (called by SDK `startTrace`) |
 | `POST` | `/traces/:id/steps` | Append a step (called by the flush worker) |
-| `PATCH` | `/traces/:id/complete` | Mark completed |
-| `PATCH` | `/traces/:id/fail` | Mark failed |
+| `POST` | `/traces/:id/complete` | Mark completed |
+| `POST` | `/traces/:id/fail` | Mark failed |
 | `GET` | `/traces/:id` | Fetch a single trace |
 
 The body of each request is validated with Zod. Steps cannot be added to a trace that is already completed or failed — the domain enforces this before saving.
@@ -158,7 +158,7 @@ The Dashboard service is the read path for the frontend UI. It exposes two endpo
 | `GET` | `/dashboard/api/traces` | List traces with optional `lookback` and `limit` query params |
 | `GET` | `/dashboard/api/traces/:id` | Fetch full span detail for a single trace |
 
-These endpoints have no auth requirement. For local development the backend falls back to a `DEFAULT_API_KEY` environment variable so the UI works without any configuration.
+These endpoints require a `Bearer` token (the `DASHBOARD_API_KEY`, default `local-dev`). For local development the backend defaults the key to `local-dev` so the UI works without any configuration.
 
 ### What the controller does
 
@@ -207,11 +207,15 @@ You build a dataset of input/golden-output pairs, then trigger a run which repla
 | `GET` | `/evaluation/runs` | List all runs |
 | `GET` | `/evaluation/runs/:id/results` | Get scored results for a completed run |
 
-When a run executes, it sends each example's input to the configured `AGENT_URL` via HTTP, collects the response, and scores it against the golden output using the same metric functions as the inline flow.
+When a run executes, it sends each example's input to the configured `agentUrl` via HTTP, collects the response, and scores it against the golden output using the same metric functions as the inline flow.
 
 ### Metrics
 
-#### SQL (`computeSqlMetrics`)
+The metric catalog is large and evolves frequently. The authoritative definitions live in `src/domain/evaluation.ts` (and are surfaced through the registries in `src/domain/registries/`). Metrics are organised by scope (`case`, `span`, `trace`, `session`) and by category — SQL, chart, tool, general, span-level (heuristic + LLM-judged), trace-level, and session-level.
+
+For the full, current list see `src/domain/evaluation.ts` and `src/domain/registries/metric.registry.ts`, or refer to the project-wide [`PROJECT_DOCUMENTATION.md`](../../PROJECT_DOCUMENTATION.md) §11.2. The examples below illustrate the historic SQL / chart / overall families and may not reflect every metric now available.
+
+#### SQL (`computeSqlMetrics`) — illustrative
 
 | Metric | What it checks |
 |---|---|
@@ -220,7 +224,7 @@ When a run executes, it sends each example's input to the configured `AGENT_URL`
 | `sql_syntax_valid` | Output starts with a valid DML/DDL keyword and has balanced parentheses |
 | `sql_columns_match` | Column list in `SELECT … FROM` matches between agent and golden |
 
-#### Chart (`computeChartMetrics`)
+#### Chart (`computeChartMetrics`) — illustrative
 
 | Metric | What it checks |
 |---|---|
@@ -229,7 +233,7 @@ When a run executes, it sends each example's input to the configured `AGENT_URL`
 | `chart_svg_similarity` | Levenshtein similarity between the two SVG strings |
 | `chart_data_present` | SVG contains colored, non-zero-size data elements (filters out invisible/background rects) |
 
-#### Overall (`computeOverallMetrics`)
+#### Overall (`computeOverallMetrics`) — illustrative
 
 | Metric | What it checks |
 |---|---|
@@ -243,15 +247,31 @@ When a run executes, it sends each example's input to the configured `AGENT_URL`
 
 ## 4. Frontend
 
-The frontend (`apps/ai-agent-eval-ui`) is a Vite + React 19 single-page app. There is no client-side router — view switching is controlled by a single `activePage` state in `App.tsx`. Vite proxies `/dashboard/api/**` and `/evaluation/**` to the backend on port 4097.
+The frontend (`apps/ai-agent-eval-ui`) is a **Next.js 14 (App Router) + React 18.3 + TypeScript** dashboard running on dev port **3001** (`next dev -p 3001`). It is part of the `qwery-eval` monorepo — the backend API lives in this package (`apps/ai-agent-eval`, port 4097).
 
-**Dashboard page** — shows KPI cards (success rate, latency percentiles, token averages, error count) and a set of charts: volume over time, status breakdown, latency distribution, top tools, token distribution, span count distribution, and a models comparison table. Each chart section has a toggle to switch between chart types.
+### Routing & rendering
 
-**Tracing page** — shows a filterable table of conversations and traces. Selecting a trace opens a side panel with three tabs: a span timeline, an artifacts viewer (renders SQL, SVG charts, and tables inline), and an eval tab. The eval tab loads any previously saved result on open; if none exists it shows a form to enter golden outputs and run a new evaluation.
+Routes are file-based under `app/`. All dashboard routes live under `app/dashboard/**` (e.g. `app/dashboard/projects/[id]/observability/[streamId]/page.tsx`, `app/dashboard/datasets/`, `app/dashboard/metrics/`, `app/dashboard/projects/[id]/red-team/`). Pages are hybrid Server / Client Components: server components fetch initial data and pass it to `"use client"` interactive components.
 
-**Evaluation page** — entry point for creating datasets and eval runs. The Ground Truth card opens a wizard for building a dataset from existing traces or uploading examples manually.
+### Backend communication
 
-All charts are hand-rolled SVG with no external library (`DonutChart`, `VerticalBarChart`, `AreaChart` in `charts.tsx`).
+- **Base URL:** `NEXT_PUBLIC_EVALS_API_BASE_URL` (default `http://localhost:4097`).
+- **Auth:** every `fetch` uses `withAuthHeaders()` to inject `Authorization: Bearer <key>`; the key comes from `NEXT_PUBLIC_DASHBOARD_API_KEY` / `NEXT_PUBLIC_EVALS_API_KEY`, defaulting to `local-dev`.
+- **Live updates:** `EventSource` on `/dashboard/api/events?projectId=...&apiKey=...` (SSE) — consumers refetch on `trace.completed` / `eval.run.completed`.
+- **Streaming runs:** `runEvalPipelineStream` reads a fetch `ReadableStream` line-by-line (NDJSON) for pipeline executions.
+- API clients live in `lib/api/*` (one module per backend domain).
+
+### State management
+
+No global state library (no Redux/Zustand/Jotai). State is component-local `useState`/`useReducer`, plus a single `ProgressJobsProvider` React Context for async-operation progress tracking. `localStorage` persists the active project id (`evals-active-project-id`); `sessionStorage` persists progress jobs.
+
+### Styling
+
+Tailwind CSS 3.4 with shadcn-style UI primitives (Radix UI + class-variance-authority). Tables use `@tanstack/react-table` ^8; icons use `lucide-react`.
+
+### Test coverage
+
+The UI package currently has **no tests**. The backend (`apps/ai-agent-eval`) has vitest coverage under `src/**/__tests__/`.
 
 ### Persistence
 

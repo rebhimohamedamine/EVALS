@@ -1,31 +1,40 @@
 # AGENTS.md
 
-This AGENTS.md file provides comprehensive guidance for OpenAI Codex and other AI agents working with this codebase.
+This AGENTS.md file provides comprehensive guidance for AI agents working with this codebase.
 
 ### Core Technologies
 
-- **React Router 7** in SSR/Framework mode
-- **React 19**
-- **TypeScript**
-- **Tailwind CSS 4** and Shadcn UI
-- **Turborepo**
+- **Bun** (backend runtime) + **Hono** (HTTP framework) — `apps/ai-agent-eval`
+- **Next.js 14** (App Router) + **React 18.3** + **TypeScript** — `apps/ai-agent-eval-ui`
+- **Tailwind CSS 3.4** and shadcn-style UI primitives (Radix UI + class-variance-authority)
+- **pnpm** 10 + **Turborepo** 2 monorepo
+- **Vitest** 4 (+ istanbul coverage) for tests, **ESLint** 9 + **Prettier** 3
+- **pino** logging (use `getLogger()`), **pg-boss** queue, **postgres** / **ClickHouse** / JSON-file storage
+- **Zod** 4 validation throughout
 
 ## Monorepo Structure
 
-- `apps/web` - Main React Router SaaS application
-- `apps/e2e` - Playwright end-to-end tests
-- `packages/features/*` - Feature packages
-- `packages/` - Shared packages and utilities
-- `tooling/` - Build tools and development scripts
+- `apps/ai-agent-eval` — Hono/Bun backend microservice (port 4097): traces, OTLP ingest, dashboard API, evaluation, LLM judge, red-team, benchmark imports, queue/worker
+- `apps/ai-agent-eval-ui` — Next.js 14 frontend dashboard (dev port 3001): observability, datasets, metrics, experiments, pipelines, red-team
+- `packages/tracing-sdk` — TypeScript SDK imported by agents to send traces
+- `packages/tracing-sdk-python` — Python port of the tracing client
+- `tooling/evals` — Shared eval tooling
+- `docs/` — Architecture upgrade phases, reports
+- `scripts/` — Benchmark prep (SQLite→DuckDB converters), etc.
 
 ## Essential Commands
 
 ### Development Workflow
 
 ```bash
-pnpm dev                    # Start all apps
-pnpm --filter web dev       # Main app (port 3000)
+pnpm dev:backend          # Start the backend (Hono/Bun, port 4097)
+pnpm dev:ui               # Start the Next.js dashboard (port 3001)
+pnpm worker               # Start the unified background worker (queue)
+pnpm migrate              # Apply the Postgres schema
+pnpm migrate:clickhouse   # Apply the ClickHouse schema (when used)
 ```
+
+There is no root `pnpm dev` script — start backend and UI separately (see `package.json`).
 
 ### Code Quality
 
@@ -33,6 +42,8 @@ pnpm --filter web dev       # Main app (port 3000)
 pnpm format:fix
 pnpm lint:fix
 pnpm typecheck
+pnpm test
+pnpm check                # typecheck && test && lint
 ```
 
 - Run the typecheck command regularly to ensure your code is type-safe.
@@ -53,9 +64,34 @@ pnpm typecheck
 - Add `data-test` for E2E tests where appropriate
 - `useEffect` is a code smell and must be justified - avoid if possible
 - Do not write many separate `useState`, prefer single state object (unless required)
+- Server Components fetch data server-side; pass to `"use client"` interactive components
+- Auth: every `fetch` uses `withAuthHeaders()` (Bearer from `NEXT_PUBLIC_DASHBOARD_API_KEY` / `NEXT_PUBLIC_EVALS_API_KEY`, default `local-dev`)
+- Live updates: `EventSource` on `/dashboard/api/events` (SSE)
 
 ## Tests
 
 - tests should be under <package_name>/__tests__
 - Use filename.test.ts naming convention to name test files
 - Use vitest and vitest istanbul for coverage
+- Backend has vitest coverage; the UI currently has none
+
+## Logging
+
+Avoid using console.log, use the logging service like following (pseudo code):
+
+```typescript
+import { getLogger } from '@qwery/shared/logger';
+
+[...]
+
+
+const logger = await getLogger();
+logger.info()
+
+```
+
+## Auth & Storage Notes
+
+- API-key auth (Bearer / `x-api-key` / `apiKey` query) via `DASHBOARD_API_KEY` (default `local-dev`); optional `PROJECT_API_KEYS` JSON for per-project isolation; optional `ADMIN_API_KEY`.
+- Storage backends resolved from env: JSON files (no `DATABASE_URL`), Postgres (default), or ClickHouse / `dual` (write both, read ClickHouse-first) via `STORAGE_BACKEND`.
+- Encrypt LLM-judge credentials with `QWERY_EVAL_CREDENTIALS_KEY` (AES-256-GCM) before saving provider API keys.

@@ -20,7 +20,7 @@ qwery-core (your agent)
 
 qwery-eval (this repo)
 ├── apps/ai-agent-eval          ← receives, stores, scores traces  (port 4097)
-└── apps/ai-agent-eval-ui       ← dashboard + evaluation UI        (port 5090)
+└── apps/ai-agent-eval-ui       ← dashboard + evaluation UI        (port 3001)
 ```
 
 The two repos are fully decoupled. If the eval backend is down, the agent continues working — the SDK is configured `failSilently: true`.
@@ -233,14 +233,14 @@ pnpm install
 pnpm dev:backend    # http://localhost:4097
 
 # Terminal 2 — eval UI
-pnpm dev:ui         # http://localhost:5090
+pnpm dev:ui         # http://localhost:3001
 
 # Terminal 3 — qwery-core server (with env vars set)
 cd qwery-core
 pnpm server:dev     # http://localhost:4096
 ```
 
-Open `http://localhost:5090`. Every chat request to the server now appears as a trace session in the UI with a full step-by-step breakdown.
+Open `http://localhost:3001`. Every chat request to the server now appears as a trace session in the UI with a full step-by-step breakdown.
 
 ---
 

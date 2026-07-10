@@ -8,7 +8,7 @@ Think of it as a lightweight local alternative to LangSmith or Braintrust.
 | Package | Description |
 |---|---|
 | `apps/ai-agent-eval` | Hono/Bun backend microservice — receives traces, stores data, runs evaluations |
-| `apps/ai-agent-eval-ui` | React/Vite frontend — dashboard, trace explorer, evaluation UI |
+| `apps/ai-agent-eval-ui` | Next.js 14 (App Router) frontend — dashboard, trace explorer, evaluation UI |
 | `packages/tracing-sdk` | TypeScript SDK — import this into your agent to send traces to the backend |
 
 ## Architecture
@@ -17,7 +17,7 @@ Think of it as a lightweight local alternative to LangSmith or Braintrust.
 Your Agent
   └─ @qwery/tracing-sdk ──► ai-agent-eval (port 4097) ──► Postgres (or JSON files)
                                                               ▲
-                                                   ai-agent-eval-ui (port 5090)
+                                                    ai-agent-eval-ui (port 3001)
 ```
 
 The agent never talks to the backend directly. It uses `tracing-sdk`, which batches and flushes trace data in the background so tracing never blocks or breaks the agent.
@@ -89,7 +89,7 @@ In a separate terminal:
 pnpm dev:ui
 ```
 
-Open `http://localhost:5090` in your browser.
+Open `http://localhost:3001` in your browser.
 
 ### 6. Start the background worker
 
@@ -208,6 +208,7 @@ await session.complete({ output: finalAnswer });
 | `POST` | `/evaluation/red-team/run-inline` | Score red team agent responses |
 | `GET` | `/datasource/benchmark` | List importable benchmark datasources |
 | `POST` | `/datasource/benchmark/bird` | Import BIRD questions into a benchmark eval dataset |
+| `POST` | `/datasource/benchmark/beaver` | Import BEAVER text-to-SQL queries into a benchmark eval dataset |
 
 ## Scripts
 
@@ -236,3 +237,30 @@ row data, and SQLite/database-description paths in `metadata`.
   "datasourceRoot": "C:/path/to/MINIDEV"
 }
 ```
+
+### BEAVER
+
+[BEAVER](https://beaverbench.github.io/) is an enterprise text-to-SQL benchmark (7,978 public queries across 812 tables / 19 domains, 4 datasets: `dw`, `dw_real`, `neutron`, `nova`). It is a **gated** Hugging Face dataset, so before importing you must authenticate on the host running the backend:
+
+```bash
+huggingface-cli login
+# or export HF_TOKEN=hf_...
+```
+
+The backend shells out to a vendored Python downloader (`apps/ai-agent-eval/src/scripts/download-beaver.py`, requires `huggingface_hub`) to fetch `dev.json` / `dev_tables.json` per dataset, then creates a benchmark dataset with the question as `input`, the gold SQL as `groundTruth`, and the 5 subtask annotations (multi-table retrieval, join keys, column mapping, domain knowledge, subquery decomposition) plus `dataset`/`setting` in `metadata`. Each of the 3 hint settings (0 = no hints, 1 = schema-linking hints, 2 = all subtask hints) is imported as a separate `versionId` so you can compare hint-level performance.
+
+```json
+{
+  "dataset": "dw",
+  "setting": 0,
+  "limit": 100
+}
+```
+
+For execution-accuracy scoring, BEAVER ships MySQL dumps; convert them to DuckDB via:
+
+```bash
+pnpm eval:prepare:beaver-duckdb
+```
+
+(Requires MySQL dumps exported to `<data>/beaver/<dataset>/csv/` first.)
