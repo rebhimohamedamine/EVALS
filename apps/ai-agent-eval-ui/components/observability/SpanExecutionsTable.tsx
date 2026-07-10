@@ -13,6 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { MetricResultColumn, MetricResultValues } from "./metric-results";
+import { buildMetricFeedbackContext } from "./metric-results";
 import { MetricResultCell } from "./MetricResultCell";
 
 const PAGE_SIZE = 10;
@@ -143,7 +144,7 @@ function getInitialSpanFilterState(initialTraceFilter?: string) {
 export function SpanExecutionsTable({
   rows,
   projectId,
-  streamId: _streamId,
+  streamId,
   initialTraceFilter,
   hiddenColumns = [],
   selectedRowIds = new Set<string>(),
@@ -320,7 +321,28 @@ export function SpanExecutionsTable({
                   ) : null}
                   {metricColumns.map((metric) => (
                     <TableCell key={metric.key} className="whitespace-nowrap font-semibold tabular-nums text-gray-800">
-                      <MetricResultCell value={metricValues[row.id]?.[metric.key]} />
+                      <MetricResultCell
+                        value={metricValues[row.id]?.[metric.key]}
+                        subjectInput={{
+                          operation: row.operation,
+                          toolCall: row.toolCall,
+                        }}
+                        subjectOutput={{
+                          status: row.status,
+                          durationMs: row.durationMs,
+                          details: row.details,
+                        }}
+                        feedbackContext={buildMetricFeedbackContext({
+                            projectId,
+                            streamId,
+                            metricKey: metric.key,
+                            entityLevel: "span",
+                            entityId: row.spanId,
+                            traceId: row.traceId,
+                            spanId: row.spanId,
+                            value: metricValues[row.id]?.[metric.key],
+                          })}
+                      />
                     </TableCell>
                   ))}
                 </TableRow>

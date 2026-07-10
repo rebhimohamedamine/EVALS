@@ -10,7 +10,14 @@ import type { EvalBenchmarkDefinition } from "@/lib/api/evaluation";
 import type { EvalConnector, EvalPipeline } from "@/types/nocode-pipeline";
 import type { EvalDataset } from "@/types/evaluation";
 
-export default async function PipelinesPage() {
+type PipelinesPageProps = {
+  searchParams?: {
+    projectId?: string;
+  };
+};
+
+export default async function PipelinesPage({ searchParams }: PipelinesPageProps) {
+  const projectId = searchParams?.projectId?.trim() || undefined;
   let connectors: EvalConnector[] = [];
   let datasets: EvalDataset[] = [];
   let benchmarkDatasets: EvalDataset[] = [];
@@ -19,9 +26,9 @@ export default async function PipelinesPage() {
 
   try {
     const [connectorRows, datasetRows, pipelineRows, benchmarkRows] = await Promise.all([
-      fetchEvalConnectors(),
+      fetchEvalConnectors(projectId),
       fetchEvalDatasets(),
-      fetchEvalPipelines(),
+      fetchEvalPipelines(projectId),
       fetchEvalBenchmarks(),
     ]);
 

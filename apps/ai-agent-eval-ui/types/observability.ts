@@ -3,6 +3,7 @@ export type DashboardProjectItem = {
   name: string;
   traceCount: number;
   lastActive: string | null;
+  bookmarked: boolean;
 };
 
 export type DashboardTraceListItem = {

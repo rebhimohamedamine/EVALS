@@ -1,14 +1,24 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { X } from "lucide-react";
 
 import { Header } from "@/components/Header";
 import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
 import { ProjectsTable } from "@/components/ProjectsTable";
-import { fetchHomeProjects } from "@/lib/api/dashboard";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  createDashboardProject,
+  fetchHomeProjects,
+  updateDashboardProjectBookmark,
+} from "@/lib/api/dashboard";
 import { Project } from "@/types/project";
 
 export default function DashboardPage() {
+  const router = useRouter();
   const { failOperation, finishOperation, startOperation } =
     useProgressJobs();
   const [searchQuery, setSearchQuery] = useState("");
@@ -16,11 +26,16 @@ export default function DashboardPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [showNewProject, setShowNewProject] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [bookmarkingProjectIds, setBookmarkingProjectIds] = useState<Set<string>>(
+    () => new Set(),
+  );
 
-  useEffect(() => {
-    let subscribed = true;
-
-    async function loadProjects() {
+  const loadProjects = useCallback(
+    async (subscribed: () => boolean) => {
       const operationId = startOperation({
         title: "Loading projects",
         label: "Projects",
@@ -30,7 +45,7 @@ export default function DashboardPage() {
 
       try {
         const data = await fetchHomeProjects();
-        if (!subscribed) {
+        if (!subscribed()) {
           finishOperation(operationId);
           return;
         }
@@ -38,7 +53,7 @@ export default function DashboardPage() {
         setProjects(data);
         finishOperation(operationId);
       } catch (loadError) {
-        if (!subscribed) {
+        if (!subscribed()) {
           finishOperation(operationId);
           return;
         }
@@ -47,29 +62,29 @@ export default function DashboardPage() {
         setError(message);
         failOperation(operationId, "Projects could not be loaded.");
       } finally {
-        if (subscribed) {
+        if (subscribed()) {
           setLoading(false);
         }
       }
-    }
+    },
+    [failOperation, finishOperation, startOperation],
+  );
 
-    void loadProjects();
+  useEffect(() => {
+    let subscribed = true;
+
+    void loadProjects(() => subscribed);
 
     return () => {
       subscribed = false;
     };
-  }, [failOperation, finishOperation, startOperation]);
-
-  const bookmarkedProjectIds = useMemo(
-    () => new Set(projects.slice(0, 3).map((project) => project.id)),
-    [projects],
-  );
+  }, [loadProjects]);
 
   const filteredProjects = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
 
     return projects.filter((project) => {
-      const matchesTab = activeTab === "all" || bookmarkedProjectIds.has(project.id);
+      const matchesTab = activeTab === "all" || (project.bookmarked ?? false);
 
       const matchesSearch =
         query.length === 0 ||
@@ -78,16 +93,108 @@ export default function DashboardPage() {
 
       return matchesTab && matchesSearch;
     });
-  }, [activeTab, bookmarkedProjectIds, projects, searchQuery]);
+  }, [activeTab, projects, searchQuery]);
+
+  async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = newProjectName.trim();
+    if (!name || creatingProject) {
+      return;
+    }
+
+    const operationId = startOperation({
+      title: "Creating project",
+      label: name,
+    });
+    setCreatingProject(true);
+    setActionError(null);
+
+    try {
+      const saved = await createDashboardProject({ name });
+      const project: Project = {
+        id: saved.projectId,
+        name: saved.name,
+        isSample: false,
+        logStreams: 0,
+        experiments: 0,
+        lastModified: "Just now",
+        created: "Just now",
+        owner: "Workspace",
+        bookmarked: saved.bookmarked,
+      };
+
+      setProjects((current) => [
+        project,
+        ...current.filter((item) => item.id !== project.id),
+      ]);
+      setNewProjectName("");
+      setShowNewProject(false);
+      window.localStorage.setItem("evals-active-project-id", project.id);
+      finishOperation(operationId);
+      router.push(`/dashboard/projects/${project.id}`);
+    } catch (createError) {
+      const message =
+        createError instanceof Error ? createError.message : "Failed to create project";
+      setActionError(message);
+      failOperation(operationId, "Project could not be created.");
+    } finally {
+      setCreatingProject(false);
+    }
+  }
+
+  async function handleToggleBookmark(project: Project) {
+    const nextBookmarked = !(project.bookmarked ?? false);
+    setActionError(null);
+    setBookmarkingProjectIds((current) => new Set(current).add(project.id));
+    setProjects((current) =>
+      current.map((item) =>
+        item.id === project.id ? { ...item, bookmarked: nextBookmarked } : item,
+      ),
+    );
+
+    try {
+      const saved = await updateDashboardProjectBookmark(project.id, nextBookmarked);
+      setProjects((current) =>
+        current.map((item) =>
+          item.id === project.id ? { ...item, bookmarked: saved.bookmarked } : item,
+        ),
+      );
+    } catch (bookmarkError) {
+      setProjects((current) =>
+        current.map((item) =>
+          item.id === project.id ? { ...item, bookmarked: project.bookmarked } : item,
+        ),
+      );
+      const message =
+        bookmarkError instanceof Error ? bookmarkError.message : "Failed to update bookmark";
+      setActionError(message);
+    } finally {
+      setBookmarkingProjectIds((current) => {
+        const next = new Set(current);
+        next.delete(project.id);
+        return next;
+      });
+    }
+  }
 
   return (
     <>
       <Header
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
+        onNewProject={() => {
+          setActionError(null);
+          setShowNewProject(true);
+        }}
       />
 
       <section className="px-4 py-6 sm:px-6 lg:px-8">
+        {actionError ? (
+          <article className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            {actionError}
+          </article>
+        ) : null}
+
         {error ? (
           <article className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
             <p className="font-semibold">Unable to load projects.</p>
@@ -99,9 +206,66 @@ export default function DashboardPage() {
             loading={loading}
             activeTab={activeTab}
             onTabChange={setActiveTab}
+            onToggleBookmark={handleToggleBookmark}
+            bookmarkingProjectIds={bookmarkingProjectIds}
           />
         )}
       </section>
+
+      {showNewProject ? (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-gray-950/30 px-4 pt-24 backdrop-blur-sm">
+          <form
+            className="w-full max-w-md rounded-lg border border-gray-200 bg-white p-5 shadow-xl"
+            onSubmit={handleCreateProject}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-gray-950">New project</h2>
+                <p className="mt-1 text-sm text-gray-500">Create a workspace for traces and evals.</p>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                aria-label="Close"
+                onClick={() => setShowNewProject(false)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+
+            <label className="mb-2 block text-xs font-medium uppercase tracking-[0.08em] text-gray-500">
+              Project name
+            </label>
+            <Input
+              autoFocus
+              value={newProjectName}
+              onChange={(event) => setNewProjectName(event.target.value)}
+              placeholder="Production agent"
+              className="h-9"
+            />
+
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="h-8 px-3 text-[13px]"
+                onClick={() => setShowNewProject(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                className="h-8 bg-[#534AB7] px-3 text-[13px] text-white hover:bg-[#463E9F]"
+                disabled={creatingProject || newProjectName.trim().length === 0}
+              >
+                {creatingProject ? "Creating..." : "Create project"}
+              </Button>
+            </div>
+          </form>
+        </div>
+      ) : null}
     </>
   );
 }

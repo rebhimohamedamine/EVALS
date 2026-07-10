@@ -12,20 +12,32 @@ import { Minus, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { DashboardRun } from "@/types/red-team-dashboard";
 
+import { RedTeamExportButtons } from "@/components/red-team/export/RedTeamExportButtons";
+
 import { RedTeamHistorySidebar } from "./RedTeamHistorySidebar";
 import { RedTeamScenarioColumn } from "./RedTeamScenarioColumn";
 import "./red-team-dashboard.css";
 
 const ZOOM_STEPS = [0.85, 1, 1.15, 1.3] as const;
 
+export type RedTeamFocusRequest = {
+  runId: string;
+  scenarioId: string;
+  /** Bump this on every request, including repeats of the same run/scenario, so the effect below always re-fires. */
+  token: number;
+};
+
 type RedTeamAttackDashboardProps = {
   runs: DashboardRun[];
   loading?: boolean;
+  /** Set externally (e.g. from the coverage heatmap) to jump this view to a specific run/scenario. */
+  focusRequest?: RedTeamFocusRequest | null;
 };
 
 export function RedTeamAttackDashboard({
   runs,
   loading = false,
+  focusRequest = null,
 }: RedTeamAttackDashboardProps) {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [focusedScenarioId, setFocusedScenarioId] = useState<string | null>(
@@ -118,6 +130,16 @@ export function RedTeamAttackDashboard({
     });
   }, []);
 
+  // External focus requests (e.g. "view transcript" from the coverage heatmap) arrive as
+  // props, not local interaction — syncing them into this view's own selection state is
+  // exactly what useEffect is for.
+  useEffect(() => {
+    if (!focusRequest) return;
+    if (!runs.some((run) => run.id === focusRequest.runId)) return;
+    handleFocusScenario(focusRequest.runId, focusRequest.scenarioId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRequest?.token]);
+
   if (loading && runs.length === 0) {
     return (
       <div className="red-team-dashboard rounded-xl border border-[rgb(var(--rt-border))] bg-[rgb(var(--rt-surface))] p-8 text-sm text-[rgb(var(--rt-muted))]">
@@ -185,6 +207,7 @@ export function RedTeamAttackDashboard({
               >
                 <Plus className="h-4 w-4" />
               </button>
+              <RedTeamExportButtons run={activeRun} />
             </div>
 
             <dl className="flex flex-wrap items-center justify-end gap-x-5 gap-y-1 text-[calc(12px*var(--rt-font-scale))] text-[rgb(var(--rt-muted))]">

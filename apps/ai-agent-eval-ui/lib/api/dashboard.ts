@@ -94,6 +94,25 @@ async function fetchJson<T>(path: string, query?: Record<string, string | number
   return (await response.json()) as T;
 }
 
+async function sendJson<T>(path: string, method: "POST" | "PATCH", body: unknown) {
+  const response = await fetch(buildDashboardApiUrl(path), {
+    method,
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      ...withAuthHeaders(),
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(`Dashboard API request failed (${response.status}): ${message}`);
+  }
+
+  return (await response.json()) as T;
+}
+
 async function fetchFirstAvailableJson<T>(
   paths: readonly string[],
 ): Promise<{
@@ -724,6 +743,29 @@ export async function fetchDashboardProjects(
   return data.projects;
 }
 
+export type SavedDashboardProject = {
+  projectId: string;
+  name: string;
+  bookmarked: boolean;
+  updatedAt: string;
+};
+
+export async function createDashboardProject(input: {
+  projectId?: string;
+  name: string;
+  description?: string;
+}) {
+  return sendJson<SavedDashboardProject>("/projects", "POST", input);
+}
+
+export async function updateDashboardProjectBookmark(projectId: string, bookmarked: boolean) {
+  return sendJson<SavedDashboardProject>(
+    `/projects/${encodeURIComponent(projectId)}/bookmark`,
+    "PATCH",
+    { bookmarked },
+  );
+}
+
 export async function fetchDashboardTraces(
   options: DashboardTracesOptions = {},
 ): Promise<DashboardTraceListItem[]> {
@@ -793,6 +835,7 @@ export async function fetchHomeProjects() {
       lastModified: formatRelativeTime(project.lastActive),
       created,
       owner: "Workspace",
+      bookmarked: project.bookmarked,
     };
   });
 }

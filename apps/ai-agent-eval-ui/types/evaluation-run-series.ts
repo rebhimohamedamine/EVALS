@@ -61,6 +61,9 @@ export type BenchmarkRunDetail = {
     completedAt: string | null;
     connector: string | null;
     model: string;
+    /** Whether POST /runs/:runId/rerun-cases can act on this run — false for
+     *  runs with neither a stored replay command nor a callable agentUrl. */
+    rerunnable: boolean;
   };
   summary: {
     totalCases: number;
@@ -100,6 +103,16 @@ export type BenchmarkRunDetail = {
       score: number;
       passed: boolean;
       detail: string | null;
+      details: {
+        execution?: {
+          goldenRows: Array<Record<string, unknown>>;
+          predictedRows: Array<Record<string, unknown>>;
+          goldenRowCount: number;
+          predictedRowCount: number;
+          truncated: boolean;
+          recomputed?: boolean;
+        };
+      } | null;
     }>;
   }>;
 };

@@ -72,3 +72,46 @@ export async function fetchExperimentWorkspace(
     };
   }
 }
+
+export async function fetchRepositoryExperimentDetail(
+  repositoryId: string,
+  experimentId: string,
+) {
+  return fetchRepositoryJson<{
+    experiment: {
+      id: string;
+      name: string;
+      datasetName: string;
+      metrics: string[];
+      variants: Array<{ id: string; label: string; ref: string }>;
+    };
+  }>(`/${encodeURIComponent(repositoryId)}/experiments/${encodeURIComponent(experimentId)}`);
+}
+
+export async function startExperimentRun(
+  repositoryId: string,
+  experimentId: string,
+  input: { before?: string; after?: string; model?: string },
+) {
+  const response = await fetch(
+    new URL(
+      `/repositories/${encodeURIComponent(repositoryId)}/experiments/${encodeURIComponent(experimentId)}/runs`,
+      `${getApiBaseUrl()}/`,
+    ),
+    {
+      method: "POST",
+      headers: {
+        ...withAuthHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    },
+  );
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(`Failed to start comparison (${response.status}): ${message}`);
+  }
+
+  return (await response.json()) as { run: RepositoryExperimentRun };
+}

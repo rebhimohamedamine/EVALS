@@ -38,21 +38,6 @@ function normalizeBenchmarkId(value: string) {
   return value.trim().toLowerCase().replace(/\s+/g, "-");
 }
 
-function parseRowCount(value: unknown) {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return Math.max(0, Math.floor(value));
-  }
-
-  if (typeof value === "string") {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) {
-      return Math.max(0, Math.floor(parsed));
-    }
-  }
-
-  return null;
-}
-
 function inferBenchmarkId(dataset: { name: string; sourceMetadata?: Record<string, unknown> }) {
   const rawId = dataset.sourceMetadata?.["benchmarkId"];
   if (typeof rawId === "string") {
@@ -60,8 +45,11 @@ function inferBenchmarkId(dataset: { name: string; sourceMetadata?: Record<strin
   }
 
   const name = normalizeBenchmarkId(dataset.name);
+  const compactName = name.replace(/[^a-z0-9]/g, "");
+  if (name.includes("relbench")) return "relbench";
+  if (name.includes("beaver")) return "beaver";
   if (name.includes("wikisql")) return "wikisql";
-  if (name.includes("spider2")) return "spider2";
+  if (compactName.includes("spider2")) return "spider2-lite";
   if (name.includes("spider")) return "spider";
   if (name.includes("bird")) return "bird";
   return null;
@@ -104,13 +92,10 @@ export async function buildBenchmarkDatasetRows() {
   ]);
   const benchmarkDatasets = datasets.filter(isBenchmarkDataset);
   const latestById = new Map<string, (typeof benchmarkDatasets)[number]>();
-  const totalRowsById = new Map<string, number>();
 
   for (const dataset of benchmarkDatasets) {
     const inferred = inferBenchmarkId(dataset) ?? (isBirdBenchmarkDataset(dataset) ? "bird" : null);
     if (!inferred) continue;
-    const rowCount = parseRowCount(dataset.sourceMetadata?.["rowCount"]) ?? 0;
-    totalRowsById.set(inferred, (totalRowsById.get(inferred) ?? 0) + rowCount);
     const existing = latestById.get(inferred);
     if (!existing || Date.parse(dataset.updatedAt) > Date.parse(existing.updatedAt)) {
       latestById.set(inferred, dataset);
@@ -120,7 +105,6 @@ export async function buildBenchmarkDatasetRows() {
   return benchmarks.map<DatasetManagerRow>((benchmark) => {
     const normalizedId = normalizeBenchmarkId(benchmark.id);
     const dataset = latestById.get(normalizedId);
-    const rowCount = totalRowsById.get(normalizedId) ?? 0;
     const createdBy = dataset ? buildCreatedBy(dataset.projectId) : buildCreatedBy("benchmark");
 
     return {
@@ -128,7 +112,7 @@ export async function buildBenchmarkDatasetRows() {
       name: benchmark.name,
       projectCount: dataset?.projectId ? 1 : 0,
       status: dataset ? "imported" : "not-imported",
-      rowCount,
+      rowCount: dataset?.exampleCount ?? 0,
       createdBy,
       createdAt: dataset?.createdAt ?? "",
       updatedAt: dataset?.updatedAt ?? "",

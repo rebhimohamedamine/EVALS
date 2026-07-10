@@ -144,6 +144,11 @@ export type LLMMetricRunInput = {
   projectId: string;
   integrationId?: string;
   model?: string;
+  promptOverrides?: {
+    systemPrompt?: string;
+    criteriaByMetric?: Record<string, string>;
+    rubricVersion?: string;
+  };
   level: "span" | "trace" | "session";
   metrics: string[];
   items: Array<{
@@ -184,10 +189,10 @@ export type LLMMetricEvaluationRun = {
   }>;
 };
 
-export async function fetchLLMJudgeIntegrations(projectId: string) {
+export async function fetchLLMJudgeIntegrations(projectId?: string) {
   const data = await fetchEvaluationJson<{ integrations: LLMJudgeIntegration[] }>(
     "/llm-judge/integrations",
-    { projectId },
+    projectId ? { projectId } : undefined,
   );
   return data.integrations;
 }
@@ -445,6 +450,7 @@ export async function importEvalBenchmark(
   input: {
   projectId?: string;
   datasetName?: string;
+  dataset?: string;
   split?: string;
   task?: string;
   tasks?: string[];
@@ -452,6 +458,9 @@ export async function importEvalBenchmark(
   databaseIds?: string[];
   difficulty?: string | string[];
   limit?: number;
+  dataDir?: string;
+  cacheDir?: string;
+  download?: boolean;
   appendBenchmarkFile?: boolean;
   },
 ) {
@@ -483,6 +492,16 @@ export async function fetchProjectTestRuns(projectId: string) {
 export async function fetchBenchmarkRunDetail(runId: string) {
   return fetchEvaluationJson<BenchmarkRunDetail>(
     `/benchmarks/runs/${encodeURIComponent(runId)}/detail`,
+  );
+}
+
+export async function rerunEvaluationCases(runId: string, exampleIds: string[]) {
+  return sendEvaluationJson<{ jobId: string; status: string; runId: string }>(
+    `/runs/${encodeURIComponent(runId)}/rerun-cases`,
+    {
+      method: "POST",
+      body: { exampleIds },
+    },
   );
 }
 

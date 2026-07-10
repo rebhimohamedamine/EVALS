@@ -3,7 +3,15 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, ChevronLeft, ChevronRight, Settings2 } from "lucide-react";
 
 import { TraceSessionInspector } from "@/components/observability/TraceSessionInspector";
+import type {
+  MetricResultValue,
+  MetricResultValues,
+} from "@/components/observability/metric-results";
 import { Button } from "@/components/ui/button";
+import {
+  fetchObservabilityMetricResults,
+  type ObservabilityMetricResult,
+} from "@/lib/api/evaluation";
 import {
   fetchProjectObservabilityTraces,
   fetchTraceDetailMetricsForTraces,
@@ -11,6 +19,72 @@ import {
   findTraceById,
   getProjectNameFromId,
 } from "@/lib/api/dashboard";
+
+function formatComputedMetric(metric: ObservabilityMetricResult) {
+  if (metric.kind === "measurement" || metric.kind === "classification") {
+    const value = metric.value ?? metric.score;
+    if (metric.unit === "ms" && typeof value === "number") return `${value.toLocaleString()} ms`;
+    if (metric.unit === "usd" && typeof value === "number") return `$${value.toFixed(4)}`;
+    if (metric.unit === "ratio" && typeof value === "number") return `${Math.round(value * 100)}%`;
+    if (metric.unit === "count") return String(value);
+    return String(value);
+  }
+  return `${Math.round(metric.score * 100)}%`;
+}
+
+function metricLabel(metric: string) {
+  return metric
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function metricResultValue(
+  metric: ObservabilityMetricResult,
+  level: "sessions" | "traces" | "spans",
+): MetricResultValue {
+  return {
+    display: formatComputedMetric(metric),
+    score: metric.score,
+    passed: metric.passed,
+    detail: metric.detail,
+    labels: metric.labels,
+    details: metric.details,
+    level: level === "sessions" ? "Session" : level === "traces" ? "Trace" : "Span",
+    metricLabel: metricLabel(metric.metric),
+    version: metric.labels?.rubric_version ? `v${metric.labels.rubric_version}` : undefined,
+  };
+}
+
+async function loadMetricValuesByView(projectId: string) {
+  const values: {
+    sessions: MetricResultValues;
+    traces: MetricResultValues;
+    spans: MetricResultValues;
+  } = { sessions: {}, traces: {}, spans: {} };
+
+  try {
+    const groups = await Promise.all(
+      (["session", "trace", "span"] as const).map(async (level) => ({
+        level,
+        results: await fetchObservabilityMetricResults(projectId, level),
+      })),
+    );
+
+    for (const group of groups) {
+      const view = group.level === "session" ? "sessions" : group.level === "trace" ? "traces" : "spans";
+      for (const result of group.results) {
+        values[view][result.entityId] = Object.fromEntries(
+          result.metrics.map((metric) => [metric.metric, metricResultValue(metric, view)]),
+        );
+      }
+    }
+  } catch {
+    // The inspector remains usable when metrics are not configured or cannot be loaded.
+  }
+
+  return values;
+}
 
 type TraceDetailsPageProps = {
   params: {
@@ -91,6 +165,7 @@ export default async function TraceDetailsPage({ params, searchParams = {} }: Tr
   }
 
   const { traceDetailsByTraceId } = await fetchTraceDetailsAndMetricsForTraces(sessionTraces);
+  const metricValuesByView = await loadMetricValuesByView(params.id);
   const orderedSessionTraces = [...sessionTraces].sort(
     (left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt),
   );
@@ -105,23 +180,8 @@ export default async function TraceDetailsPage({ params, searchParams = {} }: Tr
     focus: "trace",
     view,
   }).toString();
-  const hierarchyQuery = new URLSearchParams({
-    sessionId: effectiveSessionId,
-    focus,
-    view: "messages",
-    ...(activeSpanId ? { spanId: activeSpanId } : {}),
-    ...(activeEventKey ? { eventKey: activeEventKey } : {}),
-  }).toString();
-  const timelineQuery = new URLSearchParams({
-    sessionId: effectiveSessionId,
-    focus,
-    view: "timeline",
-    ...(activeSpanId ? { spanId: activeSpanId } : {}),
-    ...(activeEventKey ? { eventKey: activeEventKey } : {}),
-  }).toString();
-
   return (
-    <div className="-m-4 min-h-[calc(100vh-64px)] bg-white sm:-m-6">
+    <div className="min-h-[calc(100vh-64px)] bg-white">
       <header className="border-b border-gray-200 bg-white">
         <div className="flex min-h-14 flex-wrap items-center gap-4 px-4 py-2">
           <nav className="flex min-w-0 items-center gap-2 text-sm">
@@ -140,25 +200,6 @@ export default async function TraceDetailsPage({ params, searchParams = {} }: Tr
               {effectiveSessionId}
             </span>
           </nav>
-
-          <div className="flex items-center gap-5">
-            <Link
-              href={`/dashboard/projects/${params.id}/traces/${selectedTrace.traceId}?${hierarchyQuery}`}
-              className={`border-b-2 py-2 text-[13px] font-medium ${
-                view === "messages" ? "border-[#534AB7] text-gray-900" : "border-transparent text-gray-500"
-              }`}
-            >
-              Hierarchy
-            </Link>
-            <Link
-              href={`/dashboard/projects/${params.id}/traces/${selectedTrace.traceId}?${timelineQuery}`}
-              className={`border-b-2 py-2 text-[13px] font-medium ${
-                view === "timeline" ? "border-[#534AB7] text-gray-900" : "border-transparent text-gray-500"
-              }`}
-            >
-              Timeline
-            </Link>
-          </div>
 
           <div className="ml-auto flex items-center gap-2">
             <span className="text-sm font-medium text-gray-700">
@@ -215,6 +256,7 @@ export default async function TraceDetailsPage({ params, searchParams = {} }: Tr
         view={view}
         embedded
         theme="light"
+        metricValuesByView={metricValuesByView}
       />
     </div>
   );

@@ -13,13 +13,15 @@ import {
   Grid3X3,
   MoreHorizontal,
   Play,
+  RotateCcw,
   SlidersHorizontal,
   X,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { fetchBenchmarkRunDetail } from "@/lib/api/evaluation";
+import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
+import { fetchBenchmarkRunDetail, rerunEvaluationCases } from "@/lib/api/evaluation";
 import { cn } from "@/lib/utils";
 import type {
   BenchmarkRunDetail,
@@ -267,6 +269,104 @@ function formatLatency(value: number | null) {
   return value >= 1000 ? `${(value / 1000).toFixed(1)}s` : `${Math.round(value)}ms`;
 }
 
+type CaseMetric = BenchmarkRunDetail["cases"][number]["metrics"][number];
+type ExecutionRowSample = NonNullable<NonNullable<CaseMetric["details"]>["execution"]>;
+
+const EXECUTION_METRIC_PRIORITY = [
+  "execution_accuracy",
+  "bird_execution_accuracy",
+  "bird_final_composite_score",
+  "exact_match",
+];
+
+function findExecutionSample(metrics: CaseMetric[]): ExecutionRowSample | null {
+  for (const name of EXECUTION_METRIC_PRIORITY) {
+    const sample = metrics.find((metric) => metric.name === name)?.details?.execution;
+    if (sample) return sample;
+  }
+  return metrics.find((metric) => metric.details?.execution)?.details?.execution ?? null;
+}
+
+function formatCellValue(value: unknown): string {
+  if (value === null || value === undefined) return "null";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function ExecutionRowsMiniTable({
+  label,
+  rows,
+  totalCount,
+}: {
+  label: string;
+  rows: Array<Record<string, unknown>>;
+  totalCount: number;
+}) {
+  const columns = rows.length > 0 ? Object.keys(rows[0]!) : [];
+  return (
+    <div className="min-w-0">
+      <p className="font-semibold text-gray-200">{label}</p>
+      {rows.length === 0 ? (
+        <p className="mt-1 text-gray-400">No rows</p>
+      ) : (
+        <div className="mt-1 max-h-40 overflow-y-auto overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr>
+                {columns.map((column) => (
+                  <th key={column} className="border-b border-gray-700 py-1 pr-3 font-medium text-gray-400">
+                    {column}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, index) => (
+                <tr key={index}>
+                  {columns.map((column) => (
+                    <td key={column} className="border-b border-gray-800 py-1 pr-3 text-gray-100">
+                      {formatCellValue(row[column])}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {totalCount > rows.length ? (
+        <p className="mt-1 text-gray-400">
+          +{totalCount - rows.length} more row{totalCount - rows.length === 1 ? "" : "s"}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function ExecutionResultTooltip({ execution }: { execution: ExecutionRowSample }) {
+  return (
+    <div className="pointer-events-none absolute left-1/2 top-full z-20 mt-2 hidden w-[32rem] max-w-[90vw] -translate-x-1/2 rounded-lg bg-gray-950 p-3 text-xs text-white shadow-lg group-hover:block">
+      <div className="grid grid-cols-2 gap-4">
+        <ExecutionRowsMiniTable
+          label={`Ground truth (${execution.goldenRowCount})`}
+          rows={execution.goldenRows}
+          totalCount={execution.goldenRowCount}
+        />
+        <ExecutionRowsMiniTable
+          label={`Predicted (${execution.predictedRowCount})`}
+          rows={execution.predictedRows}
+          totalCount={execution.predictedRowCount}
+        />
+      </div>
+      {execution.recomputed ? (
+        <p className="mt-2 text-amber-300">
+          Recomputed after the run — may not reflect the original run&apos;s data.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function BreakdownList({
   title,
   rows,
@@ -321,6 +421,9 @@ function BenchmarkDetailView({
   const [difficultyFilter, setDifficultyFilter] = useState("all");
   const [expandedCase, setExpandedCase] = useState<string | null>(null);
   const [moreMetricsOpen, setMoreMetricsOpen] = useState(false);
+  const [selectedCaseIds, setSelectedCaseIds] = useState<Set<string>>(new Set());
+  const [rerunInFlight, setRerunInFlight] = useState(false);
+  const { startOperation, finishOperation, failOperation } = useProgressJobs();
   const cases = detail.cases.filter((item) => {
     if (resultFilter === "pass" && !item.passed) return false;
     if (resultFilter === "fail" && item.passed) return false;
@@ -344,14 +447,50 @@ function BenchmarkDetailView({
     (item) => item.name !== metric,
   );
   const shouldPoll =
-    selectedVersion !== undefined &&
-    !versionHasResults(selectedVersion);
+    rerunInFlight ||
+    (selectedVersion !== undefined && !versionHasResults(selectedVersion));
 
   useEffect(() => {
     if (!shouldPoll) return;
     const id = window.setInterval(onRefresh, 3000);
     return () => window.clearInterval(id);
   }, [onRefresh, shouldPoll]);
+
+  // A rerun-in-progress run is still "completed" from the version selector's
+  // point of view (only the specific rerun cases are being refreshed), so
+  // there's no run-status signal to key off — stop polling after a few
+  // minutes rather than indefinitely if the rerun script hangs.
+  useEffect(() => {
+    if (!rerunInFlight) return;
+    const id = window.setTimeout(() => setRerunInFlight(false), 5 * 60 * 1000);
+    return () => window.clearTimeout(id);
+  }, [rerunInFlight]);
+
+  useEffect(() => {
+    setSelectedCaseIds(new Set());
+  }, [detail.run.id]);
+
+  async function handleRerunSelected() {
+    const exampleIds = Array.from(selectedCaseIds);
+    if (exampleIds.length === 0) return;
+    const operationId = startOperation({
+      title: `Rerunning ${exampleIds.length} case${exampleIds.length === 1 ? "" : "s"}…`,
+      label: benchmarkName(series),
+      dedupeKey: `rerun-cases-${detail.run.id}`,
+    });
+    try {
+      await rerunEvaluationCases(detail.run.id, exampleIds);
+      setSelectedCaseIds(new Set());
+      setRerunInFlight(true);
+      onRefresh();
+      finishOperation(operationId);
+    } catch (error) {
+      failOperation(
+        operationId,
+        error instanceof Error ? error.message : "Rerun failed to start",
+      );
+    }
+  }
 
   return (
     <div className="space-y-8">
@@ -453,8 +592,19 @@ function BenchmarkDetailView({
           Test cases
         </h2>
         <div className="flex flex-col gap-3 border-b border-gray-200 pb-4 lg:flex-row lg:items-center lg:justify-between">
-          <div>
+          <div className="flex items-center gap-3">
             <p className="text-sm text-gray-500">{detail.summary.totalCases} total · click a row for full outputs</p>
+            {detail.run.rerunnable ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={selectedCaseIds.size === 0}
+                onClick={() => void handleRerunSelected()}
+              >
+                <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                Rerun selected{selectedCaseIds.size > 0 ? ` (${selectedCaseIds.size})` : ""}
+              </Button>
+            ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -492,6 +642,23 @@ function BenchmarkDetailView({
           <table className="w-full table-fixed text-[13px]">
             <thead className="text-left text-xs uppercase tracking-wide text-gray-500">
               <tr>
+                <th className="w-8 px-2 py-3">
+                  {detail.run.rerunnable ? (
+                    <input
+                      type="checkbox"
+                      checked={cases.length > 0 && cases.every((item) => selectedCaseIds.has(item.exampleId))}
+                      onChange={() => {
+                        const allSelected =
+                          cases.length > 0 && cases.every((item) => selectedCaseIds.has(item.exampleId));
+                        setSelectedCaseIds(
+                          allSelected ? new Set() : new Set(cases.map((item) => item.exampleId)),
+                        );
+                      }}
+                      aria-label="Select all visible cases"
+                      className="h-4 w-4 rounded border-gray-300 accent-[#534AB7]"
+                    />
+                  ) : null}
+                </th>
                 <th className="w-12 px-2 py-3">#</th>
                 <th className="min-w-[200px] px-3 py-3">Question</th>
                 <th className="w-[200px] px-3 py-3">Predicted SQL</th>
@@ -503,7 +670,9 @@ function BenchmarkDetailView({
               </tr>
             </thead>
             <tbody>
-              {cases.map((item) => (
+              {cases.map((item) => {
+                const executionSample = findExecutionSample(item.metrics);
+                return (
                 <Fragment key={item.id}>
                   <tr
                     onClick={() =>
@@ -511,6 +680,22 @@ function BenchmarkDetailView({
                     }
                     className="cursor-pointer border-t border-gray-100 transition-colors hover:bg-gray-50"
                   >
+                    <td className="px-2 py-3" onClick={(event) => event.stopPropagation()}>
+                      {detail.run.rerunnable ? (
+                        <input
+                          type="checkbox"
+                          checked={selectedCaseIds.has(item.exampleId)}
+                          onChange={() => {
+                            const next = new Set(selectedCaseIds);
+                            if (next.has(item.exampleId)) next.delete(item.exampleId);
+                            else next.add(item.exampleId);
+                            setSelectedCaseIds(next);
+                          }}
+                          aria-label={`Select case ${item.index}`}
+                          className="h-4 w-4 rounded border-gray-300 accent-[#534AB7]"
+                        />
+                      ) : null}
+                    </td>
                     <td className="px-2 py-3 font-mono text-gray-400">
                       {String(item.index).padStart(3, "0")}
                     </td>
@@ -519,10 +704,11 @@ function BenchmarkDetailView({
                     </td>
                     <td className="truncate px-3 py-3 font-mono text-xs text-gray-700">{item.predictedSql || "No output"}</td>
                     <td className="hidden truncate px-3 py-3 font-mono text-xs text-gray-700 xl:table-cell">{item.goldenSql || "No ground truth"}</td>
-                    <td className="px-2 py-3">
+                    <td className="group relative px-2 py-3">
                       <span className={cn("rounded-full px-2 py-1 text-xs font-medium", item.passed ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800")}>
                         {item.passed ? "pass" : "fail"}
                       </span>
+                      {executionSample ? <ExecutionResultTooltip execution={executionSample} /> : null}
                     </td>
                     <td className={cn("px-2 py-3 font-semibold", item.passed ? "text-emerald-700" : "text-rose-700")}>
                       {item.score.toFixed(2)}
@@ -534,7 +720,7 @@ function BenchmarkDetailView({
                   </tr>
                   {expandedCase === item.id ? (
                     <tr className="border-t border-gray-100 bg-gray-50/70">
-                      <td colSpan={8} className="p-5">
+                      <td colSpan={9} className="p-5">
                         <div className="grid gap-5 lg:grid-cols-2">
                           <div>
                             <p className="text-xs font-semibold uppercase text-gray-500">Question</p>
@@ -548,12 +734,33 @@ function BenchmarkDetailView({
                             <p className="text-xs font-semibold uppercase text-gray-500">Metric evidence</p>
                             <div className="mt-2 space-y-2">
                               {item.metrics.map((metric) => (
-                                <div key={metric.name} className="flex items-start justify-between gap-4 border-b border-gray-200 py-2">
-                                  <div>
-                                    <p className="text-xs font-medium capitalize">{metric.name.replaceAll("_", " ")}</p>
-                                    {metric.detail ? <p className="mt-1 text-xs text-gray-500">{metric.detail}</p> : null}
+                                <div key={metric.name} className="border-b border-gray-200 py-2">
+                                  <div className="flex items-start justify-between gap-4">
+                                    <div>
+                                      <p className="text-xs font-medium capitalize">{metric.name.replaceAll("_", " ")}</p>
+                                      {metric.detail ? <p className="mt-1 text-xs text-gray-500">{metric.detail}</p> : null}
+                                    </div>
+                                    <span className={cn("text-xs font-semibold", metric.passed ? "text-emerald-700" : "text-rose-700")}>{metric.score.toFixed(2)}</span>
                                   </div>
-                                  <span className={cn("text-xs font-semibold", metric.passed ? "text-emerald-700" : "text-rose-700")}>{metric.score.toFixed(2)}</span>
+                                  {metric.details?.execution ? (
+                                    <div className="mt-2 grid grid-cols-2 gap-3 rounded-md bg-gray-950 p-3 text-xs text-white">
+                                      <ExecutionRowsMiniTable
+                                        label={`Ground truth (${metric.details.execution.goldenRowCount})`}
+                                        rows={metric.details.execution.goldenRows}
+                                        totalCount={metric.details.execution.goldenRowCount}
+                                      />
+                                      <ExecutionRowsMiniTable
+                                        label={`Predicted (${metric.details.execution.predictedRowCount})`}
+                                        rows={metric.details.execution.predictedRows}
+                                        totalCount={metric.details.execution.predictedRowCount}
+                                      />
+                                      {metric.details.execution.recomputed ? (
+                                        <p className="col-span-2 text-amber-300">
+                                          Recomputed after the run — may not reflect the original run&apos;s data.
+                                        </p>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
                                 </div>
                               ))}
                             </div>
@@ -563,10 +770,11 @@ function BenchmarkDetailView({
                     </tr>
                   ) : null}
                 </Fragment>
-              ))}
+                );
+              })}
               {cases.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center">
+                  <td colSpan={9} className="py-12 text-center">
                     <p className="text-sm text-gray-500">
                       No test cases match the current filters.
                     </p>

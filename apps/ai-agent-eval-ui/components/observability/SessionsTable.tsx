@@ -12,6 +12,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { MetricResultColumn, MetricResultValues } from "./metric-results";
+import { buildMetricFeedbackContext } from "./metric-results";
 import { MetricResultCell } from "./MetricResultCell";
 
 const PAGE_SIZE = 10;
@@ -126,7 +127,7 @@ function getSessionRowColumnValue(row: SessionTableRow, column: SessionFilterCol
 export function SessionsTable({
   rows,
   projectId,
-  streamId: _streamId,
+  streamId,
   hiddenColumns = [],
   selectedRowIds = new Set<string>(),
   onSelectionChange,
@@ -284,7 +285,26 @@ export function SessionsTable({
                   ) : null}
                   {visibleMetricColumns.map((metric) => (
                     <TableCell key={metric.key} className="whitespace-nowrap font-semibold tabular-nums text-gray-800">
-                      <MetricResultCell value={metricValues[row.sessionId]?.[metric.key]} />
+                      <MetricResultCell
+                        value={metricValues[row.sessionId]?.[metric.key]}
+                        subjectInput={row.firstMessage}
+                        subjectOutput={{
+                          sessionId: row.sessionId,
+                          traces: row.traces,
+                          tokens: row.tokens,
+                          durationMs: row.durationMs,
+                          lastActive: row.lastActive,
+                        }}
+                        feedbackContext={buildMetricFeedbackContext({
+                          projectId,
+                          streamId,
+                          metricKey: metric.key,
+                          entityLevel: "session",
+                          entityId: row.sessionId,
+                          traceId: row.representativeTraceId,
+                          value: metricValues[row.sessionId]?.[metric.key],
+                        })}
+                      />
                     </TableCell>
                   ))}
                 </TableRow>

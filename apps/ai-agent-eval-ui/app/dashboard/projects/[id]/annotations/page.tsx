@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { PencilLine, Plus, Trash2 } from "lucide-react";
 
 import { AnnotationFieldModal } from "@/components/annotations/AnnotationFieldModal";
+import { AnnotationQueuesPanel } from "@/components/annotations/AnnotationQueuesPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AnnotationFieldSchema } from "@/types/annotations";
@@ -153,6 +154,8 @@ export default function AnnotationsPage() {
           </section>
         </section>
       )}
+
+      <AnnotationQueuesPanel projectId={params.id} />
 
       <AnnotationFieldModal
         open={modalOpen}

@@ -45,6 +45,10 @@ const METRIC_CRITERIA_CONSTANTS: Record<string, string> = {
   user_correction_recovery: "CORRECTION_RECOVERY_CRITERIA",
   consistency: "CONSISTENCY_CRITERIA",
   agentic_planning_quality: "PLANNING_QUALITY_CRITERIA",
+  goal_completion: "GOAL_COMPLETION_CRITERIA",
+  trajectory_quality: "TRAJECTORY_QUALITY_CRITERIA",
+  answer_correctness: "ANSWER_CORRECTNESS_CRITERIA",
+  final_answer_faithfulness: "FINAL_ANSWER_FAITHFULNESS_CRITERIA",
 };
 
 type RubricInfo = {

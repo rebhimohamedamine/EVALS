@@ -85,8 +85,95 @@ function formatDuration(durationMs?: number | null) {
   return `${(durationMs / 1000).toFixed(2)} s`;
 }
 
+const ACCENT_STYLES: Record<
+  HierarchyAccent,
+  { color: string; bg: string; selectedBg: string; border: string; label: string }
+> = {
+  session: {
+    color: "#534AB7",
+    bg: "rgba(83, 74, 183, 0.10)",
+    selectedBg: "rgba(83, 74, 183, 0.12)",
+    border: "rgba(83, 74, 183, 0.28)",
+    label: "Session",
+  },
+  trace: {
+    color: "#534AB7",
+    bg: "rgba(83, 74, 183, 0.10)",
+    selectedBg: "rgba(83, 74, 183, 0.12)",
+    border: "rgba(83, 74, 183, 0.28)",
+    label: "Trace",
+  },
+  agent: {
+    color: "#534AB7",
+    bg: "rgba(83, 74, 183, 0.10)",
+    selectedBg: "rgba(83, 74, 183, 0.12)",
+    border: "rgba(83, 74, 183, 0.28)",
+    label: "Agent",
+  },
+  tool: {
+    color: "#1D9E75",
+    bg: "rgba(29, 158, 117, 0.10)",
+    selectedBg: "rgba(29, 158, 117, 0.12)",
+    border: "rgba(29, 158, 117, 0.28)",
+    label: "Tool call",
+  },
+  retriever: {
+    color: "#378ADD",
+    bg: "rgba(55, 138, 221, 0.10)",
+    selectedBg: "rgba(55, 138, 221, 0.12)",
+    border: "rgba(55, 138, 221, 0.28)",
+    label: "Retriever",
+  },
+  llm: {
+    color: "#BA7517",
+    bg: "rgba(186, 117, 23, 0.12)",
+    selectedBg: "rgba(186, 117, 23, 0.14)",
+    border: "rgba(186, 117, 23, 0.30)",
+    label: "LLM call",
+  },
+  message: {
+    color: "#64748B",
+    bg: "rgba(100, 116, 139, 0.10)",
+    selectedBg: "rgba(100, 116, 139, 0.12)",
+    border: "rgba(100, 116, 139, 0.25)",
+    label: "Message",
+  },
+  event: {
+    color: "#64748B",
+    bg: "rgba(100, 116, 139, 0.10)",
+    selectedBg: "rgba(100, 116, 139, 0.12)",
+    border: "rgba(100, 116, 139, 0.25)",
+    label: "Event",
+  },
+  default: {
+    color: "#64748B",
+    bg: "rgba(100, 116, 139, 0.10)",
+    selectedBg: "rgba(100, 116, 139, 0.12)",
+    border: "rgba(100, 116, 139, 0.25)",
+    label: "Span",
+  },
+};
+
+function getNodeAccent(node: HierarchyNode) {
+  if (node.accent) {
+    return node.accent;
+  }
+  if (node.type === "session" || node.type === "trace" || node.type === "event") {
+    return node.type;
+  }
+  return "default";
+}
+
+function getNodeSublabel(node: HierarchyNode) {
+  if (node.subtitle) {
+    return node.subtitle;
+  }
+  return ACCENT_STYLES[getNodeAccent(node)].label;
+}
+
 function NodeIcon({ node }: { node: HierarchyNode }) {
-  const iconClass = "h-3.5 w-3.5 text-[#534AB7]";
+  const accent = ACCENT_STYLES[getNodeAccent(node)];
+  const iconClass = "h-3.5 w-3.5";
   let Icon = SquareDot;
 
   if (node.type === "session") Icon = Layers;
@@ -97,8 +184,11 @@ function NodeIcon({ node }: { node: HierarchyNode }) {
   else if (node.accent === "message" || node.type === "event") Icon = MessageCircle;
 
   return (
-    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-violet-50">
-      <Icon className={iconClass} strokeWidth={1.8} />
+    <span
+      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-[0.5px]"
+      style={{ backgroundColor: accent.bg, borderColor: accent.border }}
+    >
+      <Icon className={iconClass} strokeWidth={1.8} style={{ color: accent.color }} />
     </span>
   );
 }
@@ -166,12 +256,20 @@ function TreeNodeRow({
   const isActive = selectedNodeId === node.id;
   const isUuidRoot = node.type === "session" && looksLikeIdentifier(node.label);
   const rootId = isUuidRoot ? node.label : "";
+  const accent = ACCENT_STYLES[getNodeAccent(node)];
+  const isModelBadge = node.accent === "llm" && node.tag;
 
   return (
     <div className="relative">
       {depth > 0 ? (
         <span
-          className="pointer-events-none absolute -top-5 h-10 w-3 rounded-bl-md border-b border-l border-gray-300/50"
+          className="pointer-events-none absolute bottom-0 top-0 w-px bg-gray-200"
+          style={{ left: `${18 + (depth - 1) * 20}px` }}
+        />
+      ) : null}
+      {depth > 0 ? (
+        <span
+          className="pointer-events-none absolute top-0 h-7 w-3 rounded-bl-md border-b-[0.5px] border-l-[0.5px] border-gray-300/70"
           style={{ left: `${17 + (depth - 1) * 20}px` }}
         />
       ) : null}
@@ -180,12 +278,16 @@ function TreeNodeRow({
         type="button"
         onClick={() => onSelect(node)}
         className={cn(
-          "group flex h-10 w-full min-w-0 items-center gap-2 overflow-hidden border-l-2 pr-2 text-left transition-colors",
+          "group flex min-h-12 w-full min-w-0 items-center gap-2 overflow-hidden border-l-2 pr-2 text-left transition-colors",
           isActive
-            ? "border-l-[#534AB7] bg-gray-100"
+            ? "bg-gray-100"
             : "border-l-transparent hover:bg-gray-50",
         )}
-        style={{ paddingLeft: `${8 + depth * 20}px` }}
+        style={{
+          paddingLeft: `${8 + depth * 20}px`,
+          backgroundColor: isActive ? accent.selectedBg : undefined,
+          borderLeftColor: isActive ? accent.color : "transparent",
+        }}
       >
         {hasChildren ? (
           <span
@@ -206,28 +308,44 @@ function TreeNodeRow({
 
         <NodeIcon node={node} />
 
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          {isUuidRoot ? (
-            <span
-              className="truncate rounded-md bg-gray-100 px-1.5 py-0.5 font-mono text-[11px] text-gray-500"
-              title={rootId}
-            >
-              {compactId(rootId)}
-            </span>
-          ) : (
-            <span className="truncate text-[13px] text-gray-900" title={node.label}>
-              {node.label}
-            </span>
-          )}
-          {node.tag ? (
-            <span className="max-w-[72px] shrink-0 truncate rounded-md bg-violet-50 px-1.5 py-0.5 font-mono text-[10px] text-[#534AB7]">
-              {node.tag}
-            </span>
-          ) : null}
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-1">
+          <span className="flex min-w-0 items-center gap-1.5">
+            {isUuidRoot ? (
+              <span
+                className="truncate rounded-md bg-gray-100 px-1.5 py-0.5 font-mono text-[11px] text-gray-500"
+                title={rootId}
+              >
+                {compactId(rootId)}
+              </span>
+            ) : (
+              <span className="truncate text-[13px] font-medium text-gray-900" title={node.label}>
+                {node.label}
+              </span>
+            )}
+            {node.tag ? (
+              <span
+                className={cn(
+                  "max-w-[88px] shrink-0 truncate rounded-md border-[0.5px] px-1.5 py-0.5 font-mono text-[10px]",
+                  !isModelBadge && "bg-gray-50 text-gray-500",
+                )}
+                style={
+                  isModelBadge
+                    ? { backgroundColor: accent.bg, borderColor: accent.border, color: accent.color }
+                    : undefined
+                }
+                title={node.tag}
+              >
+                {node.tag}
+              </span>
+            ) : null}
+          </span>
+          <span className="truncate text-[11px] text-gray-500" title={getNodeSublabel(node)}>
+            {getNodeSublabel(node)}
+          </span>
         </span>
 
         {node.durationMs !== null && node.durationMs !== undefined ? (
-          <span className="shrink-0 rounded-md bg-gray-100 px-2 py-1 font-mono text-[11px] text-gray-500">
+          <span className="shrink-0 rounded-md border-[0.5px] border-gray-200 bg-gray-50 px-2 py-1 font-mono text-[11px] text-gray-600">
             {formatDuration(node.durationMs)}
           </span>
         ) : null}

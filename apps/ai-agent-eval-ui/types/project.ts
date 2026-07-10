@@ -7,4 +7,5 @@ export type Project = {
   lastModified: string;
   created: string;
   owner: string;
+  bookmarked?: boolean;
 };

@@ -913,18 +913,17 @@ export default function ObservabilityLogsPage() {
 
   function openSpanInspector(traceId: string, spanId: string) {
     const trace = traces.find((candidate) => candidate.traceId === traceId);
-    const query = new URLSearchParams({
-      focus: "span",
-      spanId,
-      view: "timeline",
-    });
     const sessionId = trace
       ? detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId
       : undefined;
-    if (sessionId) query.set("sessionId", sessionId);
-    router.push(
-      `/dashboard/projects/${encodeURIComponent(params.id)}/traces/${encodeURIComponent(traceId)}?${query.toString()}`,
-    );
+    setInspectorSelection({
+      traceId,
+      sessionId,
+      focus: "span",
+      spanId,
+      eventKey: null,
+      view: "timeline",
+    });
   }
 
   function updateInspectorSelection(next: {
@@ -1500,10 +1499,18 @@ export default function ObservabilityLogsPage() {
           estimateId: estimate.estimateId,
         });
         let run = created;
+        let pollAttempts = 0;
+        const maxPollAttempts = 200;
         while (
           run.status === "queued" ||
           run.status === "running"
         ) {
+          if (pollAttempts >= maxPollAttempts) {
+            throw new Error(
+              "LLM evaluation timed out while waiting for the queue worker. Start it with `pnpm worker` in a separate terminal, then retry.",
+            );
+          }
+          pollAttempts += 1;
           if (isBatchCancelled(batchId)) {
             throw new Error("Evaluation cancelled.");
           }
@@ -1970,8 +1977,8 @@ export default function ObservabilityLogsPage() {
             <div
               className={
                 inspectorTheme === "dark"
-                  ? "flex h-12 items-center justify-between border-b border-neutral-800 bg-[#101113] px-4 pl-5"
-                  : "flex h-12 items-center justify-between border-b border-gray-200 bg-white px-4 pl-5"
+                  ? "flex min-h-14 items-center justify-between border-b border-neutral-800 bg-[#101113] px-4 py-2 pl-5"
+                  : "flex min-h-14 items-center justify-between border-b border-gray-200 bg-white px-4 py-2 pl-5"
               }
             >
               <div className="min-w-0">
@@ -2041,6 +2048,7 @@ export default function ObservabilityLogsPage() {
               view={inspectorSelection.view}
               embedded
               theme={inspectorTheme}
+              metricValuesByView={metricValuesByView}
               onSelectionChange={updateInspectorSelection}
             />
           </aside>

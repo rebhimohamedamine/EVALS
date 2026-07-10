@@ -233,14 +233,13 @@ function defaultConfig(type: EvalPipelineNodeType): Record<string, unknown> {
   if (type === "evaluator") {
     return {
       agentVersion: "visual-pipeline-v1",
-      metrics: {
-        trace: [
-          "bird_execution_accuracy",
-          "bird_valid_efficiency_score",
-          "bird_soft_f1",
-          "bird_success_rate",
-        ],
-      },
+      // No default metrics here: the backend picks a benchmark-appropriate
+      // default (BIRD trace metrics for BIRD, generic SQL metrics for other
+      // SQL benchmarks) from the pipeline's dataset when this is left unset.
+      // Hardcoding BIRD's metrics here used to override that for every
+      // benchmark, which broke predicted/golden SQL capture for anything
+      // that wasn't BIRD.
+      metrics: {},
       groundTruthPath: "case.groundTruth",
       outputPath: "",
     };

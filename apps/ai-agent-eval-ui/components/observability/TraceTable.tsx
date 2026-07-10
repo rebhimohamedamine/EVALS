@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/table";
 import { ObservabilityTrace, TraceDetailMetrics } from "@/types/observability";
 import type { MetricResultColumn, MetricResultValues } from "./metric-results";
+import { buildMetricFeedbackContext } from "./metric-results";
 import { MetricResultCell } from "./MetricResultCell";
 
 const PAGE_SIZE = 10;
@@ -159,7 +160,7 @@ function getInitialTraceFilterState(initialSessionFilter?: string, initialTraceI
 export function TraceTable({
   rows,
   projectId,
-  streamId: _streamId,
+  streamId,
   detailMetricsByTraceId,
   initialSessionFilter,
   initialTraceIdFilter,
@@ -366,7 +367,24 @@ export function TraceTable({
                     ) : null}
                     {metricColumns.map((metric) => (
                       <TableCell key={metric.key} className="whitespace-nowrap font-semibold tabular-nums text-gray-800">
-                        <MetricResultCell value={metricValues[row.traceId]?.[metric.key]} />
+                        <MetricResultCell
+                          value={metricValues[row.traceId]?.[metric.key]}
+                          subjectInput={{
+                            role: row.input.role,
+                            prompt: row.input.prompt,
+                            context: row.input.context,
+                          }}
+                          subjectOutput={row.output}
+                          feedbackContext={buildMetricFeedbackContext({
+                            projectId,
+                            streamId,
+                            metricKey: metric.key,
+                            entityLevel: "trace",
+                            entityId: row.traceId,
+                            traceId: row.traceId,
+                            value: metricValues[row.traceId]?.[metric.key],
+                          })}
+                        />
                       </TableCell>
                     ))}
                   </TableRow>

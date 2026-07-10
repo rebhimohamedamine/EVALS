@@ -117,7 +117,6 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
   const { failOperation, finishOperation, startOperation } =
     useProgressJobs();
   const loadingOperationRef = useRef<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"metrics" | "params" | "annotations">("annotations");
   const [typeFilter, setTypeFilter] = useState<RuntimeAnnotationType | "all">("all");
   const [keyFilter, setKeyFilter] = useState("");
   const [editing, setEditing] = useState<RuntimeAnnotation | null>(null);
@@ -235,29 +234,6 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
 
   return (
     <section className="bg-white">
-      <div className="flex gap-5 border-b border-gray-200/60 px-3">
-        {(["metrics", "params", "annotations"] as const).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            onClick={() => setActiveTab(tab)}
-            className={cn(
-              "border-b-2 px-0 py-3 text-[13px] font-medium capitalize",
-              activeTab === tab
-                ? "border-[#534AB7] text-gray-900"
-                : "border-transparent text-gray-500 hover:text-gray-900",
-            )}
-          >
-            {tab}
-          </button>
-        ))}
-      </div>
-
-      {activeTab !== "annotations" ? (
-        <div className="px-4 py-10 text-center text-[13px] text-gray-500">
-          No {activeTab} available for this selection.
-        </div>
-      ) : (
       <div className="p-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -426,7 +402,6 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
         </AnnotationSection>
       </div>
       </div>
-      )}
     </section>
   );
 }

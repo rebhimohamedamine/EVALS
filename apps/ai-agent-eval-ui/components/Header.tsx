@@ -8,11 +8,13 @@ import { Input } from "@/components/ui/input";
 type HeaderProps = {
   searchQuery: string;
   onSearchChange: (value: string) => void;
+  onNewProject: () => void;
 };
 
 export function Header({
   searchQuery,
   onSearchChange,
+  onNewProject,
 }: HeaderProps) {
   return (
     <header className="sticky top-0 z-10 flex h-14 items-center justify-between border-b border-gray-200/80 bg-white px-4 sm:px-6">
@@ -34,7 +36,10 @@ export function Header({
           />
         </div>
 
-        <Button className="h-8 gap-1.5 rounded-md bg-[#534AB7] px-3 text-[13px] text-white hover:bg-[#463E9F]">
+        <Button
+          className="h-8 gap-1.5 rounded-md bg-[#534AB7] px-3 text-[13px] text-white hover:bg-[#463E9F]"
+          onClick={onNewProject}
+        >
           <Plus className="h-3.5 w-3.5" />
           New project
         </Button>

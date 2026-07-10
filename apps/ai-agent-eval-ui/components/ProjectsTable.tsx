@@ -11,7 +11,7 @@ import {
   getSortedRowModel,
   useReactTable,
 } from "@tanstack/react-table";
-import { ArrowUp, Folder } from "lucide-react";
+import { ArrowUp, Folder, Star } from "lucide-react";
 
 import { ProjectRow } from "@/components/ProjectRow";
 import { useDashboardNavigationFeedback } from "@/components/progress/DashboardNavigationFeedback";
@@ -34,6 +34,8 @@ type ProjectsTableProps = {
   loading?: boolean;
   activeTab: "all" | "bookmarked";
   onTabChange: (value: "all" | "bookmarked") => void;
+  onToggleBookmark: (project: Project) => void;
+  bookmarkingProjectIds?: Set<string>;
 };
 
 function SortableHeader({
@@ -80,6 +82,8 @@ export function ProjectsTable({
   loading = false,
   activeTab,
   onTabChange,
+  onToggleBookmark,
+  bookmarkingProjectIds = new Set(),
 }: ProjectsTableProps) {
   const router = useRouter();
   const { beginNavigation } = useDashboardNavigationFeedback();
@@ -87,6 +91,40 @@ export function ProjectsTable({
 
   const columns = useMemo<ColumnDef<Project>[]>(
     () => [
+      {
+        id: "bookmark",
+        header: "",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const project = row.original;
+          const disabled = bookmarkingProjectIds.has(project.id);
+          const bookmarked = project.bookmarked ?? false;
+
+          return (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-gray-400 hover:bg-gray-100 hover:text-[#534AB7]"
+              disabled={disabled}
+              aria-label={bookmarked ? "Remove bookmark" : "Bookmark project"}
+              title={bookmarked ? "Remove bookmark" : "Bookmark project"}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleBookmark(project);
+              }}
+            >
+              <Star
+                className={cn(
+                  "h-4 w-4",
+                  bookmarked && "fill-[#534AB7] text-[#534AB7]",
+                  disabled && "opacity-50",
+                )}
+              />
+            </Button>
+          );
+        },
+      },
       {
         accessorKey: "name",
         header: ({ column }) => <SortableHeader column={column}>Project name</SortableHeader>,
@@ -162,7 +200,7 @@ export function ProjectsTable({
         ),
       },
     ],
-    [],
+    [bookmarkingProjectIds, onToggleBookmark],
   );
 
   const table = useReactTable({
@@ -200,10 +238,7 @@ export function ProjectsTable({
                 {headerGroup.headers.map((header, index) => (
                   <TableHead
                     key={header.id}
-                    className={cn(
-                      "h-10 px-4",
-                      (index === 1 || index === 2) && "text-right",
-                    )}
+                    className={cn("h-10 px-4", (index === 2 || index === 3) && "text-right")}
                   >
                     {header.isPlaceholder
                       ? null
@@ -226,9 +261,9 @@ export function ProjectsTable({
                       <div
                         className={cn(
                           "h-3 animate-pulse rounded bg-gray-300",
-                          cellIndex === 0
+                          cellIndex === 1
                             ? "w-44"
-                            : cellIndex === 1 || cellIndex === 2
+                            : cellIndex === 2 || cellIndex === 3
                               ? "ml-auto w-10"
                               : "w-24",
                         )}

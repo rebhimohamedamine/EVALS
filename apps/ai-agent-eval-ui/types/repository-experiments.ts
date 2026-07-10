@@ -61,6 +61,9 @@ export type ExperimentRunVariant = {
   label: string;
   gitRef: string;
   gitSha: string;
+  commitMessage?: string | null;
+  authorName?: string | null;
+  committedAt?: string | null;
   status: ExperimentRunStatus;
   result?: ExperimentResult | null;
   errorMessage: string | null;

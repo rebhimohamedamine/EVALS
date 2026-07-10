@@ -46,6 +46,29 @@ function formatTimestamp(value: string) {
   return new Date(parsed).toLocaleString();
 }
 
+function normalizeBenchmarkId(value: string) {
+  return value.trim().toLowerCase().replace(/\s+/g, "-");
+}
+
+function inferBenchmarkId(dataset: {
+  name: string;
+  sourceMetadata?: Record<string, unknown>;
+}) {
+  const rawId = dataset.sourceMetadata?.["benchmarkId"];
+  if (typeof rawId === "string") {
+    return normalizeBenchmarkId(rawId);
+  }
+
+  const name = normalizeBenchmarkId(dataset.name);
+  const compactName = name.replace(/[^a-z0-9]/g, "");
+  if (name.includes("relbench")) return "relbench";
+  if (name.includes("wikisql")) return "wikisql";
+  if (compactName.includes("spider2")) return "spider2-lite";
+  if (name.includes("spider")) return "spider";
+  if (name.includes("bird")) return "bird";
+  return null;
+}
+
 export default async function DatasetDetailPage({
   params,
 }: DatasetDetailPageProps) {
@@ -147,12 +170,10 @@ export default async function DatasetDetailPage({
   }
 
   const benchmarkDatasets = (await fetchEvalDatasets()).filter(isBenchmarkDataset);
+  const normalizedBenchmarkId = normalizeBenchmarkId(params.datasetId);
   const matchingBenchmarkDatasets = benchmarkDatasets.filter((dataset) => {
-    const benchmarkId = dataset.sourceMetadata?.["benchmarkId"];
-    if (typeof benchmarkId === "string") {
-      return benchmarkId === params.datasetId;
-    }
-    return params.datasetId === "bird" && isBirdBenchmarkDataset(dataset);
+    const inferred = inferBenchmarkId(dataset) ?? (isBirdBenchmarkDataset(dataset) ? "bird" : null);
+    return inferred === normalizedBenchmarkId;
   });
   const latestBenchmarkDataset = [...matchingBenchmarkDatasets].sort(
     (left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
