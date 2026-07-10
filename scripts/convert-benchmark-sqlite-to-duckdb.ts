@@ -2,20 +2,22 @@ import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  buildDuckDbFromCsv,
   buildDuckDbFromSQLite,
   duckdbSiblingPathFromSqlite,
 } from "../apps/ai-agent-eval/src/infrastructure/duckdb/sqlite-to-duckdb";
 
-type BenchmarkId = "bird" | "wikisql" | "spider" | "spider2-lite";
+type BenchmarkId = "bird" | "wikisql" | "spider" | "spider2-lite" | "beaver";
 
 type ConversionTarget = {
   benchmark: BenchmarkId;
   databaseId: string;
   sqlitePath: string;
   duckdbPath: string;
+  csvDir?: string;
 };
 
-const benchmarkIds: BenchmarkId[] = ["bird", "wikisql", "spider", "spider2-lite"];
+const benchmarkIds: BenchmarkId[] = ["bird", "wikisql", "spider", "spider2-lite", "beaver"];
 
 function dataRoot(): string {
   const appDataRoot = resolve(
@@ -123,6 +125,27 @@ async function discoverSpider2LiteTargets(): Promise<ConversionTarget[]> {
     .sort((left, right) => left.databaseId.localeCompare(right.databaseId));
 }
 
+async function discoverBeaverTargets(): Promise<ConversionTarget[]> {
+  const root = resolve(dataRoot(), "beaver");
+  if (!existsSync(root)) return [];
+  const datasets = await readdir(root, { withFileTypes: true });
+  const targets: ConversionTarget[] = [];
+  for (const dataset of datasets) {
+    if (!dataset.isDirectory()) continue;
+    const csvDir = resolve(root, dataset.name, "csv");
+    if (!existsSync(csvDir)) continue;
+    const duckdbPath = resolve(root, dataset.name, `${dataset.name}.duckdb`);
+    targets.push({
+      benchmark: "beaver",
+      databaseId: dataset.name,
+      sqlitePath: csvDir,
+      duckdbPath,
+      csvDir,
+    });
+  }
+  return targets.sort((left, right) => left.databaseId.localeCompare(right.databaseId));
+}
+
 async function discoverTargets(
   benchmarks: BenchmarkId[],
   requestedDatabaseId?: string,
@@ -132,7 +155,8 @@ async function discoverTargets(
       if (benchmark === "bird") return discoverBirdTargets();
       if (benchmark === "wikisql") return discoverWikiSqlTargets();
       if (benchmark === "spider") return discoverSpiderTargets();
-      return discoverSpider2LiteTargets();
+      if (benchmark === "spider2-lite") return discoverSpider2LiteTargets();
+      return discoverBeaverTargets();
     }),
   );
 
@@ -143,6 +167,15 @@ async function discoverTargets(
 }
 
 async function convertTarget(target: ConversionTarget) {
+  if (target.benchmark === "beaver" && target.csvDir) {
+    return buildDuckDbFromCsv({
+      csvDir: target.csvDir,
+      duckdbPath: target.duckdbPath,
+      databaseId: target.databaseId,
+      allVarchar: true,
+    });
+  }
+
   const baseParams = {
     sqlitePath: target.sqlitePath,
     duckdbPath: target.duckdbPath,
@@ -184,7 +217,7 @@ async function main(): Promise<void> {
     throw new Error(
       `[benchmark-duckdb] no SQLite databases found for ${benchmarks.join(", ")}${
         databaseId ? ` database ${databaseId}` : ""
-      }. Spider2-lite has no local SQLite files in this checkout.`,
+      }. Spider2-lite has no local SQLite files in this checkout; BEAVER requires MySQL dumps exported to <dataset>/csv/.`,
     );
   }
 
