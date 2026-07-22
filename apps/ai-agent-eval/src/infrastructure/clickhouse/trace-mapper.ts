@@ -81,6 +81,7 @@ export function stepToSpanRow(
     ProjectId: projectId,
     TraceId: step.traceId,
     SpanId: step.id,
+    ParentSpanId: step.parentId,
     Sequence: step.sequence,
     Type: step.type,
     Name: step.name,
@@ -126,6 +127,7 @@ export type ClickHouseSummaryRow = {
 
 export type ClickHouseSpanRow = {
   SpanId: string;
+  ParentSpanId: string | null;
   Sequence: number;
   Type: string;
   Name: string;
@@ -152,6 +154,7 @@ export function summaryRowToTrace(
   const stubSteps = Array.from({ length: Math.max(0, spanCount - 1) }, (_, index) => ({
     id: "" as TraceStep["id"],
     traceId: row.TraceId as Trace["id"],
+    parentId: null,
     sequence: index,
     type: "custom" as const,
     name: toolCalls[index] ?? "step",
@@ -209,6 +212,7 @@ function spanRowToStep(traceId: Trace["id"], row: ClickHouseSpanRow): TraceStep 
   return {
     id: row.SpanId as TraceStep["id"],
     traceId,
+    parentId: row.ParentSpanId,
     sequence: Number(row.Sequence),
     type: row.Type as TraceStep["type"],
     name: row.Name,

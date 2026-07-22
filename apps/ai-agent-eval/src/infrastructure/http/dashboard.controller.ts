@@ -152,7 +152,10 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
     parentSpanId: null,
     operationName: "agent.run",
     startTimeUs: trace.startedAt.getTime() * 1000,
-    durationMs: 1,
+    durationMs: Math.max(
+      1,
+      (trace.endedAt ?? new Date()).getTime() - trace.startedAt.getTime(),
+    ),
     status: trace.status === "failed" ? "error" : "ok",
     attributes: {
       "openinference.span.kind": "agent",
@@ -167,8 +170,6 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
       : [],
   };
 
-  const baseStartUs = trace.startedAt.getTime() * 1000;
-  let cursorMs = 0;
   const orderedSteps = [...trace.steps].sort(
     (a, b) => a.sequence - b.sequence,
   );
@@ -187,8 +188,7 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
       step.type === "custom" && step.name === "query"
         ? 1
         : Math.max(1, Math.round(step.latencyMs));
-    const startTimeUs = baseStartUs + cursorMs * 1000;
-    cursorMs += normalizedDurationMs;
+    const startTimeUs = step.startedAt.getTime() * 1000;
 
     const customKind =
       step.type === 'custom' && (step.name === 'datasources' || step.name === 'tools')
@@ -212,7 +212,7 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
 
     return {
       spanId: step.id,
-      parentSpanId: trace.id,
+      parentSpanId: step.parentId ?? trace.id,
       operationName,
       startTimeUs,
       durationMs: normalizedDurationMs,

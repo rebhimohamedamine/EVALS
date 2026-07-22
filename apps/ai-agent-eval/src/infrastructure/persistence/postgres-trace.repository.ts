@@ -32,6 +32,7 @@ type TraceRow = {
 type StepRow = {
   id: string;
   trace_id: string;
+  parent_step_id: string | null;
   sequence: string;
   type: string;
   name: string;
@@ -63,6 +64,7 @@ function rowToStep(row: StepRow): TraceStep {
   return {
     id: row.id as TraceStep["id"],
     traceId: row.trace_id as TraceId,
+    parentId: row.parent_step_id,
     sequence: Number(row.sequence),
     type: row.type as TraceStep["type"],
     name: row.name,
@@ -249,13 +251,13 @@ export class PostgresTraceRepository implements TraceRepository {
       for (const step of trace.steps) {
         await this.sql`
           INSERT INTO trace_steps (
-            id, trace_id, sequence, type, name,
+            id, trace_id, parent_step_id, sequence, type, name,
             input, output, error,
             latency_ms,
             prompt_tokens, completion_tokens, total_tokens,
             metadata, artifacts, started_at, ended_at
           ) VALUES (
-            ${step.id}, ${step.traceId}, ${step.sequence}, ${step.type}, ${step.name},
+            ${step.id}, ${step.traceId}, ${step.parentId}, ${step.sequence}, ${step.type}, ${step.name},
             ${JSON.stringify(step.input)},
             ${step.output !== null ? JSON.stringify(step.output) : null},
             ${step.error},
@@ -331,6 +333,7 @@ export class PostgresTraceRepository implements TraceRepository {
         const steps: TraceStep[] = (row.step_summaries ?? []).map((s, i) => ({
           id: '' as TraceStep['id'],
           traceId: row.id as TraceId,
+          parentId: null,
           sequence: i,
           type: s.type as TraceStep['type'],
           name: s.name,

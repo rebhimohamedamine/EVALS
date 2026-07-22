@@ -48,6 +48,7 @@ export type TokenUsage = {
 export type TraceStep = {
   readonly id: StepId;
   readonly traceId: TraceId;
+  readonly parentId: string | null;
   readonly sequence: number;
   readonly type: StepType;
   readonly name: string;
@@ -127,6 +128,8 @@ export function createTrace(params: CreateTraceParams): Trace {
 }
 
 export type AddStepParams = {
+  id?: string;
+  parentId?: string | null;
   type: StepType;
   name: string;
   input: unknown;
@@ -148,8 +151,9 @@ export function addStepToTrace(trace: Trace, params: AddStepParams): Trace {
   }
 
   const step: TraceStep = {
-    id: newStepId(),
+    id: (params.id ?? newStepId()) as StepId,
     traceId: trace.id,
+    parentId: params.parentId ?? null,
     sequence: trace.steps.length,
     type: params.type,
     name: params.name,

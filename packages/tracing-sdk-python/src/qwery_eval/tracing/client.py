@@ -35,6 +35,8 @@ class TraceArtifact(TypedDict):
 
 
 class AddStepPayload(TypedDict, total=False):
+    id: str
+    parentId: Optional[str]
     type: StepType
     name: str
     input: Any
@@ -246,6 +248,7 @@ class TraceSession:
         ended_at = payload.get("endedAt") or utc_now()
         latency_ms = int(payload.get("latencyMs", max(0, (ended_at - started_at).total_seconds() * 1000)))
         body = {
+            "parentId": payload.get("parentId"),
             "type": payload["type"],
             "name": payload["name"],
             "input": safe_json(payload.get("input")),
@@ -258,6 +261,8 @@ class TraceSession:
             "startedAt": started_at,
             "endedAt": ended_at,
         }
+        if "id" in payload:
+            body["id"] = payload["id"]
         self._enqueue(lambda: self._client.add_step(self._trace_id, body))
 
     def add_llm_step(self, *, name: str, input: Any, output: Any,
@@ -276,7 +281,9 @@ class TraceSession:
                       ended_at: Optional[datetime] = None,
                       error: Optional[str] = None,
                       metadata: Optional[Dict[str, Any]] = None,
-                      artifacts: Optional[List[TraceArtifact]] = None) -> None:
+                      artifacts: Optional[List[TraceArtifact]] = None,
+                      id: Optional[str] = None,
+                      parent_id: Optional[str] = None) -> None:
         payload: AddStepPayload = {
             "type": "tool_call",
             "name": name,
@@ -287,9 +294,12 @@ class TraceSession:
             "endedAt": ended_at or utc_now(),
             "metadata": metadata or {},
             "artifacts": artifacts or [],
+            "parentId": parent_id,
         }
         if latency_ms is not None:
             payload["latencyMs"] = latency_ms
+        if id is not None:
+            payload["id"] = id
         self.add_step(payload)
 
     def add_retrieval_step(self, *, name: str, input: Any = None, output: Any = None,
@@ -325,7 +335,9 @@ class TraceSession:
                         latency_ms: Optional[int], started_at: Optional[datetime],
                         ended_at: Optional[datetime], error: Optional[str],
                         metadata: Optional[Dict[str, Any]],
-                        token_usage: Optional[TokenUsage] = None) -> None:
+                        token_usage: Optional[TokenUsage] = None,
+                        id: Optional[str] = None,
+                        parent_id: Optional[str] = None) -> None:
         payload: AddStepPayload = {
             "type": step_type,
             "name": name,
@@ -336,9 +348,12 @@ class TraceSession:
             "startedAt": started_at or utc_now(),
             "endedAt": ended_at or utc_now(),
             "metadata": metadata or {},
+            "parentId": parent_id,
         }
         if latency_ms is not None:
             payload["latencyMs"] = latency_ms
+        if id is not None:
+            payload["id"] = id
         self.add_step(payload)
 
     def _enqueue(self, op: Callable[[], Any]) -> None:

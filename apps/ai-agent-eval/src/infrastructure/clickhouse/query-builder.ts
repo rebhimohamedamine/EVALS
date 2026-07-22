@@ -137,6 +137,7 @@ export function buildTraceSpansQuery(): string {
   return `
     SELECT
       SpanId,
+      argMax(ParentSpanId, UpdatedAt) AS ParentSpanId,
       argMax(Sequence, UpdatedAt) AS Sequence,
       argMax(Type, UpdatedAt) AS Type,
       argMax(Name, UpdatedAt) AS Name,

@@ -215,15 +215,23 @@ export class PostgresEvaluationRepository implements EvaluationRepository {
   // resubmitting a case's result (e.g. rerunning one previously failed case)
   // replaces the prior row instead of accumulating a duplicate.
   async saveResult(result: EvaluationResult): Promise<void> {
+    // Mirrored into its own column alongside metadata.durationMs (the
+    // source of truth) so project-wide listings can read latency without
+    // detoasting the full metadata JSONB — see duration_ms's migration.
+    const durationMs =
+      typeof result.metadata?.["durationMs"] === "number"
+        ? Math.round(result.metadata["durationMs"] as number)
+        : null;
     await withDbRetry("saving eval result", async () => {
       await this.sql`
-        INSERT INTO eval_results (id, run_id, example_id, agent_output, metrics, metadata, created_at, updated_at)
+        INSERT INTO eval_results (id, run_id, example_id, agent_output, metrics, metadata, duration_ms, created_at, updated_at)
         VALUES (${result.id}, ${result.runId}, ${result.exampleId}, ${result.agentOutput},
-          ${this.sql.json(result.metrics)}, ${this.sql.json((result.metadata ?? {}) as any)}, ${result.createdAt}, now())
+          ${this.sql.json(result.metrics)}, ${this.sql.json((result.metadata ?? {}) as any)}, ${durationMs}, ${result.createdAt}, now())
         ON CONFLICT (run_id, example_id) DO UPDATE SET
           agent_output = EXCLUDED.agent_output,
           metrics = EXCLUDED.metrics,
           metadata = EXCLUDED.metadata,
+          duration_ms = EXCLUDED.duration_ms,
           updated_at = now()
       `;
     });

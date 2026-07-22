@@ -17,6 +17,7 @@ describe("traceToEvalEvidence", () => {
         {
           id: newStepId(),
           traceId,
+          parentId: null,
           sequence: 1,
           type: "llm_call",
           name: "assistant",

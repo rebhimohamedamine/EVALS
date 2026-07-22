@@ -47,6 +47,7 @@ class MemoryTraceRepository implements TraceRepository {
       {
         id: "span-1" as any,
         traceId: "trace-1" as TraceId,
+        parentId: null,
         sequence: 0,
         type: "tool_call",
         name: "search",

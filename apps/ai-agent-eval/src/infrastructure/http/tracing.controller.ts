@@ -41,6 +41,8 @@ const createTraceSchema = z.object({
 });
 
 const addStepSchema = z.object({
+  id: z.string().min(1).optional(),
+  parentId: z.string().min(1).nullable().optional(),
   type: z.enum(["llm_call", "tool_call", "retrieval", "reasoning", "custom"]),
   name: z.string().min(1),
   input: z.unknown(),

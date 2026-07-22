@@ -46,6 +46,7 @@ async function loadTracesFromPostgres(): Promise<Trace[]> {
         {
           id: string;
           trace_id: string;
+          parent_step_id: string | null;
           sequence: string;
           type: string;
           name: string;
@@ -85,6 +86,7 @@ async function loadTracesFromPostgres(): Promise<Trace[]> {
         steps: stepRows.map((step) => ({
           id: step.id as Trace["steps"][number]["id"],
           traceId: row.id as Trace["id"],
+          parentId: step.parent_step_id,
           sequence: Number(step.sequence),
           type: step.type as Trace["steps"][number]["type"],
           name: step.name,

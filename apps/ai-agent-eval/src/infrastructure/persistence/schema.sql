@@ -58,6 +58,11 @@ CREATE INDEX IF NOT EXISTS idx_eval_projects_api_key_updated_at
 CREATE TABLE IF NOT EXISTS trace_steps (
   id              TEXT        PRIMARY KEY,
   trace_id        TEXT        NOT NULL REFERENCES traces(id) ON DELETE CASCADE,
+  -- No FK to trace_steps(id): the parent AGENT span is only written once fully
+  -- formed (at the end of its call), after its tool/iteration children have
+  -- already been posted referencing its id — so the parent row legitimately
+  -- doesn't exist yet when a child row referencing it is inserted.
+  parent_step_id  TEXT,
   sequence        INTEGER     NOT NULL,
 
   type            TEXT        NOT NULL CHECK (type IN ('llm_call','tool_call','retrieval','reasoning','custom')),
@@ -84,6 +89,11 @@ CREATE TABLE IF NOT EXISTS trace_steps (
 
 CREATE INDEX IF NOT EXISTS idx_steps_trace_id   ON trace_steps (trace_id);
 CREATE INDEX IF NOT EXISTS idx_steps_type       ON trace_steps (type);
+-- Backfill for databases created before parent_step_id was added — must run
+-- before the index below, or the index creation fails on an existing table
+-- that doesn't have the column yet.
+ALTER TABLE trace_steps ADD COLUMN IF NOT EXISTS parent_step_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_steps_parent_step_id ON trace_steps (parent_step_id);
 
 -- ─── Observability metric results ────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS observability_metric_results (
@@ -176,6 +186,10 @@ CREATE TABLE IF NOT EXISTS eval_results (
 );
 ALTER TABLE eval_results ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}';
 ALTER TABLE eval_results ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+-- Mirrors metadata.durationMs in a plain column — see
+-- migrations/20260713_eval_results_duration_ms.sql for why (metadata is an
+-- unbounded JSONB blob too expensive to scan project-wide).
+ALTER TABLE eval_results ADD COLUMN IF NOT EXISTS duration_ms INTEGER;
 -- The UNIQUE(run_id, example_id) constraint above only takes effect for
 -- freshly created tables; pre-existing databases get it (after deduping any
 -- rows a prior non-upserting saveResult already produced) via
