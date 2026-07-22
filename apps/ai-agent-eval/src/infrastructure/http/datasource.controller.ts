@@ -202,6 +202,11 @@ const importBirdSchema = z.object({
   datasourceRoot: z.string().min(1).optional(),
   sqliteRoot: z.string().min(1).optional(),
   appendBenchmarkFile: z.boolean().optional(),
+  // Re-upload examples and rewrite task files even if this dataset/version
+  // was already imported. Off by default: re-importing the same split
+  // otherwise reuses existing rows, since every example upload used to be a
+  // blind, unbounded append.
+  forceReimport: z.boolean().optional().default(false),
 });
 
 type ImportBirdCommand = z.infer<typeof importBirdSchema>;
@@ -216,6 +221,11 @@ const importWikiSqlSchema = z.object({
   dataDir: z.string().min(1).optional(),
   downloadUrl: z.string().url().optional(),
   appendBenchmarkFile: z.boolean().optional(),
+  // Re-upload examples and rewrite task files even if this dataset/version
+  // was already imported. Off by default: re-importing the same split
+  // otherwise reuses existing rows, since every example upload used to be a
+  // blind, unbounded append.
+  forceReimport: z.boolean().optional().default(false),
 });
 
 type ImportWikiSqlCommand = z.infer<typeof importWikiSqlSchema>;
@@ -230,6 +240,11 @@ const importSpiderSchema = z.object({
   dataDir: z.string().min(1).optional(),
   downloadUrl: z.string().url().optional(),
   appendBenchmarkFile: z.boolean().optional(),
+  // Re-upload examples and rewrite task files even if this dataset/version
+  // was already imported. Off by default: re-importing the same split
+  // otherwise reuses existing rows, since every example upload used to be a
+  // blind, unbounded append.
+  forceReimport: z.boolean().optional().default(false),
 });
 
 type ImportSpiderCommand = z.infer<typeof importSpiderSchema>;
@@ -245,6 +260,11 @@ const importSpider2LiteSchema = z.object({
   dataUrl: z.string().url().optional(),
   goldSqlBaseUrl: z.string().url().optional(),
   appendBenchmarkFile: z.boolean().optional(),
+  // Re-upload examples and rewrite task files even if this dataset/version
+  // was already imported. Off by default: re-importing the same split
+  // otherwise reuses existing rows, since every example upload used to be a
+  // blind, unbounded append.
+  forceReimport: z.boolean().optional().default(false),
 });
 
 type ImportSpider2LiteCommand = z.infer<typeof importSpider2LiteSchema>;
@@ -262,6 +282,11 @@ const importRelBenchSchema = z.object({
   pythonBin: z.string().min(1).optional(),
   download: z.boolean().optional().default(true),
   appendBenchmarkFile: z.boolean().optional(),
+  // Re-upload examples and rewrite task files even if this dataset/version
+  // was already imported. Off by default: re-importing the same split
+  // otherwise reuses existing rows, since every example upload used to be a
+  // blind, unbounded append.
+  forceReimport: z.boolean().optional().default(false),
 });
 
 type ImportRelBenchCommand = z.infer<typeof importRelBenchSchema>;
@@ -2679,31 +2704,49 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
         sourceMetadata,
       });
       const versionId = `benchmark:bird:${loaded.split}:${loaded.tasks.join(",")}:${loaded.difficulties.join(",")}`;
-      const examples = await useCases.uploadExamples.execute({
-        datasetId: dataset.id as DatasetId,
-        skipExistingLookup: true,
-        examples: loaded.rows.map((row) => ({
+
+      // Re-importing the same split used to blindly append another full copy
+      // of every example on top of whatever was already there (no dedup),
+      // silently growing the dataset (and the task JSON file below) without
+      // bound on every repeated run. If this dataset already has examples
+      // and the caller didn't ask for a fresh re-upload, just reuse them.
+      const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
+
+      let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
+      let benchmarkFiles: string[];
+      if (alreadyImported) {
+        const { examples: existingExamples } = await useCases.getDataset.execute(
+          dataset.id as DatasetId,
+        );
+        examples = existingExamples.filter((example) => example.versionId === versionId);
+        benchmarkFiles = [];
+      } else {
+        examples = await useCases.uploadExamples.execute({
+          datasetId: dataset.id as DatasetId,
+          skipExistingLookup: true,
+          examples: loaded.rows.map((row) => ({
+            versionId,
+            input: row.input,
+            output: null,
+            goldenOutput: row.groundTruth,
+            metadata: {
+              ...row.metadata,
+              datasetName,
+              datasetSourceType: "benchmark",
+              datasetVersionId: versionId,
+            },
+          })),
+        });
+        benchmarkFiles = await writeBenchmarkTaskFiles({
+          name: "bird",
+          loadedAt: new Date().toISOString(),
+          datasetName,
+          datasetId: dataset.id,
           versionId,
-          input: row.input,
-          output: null,
-          goldenOutput: row.groundTruth,
-          metadata: {
-            ...row.metadata,
-            datasetName,
-            datasetSourceType: "benchmark",
-            datasetVersionId: versionId,
-          },
-        })),
-      });
-      const benchmarkFiles = await writeBenchmarkTaskFiles({
-        name: "bird",
-        loadedAt: new Date().toISOString(),
-        datasetName,
-        datasetId: dataset.id,
-        versionId,
-        sourceMetadata,
-        examples: loaded.rows,
-      }, { append: body.appendBenchmarkFile });
+          sourceMetadata,
+          examples: loaded.rows,
+        }, { append: body.appendBenchmarkFile });
+      }
 
       return c.json(
         nlToSqlBenchmarkResponse({
@@ -2762,34 +2805,52 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
       });
       const versionId = `benchmark:wikisql:${loaded.split}:${loaded.tasks.join(",")}`;
 
-      progress.step("uploading WikiSQL examples");
-      const examples = await useCases.uploadExamples.execute({
-        datasetId: dataset.id as DatasetId,
-        skipExistingLookup: true,
-        examples: loaded.rows.map((row) => ({
-          versionId,
-          input: row.input,
-          output: null,
-          goldenOutput: row.groundTruth,
-          metadata: {
-            ...row.metadata,
-            datasetName,
-            datasetSourceType: "benchmark",
-            datasetVersionId: versionId,
-          },
-        })),
-      });
+      // Re-importing the same split used to blindly append another full copy
+      // of every example on top of whatever was already there (no dedup),
+      // silently growing the dataset (and the task JSON file below) without
+      // bound on every repeated run. If this dataset already has examples
+      // and the caller didn't ask for a fresh re-upload, just reuse them.
+      const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
 
-      progress.step("writing WikiSQL benchmark task files");
-      const benchmarkFiles = await writeBenchmarkTaskFiles({
-        name: "wikisql",
-        loadedAt: new Date().toISOString(),
-        datasetName,
-        datasetId: dataset.id,
-        versionId,
-        sourceMetadata,
-        examples: loaded.rows,
-      }, { append: body.appendBenchmarkFile });
+      let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
+      let benchmarkFiles: string[];
+      if (alreadyImported) {
+        progress.step("reusing previously imported WikiSQL examples");
+        const { examples: existingExamples } = await useCases.getDataset.execute(
+          dataset.id as DatasetId,
+        );
+        examples = existingExamples.filter((example) => example.versionId === versionId);
+        benchmarkFiles = [];
+      } else {
+        progress.step("uploading WikiSQL examples");
+        examples = await useCases.uploadExamples.execute({
+          datasetId: dataset.id as DatasetId,
+          skipExistingLookup: true,
+          examples: loaded.rows.map((row) => ({
+            versionId,
+            input: row.input,
+            output: null,
+            goldenOutput: row.groundTruth,
+            metadata: {
+              ...row.metadata,
+              datasetName,
+              datasetSourceType: "benchmark",
+              datasetVersionId: versionId,
+            },
+          })),
+        });
+
+        progress.step("writing WikiSQL benchmark task files");
+        benchmarkFiles = await writeBenchmarkTaskFiles({
+          name: "wikisql",
+          loadedAt: new Date().toISOString(),
+          datasetName,
+          datasetId: dataset.id,
+          versionId,
+          sourceMetadata,
+          examples: loaded.rows,
+        }, { append: body.appendBenchmarkFile });
+      }
 
       progress.done(`imported ${examples.length} WikiSQL examples`);
 
@@ -2852,34 +2913,52 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
       });
       const versionId = `benchmark:spider:${loaded.split}:${loaded.tasks.join(",")}`;
 
-      progress.step("uploading Spider examples");
-      const examples = await useCases.uploadExamples.execute({
-        datasetId: dataset.id as DatasetId,
-        skipExistingLookup: true,
-        examples: loaded.rows.map((row) => ({
-          versionId,
-          input: row.input,
-          output: null,
-          goldenOutput: row.groundTruth,
-          metadata: {
-            ...row.metadata,
-            datasetName,
-            datasetSourceType: "benchmark",
-            datasetVersionId: versionId,
-          },
-        })),
-      });
+      // Re-importing the same split used to blindly append another full copy
+      // of every example on top of whatever was already there (no dedup),
+      // silently growing the dataset (and the task JSON file below) without
+      // bound on every repeated run. If this dataset already has examples
+      // and the caller didn't ask for a fresh re-upload, just reuse them.
+      const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
 
-      progress.step("writing Spider benchmark task files");
-      const benchmarkFiles = await writeBenchmarkTaskFiles({
-        name: "spider",
-        loadedAt: new Date().toISOString(),
-        datasetName,
-        datasetId: dataset.id,
-        versionId,
-        sourceMetadata,
-        examples: loaded.rows,
-      }, { append: body.appendBenchmarkFile });
+      let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
+      let benchmarkFiles: string[];
+      if (alreadyImported) {
+        progress.step("reusing previously imported Spider examples");
+        const { examples: existingExamples } = await useCases.getDataset.execute(
+          dataset.id as DatasetId,
+        );
+        examples = existingExamples.filter((example) => example.versionId === versionId);
+        benchmarkFiles = [];
+      } else {
+        progress.step("uploading Spider examples");
+        examples = await useCases.uploadExamples.execute({
+          datasetId: dataset.id as DatasetId,
+          skipExistingLookup: true,
+          examples: loaded.rows.map((row) => ({
+            versionId,
+            input: row.input,
+            output: null,
+            goldenOutput: row.groundTruth,
+            metadata: {
+              ...row.metadata,
+              datasetName,
+              datasetSourceType: "benchmark",
+              datasetVersionId: versionId,
+            },
+          })),
+        });
+
+        progress.step("writing Spider benchmark task files");
+        benchmarkFiles = await writeBenchmarkTaskFiles({
+          name: "spider",
+          loadedAt: new Date().toISOString(),
+          datasetName,
+          datasetId: dataset.id,
+          versionId,
+          sourceMetadata,
+          examples: loaded.rows,
+        }, { append: body.appendBenchmarkFile });
+      }
 
       progress.done(`imported ${examples.length} Spider examples`);
 
@@ -2943,34 +3022,52 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
       });
       const versionId = `benchmark:spider2-lite:${loaded.split}:${loaded.tasks.join(",")}`;
 
-      progress.step("uploading Spider 2.0 Lite examples");
-      const examples = await useCases.uploadExamples.execute({
-        datasetId: dataset.id as DatasetId,
-        skipExistingLookup: true,
-        examples: loaded.rows.map((row) => ({
-          versionId,
-          input: row.input,
-          output: null,
-          goldenOutput: row.groundTruth,
-          metadata: {
-            ...row.metadata,
-            datasetName,
-            datasetSourceType: "benchmark",
-            datasetVersionId: versionId,
-          },
-        })),
-      });
+      // Re-importing the same split used to blindly append another full copy
+      // of every example on top of whatever was already there (no dedup),
+      // silently growing the dataset (and the task JSON file below) without
+      // bound on every repeated run. If this dataset already has examples
+      // and the caller didn't ask for a fresh re-upload, just reuse them.
+      const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
 
-      progress.step("writing Spider 2.0 Lite benchmark task files");
-      const benchmarkFiles = await writeBenchmarkTaskFiles({
-        name: "spider2-lite",
-        loadedAt: new Date().toISOString(),
-        datasetName,
-        datasetId: dataset.id,
-        versionId,
-        sourceMetadata,
-        examples: loaded.rows,
-      }, { append: body.appendBenchmarkFile });
+      let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
+      let benchmarkFiles: string[];
+      if (alreadyImported) {
+        progress.step("reusing previously imported Spider 2.0 Lite examples");
+        const { examples: existingExamples } = await useCases.getDataset.execute(
+          dataset.id as DatasetId,
+        );
+        examples = existingExamples.filter((example) => example.versionId === versionId);
+        benchmarkFiles = [];
+      } else {
+        progress.step("uploading Spider 2.0 Lite examples");
+        examples = await useCases.uploadExamples.execute({
+          datasetId: dataset.id as DatasetId,
+          skipExistingLookup: true,
+          examples: loaded.rows.map((row) => ({
+            versionId,
+            input: row.input,
+            output: null,
+            goldenOutput: row.groundTruth,
+            metadata: {
+              ...row.metadata,
+              datasetName,
+              datasetSourceType: "benchmark",
+              datasetVersionId: versionId,
+            },
+          })),
+        });
+
+        progress.step("writing Spider 2.0 Lite benchmark task files");
+        benchmarkFiles = await writeBenchmarkTaskFiles({
+          name: "spider2-lite",
+          loadedAt: new Date().toISOString(),
+          datasetName,
+          datasetId: dataset.id,
+          versionId,
+          sourceMetadata,
+          examples: loaded.rows,
+        }, { append: body.appendBenchmarkFile });
+      }
 
       progress.done(`imported ${examples.length} Spider 2.0 Lite examples`);
 
@@ -3038,34 +3135,52 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
       });
       const versionId = `benchmark:relbench:${loaded.dataset}:${loaded.split}:${loaded.tasks.join(",")}`;
 
-      progress.step("uploading RelBench examples");
-      const examples = await useCases.uploadExamples.execute({
-        datasetId: dataset.id as DatasetId,
-        skipExistingLookup: true,
-        examples: loaded.rows.map((row) => ({
-          versionId,
-          input: row.input,
-          output: null,
-          goldenOutput: row.groundTruth,
-          metadata: {
-            ...row.metadata,
-            datasetName,
-            datasetSourceType: "benchmark",
-            datasetVersionId: versionId,
-          },
-        })),
-      });
+      // Re-importing the same split used to blindly append another full copy
+      // of every example on top of whatever was already there (no dedup),
+      // silently growing the dataset (and the task JSON file below) without
+      // bound on every repeated run. If this dataset already has examples
+      // and the caller didn't ask for a fresh re-upload, just reuse them.
+      const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
 
-      progress.step("writing RelBench benchmark task files");
-      const benchmarkFiles = await writeBenchmarkTaskFiles({
-        name: "relbench",
-        loadedAt: new Date().toISOString(),
-        datasetName,
-        datasetId: dataset.id,
-        versionId,
-        sourceMetadata,
-        examples: loaded.rows,
-      }, { append: body.appendBenchmarkFile });
+      let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
+      let benchmarkFiles: string[];
+      if (alreadyImported) {
+        progress.step("reusing previously imported RelBench examples");
+        const { examples: existingExamples } = await useCases.getDataset.execute(
+          dataset.id as DatasetId,
+        );
+        examples = existingExamples.filter((example) => example.versionId === versionId);
+        benchmarkFiles = [];
+      } else {
+        progress.step("uploading RelBench examples");
+        examples = await useCases.uploadExamples.execute({
+          datasetId: dataset.id as DatasetId,
+          skipExistingLookup: true,
+          examples: loaded.rows.map((row) => ({
+            versionId,
+            input: row.input,
+            output: null,
+            goldenOutput: row.groundTruth,
+            metadata: {
+              ...row.metadata,
+              datasetName,
+              datasetSourceType: "benchmark",
+              datasetVersionId: versionId,
+            },
+          })),
+        });
+
+        progress.step("writing RelBench benchmark task files");
+        benchmarkFiles = await writeBenchmarkTaskFiles({
+          name: "relbench",
+          loadedAt: new Date().toISOString(),
+          datasetName,
+          datasetId: dataset.id,
+          versionId,
+          sourceMetadata,
+          examples: loaded.rows,
+        }, { append: body.appendBenchmarkFile });
+      }
 
       progress.done(`imported ${examples.length} RelBench examples`);
 
