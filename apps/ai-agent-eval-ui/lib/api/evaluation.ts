@@ -21,7 +21,12 @@ import type {
   UpdateEvalPipelineInput,
 } from "@/types/nocode-pipeline";
 import type { TestRunsResponse } from "@/types/evaluation-run-series";
-import type { BenchmarkRunDetail } from "@/types/evaluation-run-series";
+import type {
+  BenchmarkRunDetail,
+  ConversationRunDetail,
+  EvaluationRunDetail,
+} from "@/types/evaluation-run-series";
+import type { VersionComparisonResult } from "@/types/version-comparison";
 
 const DEFAULT_API_BASE_URL = "http://localhost:4097";
 
@@ -493,6 +498,26 @@ export async function fetchBenchmarkRunDetail(runId: string) {
   return fetchEvaluationJson<BenchmarkRunDetail>(
     `/benchmarks/runs/${encodeURIComponent(runId)}/detail`,
   );
+}
+
+export async function fetchEvaluationRunDetail(runId: string) {
+  return fetchEvaluationJson<EvaluationRunDetail>(
+    `/runs/${encodeURIComponent(runId)}/detail`,
+  );
+}
+
+export async function fetchConversationRunDetail(runId: string) {
+  return fetchEvaluationJson<ConversationRunDetail>(
+    `/conversations/runs/${encodeURIComponent(runId)}/detail`,
+  );
+}
+
+export async function compareVersions(
+  params:
+    | { datasetName: string; versionA: string; versionB: string }
+    | { runIdA: string; runIdB: string },
+) {
+  return fetchEvaluationJson<VersionComparisonResult>("/runs/compare", params);
 }
 
 export async function rerunEvaluationCases(runId: string, exampleIds: string[]) {

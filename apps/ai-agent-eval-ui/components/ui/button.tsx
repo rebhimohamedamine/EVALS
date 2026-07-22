@@ -5,17 +5,17 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center whitespace-nowrap rounded-control text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
         default:
-          "bg-gray-900 text-white hover:bg-gray-700 hover:text-white active:bg-gray-950",
+          "bg-accent text-white hover:bg-[#193F3E] active:bg-[#163534]",
         outline:
-          "border border-gray-300 bg-white text-gray-700 hover:border-gray-400 hover:bg-gray-200 hover:text-gray-950 active:bg-gray-300",
+          "border border-border bg-surface text-text-secondary hover:border-text-tertiary hover:bg-accent-soft hover:text-text-primary active:bg-accent-soft",
         ghost:
-          "text-gray-600 hover:bg-gray-200 hover:text-gray-950 active:bg-gray-300",
-        destructive: "bg-red-600 text-white hover:bg-red-700",
+          "text-text-secondary hover:bg-accent-soft hover:text-text-primary active:bg-accent-soft",
+        destructive: "bg-error text-white hover:opacity-90",
       },
       size: {
         default: "h-10 px-4 py-2",

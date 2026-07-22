@@ -19,6 +19,11 @@ export type TestRunVersion = {
   avgScore: number;
   metricScores: Record<string, number>;
   avgLatencyMs: number | null;
+  /** Whether this run actually scored every case in its dataset — not just
+   *  `status === "completed"`, which a killed run's process never sets. */
+  isComplete: boolean;
+  completedCases: number;
+  datasetSize: number;
 };
 
 export type TestRunSeries = {
@@ -49,6 +54,34 @@ export type TestRunsResponse = {
   };
 };
 
+/** One metric's result for a single case — shared shape across benchmark,
+ *  single-turn, and multi-turn detail views. `detail` is the human-readable
+ *  explanation of why the metric scored the way it did. */
+export type CaseMetric = {
+  name: string;
+  category: string;
+  score: number;
+  passed: boolean;
+  detail: string | null;
+  details: Record<string, unknown> | null;
+};
+
+/** Benchmark cases carry structured execution-comparison data (golden vs.
+ *  predicted rows) inside `details.execution` — narrower than the generic
+ *  `CaseMetric.details` bag so BenchmarkRunsView can render it directly. */
+export type BenchmarkCaseMetric = Omit<CaseMetric, "details"> & {
+  details: {
+    execution?: {
+      goldenRows: Array<Record<string, unknown>>;
+      predictedRows: Array<Record<string, unknown>>;
+      goldenRowCount: number;
+      predictedRowCount: number;
+      truncated: boolean;
+      recomputed?: boolean;
+    };
+  } | null;
+};
+
 export type BenchmarkRunDetail = {
   run: {
     id: string;
@@ -64,6 +97,11 @@ export type BenchmarkRunDetail = {
     /** Whether POST /runs/:runId/rerun-cases can act on this run — false for
      *  runs with neither a stored replay command nor a callable agentUrl. */
     rerunnable: boolean;
+    /** Whether this run actually scored every case in its dataset — not just
+     *  `status === "completed"`, which a killed run's process never sets. */
+    isComplete: boolean;
+    completedCases: number;
+    datasetSize: number;
   };
   summary: {
     totalCases: number;
@@ -97,23 +135,7 @@ export type BenchmarkRunDetail = {
     domain: string;
     connector: string;
     model: string;
-    metrics: Array<{
-      name: string;
-      category: string;
-      score: number;
-      passed: boolean;
-      detail: string | null;
-      details: {
-        execution?: {
-          goldenRows: Array<Record<string, unknown>>;
-          predictedRows: Array<Record<string, unknown>>;
-          goldenRowCount: number;
-          predictedRowCount: number;
-          truncated: boolean;
-          recomputed?: boolean;
-        };
-      } | null;
-    }>;
+    metrics: BenchmarkCaseMetric[];
   }>;
 };
 
@@ -122,4 +144,92 @@ export type BenchmarkBreakdownRow = {
   total: number;
   passed: number;
   passRate: number;
+};
+
+/** Shared run-summary shape for the single-turn and multi-turn detail
+ *  endpoints — same fields as BenchmarkRunDetail's `run` block minus the
+ *  benchmark-only fields (benchmarkId/title/version/connector/model). */
+export type RunDetailSummary = {
+  totalCases: number;
+  passedCases: number;
+  failedCases: number;
+  passRate: number;
+  avgScore: number;
+};
+
+export type EvaluationRunDetail = {
+  run: {
+    id: string;
+    datasetId: string;
+    datasetName: string;
+    agentVersion: string;
+    status: string;
+    createdAt: string;
+    completedAt: string | null;
+    rerunnable: boolean;
+    isComplete: boolean;
+    completedCases: number;
+    datasetSize: number;
+  };
+  summary: RunDetailSummary & { avgLatencyMs: number | null };
+  metrics: Array<{
+    name: string;
+    category: string;
+    avgScore: number;
+    passRate: number;
+    count: number;
+  }>;
+  cases: Array<{
+    id: string;
+    exampleId: string;
+    index: number;
+    input: string;
+    groundTruth: string;
+    agentOutput: string;
+    passed: boolean;
+    score: number;
+    latencyMs: number | null;
+    metrics: CaseMetric[];
+  }>;
+};
+
+export type ConversationRunDetail = {
+  run: {
+    id: string;
+    datasetId: string;
+    datasetName: string;
+    agentVersion: string;
+    status: string;
+    createdAt: string;
+    completedAt: string | null;
+    isComplete: boolean;
+    completedCases: number;
+    datasetSize: number;
+  };
+  summary: RunDetailSummary;
+  metrics: Array<{
+    name: string;
+    category: string;
+    avgScore: number;
+    passRate: number;
+    count: number;
+  }>;
+  cases: Array<{
+    id: string;
+    exampleId: string;
+    index: number;
+    turns: Array<{
+      turnIndex: number;
+      userMessage: string;
+      agentResponse: string;
+      goldenResponse: string;
+      turnMetrics: CaseMetric[];
+      turnScore: number;
+      durationMs: number | null;
+      error: string | null;
+    }>;
+    conversationMetrics: CaseMetric[];
+    overallScore: number;
+    passed: boolean;
+  }>;
 };

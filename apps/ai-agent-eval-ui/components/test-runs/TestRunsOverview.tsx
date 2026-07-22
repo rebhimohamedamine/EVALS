@@ -22,6 +22,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BenchmarkRunsView } from "@/components/test-runs/BenchmarkRunsView";
+import { SingleTurnRunDetail } from "@/components/test-runs/run-detail/SingleTurnRunDetail";
+import { MultiTurnRunDetail } from "@/components/test-runs/run-detail/MultiTurnRunDetail";
 import { fetchProjectTestRuns } from "@/lib/api/evaluation";
 import { subscribeDashboardStream } from "@/lib/api/dashboard-events";
 import { cn } from "@/lib/utils";
@@ -132,6 +134,14 @@ function scoreColor(score: number) {
   return "bg-rose-500";
 }
 
+// Cycled by order of first appearance among distinct agentVersions — stable
+// enough for a session (the same model keeps the same color as the filter
+// selection changes) without needing a fixed model->color registry.
+const CHART_PALETTE = [
+  "#2563eb", "#dc2626", "#16a34a", "#9333ea",
+  "#ea580c", "#0891b2", "#db2777", "#65a30d",
+];
+
 function PerformanceChart({
   series,
 }: {
@@ -157,6 +167,17 @@ function PerformanceChart({
     );
   }
 
+  const agentVersions = Array.from(
+    new Set(points.map((point) => point.agentVersion)),
+  );
+  const colorByVersion = new Map(
+    agentVersions.map((version, index) => [
+      version,
+      CHART_PALETTE[index % CHART_PALETTE.length],
+    ]),
+  );
+  const comparingVersions = agentVersions.length > 1;
+
   const width = 1000;
   const height = 250;
   const padding = 34;
@@ -164,61 +185,94 @@ function PerformanceChart({
   const usableHeight = height - padding * 2;
   const coordinates = points.map((point, index) => ({
     ...point,
+    color: colorByVersion.get(point.agentVersion) ?? CHART_PALETTE[0],
     x:
       points.length === 1
         ? width / 2
         : padding + (index / (points.length - 1)) * usableWidth,
     y: padding + (1 - point.avgScore) * usableHeight,
   }));
-  const line = coordinates.map((point) => `${point.x},${point.y}`).join(" ");
+  // One polyline per agent version, drawn over the shared time axis above —
+  // this is what actually makes selecting several models in the filter read
+  // as a comparison instead of one merged, uncolored line.
+  const linesByVersion = agentVersions.map((version) => ({
+    version,
+    color: colorByVersion.get(version) ?? CHART_PALETTE[0],
+    points: coordinates
+      .filter((point) => point.agentVersion === version)
+      .map((point) => `${point.x},${point.y}`)
+      .join(" "),
+  }));
 
   return (
-    <div className="h-64 w-full overflow-hidden">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="h-full w-full"
-        role="img"
-        aria-label="Average test run score over time"
-      >
-        {[0, 0.25, 0.5, 0.75, 1].map((value) => {
-          const y = padding + (1 - value) * usableHeight;
-          return (
-            <g key={value}>
-              <line
-                x1={padding}
-                x2={width - padding}
-                y1={y}
-                y2={y}
-                stroke="#e5e7eb"
-                strokeWidth="1"
+    <div className="space-y-2">
+      {comparingVersions ? (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 px-1">
+          {agentVersions.map((version) => (
+            <div key={version} className="flex items-center gap-1.5 text-xs text-gray-600">
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: colorByVersion.get(version) }}
               />
-              <text x="3" y={y + 4} fill="#9ca3af" fontSize="11">
-                {Math.round(value * 100)}
-              </text>
-            </g>
-          );
-        })}
-        <polyline
-          points={line}
-          fill="none"
-          stroke="#2563eb"
-          strokeWidth="3"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-        {coordinates.map((point) => (
-          <g key={point.runId}>
-            <circle
-              cx={point.x}
-              cy={point.y}
-              r="6"
-              fill="white"
-              stroke="#2563eb"
+              {version}
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <div className="h-64 w-full overflow-hidden">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="h-full w-full"
+          role="img"
+          aria-label="Average test run score over time"
+        >
+          {[0, 0.25, 0.5, 0.75, 1].map((value) => {
+            const y = padding + (1 - value) * usableHeight;
+            return (
+              <g key={value}>
+                <line
+                  x1={padding}
+                  x2={width - padding}
+                  y1={y}
+                  y2={y}
+                  stroke="#e5e7eb"
+                  strokeWidth="1"
+                />
+                <text x="3" y={y + 4} fill="#9ca3af" fontSize="11">
+                  {Math.round(value * 100)}
+                </text>
+              </g>
+            );
+          })}
+          {linesByVersion.map(({ version, color, points: linePoints }) => (
+            <polyline
+              key={version}
+              points={linePoints}
+              fill="none"
+              stroke={color}
               strokeWidth="3"
+              strokeLinejoin="round"
+              strokeLinecap="round"
             />
-          </g>
-        ))}
-      </svg>
+          ))}
+          {coordinates.map((point) => (
+            <g key={point.runId}>
+              <circle
+                cx={point.x}
+                cy={point.y}
+                r="6"
+                fill="white"
+                stroke={point.color}
+                strokeWidth="3"
+              >
+                <title>
+                  {`${point.identifier} · ${point.agentVersion} · ${Math.round(point.avgScore * 100)}%`}
+                </title>
+              </circle>
+            </g>
+          ))}
+        </svg>
+      </div>
     </div>
   );
 }
@@ -237,6 +291,12 @@ export function TestRunsOverview({
     useState<BreakdownMode>("heatmap");
   const [scoreMode, setScoreMode] = useState<"score" | "pass-rate">("score");
   const [benchmarkDetailOpen, setBenchmarkDetailOpen] = useState(false);
+  const [openRunDetail, setOpenRunDetail] = useState<
+    { type: "single-turn" | "multi-turn"; runId: string } | null
+  >(null);
+  const [agentVersionFilter, setAgentVersionFilter] = useState<Set<string>>(
+    new Set(),
+  );
 
   useEffect(() => {
     const unsubscribe = subscribeDashboardStream({
@@ -251,7 +311,7 @@ export function TestRunsOverview({
     return unsubscribe;
   }, [projectId]);
 
-  const filteredSeries = useMemo(() => {
+  const typeAndDateFilteredSeries = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
     return data.series
       .filter((series) => seriesMatchesType(series, typeFilter))
@@ -272,6 +332,34 @@ export function TestRunsOverview({
           ),
       );
   }, [datePreset, data.series, search, typeFilter]);
+
+  // Every agentVersion currently in view (e.g. the model slug tag from a
+  // cross-model eval sweep) — the pool the "Agent version" filter picks from,
+  // so switching type/date/search never leaves the filter offering stale options.
+  const agentVersionOptions = useMemo(() => {
+    const values = new Set<string>();
+    for (const series of typeAndDateFilteredSeries) {
+      for (const version of series.visibleVersions) {
+        values.add(version.agentVersion);
+      }
+    }
+    return Array.from(values).sort();
+  }, [typeAndDateFilteredSeries]);
+
+  // Narrows to only the selected agent versions/models — a series with none of
+  // its versions selected drops out entirely, same as the other filters, so the
+  // chart and metrics breakdown below only ever reflect what's actually chosen.
+  const filteredSeries = useMemo(() => {
+    if (agentVersionFilter.size === 0) return typeAndDateFilteredSeries;
+    return typeAndDateFilteredSeries
+      .map((series) => ({
+        ...series,
+        visibleVersions: series.visibleVersions.filter((version) =>
+          agentVersionFilter.has(version.agentVersion),
+        ),
+      }))
+      .filter((series) => series.visibleVersions.length > 0);
+  }, [typeAndDateFilteredSeries, agentVersionFilter]);
 
   const visibleRunCount = filteredSeries.reduce(
     (sum, series) => sum + series.visibleVersions.length,
@@ -327,7 +415,7 @@ export function TestRunsOverview({
 
   return (
     <div className="space-y-5">
-      {!benchmarkDetailOpen ? (
+      {!benchmarkDetailOpen && !openRunDetail ? (
       <header>
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div>
@@ -430,6 +518,18 @@ export function TestRunsOverview({
           series={benchmarkSeries}
           onDetailChange={setBenchmarkDetailOpen}
         />
+      ) : openRunDetail ? (
+        openRunDetail.type === "multi-turn" ? (
+          <MultiTurnRunDetail
+            runId={openRunDetail.runId}
+            onBack={() => setOpenRunDetail(null)}
+          />
+        ) : (
+          <SingleTurnRunDetail
+            runId={openRunDetail.runId}
+            onBack={() => setOpenRunDetail(null)}
+          />
+        )
       ) : (
         <>
           <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
@@ -450,7 +550,7 @@ export function TestRunsOverview({
           />
         </button>
         {filtersOpen ? (
-          <div className="border-t border-gray-200 px-5 py-4">
+          <div className="space-y-4 border-t border-gray-200 px-5 py-4">
             <div className="relative max-w-lg">
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
               <Input
@@ -460,6 +560,50 @@ export function TestRunsOverview({
                 className="pl-9"
               />
             </div>
+            {agentVersionOptions.length > 1 ? (
+              <div>
+                <p className="mb-2 text-xs font-medium text-gray-600">
+                  Agent version / model — select two or more to compare them in
+                  the chart and metrics below
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {agentVersionOptions.map((version) => {
+                    const selected = agentVersionFilter.has(version);
+                    return (
+                      <button
+                        key={version}
+                        type="button"
+                        onClick={() =>
+                          setAgentVersionFilter((current) => {
+                            const next = new Set(current);
+                            if (next.has(version)) next.delete(version);
+                            else next.add(version);
+                            return next;
+                          })
+                        }
+                        className={cn(
+                          "inline-flex h-8 items-center rounded-full border px-3 text-xs font-medium transition-colors",
+                          selected
+                            ? "border-gray-900 bg-gray-900 text-white"
+                            : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50",
+                        )}
+                      >
+                        {version}
+                      </button>
+                    );
+                  })}
+                </div>
+                {agentVersionFilter.size > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setAgentVersionFilter(new Set())}
+                    className="mt-2 text-xs font-medium text-blue-600 hover:underline"
+                  >
+                    Clear agent version filter
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
           </section>
@@ -603,6 +747,12 @@ export function TestRunsOverview({
                     latest={visibleLatest}
                     expanded={expanded}
                     onToggle={() => toggleSeries(series.id)}
+                    onOpenRun={(runId) =>
+                      setOpenRunDetail({
+                        type: series.turnType === "multi-turn" ? "multi-turn" : "single-turn",
+                        runId,
+                      })
+                    }
                   />
                 );
               })}
@@ -631,11 +781,13 @@ function FragmentRows({
   latest,
   expanded,
   onToggle,
+  onOpenRun,
 }: {
   series: TestRunSeries & { visibleVersions: TestRunVersion[] };
   latest: TestRunVersion;
   expanded: boolean;
   onToggle: () => void;
+  onOpenRun: (runId: string) => void;
 }) {
   return (
     <>
@@ -698,7 +850,9 @@ function FragmentRows({
         ? series.visibleVersions.map((version) => (
             <tr
               key={version.runId}
-              className="border-b border-gray-100 bg-slate-50/60"
+              onClick={() => onOpenRun(version.runId)}
+              className="cursor-pointer border-b border-gray-100 bg-slate-50/60 hover:bg-slate-100"
+              title="View input, output, and per-metric scores for this run"
             >
               <td />
               <td className="px-4 py-3 text-xs text-gray-500">

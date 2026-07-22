@@ -4,12 +4,12 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium",
+  "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
   {
     variants: {
       variant: {
-        default: "bg-gray-100 text-gray-700",
-        sample: "rounded-md bg-blue-100 text-blue-700",
+        default: "bg-border/50 text-text-secondary",
+        sample: "bg-accent-soft text-accent",
       },
     },
     defaultVariants: {

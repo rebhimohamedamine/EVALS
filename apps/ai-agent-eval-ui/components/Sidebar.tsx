@@ -166,25 +166,25 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        "hidden h-screen shrink-0 border-r border-gray-200/80 bg-white transition-[width] duration-200 lg:block",
+        "hidden h-screen shrink-0 border-r border-border bg-surface transition-[width] duration-200 lg:block",
         collapsed ? "w-16" : "w-[200px]",
       )}
     >
       <div className="flex h-full flex-col">
-        <div className="flex h-14 items-center border-b border-gray-200/80 px-4">
+        <div className="flex h-14 items-center border-b border-border px-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-gray-900 text-white">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-accent text-white">
               <Sparkles className="h-4 w-4" />
             </span>
               {collapsed ? null : (
-                <span className="text-base font-semibold text-gray-900">Evals</span>
+                <span className="font-heading text-base font-semibold text-text-primary">Evals</span>
               )}
             </div>
             <button
               type="button"
               onClick={() => setCollapsed((value) => !value)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-950"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-accent-soft hover:text-text-primary"
               title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             >
               {collapsed ? (
@@ -198,7 +198,7 @@ export function Sidebar() {
 
         <div className="flex-1 space-y-5 overflow-y-auto px-2 py-5">
           <section className="space-y-1">
-            <p className={cn("px-2 text-[11px] font-medium uppercase tracking-[0.08em] text-gray-950/40", collapsed && "sr-only")}>
+            <p className={cn("px-2 text-[10.5px] font-medium uppercase tracking-[0.08em] text-text-tertiary", collapsed && "sr-only")}>
               Navigation
             </p>
             {primaryNav.map((item) => {
@@ -213,8 +213,8 @@ export function Sidebar() {
                     "relative flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm transition-colors",
                     collapsed && "justify-center px-2",
                     active
-                      ? "bg-gray-100 text-gray-900 before:absolute before:left-0 before:h-4 before:w-0.5 before:rounded-full before:bg-[#534AB7]"
-                      : "text-gray-600 hover:bg-gray-200 hover:text-gray-950",
+                      ? "bg-accent-soft text-text-primary before:absolute before:left-0 before:h-4 before:w-0.5 before:rounded-full before:bg-accent"
+                      : "text-text-secondary hover:bg-accent-soft hover:text-text-primary",
                   )}
                 >
                   <Icon className="h-4 w-4" />
@@ -225,13 +225,13 @@ export function Sidebar() {
           </section>
 
           <section className="space-y-1">
-            <p className={cn("px-2 text-[11px] font-medium uppercase tracking-[0.08em] text-gray-950/40", collapsed && "sr-only")}>
+            <p className={cn("px-2 text-[10.5px] font-medium uppercase tracking-[0.08em] text-text-tertiary", collapsed && "sr-only")}>
               Project
             </p>
             <div ref={projectPickerRef} className="relative">
               <div
                 className={cn(
-                  "flex w-full items-center rounded-md text-sm text-gray-800 transition-colors hover:bg-gray-200 hover:text-gray-950",
+                  "flex w-full items-center rounded-md text-sm text-text-secondary transition-colors hover:bg-accent-soft hover:text-text-primary",
                   collapsed && "justify-center px-2 py-[7px]",
                 )}
               >
@@ -252,7 +252,7 @@ export function Sidebar() {
                   <button
                     type="button"
                     onClick={() => setProjectPickerOpen((open) => !open)}
-                    className="mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+                    className="mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary hover:bg-accent-soft hover:text-text-primary"
                     aria-expanded={projectPickerOpen}
                     aria-label="Switch project"
                   >
@@ -267,9 +267,9 @@ export function Sidebar() {
               </div>
 
               {projectPickerOpen && !collapsed ? (
-                <div className="absolute left-2 right-2 z-30 mt-1 max-h-52 overflow-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+                <div className="absolute left-2 right-2 z-30 mt-1 max-h-52 overflow-auto rounded-lg border border-border bg-surface py-1 shadow-lg">
                   {projects.length === 0 ? (
-                    <p className="px-3 py-2 text-sm text-gray-500">No projects available</p>
+                    <p className="px-3 py-2 text-sm text-text-secondary">No projects available</p>
                   ) : (
                     projects.map((project) => {
                       const isCurrent = project.id === currentProject.id;
@@ -288,11 +288,11 @@ export function Sidebar() {
                             router.push(projectSwitchHref(pathname, project.id));
                           }}
                           className={cn(
-                            "flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-gray-50",
-                            isCurrent ? "bg-gray-50 font-medium text-gray-900" : "text-gray-700",
+                            "flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-accent-soft",
+                            isCurrent ? "bg-accent-soft font-medium text-text-primary" : "text-text-secondary",
                           )}
                         >
-                          <Folder className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+                          <Folder className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
                           <span className="truncate">{project.name}</span>
                         </button>
                       );
@@ -303,7 +303,7 @@ export function Sidebar() {
 
               <div
                 className={cn(
-                  "mt-1 space-y-0.5 border-l border-gray-200/80",
+                  "mt-1 space-y-0.5 border-l border-border",
                   collapsed ? "pl-0" : "ml-5 pl-2",
                 )}
               >
@@ -319,8 +319,8 @@ export function Sidebar() {
                         "relative flex w-full items-center gap-2 rounded-md py-[7px] text-sm transition-colors",
                         collapsed ? "justify-center px-2" : "px-3",
                         active
-                          ? "bg-gray-100 text-gray-900 before:absolute before:-left-2 before:h-4 before:w-0.5 before:rounded-full before:bg-[#534AB7]"
-                          : "text-gray-600 hover:bg-gray-200 hover:text-gray-950",
+                          ? "bg-accent-soft text-text-primary before:absolute before:-left-2 before:h-4 before:w-0.5 before:rounded-full before:bg-accent"
+                          : "text-text-secondary hover:bg-accent-soft hover:text-text-primary",
                       )}
                     >
                       <Icon className="h-4 w-4" />
@@ -333,7 +333,7 @@ export function Sidebar() {
           </section>
 
           <section className="space-y-1">
-            <p className={cn("px-2 text-[11px] font-medium uppercase tracking-[0.08em] text-gray-950/40", collapsed && "sr-only")}>
+            <p className={cn("px-2 text-[10.5px] font-medium uppercase tracking-[0.08em] text-text-tertiary", collapsed && "sr-only")}>
               Resources
             </p>
             {secondaryNav.map((item) => {
@@ -348,8 +348,8 @@ export function Sidebar() {
                     "relative flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm transition-colors",
                     collapsed && "justify-center px-2",
                     active
-                      ? "bg-gray-100 text-gray-900 before:absolute before:left-0 before:h-4 before:w-0.5 before:rounded-full before:bg-[#534AB7]"
-                      : "text-gray-600 hover:bg-gray-200 hover:text-gray-950",
+                      ? "bg-accent-soft text-text-primary before:absolute before:left-0 before:h-4 before:w-0.5 before:rounded-full before:bg-accent"
+                      : "text-text-secondary hover:bg-accent-soft hover:text-text-primary",
                   )}
                 >
                   <Icon className="h-4 w-4" />
@@ -360,11 +360,11 @@ export function Sidebar() {
           </section>
         </div>
 
-        <div className="space-y-3 border-t border-gray-200/80 px-2 py-3">
+        <div className="space-y-3 border-t border-border px-2 py-3">
           <Link
             href="/dashboard/docs"
             className={cn(
-              "flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm text-gray-600 transition-colors hover:bg-gray-200 hover:text-gray-950",
+              "flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm text-text-secondary transition-colors hover:bg-accent-soft hover:text-text-primary",
               collapsed && "justify-center px-2",
             )}
             title="Docs"

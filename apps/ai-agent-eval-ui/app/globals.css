@@ -3,12 +3,29 @@
 @tailwind utilities;
 
 :root {
-  --background: 255 255 255;
-  --foreground: 17 24 39;
+  --background: 246 245 242;
+  --foreground: 24 24 22;
   --muted: 243 244 246;
-  --border: 229 231 235;
+  --border: 231 229 224;
   --color-background-secondary: 249 250 251;
   --radius-md: 0.375rem;
+
+  --surface: 255 255 255;
+  --text-primary: 24 24 22;
+  --text-secondary: 110 108 102;
+  --text-tertiary: 166 163 156;
+
+  --accent: 31 75 74;
+  --accent-soft: 228 236 235;
+
+  --success: 31 122 76;
+  --success-soft: 233 245 238;
+
+  --error: 176 64 44;
+  --error-soft: 251 235 231;
+
+  --warn: 154 107 30;
+  --warn-soft: 251 242 227;
 }
 
 body {

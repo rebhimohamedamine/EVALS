@@ -4,22 +4,24 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
-  BarChart3,
   ChevronDown,
   ChevronRight,
+  Download,
   Filter,
   FlaskConical,
   GitCompareArrows,
-  Grid3X3,
   MoreHorizontal,
   Play,
   RotateCcw,
   SlidersHorizontal,
-  X,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SectionCard } from "@/components/ui/SectionCard";
+import { Pagination } from "@/components/ui/pagination";
+import { MetricRadarChart, type RadarAxis } from "@/components/metrics/MetricRadarChart";
+import { ScoreEvolutionChart } from "@/components/metrics/ScoreEvolutionChart";
 import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
 import { fetchBenchmarkRunDetail, rerunEvaluationCases } from "@/lib/api/evaluation";
 import { cn } from "@/lib/utils";
@@ -28,8 +30,27 @@ import type {
   TestRunSeries,
   TestRunVersion,
 } from "@/types/evaluation-run-series";
+import {
+  formatDate,
+  formatDuration,
+  formatLatency,
+  formatPercent,
+  metricLabel,
+  relativeTime,
+  scoreTextTone,
+} from "./benchmark-detail/format";
+import { SummaryCards } from "./benchmark-detail/SummaryCards";
+import { InsightsPanel } from "./benchmark-detail/InsightsPanel";
+import { BreakdownBars } from "./benchmark-detail/BreakdownBars";
+import { SqlCodeBlock } from "./benchmark-detail/SqlCodeBlock";
+import { ExecutionComparisonTable } from "./benchmark-detail/ExecutionComparisonTable";
+import { MetricScoresTable } from "./benchmark-detail/MetricScoresTable";
+import { MetadataCard } from "./benchmark-detail/MetadataCard";
+import { CompareRunsPanel } from "./benchmark-detail/CompareRunsPanel";
+import { exportCasesToCsv } from "./benchmark-detail/csv-export";
+import { ExecutionRowsMiniTable } from "./benchmark-detail/ExecutionRowsMiniTable";
 
-type VisibleBenchmarkSeries = TestRunSeries & {
+export type VisibleBenchmarkSeries = TestRunSeries & {
   visibleVersions: TestRunVersion[];
 };
 
@@ -39,24 +60,16 @@ type BenchmarkRunsViewProps = {
   onDetailChange?: (open: boolean) => void;
 };
 
-type BreakdownMode = "heatmap" | "bar";
-type BreakdownDimension = "difficulty" | "domain";
 type SortKey = "name" | "score" | "versions" | "date";
 
-const benchmarkPalette = ["#7c3aed", "#0d9488", "#d97706", "#2563eb", "#db2777"];
 const difficulties = ["Simple", "Medium", "Hard", "Extra Hard"] as const;
 
-function formatPercent(value: number) {
-  return `${Math.round(value * 100)}%`;
-}
-
-function metricLabel(value: string) {
-  if (value === "pass_rate") return "Pass rate";
-  if (value === "avg_score") return "Average score";
-  return value
-    .replaceAll("_", " ")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
+// metricScores also carries per-difficulty pass rates (see difficultyScore
+// below) under these normalized keys — real scoring metrics for the "Score
+// metric" picker, not this breakdown data.
+const difficultyMetricKeys = new Set(
+  difficulties.map((difficulty) => difficulty.toLowerCase().replaceAll(" ", "_")),
+);
 
 function versionMetricScore(version: TestRunVersion, metric: string) {
   if (metric === "pass_rate") return version.passRate;
@@ -68,35 +81,17 @@ function versionHasResults(version: TestRunVersion) {
   return version.totalCases > 0 || Object.keys(version.metricScores).length > 0;
 }
 
+// Comparisons ("vs previous", "global" averages) must only ever consider
+// fully-scored runs — a run whose process was killed mid-execution never
+// leaves status "running", so `isComplete` (real dataset coverage, computed
+// server-side) is the only trustworthy signal here, not versionHasResults()
+// (true the moment a single case finishes) and not status alone.
+function versionIsComplete(version: TestRunVersion) {
+  return version.isComplete;
+}
+
 function latestResultVersion(series: VisibleBenchmarkSeries) {
   return series.visibleVersions.find(versionHasResults) ?? null;
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(value));
-}
-
-function relativeTime(value: string) {
-  const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);
-  const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-  const ranges: Array<[Intl.RelativeTimeFormatUnit, number]> = [
-    ["year", 31_536_000],
-    ["month", 2_592_000],
-    ["week", 604_800],
-    ["day", 86_400],
-    ["hour", 3_600],
-    ["minute", 60],
-  ];
-  for (const [unit, divisor] of ranges) {
-    if (Math.abs(seconds) >= divisor) {
-      return formatter.format(Math.round(seconds / divisor), unit);
-    }
-  }
-  return formatter.format(seconds, "second");
 }
 
 function recordValue(
@@ -127,6 +122,23 @@ function benchmarkType(series: TestRunSeries) {
   return (
     recordValue(series.benchmark, ["type", "benchmarkType", "taskType"]) ??
     "Benchmark"
+  );
+}
+
+const BENCHMARK_DESCRIPTIONS: Record<string, string> = {
+  bird: "Measures how accurately generated SQL answers natural-language questions against real-world databases.",
+  spider: "Measures cross-domain text-to-SQL accuracy across complex, multi-table schemas.",
+  wikisql: "Measures single-table text-to-SQL generation accuracy.",
+  "spider2-lite": "Measures text-to-SQL accuracy against live cloud data warehouses.",
+  beaver: "Measures enterprise text-to-SQL accuracy against real production database schemas.",
+  relbench: "Measures relational deep-learning prediction accuracy over multi-table databases.",
+};
+
+function benchmarkDescription(series: TestRunSeries) {
+  const benchmarkId = recordValue(series.benchmark, ["benchmarkId"]);
+  return (
+    (benchmarkId && BENCHMARK_DESCRIPTIONS[benchmarkId.toLowerCase()]) ??
+    "Evaluates model performance against this benchmark's test cases."
   );
 }
 
@@ -163,7 +175,15 @@ function domainLabel(series: TestRunSeries) {
   );
 }
 
-function difficultyScore(version: TestRunVersion, difficulty: string) {
+// Per-difficulty pass rate isn't computed for the list/series endpoint (it
+// deliberately skips the per-case metadata scan that difficulty tagging
+// needs — see the backend's evaluation.controller.ts comment), so most
+// versions simply have no real "medium"/"hard" keys in metricScores. Returns
+// null rather than falling back to the overall passRate, which would
+// silently mislabel "no data for this tier" as "this tier scored the same
+// as everything else." Real per-difficulty data is available once a run is
+// opened (GET /benchmarks/runs/:runId/detail via the "By difficulty" panel).
+function difficultyScore(version: TestRunVersion, difficulty: string): number | null {
   const normalized = difficulty.toLowerCase().replaceAll(" ", "_");
   const candidates = [
     normalized,
@@ -174,25 +194,7 @@ function difficultyScore(version: TestRunVersion, difficulty: string) {
     const value = version.metricScores[key];
     if (typeof value === "number") return value;
   }
-  return version.passRate;
-}
-
-function scoreTone(score: number) {
-  if (score >= 0.8) return "bg-emerald-100 text-emerald-800";
-  if (score >= 0.5) return "bg-amber-100 text-amber-800";
-  return "bg-rose-100 text-rose-800";
-}
-
-function scoreTextTone(score: number) {
-  if (score >= 0.8) return "text-emerald-700";
-  if (score >= 0.5) return "text-amber-700";
-  return "text-rose-700";
-}
-
-function heatColor(score: number) {
-  if (score >= 0.8) return "bg-emerald-500 text-white";
-  if (score >= 0.5) return "bg-amber-400 text-gray-950";
-  return "bg-rose-500 text-white";
+  return null;
 }
 
 function MultiSelectFilter({
@@ -208,20 +210,20 @@ function MultiSelectFilter({
 }) {
   return (
     <details className="relative">
-      <summary className="flex h-9 cursor-pointer list-none items-center gap-2 rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-700">
+      <summary className="flex h-9 cursor-pointer list-none items-center gap-2 rounded-control border border-border bg-surface px-3 text-sm text-text-secondary">
         {label}
         {selected.size ? (
-          <span className="rounded-full bg-violet-100 px-1.5 text-xs text-violet-700">
+          <span className="rounded-full bg-accent-soft px-1.5 text-xs text-accent">
             {selected.size}
           </span>
         ) : null}
         <ChevronDown className="h-3.5 w-3.5" />
       </summary>
-      <div className="absolute left-0 z-30 mt-2 min-w-52 rounded-lg border border-gray-200 bg-white p-2 shadow-xl">
+      <div className="absolute left-0 z-30 mt-2 min-w-52 rounded-card border border-border bg-surface p-2 shadow-xl">
         {values.map((value) => (
           <label
             key={value}
-            className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm hover:bg-gray-50"
+            className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm hover:bg-accent-soft"
           >
             <input
               type="checkbox"
@@ -232,7 +234,7 @@ function MultiSelectFilter({
                 else next.add(value);
                 onChange(next);
               }}
-              className="accent-violet-600"
+              className="accent-[#1F4B4A]"
             />
             {value}
           </label>
@@ -244,17 +246,17 @@ function MultiSelectFilter({
 
 function EmptyBenchmarks({ projectId }: { projectId: string }) {
   return (
-    <section className="rounded-xl border border-gray-200 bg-white px-6 py-16 text-center shadow-sm">
-      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-violet-50">
-        <FlaskConical className="h-8 w-8 text-violet-600" />
+    <section className="rounded-card border border-border bg-surface px-6 py-16 text-center">
+      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-accent-soft">
+        <FlaskConical className="h-8 w-8 text-accent" />
       </div>
-      <h2 className="mt-5 text-base font-semibold text-gray-950">
+      <h2 className="mt-5 font-heading text-base font-semibold text-text-primary">
         No benchmark runs yet
       </h2>
-      <p className="mt-2 text-sm text-gray-500">
+      <p className="mt-2 text-sm text-text-secondary">
         Run your first benchmark to see scores here.
       </p>
-      <Button asChild className="mt-5 bg-violet-600 hover:bg-violet-700">
+      <Button asChild className="mt-5">
         <Link href={`/dashboard/pipelines?projectId=${encodeURIComponent(projectId)}`}>
           <Play className="mr-2 h-4 w-4" />
           Run benchmark
@@ -264,13 +266,50 @@ function EmptyBenchmarks({ projectId }: { projectId: string }) {
   );
 }
 
-function formatLatency(value: number | null) {
-  if (value === null) return "—";
-  return value >= 1000 ? `${(value / 1000).toFixed(1)}s` : `${Math.round(value)}ms`;
-}
-
 type CaseMetric = BenchmarkRunDetail["cases"][number]["metrics"][number];
 type ExecutionRowSample = NonNullable<NonNullable<CaseMetric["details"]>["execution"]>;
+
+// The fine-grained SQL metric pack ("sql-fine-grained" in metric-pack.registry.ts) —
+// execution accuracy plus four parser-derived F1s and one LLM-judged decomposition
+// score. A case scored under the old flat "sql" pack won't have most of these, which
+// is why the radar only renders once at least MIN_FINE_GRAINED_AXES are present.
+const FINE_GRAINED_SQL_AXIS_KEYS = [
+  "execution_accuracy",
+  "table_retrieval_f1",
+  "column_mapping_f1",
+  "join_key_f1",
+  "domain_knowledge_f1",
+  "query_decomposition_score",
+] as const;
+const FINE_GRAINED_SQL_AXES: RadarAxis[] = FINE_GRAINED_SQL_AXIS_KEYS.map((key) => ({
+  key,
+  label: metricLabel(key),
+}));
+const MIN_FINE_GRAINED_AXES = 2;
+
+function radarValuesFromScores(
+  scoreByName: Map<string, number>,
+): Record<string, number | null> | null {
+  const present = FINE_GRAINED_SQL_AXES.filter((axis) => scoreByName.has(axis.key));
+  if (present.length < MIN_FINE_GRAINED_AXES) return null;
+  return Object.fromEntries(
+    FINE_GRAINED_SQL_AXES.map((axis) => [axis.key, scoreByName.get(axis.key) ?? null]),
+  );
+}
+
+function fineGrainedRadarValues(metrics: CaseMetric[]): Record<string, number | null> | null {
+  return radarValuesFromScores(new Map(metrics.map((metric) => [metric.name, metric.score])));
+}
+
+// Same fine-grained axes as fineGrainedRadarValues, but averaged across the
+// whole run (detail.metrics) instead of one case — this is what the
+// benchmark overview shows in place of a single picked metric once a run has
+// been scored with the sql-fine-grained pack.
+function runRadarValues(
+  metrics: BenchmarkRunDetail["metrics"],
+): Record<string, number | null> | null {
+  return radarValuesFromScores(new Map(metrics.map((item) => [item.name, item.avgScore])));
+}
 
 const EXECUTION_METRIC_PRIORITY = [
   "execution_accuracy",
@@ -287,65 +326,20 @@ function findExecutionSample(metrics: CaseMetric[]): ExecutionRowSample | null {
   return metrics.find((metric) => metric.details?.execution)?.details?.execution ?? null;
 }
 
-function formatCellValue(value: unknown): string {
-  if (value === null || value === undefined) return "null";
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
-}
-
-function ExecutionRowsMiniTable({
-  label,
-  rows,
-  totalCount,
-}: {
-  label: string;
-  rows: Array<Record<string, unknown>>;
-  totalCount: number;
-}) {
-  const columns = rows.length > 0 ? Object.keys(rows[0]!) : [];
-  return (
-    <div className="min-w-0">
-      <p className="font-semibold text-gray-200">{label}</p>
-      {rows.length === 0 ? (
-        <p className="mt-1 text-gray-400">No rows</p>
-      ) : (
-        <div className="mt-1 max-h-40 overflow-y-auto overflow-x-auto">
-          <table className="w-full border-collapse text-left">
-            <thead>
-              <tr>
-                {columns.map((column) => (
-                  <th key={column} className="border-b border-gray-700 py-1 pr-3 font-medium text-gray-400">
-                    {column}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, index) => (
-                <tr key={index}>
-                  {columns.map((column) => (
-                    <td key={column} className="border-b border-gray-800 py-1 pr-3 text-gray-100">
-                      {formatCellValue(row[column])}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {totalCount > rows.length ? (
-        <p className="mt-1 text-gray-400">
-          +{totalCount - rows.length} more row{totalCount - rows.length === 1 ? "" : "s"}
-        </p>
-      ) : null}
-    </div>
-  );
+/** Same priority order as findExecutionSample, but for the score itself —
+ *  what the "Execution Acc." table column shows. Falls back to the case's
+ *  overall score for benchmarks with no execution-style metric. */
+function primaryMetricScore(metrics: CaseMetric[], fallback: number): number {
+  for (const name of EXECUTION_METRIC_PRIORITY) {
+    const found = metrics.find((metric) => metric.name === name);
+    if (found) return found.score;
+  }
+  return fallback;
 }
 
 function ExecutionResultTooltip({ execution }: { execution: ExecutionRowSample }) {
   return (
-    <div className="pointer-events-none absolute left-1/2 top-full z-20 mt-2 hidden w-[32rem] max-w-[90vw] -translate-x-1/2 rounded-lg bg-gray-950 p-3 text-xs text-white shadow-lg group-hover:block">
+    <div className="pointer-events-none absolute left-1/2 top-full z-20 mt-2 hidden w-[32rem] max-w-[90vw] -translate-x-1/2 rounded-card bg-[#1e1e1e] p-3 text-xs text-white shadow-lg group-hover:block">
       <div className="grid grid-cols-2 gap-4">
         <ExecutionRowsMiniTable
           label={`Ground truth (${execution.goldenRowCount})`}
@@ -359,7 +353,7 @@ function ExecutionResultTooltip({ execution }: { execution: ExecutionRowSample }
         />
       </div>
       {execution.recomputed ? (
-        <p className="mt-2 text-amber-300">
+        <p className="mt-2 text-warn">
           Recomputed after the run — may not reflect the original run&apos;s data.
         </p>
       ) : null}
@@ -367,39 +361,7 @@ function ExecutionResultTooltip({ execution }: { execution: ExecutionRowSample }
   );
 }
 
-function BreakdownList({
-  title,
-  rows,
-}: {
-  title: string;
-  rows: BenchmarkRunDetail["difficulty"];
-}) {
-  return (
-    <div>
-      <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-gray-500">
-        {title}
-      </h3>
-      <div className="space-y-3">
-        {rows.map((row) => (
-          <div key={row.label} className="grid grid-cols-[110px_1fr_64px] items-center gap-3">
-            <span className="truncate text-sm font-medium capitalize text-gray-700">
-              {row.label.replaceAll("_", " ")}
-            </span>
-            <div className="h-2 overflow-hidden rounded-full bg-gray-100">
-              <div
-                className="h-full rounded-full bg-violet-600"
-                style={{ width: `${row.passRate * 100}%` }}
-              />
-            </div>
-            <span className="text-right text-xs font-semibold text-gray-700">
-              {formatPercent(row.passRate)}
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
+const CASE_PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
 function BenchmarkDetailView({
   series,
@@ -420,9 +382,12 @@ function BenchmarkDetailView({
   const [resultFilter, setResultFilter] = useState<"all" | "pass" | "fail">("all");
   const [difficultyFilter, setDifficultyFilter] = useState("all");
   const [expandedCase, setExpandedCase] = useState<string | null>(null);
-  const [moreMetricsOpen, setMoreMetricsOpen] = useState(false);
+  const [hoveredMetricKey, setHoveredMetricKey] = useState<string | null>(null);
   const [selectedCaseIds, setSelectedCaseIds] = useState<Set<string>>(new Set());
   const [rerunInFlight, setRerunInFlight] = useState(false);
+  const [casePage, setCasePage] = useState(0);
+  const [casePageSize, setCasePageSize] = useState<(typeof CASE_PAGE_SIZE_OPTIONS)[number]>(25);
+  const [compareOpen, setCompareOpen] = useState(false);
   const { startOperation, finishOperation, failOperation } = useProgressJobs();
   const cases = detail.cases.filter((item) => {
     if (resultFilter === "pass" && !item.passed) return false;
@@ -436,6 +401,8 @@ function BenchmarkDetailView({
       item.goldenSql.toLowerCase().includes(query)
     );
   });
+  const totalCasePages = Math.max(1, Math.ceil(cases.length / casePageSize));
+  const pagedCases = cases.slice(casePage * casePageSize, casePage * casePageSize + casePageSize);
   const selectedVersion = series.visibleVersions.find(
     (version) => version.runId === detail.run.id,
   );
@@ -443,12 +410,11 @@ function BenchmarkDetailView({
     ? versionMetricScore(selectedVersion, metric)
     : detail.summary.passRate;
   const latestResultsRunId = latestResultVersion(series)?.runId;
-  const secondaryMetrics = detail.metrics.filter(
-    (item) => item.name !== metric,
-  );
-  const shouldPoll =
-    rerunInFlight ||
-    (selectedVersion !== undefined && !versionHasResults(selectedVersion));
+  const radarValues = runRadarValues(detail.metrics);
+  // Poll on real completeness (detail.run.isComplete, checked against actual
+  // dataset coverage), not versionHasResults — that stopped polling the
+  // moment a single case finished, long before the run was actually done.
+  const shouldPoll = rerunInFlight || !detail.run.isComplete;
 
   useEffect(() => {
     if (!shouldPoll) return;
@@ -469,6 +435,10 @@ function BenchmarkDetailView({
   useEffect(() => {
     setSelectedCaseIds(new Set());
   }, [detail.run.id]);
+
+  useEffect(() => {
+    setCasePage(0);
+  }, [caseSearch, resultFilter, difficultyFilter, detail.run.id, casePageSize]);
 
   async function handleRerunSelected() {
     const exampleIds = Array.from(selectedCaseIds);
@@ -492,155 +462,170 @@ function BenchmarkDetailView({
     }
   }
 
+  function handleExport() {
+    const versionLabel = detail.run.version ?? `v${selectedVersion?.version ?? detail.run.id.slice(0, 8)}`;
+    exportCasesToCsv(cases, `${benchmarkName(series)}-${versionLabel}-cases.csv`);
+  }
+
   return (
-    <div className="space-y-8">
-      <section>
-        <div className="flex flex-col gap-4 border-b border-gray-200 pb-5 lg:flex-row lg:items-center lg:justify-between">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-2 text-sm font-medium text-violet-700"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            All benchmarks
-          </button>
-          <p className="text-sm font-medium text-gray-700">
-            {benchmarkName(series)} · {benchmarkType(series)}
-          </p>
-          <div className="flex items-center gap-3">
-            <select
-              aria-label="Benchmark version"
-              value={detail.run.id}
-              onChange={(event) => onVersionChange(event.target.value)}
-              className="h-9 rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-700"
-            >
-              {series.visibleVersions.map((version) => (
-                <option key={version.runId} value={version.runId}>
-                  v{version.version} · {formatDate(version.createdAt)}
-                  {!versionHasResults(version)
-                    ? ` (${version.status})`
-                    : version.runId === latestResultsRunId
-                      ? " (latest results)"
-                      : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="mt-6 flex flex-wrap items-center gap-y-5">
-          <div className="min-w-44 pr-8">
-            <p
-              title="This score uses the metric selected on the benchmark overview."
-              className="text-xs font-semibold uppercase tracking-wide text-gray-500"
-            >
-              {metricLabel(metric)} ⓘ
-            </p>
-            <p className={cn("mt-1 text-4xl font-semibold", scoreTextTone(primaryScore ?? 0))}>
-              {primaryScore === null ? "No score" : formatPercent(primaryScore)}
-            </p>
-          </div>
-          {[
-            [`${detail.summary.totalCases} cases`, "text-gray-700"],
-            [`${detail.summary.passedCases} passed`, "text-emerald-700"],
-            [`${detail.summary.failedCases} failed`, "text-rose-700"],
-            [`${formatLatency(detail.summary.avgLatencyMs)} avg`, "text-gray-700"],
-          ].map(([value, tone]) => (
-            <div key={value} className="border-l border-gray-200 px-8">
-              <p className={cn("text-sm font-medium", tone)}>{value}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section>
-        <h2 className="mb-4 text-[13px] font-semibold uppercase tracking-wide text-gray-500">
-          Breakdown
-        </h2>
-        <div className="grid gap-8 lg:grid-cols-2">
-          <BreakdownList title="By difficulty" rows={detail.difficulty} />
-          <BreakdownList title={`By ${domainLabel(series)}`} rows={detail.domains.slice(0, 8)} />
-        </div>
-        {secondaryMetrics.length ? (
-          <div className="mt-6">
-            <button
-              type="button"
-              onClick={() => setMoreMetricsOpen((open) => !open)}
-              className="text-sm font-medium text-violet-700"
-            >
-              {moreMetricsOpen ? "Hide" : "Show"} {secondaryMetrics.length} more metrics{" "}
-              {moreMetricsOpen ? "▴" : "▾"}
-            </button>
-            {moreMetricsOpen ? (
-              <div className="mt-4 grid gap-x-8 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-                {secondaryMetrics.map((item) => (
-                  <div key={item.name} className="flex items-center justify-between border-b border-gray-100 pb-2 text-sm">
-                    <span className="text-gray-600">{metricLabel(item.name)}</span>
-                    <span className="font-semibold text-gray-900">
-                      {formatPercent(item.avgScore)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </section>
-
-      <section>
-        <h2 className="mb-4 text-[13px] font-semibold uppercase tracking-wide text-gray-500">
-          Test cases
-        </h2>
-        <div className="flex flex-col gap-3 border-b border-gray-200 pb-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-center gap-3">
-            <p className="text-sm text-gray-500">{detail.summary.totalCases} total · click a row for full outputs</p>
-            {detail.run.rerunnable ? (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={selectedCaseIds.size === 0}
-                onClick={() => void handleRerunSelected()}
-              >
-                <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-                Rerun selected{selectedCaseIds.size > 0 ? ` (${selectedCaseIds.size})` : ""}
-              </Button>
-            ) : null}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={difficultyFilter}
-              onChange={(event) => setDifficultyFilter(event.target.value)}
-              className="h-9 rounded-md border border-gray-300 bg-white px-2 text-sm"
-            >
-              <option value="all">All difficulties</option>
-              {Array.from(new Set(detail.cases.map((item) => item.difficulty))).map(
-                (difficulty) => (
-                  <option key={difficulty} value={difficulty}>{difficulty}</option>
-                ),
-              )}
-            </select>
-            <select
-              value={resultFilter}
-              onChange={(event) =>
-                setResultFilter(event.target.value as "all" | "pass" | "fail")
-              }
-              className="h-9 rounded-md border border-gray-300 bg-white px-2 text-sm"
-            >
-              <option value="all">All results</option>
-              <option value="pass">Passed</option>
-              <option value="fail">Failed</option>
-            </select>
-            <input
-              value={caseSearch}
-              onChange={(event) => setCaseSearch(event.target.value)}
-              placeholder="Search cases…"
-              className="h-9 rounded-md border border-gray-300 px-3 text-sm"
-            />
-          </div>
-        </div>
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
+          <nav className="flex items-center gap-1.5 text-xs text-text-tertiary">
+            <button type="button" onClick={onBack} className="font-medium hover:text-accent hover:underline">
+              All benchmarks
+            </button>
+            <ChevronRight className="h-3 w-3 text-text-tertiary" />
+            <span className="font-medium text-text-secondary">{benchmarkName(series)}</span>
+          </nav>
+          <h1 className="mt-2 font-heading text-2xl font-bold leading-tight text-text-primary">
+            {benchmarkName(series)} · {benchmarkType(series)}
+          </h1>
+          <p className="mt-1 text-sm text-text-secondary">{benchmarkDescription(series)}</p>
+          {!detail.run.isComplete ? (
+            <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-warn-soft px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-warn">
+              <span className="h-1.5 w-1.5 rounded-full bg-warn" />
+              In progress ({detail.run.status}) — {detail.run.completedCases}/{detail.run.datasetSize} cases scored
+            </div>
+          ) : null}
+          <div className="mt-4 flex flex-wrap items-center gap-x-8 gap-y-3">
+            {(
+              [
+                ["Dataset", series.datasetName],
+                ["Run date", formatDate(detail.run.createdAt)],
+                ["Total cases", detail.summary.totalCases.toLocaleString()],
+                ["Duration", formatDuration(detail.run.createdAt, detail.run.completedAt)],
+              ] as const
+            ).map(([label, value]) => (
+              <div key={label}>
+                <p className="text-[10.5px] font-medium uppercase tracking-wide text-text-tertiary">{label}</p>
+                <p className="mt-0.5 text-[13px] font-semibold text-text-primary">{value}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Benchmark version"
+            value={detail.run.id}
+            onChange={(event) => onVersionChange(event.target.value)}
+            className="h-9 rounded-control border border-border bg-surface px-3 text-sm text-text-secondary"
+          >
+            {series.visibleVersions.map((version) => (
+              <option key={version.runId} value={version.runId}>
+                {version.isComplete ? "★ " : ""}
+                v{version.version} · {formatDate(version.createdAt)}
+                {!version.isComplete
+                  ? ` (${version.status}, ${version.completedCases}/${version.datasetSize} cases)`
+                  : version.runId === latestResultsRunId
+                    ? " (latest results)"
+                    : ""}
+              </option>
+            ))}
+          </select>
+          <Button variant="outline" size="sm" onClick={() => setCompareOpen(true)}>
+            <GitCompareArrows className="mr-1.5 h-3.5 w-3.5" />
+            Compare runs
+          </Button>
+          <Button variant="outline" size="sm" onClick={handleExport}>
+            <Download className="mr-1.5 h-3.5 w-3.5" />
+            Export
+          </Button>
+        </div>
+      </div>
+
+      <SummaryCards detail={detail} metric={metric} />
+
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+        <SectionCard title="Metric Analysis" className="xl:col-span-2" bodyClassName="flex items-center justify-center py-8">
+          {radarValues ? (
+            <MetricRadarChart
+              axes={FINE_GRAINED_SQL_AXES}
+              values={radarValues}
+              hoveredKey={hoveredMetricKey}
+              onHoverAxis={setHoveredMetricKey}
+            />
+          ) : (
+            <div className="flex flex-col items-center gap-2 py-6 text-center">
+              <p className={cn("font-heading text-5xl font-bold", scoreTextTone(primaryScore ?? 0))}>
+                {primaryScore === null ? "—" : formatPercent(primaryScore)}
+              </p>
+              <p className="text-sm font-medium text-text-secondary">{metricLabel(metric)}</p>
+              <p className="max-w-xs text-xs text-text-tertiary">
+                Fine-grained metric breakdown isn&apos;t available for this run — it predates the
+                sql-fine-grained pack or isn&apos;t a SQL benchmark.
+              </p>
+            </div>
+          )}
+        </SectionCard>
+        <InsightsPanel detail={detail} />
+      </div>
+
+      {!detail.run.isComplete ? (
+        <SectionCard title="Score evolution" description={`Run in progress (${detail.run.status})`}>
+          <ScoreEvolutionChart
+            scores={[...detail.cases].sort((a, b) => a.index - b.index).map((item) => item.score)}
+          />
+        </SectionCard>
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <BreakdownBars title="By difficulty" rows={detail.difficulty} />
+        <BreakdownBars title={`By ${domainLabel(series)}`} rows={detail.domains} />
+      </div>
+
+      <SectionCard
+        title="Test cases"
+        description={`${detail.summary.totalCases} total · click a row for full outputs`}
+        bodyClassName="p-0"
+        action={
+          detail.run.rerunnable ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={selectedCaseIds.size === 0}
+              onClick={() => void handleRerunSelected()}
+            >
+              <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+              Rerun selected{selectedCaseIds.size > 0 ? ` (${selectedCaseIds.size})` : ""}
+            </Button>
+          ) : undefined
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3 sm:px-6">
+          <select
+            value={difficultyFilter}
+            onChange={(event) => setDifficultyFilter(event.target.value)}
+            className="h-9 rounded-control border border-border bg-surface px-2 text-sm"
+          >
+            <option value="all">All difficulties</option>
+            {Array.from(new Set(detail.cases.map((item) => item.difficulty))).map(
+              (difficulty) => (
+                <option key={difficulty} value={difficulty}>{difficulty}</option>
+              ),
+            )}
+          </select>
+          <select
+            value={resultFilter}
+            onChange={(event) =>
+              setResultFilter(event.target.value as "all" | "pass" | "fail")
+            }
+            className="h-9 rounded-control border border-border bg-surface px-2 text-sm"
+          >
+            <option value="all">All results</option>
+            <option value="pass">Passed</option>
+            <option value="fail">Failed</option>
+          </select>
+          <input
+            value={caseSearch}
+            onChange={(event) => setCaseSearch(event.target.value)}
+            placeholder="Search cases…"
+            className="h-9 rounded-control border border-border px-3 text-sm"
+          />
+        </div>
+        <div className="max-h-[640px] overflow-auto">
           <table className="w-full table-fixed text-[13px]">
-            <thead className="text-left text-xs uppercase tracking-wide text-gray-500">
+            <thead className="sticky top-0 z-10 border-b border-border bg-surface text-left text-[10.5px] uppercase tracking-wide text-text-tertiary">
               <tr>
                 <th className="w-8 px-2 py-3">
                   {detail.run.rerunnable ? (
@@ -655,22 +640,22 @@ function BenchmarkDetailView({
                         );
                       }}
                       aria-label="Select all visible cases"
-                      className="h-4 w-4 rounded border-gray-300 accent-[#534AB7]"
+                      className="h-4 w-4 rounded border-border accent-[#1F4B4A]"
                     />
                   ) : null}
                 </th>
                 <th className="w-12 px-2 py-3">#</th>
-                <th className="min-w-[200px] px-3 py-3">Question</th>
-                <th className="w-[200px] px-3 py-3">Predicted SQL</th>
-                <th className="hidden w-[200px] px-3 py-3 xl:table-cell">Ground truth SQL</th>
-                <th className="w-[72px] px-2 py-3">Result</th>
-                <th className="w-16 px-2 py-3">Score</th>
-                <th className="w-[72px] px-2 py-3">Latency</th>
+                <th className="min-w-[220px] px-3 py-3">Question</th>
+                <th className="w-[90px] px-2 py-3">Status</th>
+                <th className="w-[112px] px-2 py-3">Execution Acc.</th>
+                <th className="w-[88px] px-2 py-3">Runtime</th>
+                <th className="w-[112px] px-2 py-3">Difficulty</th>
+                <th className="hidden w-[128px] px-2 py-3 xl:table-cell">Domain</th>
                 <th className="w-10 px-2 py-3" />
               </tr>
             </thead>
             <tbody>
-              {cases.map((item) => {
+              {pagedCases.map((item, rowIndex) => {
                 const executionSample = findExecutionSample(item.metrics);
                 return (
                 <Fragment key={item.id}>
@@ -678,9 +663,13 @@ function BenchmarkDetailView({
                     onClick={() =>
                       setExpandedCase((current) => current === item.id ? null : item.id)
                     }
-                    className="cursor-pointer border-t border-gray-100 transition-colors hover:bg-gray-50"
+                    className={cn(
+                      "cursor-pointer border-l-4 border-t border-border border-l-transparent transition-colors hover:bg-accent-soft/50",
+                      rowIndex % 2 === 1 && "bg-background/60",
+                      expandedCase === item.id && "border-l-accent bg-accent-soft hover:bg-accent-soft",
+                    )}
                   >
-                    <td className="px-2 py-3" onClick={(event) => event.stopPropagation()}>
+                    <td className="px-2 py-4" onClick={(event) => event.stopPropagation()}>
                       {detail.run.rerunnable ? (
                         <input
                           type="checkbox"
@@ -692,78 +681,95 @@ function BenchmarkDetailView({
                             setSelectedCaseIds(next);
                           }}
                           aria-label={`Select case ${item.index}`}
-                          className="h-4 w-4 rounded border-gray-300 accent-[#534AB7]"
+                          className="h-4 w-4 rounded border-border accent-[#1F4B4A]"
                         />
                       ) : null}
                     </td>
-                    <td className="px-2 py-3 font-mono text-gray-400">
+                    <td className="px-2 py-4 font-mono text-text-tertiary">
                       {String(item.index).padStart(3, "0")}
                     </td>
-                    <td className="px-3 py-3 font-medium text-gray-800">
-                      <span className="line-clamp-2">{item.question}</span>
+                    <td className="px-3 py-4 font-medium text-text-primary">
+                      <span className="block truncate" title={item.question}>{item.question}</span>
                     </td>
-                    <td className="truncate px-3 py-3 font-mono text-xs text-gray-700">{item.predictedSql || "No output"}</td>
-                    <td className="hidden truncate px-3 py-3 font-mono text-xs text-gray-700 xl:table-cell">{item.goldenSql || "No ground truth"}</td>
-                    <td className="group relative px-2 py-3">
-                      <span className={cn("rounded-full px-2 py-1 text-xs font-medium", item.passed ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800")}>
-                        {item.passed ? "pass" : "fail"}
+                    <td className="group relative px-2 py-4">
+                      <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold", item.passed ? "bg-success-soft text-success" : "bg-error-soft text-error")}>
+                        {item.passed ? "PASS" : "FAIL"}
                       </span>
                       {executionSample ? <ExecutionResultTooltip execution={executionSample} /> : null}
                     </td>
-                    <td className={cn("px-2 py-3 font-semibold", item.passed ? "text-emerald-700" : "text-rose-700")}>
-                      {item.score.toFixed(2)}
+                    <td className={cn("px-2 py-4 font-semibold", item.passed ? "text-success" : "text-error")}>
+                      {formatPercent(primaryMetricScore(item.metrics, item.score))}
                     </td>
-                    <td className="px-2 py-3 text-gray-500">{formatLatency(item.latencyMs)}</td>
-                    <td className="px-2 py-3 text-gray-400">
+                    <td className="px-2 py-4 text-text-secondary">{formatLatency(item.latencyMs)}</td>
+                    <td className="px-2 py-4 capitalize text-text-secondary">{item.difficulty}</td>
+                    <td className="hidden truncate px-2 py-4 capitalize text-text-secondary xl:table-cell">
+                      {item.domain}
+                    </td>
+                    <td className="px-2 py-4 text-text-tertiary">
                       <ChevronRight className={cn("h-4 w-4 transition-transform", expandedCase === item.id && "rotate-90")} />
                     </td>
                   </tr>
                   {expandedCase === item.id ? (
-                    <tr className="border-t border-gray-100 bg-gray-50/70">
+                    <tr className="border-t border-border bg-accent-soft/40">
                       <td colSpan={9} className="p-5">
-                        <div className="grid gap-5 lg:grid-cols-2">
-                          <div>
-                            <p className="text-xs font-semibold uppercase text-gray-500">Question</p>
-                            <p className="mt-2 whitespace-pre-wrap text-sm text-gray-700">{item.question}</p>
-                            <p className="mt-4 text-xs font-semibold uppercase text-gray-500">Predicted output</p>
-                            <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-xs text-gray-700">{item.predictedSql}</pre>
-                            <p className="mt-4 text-xs font-semibold uppercase text-gray-500">Ground truth output</p>
-                            <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-xs text-gray-700">{item.goldenSql}</pre>
-                          </div>
-                          <div>
-                            <p className="text-xs font-semibold uppercase text-gray-500">Metric evidence</p>
-                            <div className="mt-2 space-y-2">
-                              {item.metrics.map((metric) => (
-                                <div key={metric.name} className="border-b border-gray-200 py-2">
-                                  <div className="flex items-start justify-between gap-4">
-                                    <div>
-                                      <p className="text-xs font-medium capitalize">{metric.name.replaceAll("_", " ")}</p>
-                                      {metric.detail ? <p className="mt-1 text-xs text-gray-500">{metric.detail}</p> : null}
-                                    </div>
-                                    <span className={cn("text-xs font-semibold", metric.passed ? "text-emerald-700" : "text-rose-700")}>{metric.score.toFixed(2)}</span>
-                                  </div>
-                                  {metric.details?.execution ? (
-                                    <div className="mt-2 grid grid-cols-2 gap-3 rounded-md bg-gray-950 p-3 text-xs text-white">
-                                      <ExecutionRowsMiniTable
-                                        label={`Ground truth (${metric.details.execution.goldenRowCount})`}
-                                        rows={metric.details.execution.goldenRows}
-                                        totalCount={metric.details.execution.goldenRowCount}
-                                      />
-                                      <ExecutionRowsMiniTable
-                                        label={`Predicted (${metric.details.execution.predictedRowCount})`}
-                                        rows={metric.details.execution.predictedRows}
-                                        totalCount={metric.details.execution.predictedRowCount}
-                                      />
-                                      {metric.details.execution.recomputed ? (
-                                        <p className="col-span-2 text-amber-300">
-                                          Recomputed after the run — may not reflect the original run&apos;s data.
-                                        </p>
-                                      ) : null}
-                                    </div>
-                                  ) : null}
-                                </div>
-                              ))}
+                        <div className="grid grid-cols-1 gap-6 xl:grid-cols-[65fr_35fr]">
+                          <div className="min-w-0 space-y-4">
+                            <div>
+                              <p className="text-[10.5px] font-semibold uppercase tracking-wide text-text-tertiary">Question</p>
+                              <p className="mt-2 whitespace-pre-wrap text-[13px] text-text-secondary">{item.question}</p>
                             </div>
+                            <div className="space-y-3">
+                              <SqlCodeBlock
+                                label="Predicted SQL"
+                                code={item.predictedSql}
+                                results={
+                                  executionSample
+                                    ? { rows: executionSample.predictedRows, totalCount: executionSample.predictedRowCount }
+                                    : undefined
+                                }
+                              />
+                              <SqlCodeBlock
+                                label="Ground Truth SQL"
+                                code={item.goldenSql}
+                                results={
+                                  executionSample
+                                    ? { rows: executionSample.goldenRows, totalCount: executionSample.goldenRowCount }
+                                    : undefined
+                                }
+                              />
+                            </div>
+                            {executionSample ? (
+                              <div>
+                                <p className="mb-2 text-[10.5px] font-semibold uppercase tracking-wide text-text-tertiary">
+                                  Execution comparison
+                                </p>
+                                <ExecutionComparisonTable execution={executionSample} />
+                              </div>
+                            ) : null}
+                          </div>
+                          <div className="min-w-0 space-y-4">
+                            {(() => {
+                              const caseRadarValues = fineGrainedRadarValues(item.metrics);
+                              if (!caseRadarValues) return null;
+                              return (
+                                <div className="flex justify-center">
+                                  <MetricRadarChart
+                                    axes={FINE_GRAINED_SQL_AXES}
+                                    values={caseRadarValues}
+                                    color={item.passed ? "#1F7A4C" : "#B0402C"}
+                                    hoveredKey={hoveredMetricKey}
+                                    onHoverAxis={setHoveredMetricKey}
+                                    className="h-full w-full max-w-[260px]"
+                                  />
+                                </div>
+                              );
+                            })()}
+                            <MetricScoresTable
+                              metrics={item.metrics}
+                              hoveredMetricKey={hoveredMetricKey}
+                              onHoverMetric={setHoveredMetricKey}
+                            />
+                            <MetadataCard item={item} detail={detail} />
                           </div>
                         </div>
                       </td>
@@ -775,7 +781,7 @@ function BenchmarkDetailView({
               {cases.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-12 text-center">
-                    <p className="text-sm text-gray-500">
+                    <p className="text-sm text-text-secondary">
                       No test cases match the current filters.
                     </p>
                     <button
@@ -785,7 +791,7 @@ function BenchmarkDetailView({
                         setResultFilter("all");
                         setCaseSearch("");
                       }}
-                      className="mt-2 text-sm font-medium text-violet-700"
+                      className="mt-2 text-sm font-medium text-accent"
                     >
                       Clear filters
                     </button>
@@ -795,272 +801,34 @@ function BenchmarkDetailView({
             </tbody>
           </table>
         </div>
-      </section>
-    </div>
-  );
-}
-
-function ScoreByVersionChart({
-  series,
-}: {
-  series: VisibleBenchmarkSeries[];
-}) {
-  const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(series.map((item) => item.id)),
-  );
-  const [comparing, setComparing] = useState(false);
-  const visible = series.filter((item) => selected.has(item.id));
-  const bars = visible.flatMap((item, colorIndex) =>
-    [...item.visibleVersions]
-      .reverse()
-      .map((version, index, versions) => ({
-        series: item,
-        version,
-        color: benchmarkPalette[colorIndex % benchmarkPalette.length]!,
-        delta: index === 0 ? null : version.passRate - versions[index - 1]!.passRate,
-      })),
-  );
-
-  return (
-    <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <div className="flex flex-col gap-4 border-b border-gray-200 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <h2 className="text-base font-semibold text-gray-950">Score by version</h2>
-          <p className="mt-1 text-sm text-gray-500">
-            Overall pass rate per benchmark run
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <details className="relative">
-            <summary className="flex h-9 cursor-pointer list-none items-center gap-2 rounded-md border border-gray-300 px-3 text-sm text-gray-700">
-              Benchmarks
-              <span className="text-xs text-gray-400">{selected.size}/{series.length}</span>
-              <ChevronDown className="h-3.5 w-3.5" />
-            </summary>
-            <div className="absolute right-0 z-30 mt-2 min-w-56 rounded-lg border border-gray-200 bg-white p-2 shadow-xl">
-              {series.map((item, index) => (
-                <label key={item.id} className="flex items-center gap-2 rounded px-2 py-2 text-sm hover:bg-gray-50">
-                  <input
-                    type="checkbox"
-                    checked={selected.has(item.id)}
-                    onChange={() => {
-                      const next = new Set(selected);
-                      if (next.has(item.id)) next.delete(item.id);
-                      else next.add(item.id);
-                      setSelected(next);
-                    }}
-                    className="accent-violet-600"
-                  />
-                  <span
-                    className="h-2.5 w-2.5 rounded-sm"
-                    style={{ backgroundColor: benchmarkPalette[index % benchmarkPalette.length] }}
-                  />
-                  {benchmarkName(item)}
-                </label>
-              ))}
-            </div>
-          </details>
-          <Button variant="outline" size="sm" onClick={() => setComparing(true)}>
-            <GitCompareArrows className="mr-2 h-4 w-4" />
-            Compare two versions
-          </Button>
-        </div>
-      </div>
-      <div className="overflow-x-auto px-5 py-6">
-        <div className="relative min-w-[720px] border-b border-l border-gray-200 pl-12 pt-5">
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 top-5">
-            {[0, 25, 50, 75, 100].map((value) => (
-              <div
-                key={value}
-                className="absolute inset-x-0 border-t border-dashed border-gray-200"
-                style={{ bottom: `${value}%` }}
+        {cases.length > 0 ? (
+          <div className="flex flex-col items-center gap-2 border-t border-border px-4 py-3 sm:flex-row sm:justify-between">
+            <label className="flex items-center gap-2 text-xs text-text-secondary">
+              Rows per page
+              <select
+                value={casePageSize}
+                onChange={(event) =>
+                  setCasePageSize(Number(event.target.value) as (typeof CASE_PAGE_SIZE_OPTIONS)[number])
+                }
+                className="h-8 rounded-control border border-border bg-surface px-2 text-xs text-text-secondary"
               >
-                <span className="absolute -left-11 -top-2 text-[11px] text-gray-400">
-                  {value}%
-                </span>
-              </div>
-            ))}
+                {CASE_PAGE_SIZE_OPTIONS.map((size) => (
+                  <option key={size} value={size}>{size}</option>
+                ))}
+              </select>
+            </label>
+            <Pagination
+              pageIndex={casePage}
+              totalPages={totalCasePages}
+              onPageChange={setCasePage}
+              className="border-t-0 px-0 py-0"
+            />
           </div>
-          <div className="relative flex h-64 items-end justify-around gap-4 px-4">
-            {bars.map(({ series: item, version, color, delta }) => (
-              <div key={version.runId} className="group flex h-full min-w-16 flex-1 flex-col justify-end">
-                <div className="mb-1 h-5 text-center text-xs font-medium">
-                  {delta === null ? null : (
-                    <span className={delta >= 0 ? "text-emerald-600" : "text-rose-600"}>
-                      {delta >= 0 ? "+" : ""}
-                      {(delta * 100).toFixed(1)}%
-                    </span>
-                  )}
-                </div>
-                <div className="relative flex h-[calc(100%-44px)] items-end justify-center">
-                  <div
-                    className="w-10 rounded-t-md transition-opacity group-hover:opacity-80"
-                    style={{
-                      height: `${Math.max(2, version.passRate * 100)}%`,
-                      backgroundColor: color,
-                    }}
-                  />
-                  <div className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 hidden w-56 -translate-x-1/2 rounded-lg bg-gray-950 p-3 text-xs text-white shadow-lg group-hover:block">
-                    <p className="font-semibold">{benchmarkName(item)} · v{version.version}</p>
-                    <p className="mt-1">{formatPercent(version.passRate)} · {formatDate(version.createdAt)}</p>
-                    <p className="mt-1 text-gray-300">{connectorName(item)}</p>
-                  </div>
-                </div>
-                <div className="mt-2 truncate text-center text-xs font-medium text-gray-600">
-                  {benchmarkName(item)} v{version.version}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-      {comparing ? (
-        <div className="fixed inset-0 z-50 flex justify-end bg-gray-950/20">
-          <aside className="h-full w-full max-w-md bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="font-semibold text-gray-950">Compare two versions</h3>
-                <p className="mt-1 text-sm text-gray-500">Choose two benchmark runs for a side-by-side view.</p>
-              </div>
-              <button type="button" onClick={() => setComparing(false)} className="rounded p-2 hover:bg-gray-100">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-6 grid grid-cols-2 gap-3">
-              {bars.slice(-2).map(({ series: item, version }) => (
-                <article key={version.runId} className="rounded-xl border border-gray-200 p-4">
-                  <p className="text-xs font-medium text-gray-500">{benchmarkName(item)} v{version.version}</p>
-                  <p className="mt-3 text-3xl font-semibold text-gray-950">{formatPercent(version.passRate)}</p>
-                  <p className="mt-2 text-xs text-gray-500">{version.totalCases} cases</p>
-                </article>
-              ))}
-            </div>
-          </aside>
-        </div>
-      ) : null}
-    </section>
-  );
-}
+        ) : null}
+      </SectionCard>
 
-function ScoreBreakdown({ series }: { series: VisibleBenchmarkSeries[] }) {
-  const [mode, setMode] = useState<BreakdownMode>("heatmap");
-  const [dimension, setDimension] = useState<BreakdownDimension>("difficulty");
-  const versions = series.flatMap((item) =>
-    item.visibleVersions.map((version) => ({ item, version })),
-  );
-  const rows =
-    dimension === "difficulty"
-      ? [...difficulties]
-      : Array.from(new Set(series.map(domainName)));
-
-  return (
-    <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <div className="flex flex-col gap-4 border-b border-gray-200 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <h2 className="text-base font-semibold text-gray-950">Score breakdown</h2>
-          <p className="mt-1 text-sm text-gray-500">
-            Pass rate by {dimension} across all runs in range
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <select
-            value={dimension}
-            onChange={(event) => setDimension(event.target.value as BreakdownDimension)}
-            className="h-8 rounded-md border border-gray-300 bg-white px-2.5 text-xs font-medium text-gray-700"
-          >
-            <option value="difficulty">By difficulty</option>
-            <option value="domain">By domain</option>
-          </select>
-          {([
-            ["heatmap", Grid3X3, "Heatmap"],
-            ["bar", BarChart3, "Bar"],
-          ] as const).map(([value, Icon, label]) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => setMode(value)}
-              className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium",
-                mode === value
-                  ? "border-gray-900 bg-gray-900 text-white"
-                  : "border-gray-200 text-gray-600",
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-      {mode === "heatmap" ? (
-        <div className="overflow-x-auto p-5">
-          <div
-            className="grid min-w-[720px] gap-2"
-            style={{ gridTemplateColumns: `140px repeat(${versions.length}, minmax(92px, 1fr))` }}
-          >
-            <div />
-            {versions.map(({ item, version }) => (
-              <div key={version.runId} className="truncate px-2 pb-1 text-center text-xs font-medium text-gray-500">
-                {benchmarkName(item)} v{version.version}
-              </div>
-            ))}
-            {rows.flatMap((row) => [
-              <div key={`${row}-label`} className="flex items-center text-sm font-medium text-gray-700">{row}</div>,
-              ...versions.map(({ item, version }) => {
-                const score =
-                  dimension === "difficulty"
-                    ? difficultyScore(version, row)
-                    : domainName(item) === row
-                      ? version.passRate
-                      : 0;
-                return (
-                  <div
-                    key={`${row}-${version.runId}`}
-                    className={cn("rounded-md px-2 py-3 text-center text-xs font-semibold", heatColor(score))}
-                  >
-                    {formatPercent(score)}
-                  </div>
-                );
-              }),
-            ])}
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-5 p-5">
-          {rows.map((row) => (
-            <div key={row}>
-              <p className="mb-2 text-sm font-medium text-gray-700">{row}</p>
-              <div className="flex gap-2">
-                {series.map((item, index) => {
-                  const latest = item.visibleVersions[0]!;
-                  const score =
-                    dimension === "difficulty"
-                      ? difficultyScore(latest, row)
-                      : domainName(item) === row
-                        ? latest.passRate
-                        : 0;
-                  return (
-                    <div key={item.id} className="flex-1">
-                      <div className="h-7 overflow-hidden rounded bg-gray-100">
-                        <div
-                          className="h-full rounded px-2 text-right text-xs font-medium leading-7 text-white"
-                          style={{
-                            width: `${Math.max(4, score * 100)}%`,
-                            backgroundColor: benchmarkPalette[index % benchmarkPalette.length],
-                          }}
-                        >
-                          {formatPercent(score)}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
+      {compareOpen ? <CompareRunsPanel series={series} onClose={() => setCompareOpen(false)} /> : null}
+    </div>
   );
 }
 
@@ -1092,7 +860,11 @@ export function BenchmarkRunsView({
           ),
         ),
       ),
-    ).filter((metric) => !metric.toLowerCase().includes("latency"));
+    ).filter(
+      (metric) =>
+        !metric.toLowerCase().includes("latency") &&
+        !difficultyMetricKeys.has(metric),
+    );
     return ["pass_rate", "avg_score", ...stored];
   }, [series]);
   const [selectedMetric, setSelectedMetric] = useState(() => {
@@ -1129,7 +901,7 @@ export function BenchmarkRunsView({
       if (
         difficultyFilter.size &&
         !Array.from(difficultyFilter).some(
-          (difficulty) => difficultyScore(latest, difficulty) > 0,
+          (difficulty) => (difficultyScore(latest, difficulty) ?? 0) > 0,
         )
       ) return false;
       return true;
@@ -1165,7 +937,12 @@ export function BenchmarkRunsView({
 
   async function openDetail(
     item: VisibleBenchmarkSeries,
-    runId = latestResultVersion(item)?.runId ?? item.visibleVersions[0]?.runId,
+    // The absolute latest version, full stop — not latestResultVersion()
+    // (skips any version with zero results yet). That meant a brand-new run
+    // that hadn't scored its first case fell through to an older, already-
+    // finished run instead, making it impossible to click into and watch the
+    // one actually in progress.
+    runId = item.visibleVersions[0]?.runId,
   ) {
     if (!runId) return;
     setSelectedSeries(item);
@@ -1194,15 +971,15 @@ export function BenchmarkRunsView({
   if (selectedSeries) {
     if (detailLoading) {
       return (
-        <section className="flex min-h-72 items-center justify-center rounded-xl border border-gray-200 bg-white text-sm text-gray-500 shadow-sm">
+        <section className="flex min-h-72 items-center justify-center rounded-card border border-border bg-surface text-sm text-text-secondary">
           Loading benchmark metrics and cases…
         </section>
       );
     }
     if (detailError || !detail) {
       return (
-        <section className="rounded-xl border border-gray-200 bg-white p-8 text-center shadow-sm">
-          <p className="text-sm text-gray-600">
+        <section className="rounded-card border border-border bg-surface p-8 text-center">
+          <p className="text-sm text-text-secondary">
             {detailError ?? "Benchmark details are unavailable."}
           </p>
           <Button
@@ -1240,30 +1017,38 @@ export function BenchmarkRunsView({
       new Date(left.visibleVersions[0]?.createdAt ?? 0).getTime(),
   );
   const lastRun = landingSeries[0]?.visibleVersions[0]?.createdAt;
+  const totalVersions = filtered.reduce((sum, item) => sum + item.visibleVersions.length, 0);
+  const clearFilters = () => {
+    setBenchmarkFilter(new Set());
+    setDifficultyFilter(new Set());
+    setDomainFilter(new Set());
+    setConnectorFilter(new Set());
+    setMinimumScore(0);
+  };
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-4 border-b border-gray-200 pb-5 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-gray-950">
+          <h2 className="font-heading text-lg font-semibold text-text-primary">
             Benchmark overview
           </h2>
-          <p className="mt-1 text-sm text-gray-500">
+          <p className="mt-1 text-sm text-text-secondary">
             {series.length} benchmarks
             {lastRun ? ` · last run ${relativeTime(lastRun)}` : ""}
           </p>
-          <p className="mt-2 max-w-2xl text-sm text-gray-600">
+          <p className="mt-2 max-w-2xl text-sm text-text-secondary">
             Review the latest result for each benchmark, then open one to
             inspect its versions, stored metrics, breakdowns, and test cases.
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
-          <label className="text-xs font-medium text-gray-600">
+          <label className="text-xs font-medium text-text-secondary">
             Score metric
             <select
               value={selectedMetric}
               onChange={(event) => setSelectedMetric(event.target.value)}
-              className="mt-1 block h-9 min-w-48 rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-800"
+              className="mt-1 block h-9 min-w-48 rounded-control border border-border bg-surface px-3 text-sm text-text-primary"
             >
               {metricOptions.map((metric) => (
                 <option key={metric} value={metric}>
@@ -1287,184 +1072,25 @@ export function BenchmarkRunsView({
         </div>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[960px] text-sm">
-          <thead>
-            <tr className="border-b border-gray-200 text-left text-[11px] uppercase tracking-wide text-gray-500">
-              <th className="px-3 py-3 font-medium">Benchmark</th>
-              <th className="px-3 py-3 font-medium">Score</th>
-              <th className="px-3 py-3 font-medium">Vs previous</th>
-              <th className="px-3 py-3 font-medium">Available metrics</th>
-              <th className="px-3 py-3 font-medium">Last run</th>
-              <th className="px-3 py-3 font-medium">Versions</th>
-              <th className="px-3 py-3 font-medium" />
-            </tr>
-          </thead>
-          <tbody>
-            {landingSeries.map((item) => {
-              const latest = item.visibleVersions[0]!;
-              const resultVersions = item.visibleVersions.filter(versionHasResults);
-              const scoredVersion = resultVersions[0] ?? null;
-              const previous = resultVersions[1];
-              const latestScore = scoredVersion
-                ? versionMetricScore(scoredVersion, selectedMetric)
-                : null;
-              const previousScore = previous
-                ? versionMetricScore(previous, selectedMetric)
-                : null;
-              const delta =
-                latestScore !== null && previousScore !== null
-                  ? latestScore - previousScore
-                  : null;
-              const availableMetrics = Array.from(
-                new Set(
-                  item.visibleVersions.flatMap((version) =>
-                    Object.keys(version.metricScores),
-                  ),
-                ),
-              )
-                .filter((metric) => !metric.toLowerCase().includes("latency"))
-                .slice(0, 4);
-              const hasCompletedRun =
-                scoredVersion !== null && latestScore !== null;
-              const latestIsRunning = !versionHasResults(latest);
-
-              return (
-                <tr
-                  key={item.id}
-                  className="border-b border-gray-200 transition-colors hover:bg-gray-50/70"
-                >
-                  <td className="px-3 py-4">
-                    <p className="font-normal text-gray-950">
-                      {benchmarkName(item)}
-                    </p>
-                    <p className="mt-1 text-xs text-gray-500">
-                      {hasCompletedRun
-                        ? `${scoredVersion!.totalCases.toLocaleString()} cases · ${benchmarkType(item)}`
-                        : `No runs yet · ${benchmarkType(item)}`}
-                      {latestIsRunning ? ` · v${latest.version} ${latest.status}` : ""}
-                    </p>
-                  </td>
-                  <td
-                    className={cn(
-                      "px-3 py-4 text-base font-semibold",
-                      hasCompletedRun && latestScore !== null
-                        ? scoreTextTone(latestScore)
-                        : "text-gray-400",
-                    )}
-                  >
-                    {hasCompletedRun && latestScore !== null
-                      ? formatPercent(latestScore)
-                      : "—"}
-                  </td>
-                  <td
-                    className={cn(
-                      "px-3 py-4 text-xs font-medium",
-                      delta === null
-                        ? "text-gray-400"
-                        : delta >= 0
-                          ? "text-emerald-600"
-                          : "text-rose-600",
-                    )}
-                  >
-                    {delta === null
-                      ? "—"
-                      : `${delta >= 0 ? "↑ +" : "↓ "}${(delta * 100).toFixed(1)}%`}
-                  </td>
-                  <td className="max-w-[360px] px-3 py-4">
-                    {availableMetrics.length ? (
-                      <div className="flex max-h-7 flex-wrap gap-1.5 overflow-hidden">
-                        {availableMetrics.map((metricName) => (
-                          <Badge
-                            key={metricName}
-                            className="bg-gray-100 text-gray-700"
-                          >
-                            {metricLabel(metricName)}
-                          </Badge>
-                        ))}
-                      </div>
-                    ) : (
-                      <span className="text-gray-400">— &nbsp; No runs yet</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-4 text-gray-600">
-                    {relativeTime(latest.createdAt)}
-                  </td>
-                  <td className="px-3 py-4">
-                    <Badge
-                      className={cn(
-                        "ring-1",
-                        latestIsRunning
-                          ? "bg-amber-50 text-amber-700 ring-amber-200"
-                          : "bg-white text-gray-700 ring-gray-200",
-                      )}
-                    >
-                      v{item.latestVersion}
-                      {latestIsRunning ? ` · ${latest.status}` : ""}
-                    </Badge>
-                  </td>
-                  <td className="px-3 py-4 text-right">
-                    {hasCompletedRun ? (
-                      <button
-                        type="button"
-                        onClick={() => void openDetail(item)}
-                        className="font-medium text-violet-700 hover:text-violet-900"
-                      >
-                        View →
-                      </button>
-                    ) : (
-                      <Link
-                        href={`/dashboard/pipelines?projectId=${encodeURIComponent(projectId)}`}
-                        className="font-medium text-violet-700 hover:text-violet-900"
-                      >
-                        Run benchmark
-                      </Link>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-
-  /*
-   * The richer charts and grouped run table intentionally remain implemented
-   * above as detail-page building blocks, but the benchmark entry point stays
-   * focused on this general overview.
-   */
-  const totalVersions = filtered.reduce((sum, item) => sum + item.visibleVersions.length, 0);
-  const clearFilters = () => {
-    setBenchmarkFilter(new Set());
-    setDifficultyFilter(new Set());
-    setDomainFilter(new Set());
-    setConnectorFilter(new Set());
-    setMinimumScore(0);
-  };
-
-  return (
-    <div className="space-y-5">
-      <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
+      <section className="rounded-card border border-border bg-surface">
         <button
           type="button"
           onClick={() => setFiltersOpen((value) => !value)}
           className="flex w-full items-center justify-between px-5 py-4 text-left"
         >
-          <span className="inline-flex items-center gap-2 text-sm font-semibold text-gray-900">
+          <span className="inline-flex items-center gap-2 text-sm font-semibold text-text-primary">
             <Filter className="h-4 w-4" />
             Select filters
           </span>
-          <ChevronDown className={cn("h-4 w-4 text-gray-500 transition-transform", filtersOpen && "rotate-180")} />
+          <ChevronDown className={cn("h-4 w-4 text-text-tertiary transition-transform", filtersOpen && "rotate-180")} />
         </button>
         {filtersOpen ? (
-          <div className="flex flex-wrap items-end gap-3 border-t border-gray-200 px-5 py-4">
+          <div className="flex flex-wrap items-end gap-3 border-t border-border px-5 py-4">
             <MultiSelectFilter label="Benchmark name" values={names} selected={benchmarkFilter} onChange={setBenchmarkFilter} />
             <MultiSelectFilter label="Difficulty" values={[...difficulties]} selected={difficultyFilter} onChange={setDifficultyFilter} />
             <MultiSelectFilter label="Domain" values={domains} selected={domainFilter} onChange={setDomainFilter} />
             <MultiSelectFilter label="Connector" values={connectors} selected={connectorFilter} onChange={setConnectorFilter} />
-            <label className="min-w-52 text-xs font-medium text-gray-600">
+            <label className="min-w-52 text-xs font-medium text-text-secondary">
               Score range: {minimumScore}–100%
               <input
                 type="range"
@@ -1472,11 +1098,11 @@ export function BenchmarkRunsView({
                 max="100"
                 value={minimumScore}
                 onChange={(event) => setMinimumScore(Number(event.target.value))}
-                className="mt-2 block w-full accent-violet-600"
+                className="mt-2 block w-full accent-[#1F4B4A]"
               />
             </label>
             {hasFilters ? (
-              <button type="button" onClick={clearFilters} className="h-9 text-sm font-medium text-violet-700 hover:text-violet-900">
+              <button type="button" onClick={clearFilters} className="h-9 text-sm font-medium text-accent hover:opacity-80">
                 Clear filters
               </button>
             ) : null}
@@ -1484,23 +1110,20 @@ export function BenchmarkRunsView({
         ) : null}
       </section>
 
-      <ScoreByVersionChart series={filtered} />
-      <ScoreBreakdown series={filtered} />
-
-      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-gray-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+      <section className="overflow-hidden rounded-card border border-border bg-surface">
+        <div className="flex flex-col gap-3 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-base font-semibold text-gray-950">Benchmark runs</h2>
-            <p className="mt-1 text-sm text-gray-500">
+            <h2 className="font-heading text-[13px] font-semibold text-text-primary">Benchmark runs</h2>
+            <p className="mt-1 text-sm text-text-secondary">
               {filtered.length} grouped benchmarks · {totalVersions} total versions
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <SlidersHorizontal className="h-4 w-4 text-gray-400" />
+            <SlidersHorizontal className="h-4 w-4 text-text-tertiary" />
             <select
               value={sortKey}
               onChange={(event) => setSortKey(event.target.value as SortKey)}
-              className="h-8 rounded-md border border-gray-300 bg-white px-2 text-xs text-gray-700"
+              className="h-8 rounded-control border border-border bg-surface px-2 text-xs text-text-secondary"
             >
               <option value="date">Last run</option>
               <option value="name">Benchmark</option>
@@ -1510,7 +1133,7 @@ export function BenchmarkRunsView({
             <button
               type="button"
               onClick={() => setSortAscending((value) => !value)}
-              className="h-8 rounded-md border border-gray-300 px-2 text-xs text-gray-700"
+              className="h-8 rounded-control border border-border px-2 text-xs text-text-secondary"
             >
               {sortAscending ? "Ascending" : "Descending"}
             </button>
@@ -1518,14 +1141,11 @@ export function BenchmarkRunsView({
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1120px] text-sm">
-            <thead className="border-b border-gray-200 bg-gray-50/70 text-left text-xs uppercase tracking-wide text-gray-500">
+            <thead className="border-b border-border bg-background/70 text-left text-[10.5px] uppercase tracking-wide text-text-tertiary">
               <tr>
                 <th className="w-10 px-4 py-3" />
                 <th className="px-4 py-3">Version</th>
                 <th className="px-4 py-3">Score</th>
-                <th className="px-4 py-3">Simple</th>
-                <th className="px-4 py-3">Medium</th>
-                <th className="px-4 py-3">Hard</th>
                 <th className="px-4 py-3">Connector</th>
                 <th className="px-4 py-3">Latency</th>
                 <th className="px-4 py-3">Cases</th>
@@ -1535,13 +1155,16 @@ export function BenchmarkRunsView({
             </thead>
             <tbody>
               {filtered.map((item) => {
-                const latest = item.visibleVersions[0]!;
-                const previous = item.visibleVersions[1];
-                const delta = previous ? latest.passRate - previous.passRate : null;
+                const completeVersions = item.visibleVersions.filter(versionIsComplete);
+                // The Score column reflects the latest version that actually
+                // finished scoring its dataset, not just the latest attempt —
+                // an in-progress or killed run's partial pass rate isn't a
+                // real score to compare against.
+                const scoredVersion = completeVersions[0] ?? null;
                 const isExpanded = expanded.has(item.id);
                 return (
                   <Fragment key={item.id}>
-                    <tr className="border-b border-gray-200 bg-gray-50 font-medium">
+                    <tr className="border-b border-border bg-background/60 font-medium">
                       <td className="px-4 py-4">
                         <button
                           type="button"
@@ -1551,7 +1174,7 @@ export function BenchmarkRunsView({
                             else next.add(item.id);
                             setExpanded(next);
                           }}
-                          className="rounded p-1 hover:bg-gray-200"
+                          className="rounded p-1 hover:bg-accent-soft"
                         >
                           {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                         </button>
@@ -1560,18 +1183,15 @@ export function BenchmarkRunsView({
                         <button
                           type="button"
                           onClick={() => void openDetail(item)}
-                          className="text-left text-gray-950 hover:text-violet-700"
+                          className="text-left text-text-primary hover:text-accent"
                         >
                           {benchmarkName(item)}
                         </button>
-                        <Badge className="ml-2 bg-violet-100 text-violet-700">Benchmark</Badge>
+                        <Badge variant="sample" className="ml-2">Benchmark</Badge>
                       </td>
-                      <td className="px-4 py-4 text-gray-950">{formatPercent(latest.passRate)}</td>
-                      <td className={cn("px-4 py-4", delta === null ? "text-gray-400" : delta >= 0 ? "text-emerald-600" : "text-rose-600")}>
-                        {delta === null ? "—" : `${delta >= 0 ? "+" : ""}${(delta * 100).toFixed(1)}%`}
+                      <td className="px-4 py-4 text-text-primary">
+                        {scoredVersion ? formatPercent(scoredVersion.passRate) : "—"}
                       </td>
-                      <td className="px-4 py-4 text-gray-600">{item.visibleVersions.length} versions</td>
-                      <td className="px-4 py-4 text-gray-500">{relativeTime(latest.createdAt)}</td>
                       <td colSpan={4} />
                       <td className="px-4 py-4">
                         <Button asChild variant="outline" size="sm">
@@ -1584,36 +1204,35 @@ export function BenchmarkRunsView({
                     </tr>
                     {isExpanded
                       ? item.visibleVersions.map((version) => (
-                          <tr key={version.runId} className="border-b border-gray-100 text-[13px] font-normal hover:bg-gray-50/70">
+                          <tr key={version.runId} className="border-b border-border text-[13px] font-normal hover:bg-accent-soft/40">
                             <td />
                             <td className="py-3 pl-10 pr-4">
-                              <span className="rounded-full bg-gray-100 px-2 py-1 font-medium text-gray-700">v{version.version}</span>
+                              <span className="rounded-full bg-border/50 px-2 py-1 font-medium text-text-secondary">v{version.version}</span>
                             </td>
-                            <td className="px-4 py-3 font-medium text-gray-900">{formatPercent(version.passRate)}</td>
-                            {difficulties.slice(0, 3).map((difficulty) => {
-                              const score = difficultyScore(version, difficulty);
-                              return (
-                                <td key={difficulty} className="px-4 py-3">
-                                  <span className={cn("rounded-full px-2 py-1 text-xs font-medium", scoreTone(score))}>
-                                    {formatPercent(score)}
-                                  </span>
-                                </td>
-                              );
-                            })}
-                            <td className="px-4 py-3 text-gray-600">{connectorName(item)}</td>
-                            <td className="px-4 py-3 text-gray-600">
-                              {version.avgLatencyMs === null ? "—" : `${Math.round(version.avgLatencyMs)} ms`}
+                            <td className="px-4 py-3 font-medium text-text-primary">{formatPercent(version.passRate)}</td>
+                            <td className="px-4 py-3 text-text-secondary">{connectorName(item)}</td>
+                            <td className="px-4 py-3 text-text-secondary">
+                              {formatLatency(version.avgLatencyMs)}
                             </td>
-                            <td className="px-4 py-3 text-gray-600">{version.totalCases}</td>
-                            <td className="px-4 py-3 text-gray-500">{formatDate(version.createdAt)}</td>
+                            <td className="px-4 py-3 text-text-secondary">{version.totalCases}</td>
+                            <td className="px-4 py-3 text-text-secondary">{formatDate(version.createdAt)}</td>
                             <td className="px-4 py-3">
                               <details className="relative">
-                                <summary className="inline-flex cursor-pointer list-none rounded p-1.5 hover:bg-gray-100">
+                                <summary className="inline-flex cursor-pointer list-none rounded p-1.5 hover:bg-accent-soft">
                                   <MoreHorizontal className="h-4 w-4" />
                                 </summary>
-                                <div className="absolute right-0 z-20 mt-1 w-40 rounded-lg border border-gray-200 bg-white p-1 shadow-xl">
+                                <div className="absolute right-0 z-20 mt-1 w-40 rounded-card border border-border bg-surface p-1 shadow-xl">
                                   {["View details", "Compare with…", "Export CSV", "Delete"].map((action) => (
-                                    <button key={action} type="button" className={cn("block w-full rounded px-3 py-2 text-left text-xs hover:bg-gray-50", action === "Delete" && "text-rose-600")}>
+                                    <button
+                                      key={action}
+                                      type="button"
+                                      onClick={
+                                        action === "View details"
+                                          ? () => void openDetail(item, version.runId)
+                                          : undefined
+                                      }
+                                      className={cn("block w-full rounded px-3 py-2 text-left text-xs hover:bg-accent-soft", action === "Delete" && "text-error")}
+                                    >
                                       {action}
                                     </button>
                                   ))}
@@ -1628,11 +1247,11 @@ export function BenchmarkRunsView({
               })}
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="h-44 text-center text-sm text-gray-500">
+                  <td colSpan={8} className="h-44 text-center text-sm text-text-secondary">
                     {hasFilters ? (
                       <>
                         No runs match your filters.{" "}
-                        <button type="button" onClick={clearFilters} className="font-medium text-violet-700">
+                        <button type="button" onClick={clearFilters} className="font-medium text-accent">
                           Clear filters →
                         </button>
                       </>

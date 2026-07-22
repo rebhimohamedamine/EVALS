@@ -56,7 +56,7 @@ export function Pagination({
   return (
     <nav
       className={cn(
-        "flex items-center justify-center gap-2 border-t border-gray-200 px-4 py-3",
+        "flex items-center justify-center gap-2 border-t border-border px-4 py-3",
         className,
       )}
       aria-label="Pagination"
@@ -65,7 +65,7 @@ export function Pagination({
         type="button"
         onClick={() => onPageChange(Math.max(0, pageIndex - 1))}
         disabled={pageIndex === 0}
-        className="inline-flex h-10 items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 transition hover:border-gray-400 hover:bg-gray-200 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400"
+        className="inline-flex h-10 items-center gap-2 rounded-control border border-border bg-surface px-4 text-sm font-medium text-text-primary transition hover:border-text-tertiary hover:bg-accent-soft disabled:cursor-not-allowed disabled:bg-transparent disabled:text-text-tertiary"
       >
         <ChevronLeft className="h-4 w-4" />
         Previous
@@ -80,10 +80,10 @@ export function Pagination({
               onClick={() => onPageChange(item - 1)}
               aria-current={item === pageIndex + 1 ? "page" : undefined}
               className={cn(
-                "flex h-10 min-w-10 items-center justify-center rounded-lg px-3 text-sm font-medium transition",
+                "flex h-10 min-w-10 items-center justify-center rounded-control px-3 text-sm font-medium transition",
                 item === pageIndex + 1
-                  ? "bg-[#534AB7] text-white"
-                  : "text-gray-900 hover:bg-gray-200",
+                  ? "bg-accent text-white"
+                  : "text-text-primary hover:bg-accent-soft",
               )}
             >
               {item}
@@ -91,7 +91,7 @@ export function Pagination({
           ) : (
             <span
               key={item}
-              className="flex h-10 min-w-8 items-center justify-center text-sm text-gray-400"
+              className="flex h-10 min-w-8 items-center justify-center text-sm text-text-tertiary"
               aria-hidden="true"
             >
               …
@@ -106,7 +106,7 @@ export function Pagination({
           onPageChange(Math.min(safeTotalPages - 1, pageIndex + 1))
         }
         disabled={pageIndex >= safeTotalPages - 1}
-        className="inline-flex h-10 items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 transition hover:border-gray-400 hover:bg-gray-200 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400"
+        className="inline-flex h-10 items-center gap-2 rounded-control border border-border bg-surface px-4 text-sm font-medium text-text-primary transition hover:border-text-tertiary hover:bg-accent-soft disabled:cursor-not-allowed disabled:bg-transparent disabled:text-text-tertiary"
       >
         Next
         <ChevronRight className="h-4 w-4" />
