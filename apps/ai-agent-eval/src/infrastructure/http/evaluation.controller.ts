@@ -41,6 +41,7 @@ import {
   PASS_THRESHOLD,
   newEvaluationResultId,
 } from "../../domain/evaluation";
+import { computeRunCompleteness } from "../../domain/run-completeness";
 import type { CreateDatasetFromTracesUseCase } from "../../application/use-cases/create-dataset-from-traces.use-case";
 import type { EvaluateTracesDirectlyUseCase } from "../../application/use-cases/evaluate-traces-directly.use-case";
 import type { ExecuteEvaluationInlineUseCase } from "../../application/use-cases/execute-evaluation-inline.use-case";
@@ -141,6 +142,11 @@ const sqlMetricSchema = z.enum([
   "sql_normalized_match",
   "sql_syntax_valid",
   "sql_columns_match",
+  "table_retrieval_f1",
+  "column_mapping_f1",
+  "join_key_f1",
+  "domain_knowledge_f1",
+  "query_decomposition_score",
 ]);
 const chartMetricSchema = z.enum([
   "chart_svg_valid",
@@ -701,6 +707,9 @@ type TestRunVersion = {
   avgScore: number;
   metricScores: Record<string, number>;
   avgLatencyMs: number | null;
+  isComplete: boolean;
+  completedCases: number;
+  datasetSize: number;
 };
 
 type TestRunSeries = {
@@ -797,8 +806,40 @@ function inferSqlDifficulty(sql: string): string {
   return "Simple";
 }
 
+// Mirrors the per-case goldenSql/difficulty derivation in
+// GET /benchmarks/runs/:runId/detail, so a run's difficulty breakdown looks
+// the same whether it's read from the list summary or the detail page.
+function extractCaseGoldenSql(metadata: Record<string, unknown>): string {
+  return String(
+    metadata["spiderGoldenSql"] ??
+      metadata["birdGoldenSql"] ??
+      metadata["birdGroundTruthSql"] ??
+      metadata["wikiSqlGoldenSql"] ??
+      metadata["spider2LiteGoldenSql"] ??
+      "",
+  );
+}
+
+function extractCaseDifficulty(metadata: Record<string, unknown>): string {
+  if (typeof metadata["benchmarkDifficulty"] === "string") {
+    return metadata["benchmarkDifficulty"];
+  }
+  if (typeof metadata["difficulty"] === "string") {
+    return metadata["difficulty"];
+  }
+  return inferSqlDifficulty(extractCaseGoldenSql(metadata));
+}
+
+// Case latency is recorded as metadata.durationMs (set by the run executor),
+// not as a "latency_ms" entry in the metrics array — no benchmark run has
+// ever produced one of those.
+function extractCaseDurationMs(metadata: Record<string, unknown>): number | null {
+  return typeof metadata["durationMs"] === "number" ? metadata["durationMs"] : null;
+}
+
 type TestRunResultRow = {
   runId: string;
+  exampleId: string;
   metrics: Array<{
     metric: string;
     category: string;
@@ -807,6 +848,13 @@ type TestRunResultRow = {
     value?: number | string | boolean;
     unit?: string;
   }>;
+  metadata?: Record<string, unknown>;
+  // Populated directly from eval_results.duration_ms (a plain column, cheap
+  // to select) by the project-wide /test-runs listing query below, which
+  // deliberately avoids pulling the full metadata JSONB. Falls back to
+  // metadata.durationMs (via extractCaseDurationMs) for callers that already
+  // have full rows in hand, e.g. the JSON-file storage backend.
+  durationMs?: number | null;
 };
 
 type TestRunResultSummary = {
@@ -817,6 +865,11 @@ type TestRunResultSummary = {
   avgScore: number;
   metricScores: Record<string, number>;
   avgLatencyMs: number | null;
+  // Distinct example ids this run actually scored — the number of *rows* can
+  // over- or under-count real coverage (a rerun case produces a second row
+  // for the same example). Used to check completeness against the dataset's
+  // real size, since a killed run's status never moves off "running".
+  completedExampleIds: string[];
 };
 
 function primaryCaseMetric(row: TestRunResultRow) {
@@ -844,14 +897,6 @@ function summarizeTestRunResults(
     const latencyValues: number[] = [];
     const caseScores = runRows.map((row) => {
       for (const metric of row.metrics) {
-        if (
-          metric.metric === "latency_ms" &&
-          metric.unit === "ms" &&
-          typeof metric.value === "number" &&
-          Number.isFinite(metric.value)
-        ) {
-          latencyValues.push(metric.value);
-        }
         for (const key of new Set([metric.category, metric.metric])) {
           const current = metricStats.get(key) ?? { score: 0, count: 0 };
           current.score += metric.score;
@@ -864,16 +909,41 @@ function summarizeTestRunResults(
             row.metrics.length
         : 0;
     });
-    const passedCases = runRows.filter((row) => {
+    const difficultyStats = new Map<string, { passed: number; count: number }>();
+    let passedCases = 0;
+    for (const row of runRows) {
       const primary = primaryCaseMetric(row);
-      return primary
+      const passed = primary
         ? primary.passed
-        : row.metrics.length > 0 && row.metrics.every((metric) => metric.passed);
-    }).length;
+        : row.metrics.length > 0 &&
+          row.metrics.reduce((sum, metric) => sum + metric.score, 0) /
+            row.metrics.length >=
+            PASS_THRESHOLD;
+      if (passed) passedCases += 1;
+
+      const metadata = row.metadata ?? {};
+      const durationMs = row.durationMs ?? extractCaseDurationMs(metadata);
+      if (durationMs !== null) latencyValues.push(durationMs);
+
+      const difficulty = extractCaseDifficulty(metadata);
+      const bucket = difficultyStats.get(difficulty) ?? { passed: 0, count: 0 };
+      bucket.count += 1;
+      if (passed) bucket.passed += 1;
+      difficultyStats.set(difficulty, bucket);
+    }
     const metricScores = Object.fromEntries(
       Array.from(metricStats.entries()).map(([key, value]) => [
         key,
         value.count > 0 ? value.score / value.count : 0,
+      ]),
+    );
+    // Difficulty pass rates are folded into metricScores under normalized
+    // labels ("extra_hard", …) — the frontend's difficultyScore() already
+    // looks them up there, it just never had real data to find before.
+    const difficultyScores = Object.fromEntries(
+      Array.from(difficultyStats.entries()).map(([label, value]) => [
+        label.toLowerCase().replaceAll(" ", "_"),
+        value.count > 0 ? value.passed / value.count : 0,
       ]),
     );
     summaries.set(runId, {
@@ -886,12 +956,13 @@ function summarizeTestRunResults(
           ? caseScores.reduce((sum, score) => sum + score, 0) /
             caseScores.length
           : 0,
-      metricScores,
+      metricScores: { ...metricScores, ...difficultyScores },
       avgLatencyMs:
         latencyValues.length > 0
           ? latencyValues.reduce((sum, value) => sum + value, 0) /
             latencyValues.length
           : null,
+      completedExampleIds: [...new Set(runRows.map((row) => row.exampleId))],
     });
   }
   return summaries;
@@ -2129,6 +2200,124 @@ export function createEvaluationRoutes(
     }
   });
 
+  // Per-case detail for a multi-turn run — ConversationEvalResult already embeds
+  // each turn's userMessage/agentResponse/goldenResponse/turnMetrics plus
+  // conversation-level metrics, so this is mostly a pass-through with a summary.
+  conversations.get("/runs/:runId/detail", async (c) => {
+    if (!hasConversationEvalUseCases(useCases)) {
+      return c.json(conversationEvalUnavailable(), 501);
+    }
+    const runId = c.req.param("runId") as ConversationEvalRunId;
+    try {
+      const run = await getAuthorizedConversationRun(c, runId);
+      const { dataset, examples } = await getAuthorizedConversationDataset(
+        c,
+        run.datasetId,
+      );
+      const results = await useCases.listConversationEvalResults.execute(runId);
+      const completeness = computeRunCompleteness(
+        examples.map((example) => example.id),
+        results.map((result) => result.exampleId),
+      );
+
+      const toCaseMetric = (metric: {
+        metric: string;
+        category?: string;
+        score: number;
+        passed: boolean;
+        detail?: string;
+      }) => ({
+        name: metric.metric,
+        category: metric.category ?? "",
+        score: metric.score,
+        passed: metric.passed,
+        detail: metric.detail ?? null,
+        details: null,
+      });
+
+      const cases = results.map((result, index) => ({
+        id: result.id,
+        exampleId: result.exampleId,
+        index: index + 1,
+        turns: result.turns.map((turn) => ({
+          turnIndex: turn.turnIndex,
+          userMessage: turn.userMessage,
+          agentResponse: turn.agentResponse,
+          goldenResponse: turn.goldenResponse,
+          turnMetrics: turn.turnMetrics.map(toCaseMetric),
+          turnScore: turn.turnScore,
+          durationMs: turn.durationMs,
+          error: turn.error ?? null,
+        })),
+        conversationMetrics: result.conversationMetrics.map(toCaseMetric),
+        overallScore: result.overallScore,
+        passed: result.passed,
+      }));
+
+      const metricBuckets = new Map<
+        string,
+        { category: string; total: number; passed: number; count: number }
+      >();
+      for (const item of cases) {
+        for (const metric of item.conversationMetrics) {
+          const bucket = metricBuckets.get(metric.name) ?? {
+            category: metric.category,
+            total: 0,
+            passed: 0,
+            count: 0,
+          };
+          bucket.total += metric.score;
+          bucket.passed += metric.passed ? 1 : 0;
+          bucket.count += 1;
+          metricBuckets.set(metric.name, bucket);
+        }
+      }
+
+      const passed = cases.filter((item) => item.passed).length;
+
+      return c.json({
+        run: {
+          id: run.id,
+          datasetId: run.datasetId,
+          datasetName: dataset.name,
+          agentVersion: run.agentVersion,
+          status: run.status,
+          createdAt: run.createdAt.toISOString(),
+          completedAt: run.completedAt?.toISOString() ?? null,
+          isComplete: completeness.isComplete,
+          completedCases: completeness.completedCases,
+          datasetSize: completeness.totalCases,
+        },
+        summary: {
+          totalCases: cases.length,
+          passedCases: passed,
+          failedCases: cases.length - passed,
+          passRate: cases.length > 0 ? passed / cases.length : 0,
+          avgScore:
+            cases.length > 0
+              ? cases.reduce((sum, item) => sum + item.overallScore, 0) / cases.length
+              : 0,
+        },
+        metrics: Array.from(metricBuckets.entries())
+          .map(([name, bucket]) => ({
+            name,
+            category: bucket.category,
+            avgScore: bucket.count > 0 ? bucket.total / bucket.count : 0,
+            passRate: bucket.count > 0 ? bucket.passed / bucket.count : 0,
+            count: bucket.count,
+          }))
+          .sort((left, right) => right.avgScore - left.avgScore),
+        cases,
+      });
+    } catch (err) {
+      if (err instanceof ConversationEvalRunNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
+
   app.route("/conversations", conversations);
 
   // ── From-traces dataset ───────────────────────────────────────────────────
@@ -2371,14 +2560,15 @@ export function createEvaluationRoutes(
     const warnings: string[] = [];
 
     try {
-      const [
-        datasets,
-        runs,
-        resultSummaryByRunId,
-        benchmarkMetaByRunId,
-      ] = await Promise.all([
+      const [datasets, runs] = await Promise.all([
         useCases.listDatasets.execute(projectId),
         useCases.listEvaluationRuns.execute(),
+      ]);
+      const projectDatasetIds = new Set<string>(
+        datasets.map((dataset) => dataset.id),
+      );
+
+      const [resultSummaryByRunId, benchmarkMetaByRunId] = await Promise.all([
         (async () => {
           if (!sql) {
             const rows = await readCollection<TestRunResultRow>(
@@ -2386,10 +2576,28 @@ export function createEvaluationRoutes(
             );
             return summarizeTestRunResults(rows);
           }
+          // Deliberately NOT selecting er.metadata here: it's an unbounded
+          // JSONB blob (avg ~38KB, some rows up to 19MB, across this one
+          // project's benchmark results) and this query spans every run in
+          // the project. Pulling it per-row for project-wide listing turned
+          // a ~160ms query into 25-35s regardless of how narrowly the JSON
+          // keys were projected (jsonb key extraction still has to detoast
+          // the whole value) — see the fine-grained SQL metrics rollout.
+          // duration_ms is a plain column (see migrations/*_eval_results_duration_ms.sql),
+          // not part of metadata, so it's cheap to select here and gives the
+          // list view real per-run avg latency instead of always-null.
+          // Per-run difficulty detail is still accurate only on
+          // GET /benchmarks/runs/:runId/detail, which is naturally bounded
+          // to one run's results instead of the whole project's.
           const rows = await sql<
-            { run_id: string; metrics: TestRunResultRow["metrics"] }[]
+            {
+              run_id: string;
+              example_id: string;
+              metrics: TestRunResultRow["metrics"];
+              duration_ms: number | null;
+            }[]
           >`
-            SELECT er.run_id, er.metrics
+            SELECT er.run_id, er.example_id, er.metrics, er.duration_ms
             FROM eval_results er
             JOIN eval_runs r ON r.id = er.run_id
             JOIN eval_datasets d ON d.id = r.dataset_id
@@ -2398,18 +2606,33 @@ export function createEvaluationRoutes(
           return summarizeTestRunResults(
             rows.map((row) => ({
               runId: row.run_id,
+              exampleId: row.example_id,
               metrics: row.metrics,
+              durationMs: row.duration_ms,
             })),
           );
         })(),
         (async () => {
-          if (!sql) return listLocalBenchmarkMeta();
+          if (!sql) {
+            const allBenchmarkMeta = await listLocalBenchmarkMeta();
+            const datasetIdByRunId = new Map<string, string>(
+              runs.map((run) => [run.id, run.datasetId]),
+            );
+            return new Map(
+              [...allBenchmarkMeta].filter(([runId]) => {
+                const datasetId = datasetIdByRunId.get(runId);
+                return datasetId ? projectDatasetIds.has(datasetId) : false;
+              }),
+            );
+          }
           const rows = await sql<
             { id: string; benchmark_meta: BenchmarkMetaPayload | null }[]
           >`
-            SELECT id, benchmark_meta
-            FROM eval_runs
-            WHERE benchmark_meta IS NOT NULL
+            SELECT r.id, r.benchmark_meta
+            FROM eval_runs r
+            JOIN eval_datasets d ON d.id = r.dataset_id
+            WHERE r.benchmark_meta IS NOT NULL
+              AND d.project_id = ${projectId}
           `;
           return new Map(
             rows
@@ -2420,6 +2643,28 @@ export function createEvaluationRoutes(
       ]);
 
       const datasetById = new Map(datasets.map((dataset) => [dataset.id, dataset]));
+
+      // Real dataset size per run's dataset, fetched once per unique dataset
+      // (not per run) — the completeness check needs the true denominator,
+      // since a run's status alone can't be trusted (a killed process never
+      // moves off "running", leaving a partial run indistinguishable from a
+      // healthy in-progress one by status alone).
+      const uniqueDatasetIds = [
+        ...new Set(
+          runs
+            .map((run) => run.datasetId)
+            .filter((datasetId) => datasetById.has(datasetId)),
+        ),
+      ];
+      const exampleIdsByDatasetId = new Map(
+        await Promise.all(
+          uniqueDatasetIds.map(async (datasetId) => {
+            const exampleIds = await useCases.getDataset.executeIdsOnly(datasetId);
+            return [datasetId, exampleIds] as const;
+          }),
+        ),
+      );
+
       const grouped = new Map<
         string,
         Omit<TestRunSeries, "latestVersion" | "versionCount" | "latest"> & {
@@ -2468,6 +2713,18 @@ export function createEvaluationRoutes(
           benchmark,
           versions: [],
         };
+        // Falls back to trusting run.status only for the rare benchmark-meta
+        // run with no resolvable dataset row (no examples to check coverage
+        // against) — every run with a real dataset uses the robust check.
+        const datasetExampleIds = exampleIdsByDatasetId.get(run.datasetId) ?? [];
+        const completeness =
+          datasetExampleIds.length > 0
+            ? computeRunCompleteness(datasetExampleIds, summary?.completedExampleIds ?? [])
+            : {
+                isComplete: run.status === "completed",
+                completedCases: summary?.totalCases ?? 0,
+                totalCases: summary?.totalCases ?? 0,
+              };
         existing.versions.push({
           runId: run.id,
           version: 0,
@@ -2486,6 +2743,9 @@ export function createEvaluationRoutes(
           avgScore: summary?.avgScore ?? 0,
           metricScores: summary?.metricScores ?? {},
           avgLatencyMs: summary?.avgLatencyMs ?? null,
+          isComplete: completeness.isComplete,
+          completedCases: completeness.completedCases,
+          datasetSize: completeness.totalCases,
         });
         grouped.set(fingerprint, existing);
       }
@@ -2548,6 +2808,13 @@ export function createEvaluationRoutes(
                 summary?.conversationMetricAvgScores ?? {},
               ),
               avgLatencyMs: null,
+              // Best-effort only: unlike the single-turn path above, there's
+              // no per-conversation id tracking here to check real dataset
+              // coverage, so this falls back to trusting run.status (a killed
+              // conversation run would still slip through as "complete").
+              isComplete: run.status === "completed",
+              completedCases: summary?.totalConversations ?? 0,
+              datasetSize: summary?.totalConversations ?? 0,
             });
             grouped.set(fingerprint, existing);
           }
@@ -2733,6 +3000,10 @@ export function createEvaluationRoutes(
       const results = await useCases.listEvaluationResults.execute(runId);
       const { examples } = await useCases.getDataset.execute(run.datasetId);
       const exampleById = new Map(examples.map((example) => [example.id, example]));
+      const completeness = computeRunCompleteness(
+        examples.map((example) => example.id),
+        results.map((result) => result.exampleId),
+      );
       const benchmarkMeta = sql
         ? (
             await sql<{ benchmark_meta: BenchmarkMetaPayload | null }[]>`
@@ -2911,6 +3182,9 @@ export function createEvaluationRoutes(
           connector: cases.find((item) => item.connector)?.connector ?? null,
           model: cases.find((item) => item.model)?.model ?? run.agentVersion,
           rerunnable: canRerunEvaluationRun(run),
+          isComplete: completeness.isComplete,
+          completedCases: completeness.completedCases,
+          datasetSize: completeness.totalCases,
         },
         summary: {
           totalCases: cases.length,
@@ -2934,6 +3208,162 @@ export function createEvaluationRoutes(
           .sort((left, right) => right.avgScore - left.avgScore),
         difficulty: groupBreakdown("difficulty"),
         domains: groupBreakdown("domain"),
+        cases,
+      });
+    } catch (err) {
+      if (err instanceof EvaluationRunNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
+
+  // Per-case detail for a single-turn (dataset) run — input/groundTruth (from the
+  // dataset example) joined against agentOutput/metrics (from the result), plus a
+  // per-metric summary. Mirrors GET /benchmarks/runs/:runId/detail's shape, but
+  // generic instead of SQL-specific: no domain/difficulty breakdown, no SQL fields.
+  app.get("/runs/:runId/detail", async (c) => {
+    const runId = c.req.param("runId") as EvaluationRunId;
+    try {
+      const run = await getAuthorizedEvaluationRun(c, runId);
+
+      // Benchmark runs have their own richer, SQL-aware detail endpoint.
+      const benchmarkMeta = sql
+        ? (
+            await sql<{ benchmark_meta: BenchmarkMetaPayload | null }[]>`
+              SELECT benchmark_meta
+              FROM eval_runs
+              WHERE id = ${runId}
+              LIMIT 1
+            `
+          )[0]?.benchmark_meta ?? null
+        : await loadLocalBenchmarkMeta(runId);
+      if (benchmarkMeta) {
+        return c.json(
+          {
+            error:
+              "This is a benchmark run — see GET /benchmarks/runs/:runId/detail instead.",
+          },
+          404,
+        );
+      }
+
+      const results = await useCases.listEvaluationResults.execute(runId);
+      const { dataset, examples } = await useCases.getDataset.execute(run.datasetId);
+      const exampleById = new Map(examples.map((example) => [example.id, example]));
+      const completeness = computeRunCompleteness(
+        examples.map((example) => example.id),
+        results.map((result) => result.exampleId),
+      );
+
+      const cases = results.map((result, index) => {
+        const example = exampleById.get(result.exampleId);
+        const metadata = result.metadata ?? {};
+        const durationMs =
+          typeof metadata["durationMs"] === "number" ? metadata["durationMs"] : null;
+        // Same primary-metric convention as the /test-runs listing and the
+        // benchmark detail endpoint: prefer a recognized top-line metric, fall
+        // back to the case's average metric score vs PASS_THRESHOLD for runs
+        // scored with custom/judge metrics.
+        const primary =
+          result.metrics.find((metric) => metric.metric === "execution_accuracy") ??
+          result.metrics.find(
+            (metric) => String(metric.metric) === "bird_final_composite_score",
+          ) ??
+          result.metrics.find((metric) => metric.metric === "exact_match") ??
+          null;
+        const score =
+          primary?.score ??
+          (result.metrics.length > 0
+            ? result.metrics.reduce((sum, metric) => sum + metric.score, 0) /
+              result.metrics.length
+            : 0);
+        const passed = primary ? primary.passed : result.metrics.length > 0 && score >= PASS_THRESHOLD;
+
+        return {
+          id: result.id,
+          exampleId: result.exampleId,
+          index: index + 1,
+          input: example?.input ?? "",
+          groundTruth: example?.goldenOutput ?? "",
+          agentOutput: result.agentOutput,
+          passed,
+          score,
+          latencyMs: durationMs,
+          metrics: result.metrics.map((metric) => ({
+            name: metric.metric,
+            category: metric.category,
+            score: metric.score,
+            passed: metric.passed,
+            detail: metric.detail ?? null,
+            details: metric.details ?? null,
+          })),
+        };
+      });
+
+      const metricBuckets = new Map<
+        string,
+        { category: string; total: number; passed: number; count: number }
+      >();
+      for (const item of cases) {
+        for (const metric of item.metrics) {
+          const bucket = metricBuckets.get(metric.name) ?? {
+            category: metric.category,
+            total: 0,
+            passed: 0,
+            count: 0,
+          };
+          bucket.total += metric.score;
+          bucket.passed += metric.passed ? 1 : 0;
+          bucket.count += 1;
+          metricBuckets.set(metric.name, bucket);
+        }
+      }
+
+      const passed = cases.filter((item) => item.passed).length;
+      const latencyValues = cases
+        .map((item) => item.latencyMs)
+        .filter((value): value is number => typeof value === "number");
+
+      return c.json({
+        run: {
+          id: run.id,
+          datasetId: run.datasetId,
+          datasetName: dataset.name,
+          agentVersion: run.agentVersion,
+          status: run.status,
+          createdAt: run.createdAt.toISOString(),
+          completedAt: run.completedAt?.toISOString() ?? null,
+          rerunnable: canRerunEvaluationRun(run),
+          isComplete: completeness.isComplete,
+          completedCases: completeness.completedCases,
+          datasetSize: completeness.totalCases,
+        },
+        summary: {
+          totalCases: cases.length,
+          passedCases: passed,
+          failedCases: cases.length - passed,
+          passRate: cases.length > 0 ? passed / cases.length : 0,
+          avgScore:
+            cases.length > 0
+              ? cases.reduce((sum, item) => sum + item.score, 0) / cases.length
+              : 0,
+          avgLatencyMs:
+            latencyValues.length > 0
+              ? latencyValues.reduce((sum, value) => sum + value, 0) /
+                latencyValues.length
+              : null,
+        },
+        metrics: Array.from(metricBuckets.entries())
+          .map(([name, bucket]) => ({
+            name,
+            category: bucket.category,
+            avgScore: bucket.count > 0 ? bucket.total / bucket.count : 0,
+            passRate: bucket.count > 0 ? bucket.passed / bucket.count : 0,
+            count: bucket.count,
+          }))
+          .sort((left, right) => right.avgScore - left.avgScore),
         cases,
       });
     } catch (err) {
@@ -3189,16 +3619,32 @@ export function createEvaluationRoutes(
     const datasetName = c.req.query("datasetName");
     const versionA = c.req.query("versionA");
     const versionB = c.req.query("versionB");
-    if (!datasetName || !versionA || !versionB) {
-      return c.json(
-        {
-          error:
-            "datasetName, versionA, and versionB query params are required",
-        },
-        400,
-      );
-    }
+    const runIdA = c.req.query("runIdA");
+    const runIdB = c.req.query("runIdB");
     try {
+      // Two ways to pick the pair to compare: by agentVersion (only useful
+      // when a dataset has ≥2 distinct agent versions — most don't, every
+      // run comes from the same static connector), or directly by run id
+      // (works for comparing any two re-runs of the same agent). See
+      // CompareVersionsUseCase.resolveByRunIds.
+      if (runIdA && runIdB) {
+        await getAuthorizedEvaluationRun(c, runIdA as EvaluationRunId);
+        await getAuthorizedEvaluationRun(c, runIdB as EvaluationRunId);
+        const result = await useCases.compareVersions.execute({
+          runIdA: runIdA as EvaluationRunId,
+          runIdB: runIdB as EvaluationRunId,
+        });
+        return c.json(result);
+      }
+      if (!datasetName || !versionA || !versionB) {
+        return c.json(
+          {
+            error:
+              "Either runIdA and runIdB, or datasetName, versionA, and versionB query params are required",
+          },
+          400,
+        );
+      }
       const result = await useCases.compareVersions.execute({
         datasetName,
         versionA,

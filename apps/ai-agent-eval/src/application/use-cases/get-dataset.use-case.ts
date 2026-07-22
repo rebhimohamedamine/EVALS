@@ -20,4 +20,10 @@ export class GetDatasetUseCase {
     const examples = await this.repository.listExamples(id);
     return { dataset, examples };
   }
+
+  /** Just the example ids, skipping each example's input/goldenOutput/metadata —
+   *  for callers (e.g. run-completeness checks) that only need the id set. */
+  async executeIdsOnly(id: DatasetId): Promise<DatasetExample["id"][]> {
+    return this.repository.listExampleIds(id);
+  }
 }

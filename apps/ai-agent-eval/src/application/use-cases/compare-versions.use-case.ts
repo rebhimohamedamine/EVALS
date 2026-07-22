@@ -1,12 +1,14 @@
 import type {
   DatasetId,
   EvaluationResult,
+  EvaluationRun,
   EvaluationRunId,
 } from "../../domain/evaluation";
 import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
 import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 import { EvaluationRunNotFoundError } from "../evaluation-errors";
 import { DatasetNotFoundError } from "../evaluation-errors";
+import { computeRunCompleteness, type RunCompleteness } from "../../domain/run-completeness";
 
 function toOptionalString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
@@ -45,8 +47,22 @@ export type CaseDiff = {
 
 export type VersionComparisonResult = {
   dataset: { id: DatasetId; name: string };
-  versionA: { runId: EvaluationRunId; agentVersion: string; completedAt: string | null };
-  versionB: { runId: EvaluationRunId; agentVersion: string; completedAt: string | null };
+  versionA: {
+    runId: EvaluationRunId;
+    agentVersion: string;
+    completedAt: string | null;
+    isComplete: boolean;
+    completedCases: number;
+    totalCases: number;
+  };
+  versionB: {
+    runId: EvaluationRunId;
+    agentVersion: string;
+    completedAt: string | null;
+    isComplete: boolean;
+    completedCases: number;
+    totalCases: number;
+  };
   summary: {
     improved: number;
     regressed: number;
@@ -121,44 +137,29 @@ export class CompareVersionsUseCase {
     private readonly evalRepo: EvaluationRepository,
   ) {}
 
-  async execute(input: {
-    datasetName: string;
-    versionA: string;
-    versionB: string;
-  }): Promise<VersionComparisonResult> {
-    const { datasetName, versionA, versionB } = input;
+  async execute(
+    input:
+      | { datasetName: string; versionA: string; versionB: string }
+      | { runIdA: EvaluationRunId; runIdB: EvaluationRunId },
+  ): Promise<VersionComparisonResult> {
+    const resolved =
+      "runIdA" in input
+        ? await this.resolveByRunIds(input.runIdA, input.runIdB)
+        : await this.resolveByAgentVersion(input.datasetName, input.versionA, input.versionB);
 
-    // 1 — Find dataset by name
-    const allDatasets = await this.datasetRepo.listDatasets();
-    const dataset = allDatasets.find((d) => d.name === datasetName);
-    if (!dataset) throw new DatasetNotFoundError(datasetName as DatasetId);
-
-    // 2 — Find most-recent run for each version
-    const allRuns = await this.evalRepo.listRuns(dataset.id);
-
-    const runsA = allRuns
-      .filter((r) => r.agentVersion === versionA)
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
-    const runsB = allRuns
-      .filter((r) => r.agentVersion === versionB)
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
-    const runA = runsA[0];
-    const runB = runsB[0];
-
-    if (!runA) throw new EvaluationRunNotFoundError(`${versionA} (no run found for version)` as EvaluationRunId);
-    if (!runB) throw new EvaluationRunNotFoundError(`${versionB} (no run found for version)` as EvaluationRunId);
-
-    // 3 — Load results for both runs
-    const [resultsA, resultsB] = await Promise.all([
-      this.evalRepo.listResults(runA.id),
-      this.evalRepo.listResults(runB.id),
-    ]);
-
-    // 4 — Load dataset examples for display (input / goldenOutput / caseId)
-    const rawExamples = await this.datasetRepo.listExamples(dataset.id);
-    const exampleMap = new Map(rawExamples.map((e) => [e.id, e]));
+    const {
+      dataset,
+      rawExamples,
+      exampleMap,
+      runA,
+      resultsA,
+      completenessA,
+      labelA: versionA,
+      runB,
+      resultsB,
+      completenessB,
+      labelB: versionB,
+    } = resolved;
 
     // 5 — Join on exampleId and compute deltas
     const mapB = new Map(resultsB.map((r) => [r.exampleId, r]));
@@ -220,12 +221,30 @@ export class CompareVersionsUseCase {
       cases,
       operationalA,
       operationalB,
+      versionA,
+      versionB,
+      completenessA,
+      completenessB,
     });
 
     return {
       dataset: { id: dataset.id, name: dataset.name },
-      versionA: { runId: runA.id, agentVersion: versionA, completedAt: runA.completedAt?.toISOString?.() ?? null },
-      versionB: { runId: runB.id, agentVersion: versionB, completedAt: runB.completedAt?.toISOString?.() ?? null },
+      versionA: {
+        runId: runA.id,
+        agentVersion: versionA,
+        completedAt: runA.completedAt?.toISOString?.() ?? null,
+        isComplete: completenessA.isComplete,
+        completedCases: completenessA.completedCases,
+        totalCases: completenessA.totalCases,
+      },
+      versionB: {
+        runId: runB.id,
+        agentVersion: versionB,
+        completedAt: runB.completedAt?.toISOString?.() ?? null,
+        isComplete: completenessB.isComplete,
+        completedCases: completenessB.completedCases,
+        totalCases: completenessB.totalCases,
+      },
       summary: {
         improved: cases.filter((c) => c.status === "improved").length,
         regressed: cases.filter((c) => c.status === "regressed").length,
@@ -245,9 +264,127 @@ export class CompareVersionsUseCase {
       cases,
     };
   }
+
+  /** Original lookup path: most-recent *complete* run per agentVersion string.
+   *  Only distinguishes two runs when the dataset actually has ≥2 distinct
+   *  agentVersion values — most benchmark datasets in practice have exactly
+   *  one (every run comes from the same static connector), so this path
+   *  alone can't compare two specific re-runs of the same agent. See
+   *  resolveByRunIds for that case. */
+  private async resolveByAgentVersion(datasetName: string, versionA: string, versionB: string) {
+    const allDatasets = await this.datasetRepo.listDatasets();
+    const dataset = allDatasets.find((d) => d.name === datasetName);
+    if (!dataset) throw new DatasetNotFoundError(datasetName as DatasetId);
+
+    // Load dataset examples first: needed both for display and to pick the
+    // most-recent *complete* run per version, not just most-recent (a killed
+    // run never leaves "running" status, so completeness has to be measured
+    // against actual case coverage, not status — see run-completeness.ts).
+    const rawExamples = await this.datasetRepo.listExamples(dataset.id);
+    const exampleMap = new Map(rawExamples.map((e) => [e.id, e]));
+    const datasetExampleIds = rawExamples.map((e) => e.id);
+
+    const allRuns = await this.evalRepo.listRuns(dataset.id);
+    const byCreatedAtDesc = (a: EvaluationRun, b: EvaluationRun) =>
+      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    const runsA = allRuns.filter((r) => r.agentVersion === versionA).sort(byCreatedAtDesc);
+    const runsB = allRuns.filter((r) => r.agentVersion === versionB).sort(byCreatedAtDesc);
+
+    const [bestA, bestB] = await Promise.all([
+      findMostRecentCompleteRun(this.evalRepo, runsA, datasetExampleIds),
+      findMostRecentCompleteRun(this.evalRepo, runsB, datasetExampleIds),
+    ]);
+    if (!bestA) throw new EvaluationRunNotFoundError(`${versionA} (no run found for version)` as EvaluationRunId);
+    if (!bestB) throw new EvaluationRunNotFoundError(`${versionB} (no run found for version)` as EvaluationRunId);
+
+    return {
+      dataset,
+      rawExamples,
+      exampleMap,
+      runA: bestA.run,
+      resultsA: bestA.results,
+      completenessA: bestA.completeness,
+      labelA: versionA,
+      runB: bestB.run,
+      resultsB: bestB.results,
+      completenessB: bestB.completeness,
+      labelB: versionB,
+    };
+  }
+
+  /** Compares two specific runs directly by id, regardless of agentVersion —
+   *  the path that actually works for repeated re-runs of the same static
+   *  connector (see resolveByAgentVersion's note). Labels each side with its
+   *  run id since agentVersion alone won't distinguish them in that case. */
+  private async resolveByRunIds(runIdA: EvaluationRunId, runIdB: EvaluationRunId) {
+    const [runA, runB] = await Promise.all([
+      this.evalRepo.findRunById(runIdA),
+      this.evalRepo.findRunById(runIdB),
+    ]);
+    if (!runA) throw new EvaluationRunNotFoundError(runIdA);
+    if (!runB) throw new EvaluationRunNotFoundError(runIdB);
+    if (runA.datasetId !== runB.datasetId) {
+      throw new Error("Cannot compare runs from different datasets.");
+    }
+
+    const dataset = await this.datasetRepo.findDatasetById(runA.datasetId);
+    if (!dataset) throw new DatasetNotFoundError(runA.datasetId);
+
+    const rawExamples = await this.datasetRepo.listExamples(dataset.id);
+    const exampleMap = new Map(rawExamples.map((e) => [e.id, e]));
+    const datasetExampleIds = rawExamples.map((e) => e.id);
+
+    const [resultsA, resultsB] = await Promise.all([
+      this.evalRepo.listResults(runA.id),
+      this.evalRepo.listResults(runB.id),
+    ]);
+    const completenessA = computeRunCompleteness(datasetExampleIds, resultsA.map((r) => r.exampleId));
+    const completenessB = computeRunCompleteness(datasetExampleIds, resultsB.map((r) => r.exampleId));
+
+    const label = (run: EvaluationRun) => `${run.agentVersion} · run ${run.id.slice(0, 8)}`;
+    return {
+      dataset,
+      rawExamples,
+      exampleMap,
+      runA,
+      resultsA,
+      completenessA,
+      labelA: label(runA),
+      runB,
+      resultsB,
+      completenessB,
+      labelB: label(runB),
+    };
+  }
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+
+/**
+ * Picks the most-recent run (of the pre-sorted, most-recent-first candidates)
+ * that actually covers the whole dataset, fetching results one run at a time
+ * and stopping at the first hit — falls back to the single most-recent run's
+ * (already-fetched) results if none of the candidates are complete, rather
+ * than silently comparing against nothing when a version has never finished.
+ */
+async function findMostRecentCompleteRun(
+  evalRepo: EvaluationRepository,
+  candidates: EvaluationRun[],
+  datasetExampleIds: string[],
+): Promise<{ run: EvaluationRun; results: EvaluationResult[]; completeness: RunCompleteness } | null> {
+  let fallback: { run: EvaluationRun; results: EvaluationResult[]; completeness: RunCompleteness } | null =
+    null;
+  for (const run of candidates) {
+    const results = await evalRepo.listResults(run.id);
+    const completeness = computeRunCompleteness(
+      datasetExampleIds,
+      results.map((result) => result.exampleId),
+    );
+    if (completeness.isComplete) return { run, results, completeness };
+    if (!fallback) fallback = { run, results, completeness };
+  }
+  return fallback;
+}
 
 function averageScore(metrics: EvaluationResult["metrics"]): number {
   if (!metrics || metrics.length === 0) return 0;
@@ -426,12 +563,26 @@ function buildDiagnostics(input: {
   cases: CaseDiff[];
   operationalA: OperationalSummary;
   operationalB: OperationalSummary;
+  versionA: string;
+  versionB: string;
+  completenessA: RunCompleteness;
+  completenessB: RunCompleteness;
 }): ComparisonDiagnostics {
   const reasons: string[] = [];
   const paired = input.cases.filter((item) => input.mapB.has(item.exampleId)).length;
   const missingBefore = Math.max(0, input.examples - input.resultsA.length);
   const missingAfter = Math.max(0, input.examples - paired);
 
+  if (!input.completenessA.isComplete) {
+    reasons.push(
+      `No fully completed run exists for "${input.versionA}" — using its most recent run anyway (${input.completenessA.completedCases}/${input.completenessA.totalCases} cases).`,
+    );
+  }
+  if (!input.completenessB.isComplete) {
+    reasons.push(
+      `No fully completed run exists for "${input.versionB}" — using its most recent run anyway (${input.completenessB.completedCases}/${input.completenessB.totalCases} cases).`,
+    );
+  }
   if (input.resultsA.length !== input.resultsB.length) {
     reasons.push(
       `Variant result counts differ: before=${input.resultsA.length}, after=${input.resultsB.length}.`,

@@ -6,6 +6,7 @@ import type {
   EvaluationRunId,
   EvaluationResult,
 } from "../../domain/evaluation";
+import { computeRunCompleteness } from "../../domain/run-completeness";
 import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
 import type { AgentExecutorPort } from "../../domain/ports/agent-executor.port";
@@ -152,15 +153,13 @@ export class ExecuteEvaluationRunUseCase {
     // run would incorrectly flip the run back to "completed" prematurely,
     // or "failed" if only that small subset errored.
     const savedResultsAfterRun = await this.evalRepo.listResults(runId);
-    const completedExampleIds = new Set(
-      savedResultsAfterRun.map((result) => result.exampleId as string),
-    );
-    const hasScoredAllExamples = allExamples.every((example) =>
-      completedExampleIds.has(example.id),
+    const { isComplete } = computeRunCompleteness(
+      allExamples.map((example) => example.id),
+      savedResultsAfterRun.map((result) => result.exampleId),
     );
     const finalStatus = fullyFailed
       ? "failed"
-      : hasScoredAllExamples
+      : isComplete
         ? "completed"
         : "running";
     await this.evalRepo.updateRunStatus(runId, finalStatus, {

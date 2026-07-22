@@ -260,6 +260,15 @@ export class PostgresDatasetRepository implements DatasetRepository {
     });
   }
 
+  async listExampleIds(datasetId: DatasetId): Promise<DatasetExampleId[]> {
+    return withDbRetry("listing dataset example ids", async () => {
+      const rows = await this.sql<{ id: string }[]>`
+        SELECT id FROM eval_dataset_examples WHERE dataset_id = ${datasetId}
+      `;
+      return rows.map((row) => row.id as DatasetExampleId);
+    });
+  }
+
   async findExampleById(id: DatasetExampleId): Promise<DatasetExample | null> {
     return withDbRetry("loading dataset example", async () => {
       const rows = await this.sql<ExampleRow[]>`

@@ -156,6 +156,11 @@ export class JsonFileDatasetRepository implements DatasetRepository {
     return matches.filter((e) => wanted.has(e.id));
   }
 
+  async listExampleIds(datasetId: DatasetId): Promise<DatasetExampleId[]> {
+    const all = await this.loadExamples();
+    return all.filter((e) => e.datasetId === datasetId).map((e) => e.id);
+  }
+
   async findExampleById(id: DatasetExampleId): Promise<DatasetExample | null> {
     const all = await this.loadExamples();
     return all.find((e) => e.id === id) ?? null;

@@ -50,6 +50,12 @@ export class InMemoryDatasetRepository implements DatasetRepository {
     return matches.filter((e) => wanted.has(e.id));
   }
 
+  async listExampleIds(datasetId: DatasetId): Promise<DatasetExampleId[]> {
+    return Array.from(this.examples.values())
+      .filter((e) => e.datasetId === datasetId)
+      .map((e) => e.id);
+  }
+
   async findExampleById(id: DatasetExampleId): Promise<DatasetExample | null> {
     return this.examples.get(id) ?? null;
   }

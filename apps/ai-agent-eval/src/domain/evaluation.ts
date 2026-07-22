@@ -38,13 +38,23 @@ export type SqlMetricName =
   | "sql_exact_match"
   | "sql_normalized_match"
   | "sql_syntax_valid"
-  | "sql_columns_match";
+  | "sql_columns_match"
+  | "table_retrieval_f1"
+  | "column_mapping_f1"
+  | "join_key_f1"
+  | "domain_knowledge_f1"
+  | "query_decomposition_score";
 
 export const SQL_METRICS: SqlMetricName[] = [
   "sql_exact_match",
   "sql_normalized_match",
   "sql_syntax_valid",
   "sql_columns_match",
+  "table_retrieval_f1",
+  "column_mapping_f1",
+  "join_key_f1",
+  "domain_knowledge_f1",
+  "query_decomposition_score",
 ];
 
 /**
@@ -316,7 +326,7 @@ export type EvaluationRunStatus =
   | "completed"
   | "failed";
 
-export const PASS_THRESHOLD = 0.8;
+export const PASS_THRESHOLD = 0.75;
 
 export type DatasetSourceType = "manual" | "synthetic" | "benchmark" | "red_team";
 

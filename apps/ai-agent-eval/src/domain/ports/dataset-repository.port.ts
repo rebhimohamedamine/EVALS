@@ -16,5 +16,9 @@ export interface DatasetRepository {
     datasetId: DatasetId,
     exampleIds?: DatasetExampleId[],
   ): Promise<DatasetExample[]>;
+  /** Just the ids — for completeness checks against a large dataset, where
+   *  fetching every example's full input/goldenOutput/metadata is wasted
+   *  work (and, for datasets with heavy per-example metadata, slow). */
+  listExampleIds(datasetId: DatasetId): Promise<DatasetExampleId[]>;
   findExampleById(id: DatasetExampleId): Promise<DatasetExample | null>;
 }
