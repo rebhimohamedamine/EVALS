@@ -25,6 +25,7 @@ import { createMetricCalibrationRoutes } from "./infrastructure/http/metric-cali
 import { createMetricFeedbackRoutes } from "./infrastructure/http/metric-feedback.controller";
 import { getContainer } from "./infrastructure/container";
 import { createOtlpRoutes } from "./infrastructure/otel/otlp.controller";
+import { createMcpRoutes } from "./infrastructure/mcp/mcp.controller";
 import { bearerAuthMiddleware } from "./infrastructure/http/auth.middleware";
 import { ProjectAccessDeniedError } from "./infrastructure/persistence/project-scope";
 import {
@@ -271,6 +272,21 @@ export function createApp() {
       llmJudgeIntegrationStore,
       observabilityMetricStore,
     ),
+  );
+
+  // MCP server — exposes runs, traces, execution trees, and metrics to AI clients
+  app.use("/mcp", auth);
+  app.route(
+    "/mcp",
+    createMcpRoutes({
+      getEvaluationRun: useCases.getEvaluationRun,
+      listEvaluationRuns: useCases.listEvaluationRuns,
+      listEvaluationResults: useCases.listEvaluationResults,
+      getDataset: useCases.getDataset,
+      listDatasets: useCases.listDatasets,
+      getTrace: useCases.getTrace,
+      listTraces: useCases.listTraces,
+    }),
   );
 
   // Datasource benchmark imports
