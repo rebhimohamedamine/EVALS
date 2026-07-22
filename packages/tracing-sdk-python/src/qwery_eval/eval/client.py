@@ -235,17 +235,25 @@ class EvalClient:
         normalized = []
         for example in examples:
             ground_truth = _ground_truth(example)
-            normalized.append({
-                "versionId": example.get("versionId"),
+            payload: Dict[str, Any] = {
                 "input": example.get("input"),
-                "output": example.get("output"),
                 "groundTruth": ground_truth,
                 "goldenOutput": ground_truth,
-                "context": example.get("context"),
-                "helpers": example.get("helpers"),
-                "expectedTools": example.get("expectedTools"),
-                "metadata": example.get("metadata"),
-            })
+            }
+            # The server schema declares these optional (undefined is fine) but not
+            # nullable, so explicit JSON nulls fail validation — only include a key
+            # when the caller actually supplied a value.
+            for key, value in (
+                ("versionId", example.get("versionId")),
+                ("output", example.get("output")),
+                ("context", example.get("context")),
+                ("helpers", example.get("helpers")),
+                ("expectedTools", example.get("expectedTools")),
+                ("metadata", example.get("metadata")),
+            ):
+                if value is not None:
+                    payload[key] = value
+            normalized.append(payload)
         data = self._post(f"/evaluation/datasets/{dataset_id}/examples", {"examples": normalized})
         return [str(row.get("id")) for row in data.get("examples", [])]
 
@@ -320,20 +328,27 @@ class EvalClient:
         normalized = []
         for output in outputs:
             generated = output.get("generatedOutput", output.get("generated_output"))
-            normalized.append({
+            payload: Dict[str, Any] = {
                 "exampleId": output.get("exampleId") or output.get("example_id"),
                 "generatedOutput": generated,
                 "agentOutput": generated,
-                "actualTools": output.get("actualTools") or output.get("actual_tools"),
-                "metadata": output.get("metadata"),
-                "durationMs": output.get("durationMs") or output.get("duration_ms"),
-                "tokenUsage": output.get("tokenUsage") or output.get("token_usage"),
-                "costUsd": output.get("costUsd") or output.get("cost_usd"),
-                "sqlExecutionTimeMs": output.get("sqlExecutionTimeMs") or output.get("sql_execution_time_ms"),
                 "customMetrics": output.get("customMetrics") or output.get("custom_metrics") or [],
-                "trace": output.get("trace"),
-                "session": output.get("session"),
-            })
+            }
+            # Same nullability gap as upload_examples: these are optional-but-not-
+            # nullable server-side, so only send a key when there's a real value.
+            for key, value in (
+                ("actualTools", output.get("actualTools") or output.get("actual_tools")),
+                ("metadata", output.get("metadata")),
+                ("durationMs", output.get("durationMs") or output.get("duration_ms")),
+                ("tokenUsage", output.get("tokenUsage") or output.get("token_usage")),
+                ("costUsd", output.get("costUsd") or output.get("cost_usd")),
+                ("sqlExecutionTimeMs", output.get("sqlExecutionTimeMs") or output.get("sql_execution_time_ms")),
+                ("trace", output.get("trace")),
+                ("session", output.get("session")),
+            ):
+                if value is not None:
+                    payload[key] = value
+            normalized.append(payload)
         return self._post(f"/evaluation/runs/{run_id}/execute-inline", {"outputs": normalized})
 
     def patch_benchmark_meta(self, run_id: str, benchmark_meta: Dict[str, Any]) -> bool:
