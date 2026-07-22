@@ -42,6 +42,46 @@ const metricDefinitions: MetricDefinition[] = [
     requires: ["sql"],
   },
   {
+    id: "table_retrieval_f1",
+    name: "table_retrieval_f1",
+    domain: "sql",
+    type: "code",
+    scope: "case",
+    requires: ["sql"],
+  },
+  {
+    id: "column_mapping_f1",
+    name: "column_mapping_f1",
+    domain: "sql",
+    type: "code",
+    scope: "case",
+    requires: ["sql"],
+  },
+  {
+    id: "join_key_f1",
+    name: "join_key_f1",
+    domain: "sql",
+    type: "code",
+    scope: "case",
+    requires: ["sql"],
+  },
+  {
+    id: "domain_knowledge_f1",
+    name: "domain_knowledge_f1",
+    domain: "sql",
+    type: "code",
+    scope: "case",
+    requires: ["sql"],
+  },
+  {
+    id: "query_decomposition_score",
+    name: "query_decomposition_score",
+    domain: "sql",
+    type: "llm_judge",
+    scope: "case",
+    requires: ["sql"],
+  },
+  {
     id: "task_completion",
     name: "task_completion",
     domain: "agent",
@@ -49,14 +89,13 @@ const metricDefinitions: MetricDefinition[] = [
     scope: "case",
     requires: ["finalAnswer"],
   },
-  {
-    id: "faithfulness",
-    name: "faithfulness",
-    domain: "agent",
-    type: "hybrid",
-    scope: "case",
-    requires: ["finalAnswer"],
-  },
+  // "faithfulness" is intentionally NOT registered here: it's a SpanMetricName
+  // (domain/evaluation.ts) with a real LLM-judge rubric already wired
+  // (rubrics/llm-judge-seeds.ts: FAITHFULNESS_CRITERIA, level "span"). A
+  // registry entry would make executeResolvedMetrics() resolve it via
+  // executeRegistryMetric()'s text-similarity heuristic *before* it ever
+  // reaches computeSpanMetrics() -> scoreLlmJudgedMetrics(), regardless of
+  // which bucket the client requested it under.
   {
     id: "no_destructive_sql",
     name: "no_destructive_sql",

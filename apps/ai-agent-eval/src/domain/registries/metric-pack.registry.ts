@@ -17,6 +17,22 @@ const packs: MetricPackDefinition[] = [
     extractors: ["sql", "finalAnswer", "toolCalls"],
   },
   {
+    // Fine-grained subtask metrics (table/column/join/predicate F1) alongside the
+    // one coarse metric worth keeping, execution_accuracy — replaces the old
+    // pack's brittle string-match checks with parser-derived set comparisons.
+    // Opt-in: the "sql" pack above is left untouched for continuity/rollback.
+    id: "sql-fine-grained",
+    metrics: [
+      "execution_accuracy",
+      "table_retrieval_f1",
+      "column_mapping_f1",
+      "join_key_f1",
+      "domain_knowledge_f1",
+      "query_decomposition_score",
+    ],
+    extractors: ["sql", "finalAnswer", "toolCalls"],
+  },
+  {
     id: "agent",
     metrics: ["task_completion", "faithfulness"],
     extractors: ["finalAnswer", "toolCalls"],

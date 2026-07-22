@@ -45,7 +45,7 @@ type ScoreLlmMetricsParams = {
   };
 };
 
-const JUDGE_REQUIRED_DETAIL = "Metric requires LLM judge execution";
+export const JUDGE_REQUIRED_DETAIL = "Metric requires LLM judge execution";
 
 const LLM_JUDGED_METRICS: Record<JudgeCategory, ReadonlySet<string>> = {
   span: new Set([

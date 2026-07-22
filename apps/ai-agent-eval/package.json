@@ -25,14 +25,18 @@
     "db:import-traces-backup": "bun run src/scripts/import-traces-backup.ts",
     "db:reset-online-evals": "bun run src/scripts/reset-online-evals.ts",
     "db:backfill-execution-rows": "bun run src/scripts/backfill-execution-result-rows.ts",
+    "evals:backfill-fine-grained-sql-metrics": "bun run src/scripts/backfill-fine-grained-sql-metrics.ts",
     "evals:generate-jtest": "bun run src/scripts/generate-jtest-from-ground-truth.ts",
     "evals:run-jtest": "vitest run src/application/use-cases/__tests__/generated/jtest-ground-truth.generated.test.ts",
-    "clhf:smoke": "bun run src/scripts/clhf-smoke.ts"
+    "clhf:smoke": "bun run src/scripts/clhf-smoke.ts",
+    "mcp:inspect": "npx @modelcontextprotocol/inspector"
   },
   "dependencies": {
     "@hono/zod-validator": "^0.4.2",
+    "@modelcontextprotocol/sdk": "^1.12.0",
     "hono": "^4.10.7",
     "mysql2": "^3.22.5",
+    "node-sql-parser": "^5.4.0",
     "pg-boss": "^10.1.5",
     "pino": "^9.5.0",
     "postgres": "^3.4.5",

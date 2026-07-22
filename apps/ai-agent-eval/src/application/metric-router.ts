@@ -18,6 +18,16 @@ import type {
 } from "../domain/eval-architecture";
 import { MetricRegistry } from "../domain/registries/metric.registry";
 import { importDuckDb } from "../infrastructure/duckdb/sqlite-to-duckdb";
+import { computeSetF1 } from "../domain/sql/set-f1";
+import { extractSqlStructureAuto, type SqlStructure } from "../domain/sql/sql-structure";
+import { newInteractionId, type InteractionEnv } from "../domain/interaction";
+import {
+  buildQueryDecompositionPrompt,
+  buildSqlStepDecompositionPrompt,
+  QUERY_DECOMPOSITION_RUBRIC,
+  SQL_STEP_DECOMPOSITION_RUBRIC,
+} from "../rubrics/query-decomposition";
+import type { LLMJudgeClient } from "./use-cases/judge-interaction.use-case";
 import { sampleExecutionRows } from "./execution-row-sample";
 
 export type QueryRows = Array<Record<string, unknown>>;
@@ -98,6 +108,7 @@ function buildMetricResult(
   score: number,
   detail?: string,
   details?: Record<string, MetricDetailValue>,
+  labels?: Record<string, string>,
 ): MetricResult {
   return {
     metric: metric.id as MetricName,
@@ -111,13 +122,15 @@ function buildMetricResult(
     passed: score >= PASS_THRESHOLD,
     ...(detail ? { detail } : {}),
     ...(details ? { details } : {}),
+    ...(labels ? { labels } : {}),
   };
 }
 
 async function executeRegistryMetric(
   definition: MetricDefinition,
   context: EvaluationContext,
-): Promise<MetricResult> {
+  judgeClient?: LLMJudgeClient,
+): Promise<MetricResult | null> {
   const candidateSql = sqlCandidate(context.artifacts, context.artifacts.rawResponse);
   const finalAnswer =
     context.artifacts.finalAnswer?.trim() || context.artifacts.rawResponse.trim();
@@ -144,6 +157,21 @@ async function executeRegistryMetric(
     case "execution_accuracy": {
       return scoreExecutionAccuracy(definition, context, candidateSql);
     }
+    case "table_retrieval_f1": {
+      return scoreSqlStructureF1(definition, context, candidateSql, "tables");
+    }
+    case "column_mapping_f1": {
+      return scoreSqlStructureF1(definition, context, candidateSql, "columns");
+    }
+    case "join_key_f1": {
+      return scoreSqlStructureF1(definition, context, candidateSql, "joinKeys");
+    }
+    case "domain_knowledge_f1": {
+      return scoreSqlStructureF1(definition, context, candidateSql, "predicates");
+    }
+    case "query_decomposition_score": {
+      return scoreQueryDecomposition(definition, context, candidateSql, judgeClient);
+    }
     case "task_completion": {
       const overlap = keywordOverlap(context.goldenOutput, finalAnswer);
       const sim = similarity(normalize(context.goldenOutput), normalize(finalAnswer));
@@ -152,19 +180,6 @@ async function executeRegistryMetric(
         definition,
         score,
         `keyword_overlap=${overlap.toFixed(2)} similarity=${sim.toFixed(2)}`,
-      );
-    }
-    case "faithfulness": {
-      const overlap = keywordOverlap(context.goldenOutput, finalAnswer);
-      const sim = similarity(normalize(context.goldenOutput), normalize(finalAnswer));
-      const contextSignal = context.datasetContext
-        ? keywordOverlap(JSON.stringify(context.datasetContext), finalAnswer)
-        : overlap;
-      const score = Math.max(0, Math.min(1, sim * 0.45 + overlap * 0.35 + contextSignal * 0.2));
-      return buildMetricResult(
-        definition,
-        score,
-        `similarity=${sim.toFixed(2)} overlap=${overlap.toFixed(2)} context=${contextSignal.toFixed(2)}`,
       );
     }
     default:
@@ -185,6 +200,22 @@ export function resolveGoldenSql(context: EvaluationContext): string {
   return candidates.find((value): value is string =>
     typeof value === "string" && value.trim().length > 0,
   )?.trim() ?? "";
+}
+
+// Ground-truth intermediate sub-SQL steps for a case, authored under this
+// metadata key (see queryDecompositionScore / the fine-grained SQL metrics
+// plan's WS-5). No existing benchmark import (BIRD/Spider/etc.) populates
+// this — it's new, and only present on cases an author has explicitly
+// annotated. Absence here doesn't mean query_decomposition_score is
+// skipped: scoreQueryDecomposition falls back to generating steps from the
+// golden SQL. It's only truly "not applicable" when neither exists.
+export function resolveSubSqlSteps(context: EvaluationContext): string[] | null {
+  const steps = context.case.metadata?.["subSqlSteps"];
+  if (!Array.isArray(steps)) return null;
+  const trimmed = steps.filter(
+    (step): step is string => typeof step === "string" && step.trim().length > 0,
+  );
+  return trimmed.length > 0 ? trimmed : null;
 }
 
 export function resolveDatabasePath(context: EvaluationContext): string | null {
@@ -348,6 +379,180 @@ async function scoreExecutionAccuracy(
   return buildMetricResult(definition, comparison.match ? 1 : 0, comparison.detail, {
     execution: sample,
   });
+}
+
+const SQL_STRUCTURE_FIELD_LABEL: Record<keyof SqlStructure, string> = {
+  tables: "tables",
+  columns: "columns",
+  joinKeys: "join keys",
+  predicates: "predicates",
+};
+
+/**
+ * Shared scorer for the four parser-derived F1 metrics (table/column/join/predicate).
+ * Static — parses golden vs. predicted SQL text with node-sql-parser, no execution
+ * against a live datasource, unlike scoreExecutionAccuracy/scoreValidSqlRate above.
+ */
+function scoreSqlStructureF1(
+  definition: MetricDefinition,
+  context: EvaluationContext,
+  candidateSql: string,
+  field: keyof SqlStructure,
+): MetricResult {
+  const goldenSql = resolveGoldenSql(context);
+  if (!candidateSql) {
+    return buildMetricResult(definition, 0, "missing predicted SQL");
+  }
+  if (!goldenSql) {
+    return buildMetricResult(definition, 0, "missing golden SQL");
+  }
+
+  let goldenStructure: SqlStructure;
+  try {
+    goldenStructure = extractSqlStructureAuto(goldenSql);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return buildMetricResult(definition, 0, `failed to parse golden SQL: ${message}`);
+  }
+
+  let predictedStructure: SqlStructure;
+  try {
+    predictedStructure = extractSqlStructureAuto(candidateSql);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return buildMetricResult(definition, 0, `failed to parse predicted SQL: ${message}`);
+  }
+
+  const result = computeSetF1(predictedStructure[field], goldenStructure[field]);
+  const label = SQL_STRUCTURE_FIELD_LABEL[field];
+  return buildMetricResult(
+    definition,
+    result.f1,
+    `${label}: precision=${result.precision.toFixed(2)} recall=${result.recall.toFixed(2)}`,
+    {
+      truePositives: result.truePositives,
+      predictedOnly: result.predictedOnly,
+      goldOnly: result.goldOnly,
+    },
+  );
+}
+
+function newInlineInteraction(taskType: string, payload: Record<string, unknown>) {
+  return {
+    id: newInteractionId(),
+    task_type: taskType,
+    env: (process.env["NODE_ENV"] === "production" ? "prod" : "dev") as InteractionEnv,
+    app: "ai-agent-eval",
+    agent_name: "inline-eval",
+    agent_version: "inline",
+    model_name: "unknown",
+    model_version: null,
+    payload,
+    created_at: new Date(),
+  };
+}
+
+/**
+ * Asks the judge model to decompose the golden SQL into reasoning steps, for
+ * cases with no author-annotated subSqlSteps. Returns null (rather than
+ * throwing) on any failure or unusable response, since this is a best-effort
+ * fallback — callers treat null the same as "no steps available".
+ */
+async function generateSubSqlSteps(
+  question: string,
+  goldenSql: string,
+  judgeClient: LLMJudgeClient,
+): Promise<string[] | null> {
+  try {
+    const response = await judgeClient.judge({
+      rubric: SQL_STEP_DECOMPOSITION_RUBRIC,
+      interaction: newInlineInteraction(SQL_STEP_DECOMPOSITION_RUBRIC.taskType, {
+        question,
+        goldenSql,
+      }),
+      prompt: buildSqlStepDecompositionPrompt({ question, goldenSql }),
+    });
+
+    const steps = response.metrics.find(
+      (metric) => metric.metricName === "sql_decomposition_steps",
+    )?.details?.["steps"];
+    if (!Array.isArray(steps)) return null;
+
+    const trimmed = steps.filter(
+      (step): step is string => typeof step === "string" && step.trim().length > 0,
+    );
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Returns null (not a scored 0) when there's no way to judge decomposition
+ * for this case — no judge client was supplied, or there are neither
+ * author-annotated subSqlSteps nor a golden SQL to generate steps from.
+ * That's "not applicable", not "failed". Every other metric in this file
+ * always returns a MetricResult; this is the one exception, and
+ * executeResolvedMetrics filters the nulls out.
+ */
+async function scoreQueryDecomposition(
+  definition: MetricDefinition,
+  context: EvaluationContext,
+  candidateSql: string,
+  judgeClient: LLMJudgeClient | undefined,
+): Promise<MetricResult | null> {
+  if (!judgeClient) return null;
+
+  const question =
+    typeof context.case.input === "string" ? context.case.input : context.goldenOutput;
+
+  let subSqlSteps = resolveSubSqlSteps(context);
+  let stepsSource: "annotated" | "generated" = "annotated";
+
+  if (!subSqlSteps) {
+    const goldenSql = resolveGoldenSql(context);
+    if (!goldenSql) return null;
+    subSqlSteps = await generateSubSqlSteps(question, goldenSql, judgeClient);
+    if (!subSqlSteps) return null;
+    stepsSource = "generated";
+  }
+
+  const prompt = buildQueryDecompositionPrompt({ question, subSqlSteps, candidateSql });
+
+  try {
+    const response = await judgeClient.judge({
+      rubric: QUERY_DECOMPOSITION_RUBRIC,
+      interaction: newInlineInteraction(QUERY_DECOMPOSITION_RUBRIC.taskType, {
+        question,
+        subSqlSteps,
+        candidateSql,
+      }),
+      prompt,
+    });
+
+    const judged = response.metrics.find(
+      (metric) => metric.metricName === "query_decomposition_score",
+    );
+    if (!judged) {
+      return buildMetricResult(definition, 0, "LLM judge did not return this metric");
+    }
+
+    const score = Math.max(0, Math.min(1, Number(judged.score)));
+    return buildMetricResult(
+      definition,
+      score,
+      judged.reason ?? judged.label ?? "LLM judge score",
+      judged.details,
+      {
+        judge_model: response.model,
+        rubric_version: QUERY_DECOMPOSITION_RUBRIC.version,
+        steps_source: stepsSource,
+      },
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return buildMetricResult(definition, 0, `LLM judge failed: ${message}`);
+  }
 }
 
 export async function executeSql(
@@ -524,6 +729,7 @@ export async function executeResolvedMetrics(params: {
   example: EvaluationContext["case"];
   session?: EvalSessionEvidence;
   trace?: EvalTraceEvidence;
+  judgeClient?: LLMJudgeClient;
 }): Promise<MetricResult[]> {
   const metricIds = [...new Set(metricIdsFromLegacyConfig(params.legacyConfig))];
   const registryBacked: MetricResult[] = [];
@@ -543,7 +749,8 @@ export async function executeResolvedMetrics(params: {
       unsupportedByRegistry.add(metricId);
       continue;
     }
-    registryBacked.push(await executeRegistryMetric(definition, context));
+    const result = await executeRegistryMetric(definition, context, params.judgeClient);
+    if (result) registryBacked.push(result);
   }
 
   if (unsupportedByRegistry.size === 0) {
