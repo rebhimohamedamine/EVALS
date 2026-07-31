@@ -14,6 +14,7 @@ import {
   Play,
   RotateCcw,
   SlidersHorizontal,
+  Square,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -23,7 +24,7 @@ import { Pagination } from "@/components/ui/pagination";
 import { MetricRadarChart, type RadarAxis } from "@/components/metrics/MetricRadarChart";
 import { ScoreEvolutionChart } from "@/components/metrics/ScoreEvolutionChart";
 import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
-import { fetchBenchmarkRunDetail, rerunEvaluationCases } from "@/lib/api/evaluation";
+import { fetchBenchmarkRunDetail, rerunEvaluationCases, stopEvaluationRun } from "@/lib/api/evaluation";
 import { cn } from "@/lib/utils";
 import type {
   BenchmarkRunDetail,
@@ -363,10 +364,33 @@ function ExecutionResultTooltip({ execution }: { execution: ExecutionRowSample }
 
 const CASE_PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
+// Cases are filtered and paginated server-side (see GET
+// /benchmarks/runs/:runId/detail) so a benchmark run with thousands of
+// cases — each carrying full per-metric execution samples — never has to
+// ship (or parse) more than one page's worth of case detail at a time.
+export type CasesQueryState = {
+  page: number;
+  pageSize: (typeof CASE_PAGE_SIZE_OPTIONS)[number];
+  search: string;
+  result: "all" | "pass" | "fail";
+  difficulty: string;
+};
+
+export const DEFAULT_CASES_QUERY: CasesQueryState = {
+  page: 1,
+  pageSize: 25,
+  search: "",
+  result: "all",
+  difficulty: "all",
+};
+
 function BenchmarkDetailView({
   series,
   detail,
   metric,
+  casesQuery,
+  casesLoading,
+  onCasesQueryChange,
   onBack,
   onRefresh,
   onVersionChange,
@@ -374,35 +398,35 @@ function BenchmarkDetailView({
   series: VisibleBenchmarkSeries;
   detail: BenchmarkRunDetail;
   metric: string;
+  casesQuery: CasesQueryState;
+  casesLoading: boolean;
+  onCasesQueryChange: (patch: Partial<CasesQueryState>) => void;
   onBack: () => void;
   onRefresh: () => void;
   onVersionChange: (runId: string) => void;
 }) {
-  const [caseSearch, setCaseSearch] = useState("");
-  const [resultFilter, setResultFilter] = useState<"all" | "pass" | "fail">("all");
-  const [difficultyFilter, setDifficultyFilter] = useState("all");
+  const [searchInput, setSearchInput] = useState(casesQuery.search);
   const [expandedCase, setExpandedCase] = useState<string | null>(null);
   const [hoveredMetricKey, setHoveredMetricKey] = useState<string | null>(null);
   const [selectedCaseIds, setSelectedCaseIds] = useState<Set<string>>(new Set());
   const [rerunInFlight, setRerunInFlight] = useState(false);
-  const [casePage, setCasePage] = useState(0);
-  const [casePageSize, setCasePageSize] = useState<(typeof CASE_PAGE_SIZE_OPTIONS)[number]>(25);
   const [compareOpen, setCompareOpen] = useState(false);
   const { startOperation, finishOperation, failOperation } = useProgressJobs();
-  const cases = detail.cases.filter((item) => {
-    if (resultFilter === "pass" && !item.passed) return false;
-    if (resultFilter === "fail" && item.passed) return false;
-    if (difficultyFilter !== "all" && item.difficulty !== difficultyFilter) return false;
-    const query = caseSearch.trim().toLowerCase();
-    return (
-      !query ||
-      item.question.toLowerCase().includes(query) ||
-      item.predictedSql.toLowerCase().includes(query) ||
-      item.goldenSql.toLowerCase().includes(query)
-    );
-  });
-  const totalCasePages = Math.max(1, Math.ceil(cases.length / casePageSize));
-  const pagedCases = cases.slice(casePage * casePageSize, casePage * casePageSize + casePageSize);
+
+  // Debounce free-text search into a server refetch rather than firing a
+  // request per keystroke; other filters (result/difficulty/page/pageSize)
+  // change discretely so they call onCasesQueryChange directly.
+  useEffect(() => {
+    if (searchInput === casesQuery.search) return;
+    const id = window.setTimeout(() => {
+      onCasesQueryChange({ search: searchInput });
+    }, 350);
+    return () => window.clearTimeout(id);
+  }, [searchInput, casesQuery.search, onCasesQueryChange]);
+
+  // The current page of (already filtered) cases — the full run's cases
+  // never all land in memory at once, so there's nothing left to slice here.
+  const cases = detail.cases;
   const selectedVersion = series.visibleVersions.find(
     (version) => version.runId === detail.run.id,
   );
@@ -414,7 +438,13 @@ function BenchmarkDetailView({
   // Poll on real completeness (detail.run.isComplete, checked against actual
   // dataset coverage), not versionHasResults — that stopped polling the
   // moment a single case finished, long before the run was actually done.
-  const shouldPoll = rerunInFlight || !detail.run.isComplete;
+  // A stopped run never reaches isComplete (it was cut short deliberately),
+  // so terminal statuses also have to end polling or it'd run forever.
+  const isTerminalRunStatus =
+    detail.run.status === "completed" ||
+    detail.run.status === "failed" ||
+    detail.run.status === "stopped";
+  const shouldPoll = rerunInFlight || (!detail.run.isComplete && !isTerminalRunStatus);
 
   useEffect(() => {
     if (!shouldPoll) return;
@@ -436,10 +466,6 @@ function BenchmarkDetailView({
     setSelectedCaseIds(new Set());
   }, [detail.run.id]);
 
-  useEffect(() => {
-    setCasePage(0);
-  }, [caseSearch, resultFilter, difficultyFilter, detail.run.id, casePageSize]);
-
   async function handleRerunSelected() {
     const exampleIds = Array.from(selectedCaseIds);
     if (exampleIds.length === 0) return;
@@ -458,6 +484,24 @@ function BenchmarkDetailView({
       failOperation(
         operationId,
         error instanceof Error ? error.message : "Rerun failed to start",
+      );
+    }
+  }
+
+  async function handleStopRun() {
+    const operationId = startOperation({
+      title: "Stopping run…",
+      label: benchmarkName(series),
+      dedupeKey: `stop-run-${detail.run.id}`,
+    });
+    try {
+      await stopEvaluationRun(detail.run.id);
+      onRefresh();
+      finishOperation(operationId);
+    } catch (error) {
+      failOperation(
+        operationId,
+        error instanceof Error ? error.message : "Failed to stop run",
       );
     }
   }
@@ -483,10 +527,23 @@ function BenchmarkDetailView({
           </h1>
           <p className="mt-1 text-sm text-text-secondary">{benchmarkDescription(series)}</p>
           {!detail.run.isComplete ? (
-            <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-warn-soft px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-warn">
-              <span className="h-1.5 w-1.5 rounded-full bg-warn" />
-              In progress ({detail.run.status}) — {detail.run.completedCases}/{detail.run.datasetSize} cases scored
-            </div>
+            detail.run.status === "stopped" ? (
+              <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-text-tertiary">
+                <span className="h-1.5 w-1.5 rounded-full bg-text-tertiary" />
+                Stopped — {detail.run.completedCases}/{detail.run.datasetSize} cases scored
+              </div>
+            ) : (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-warn-soft px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-warn">
+                  <span className="h-1.5 w-1.5 rounded-full bg-warn" />
+                  In progress ({detail.run.status}) — {detail.run.completedCases}/{detail.run.datasetSize} cases scored
+                </div>
+                <Button variant="outline" size="sm" onClick={() => void handleStopRun()}>
+                  <Square className="mr-1.5 h-3 w-3" />
+                  Stop run
+                </Button>
+              </div>
+            )
           ) : null}
           <div className="mt-4 flex flex-wrap items-center gap-x-8 gap-y-3">
             {(
@@ -563,9 +620,7 @@ function BenchmarkDetailView({
 
       {!detail.run.isComplete ? (
         <SectionCard title="Score evolution" description={`Run in progress (${detail.run.status})`}>
-          <ScoreEvolutionChart
-            scores={[...detail.cases].sort((a, b) => a.index - b.index).map((item) => item.score)}
-          />
+          <ScoreEvolutionChart scores={detail.scoreEvolution} />
         </SectionCard>
       ) : null}
 
@@ -594,21 +649,19 @@ function BenchmarkDetailView({
       >
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3 sm:px-6">
           <select
-            value={difficultyFilter}
-            onChange={(event) => setDifficultyFilter(event.target.value)}
+            value={casesQuery.difficulty}
+            onChange={(event) => onCasesQueryChange({ difficulty: event.target.value })}
             className="h-9 rounded-control border border-border bg-surface px-2 text-sm"
           >
             <option value="all">All difficulties</option>
-            {Array.from(new Set(detail.cases.map((item) => item.difficulty))).map(
-              (difficulty) => (
-                <option key={difficulty} value={difficulty}>{difficulty}</option>
-              ),
-            )}
+            {detail.difficultyOptions.map((difficulty) => (
+              <option key={difficulty} value={difficulty}>{difficulty}</option>
+            ))}
           </select>
           <select
-            value={resultFilter}
+            value={casesQuery.result}
             onChange={(event) =>
-              setResultFilter(event.target.value as "all" | "pass" | "fail")
+              onCasesQueryChange({ result: event.target.value as "all" | "pass" | "fail" })
             }
             className="h-9 rounded-control border border-border bg-surface px-2 text-sm"
           >
@@ -617,13 +670,13 @@ function BenchmarkDetailView({
             <option value="fail">Failed</option>
           </select>
           <input
-            value={caseSearch}
-            onChange={(event) => setCaseSearch(event.target.value)}
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
             placeholder="Search cases…"
             className="h-9 rounded-control border border-border px-3 text-sm"
           />
         </div>
-        <div className="max-h-[640px] overflow-auto">
+        <div className={cn("max-h-[640px] overflow-auto", casesLoading && "opacity-60")}>
           <table className="w-full table-fixed text-[13px]">
             <thead className="sticky top-0 z-10 border-b border-border bg-surface text-left text-[10.5px] uppercase tracking-wide text-text-tertiary">
               <tr>
@@ -655,7 +708,7 @@ function BenchmarkDetailView({
               </tr>
             </thead>
             <tbody>
-              {pagedCases.map((item, rowIndex) => {
+              {cases.map((item, rowIndex) => {
                 const executionSample = findExecutionSample(item.metrics);
                 return (
                 <Fragment key={item.id}>
@@ -787,9 +840,8 @@ function BenchmarkDetailView({
                     <button
                       type="button"
                       onClick={() => {
-                        setDifficultyFilter("all");
-                        setResultFilter("all");
-                        setCaseSearch("");
+                        setSearchInput("");
+                        onCasesQueryChange({ search: "", result: "all", difficulty: "all" });
                       }}
                       className="mt-2 text-sm font-medium text-accent"
                     >
@@ -806,9 +858,11 @@ function BenchmarkDetailView({
             <label className="flex items-center gap-2 text-xs text-text-secondary">
               Rows per page
               <select
-                value={casePageSize}
+                value={detail.casesPagination.pageSize}
                 onChange={(event) =>
-                  setCasePageSize(Number(event.target.value) as (typeof CASE_PAGE_SIZE_OPTIONS)[number])
+                  onCasesQueryChange({
+                    pageSize: Number(event.target.value) as (typeof CASE_PAGE_SIZE_OPTIONS)[number],
+                  })
                 }
                 className="h-8 rounded-control border border-border bg-surface px-2 text-xs text-text-secondary"
               >
@@ -818,9 +872,9 @@ function BenchmarkDetailView({
               </select>
             </label>
             <Pagination
-              pageIndex={casePage}
-              totalPages={totalCasePages}
-              onPageChange={setCasePage}
+              pageIndex={detail.casesPagination.page - 1}
+              totalPages={detail.casesPagination.totalPages}
+              onPageChange={(pageIndex) => onCasesQueryChange({ page: pageIndex + 1 })}
               className="border-t-0 px-0 py-0"
             />
           </div>
@@ -851,6 +905,8 @@ export function BenchmarkRunsView({
   const [detail, setDetail] = useState<BenchmarkRunDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [casesQuery, setCasesQuery] = useState<CasesQueryState>(DEFAULT_CASES_QUERY);
+  const [casesLoading, setCasesLoading] = useState(false);
   const metricOptions = useMemo(() => {
     const stored = Array.from(
       new Set(
@@ -945,12 +1001,21 @@ export function BenchmarkRunsView({
     runId = item.visibleVersions[0]?.runId,
   ) {
     if (!runId) return;
+    // Switching to a version of the same open series keeps the user's
+    // search/result/difficulty filters (only the page resets); opening a
+    // different series starts fresh — same semantics as before, just backed
+    // by server state now instead of BenchmarkDetailView's own useState.
+    const nextCasesQuery: CasesQueryState =
+      selectedSeries?.id === item.id
+        ? { ...casesQuery, page: 1 }
+        : { ...DEFAULT_CASES_QUERY, pageSize: casesQuery.pageSize };
     setSelectedSeries(item);
+    setCasesQuery(nextCasesQuery);
     onDetailChange?.(true);
     setDetailLoading(true);
     setDetailError(null);
     try {
-      setDetail(await fetchBenchmarkRunDetail(runId));
+      setDetail(await fetchBenchmarkRunDetail(runId, nextCasesQuery));
     } catch {
       setDetail(null);
       setDetailError("Could not load this benchmark run.");
@@ -961,10 +1026,31 @@ export function BenchmarkRunsView({
 
   async function refreshDetail(runId: string) {
     try {
-      setDetail(await fetchBenchmarkRunDetail(runId));
+      setDetail(await fetchBenchmarkRunDetail(runId, casesQuery));
       setDetailError(null);
     } catch {
       // Keep the current detail visible; the next poll or manual refresh can recover.
+    }
+  }
+
+  async function updateCasesQuery(patch: Partial<CasesQueryState>) {
+    if (!detail) return;
+    // Any change other than an explicit page navigation should land back on
+    // page 1 — a stale page number from a previous filter is rarely valid
+    // for the new one.
+    const next: CasesQueryState = {
+      ...casesQuery,
+      ...patch,
+      page: patch.page ?? 1,
+    };
+    setCasesQuery(next);
+    setCasesLoading(true);
+    try {
+      setDetail(await fetchBenchmarkRunDetail(detail.run.id, next));
+    } catch {
+      // Keep the previously loaded page visible; the user can retry via the controls.
+    } finally {
+      setCasesLoading(false);
     }
   }
 
@@ -1005,6 +1091,9 @@ export function BenchmarkRunsView({
           onDetailChange?.(false);
         }}
         metric={selectedMetric}
+        casesQuery={casesQuery}
+        casesLoading={casesLoading}
+        onCasesQueryChange={(patch) => void updateCasesQuery(patch)}
         onRefresh={() => void refreshDetail(detail.run.id)}
         onVersionChange={(runId) => void openDetail(selectedSeries, runId)}
       />

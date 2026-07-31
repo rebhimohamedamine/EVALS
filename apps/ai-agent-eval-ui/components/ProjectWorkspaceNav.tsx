@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 
+import { useNavigationPathname } from "@/components/progress/DashboardNavigationFeedback";
 import { cn } from "@/lib/utils";
 
 const sections = [
@@ -18,7 +18,7 @@ type ProjectWorkspaceNavProps = {
 };
 
 export function ProjectWorkspaceNav({ projectId }: ProjectWorkspaceNavProps) {
-  const pathname = usePathname();
+  const pathname = useNavigationPathname();
 
   return (
     <nav className="rounded-xl border border-gray-200 bg-white p-1 shadow-sm">
@@ -31,6 +31,7 @@ export function ProjectWorkspaceNav({ projectId }: ProjectWorkspaceNavProps) {
             <Link
               key={section.key}
               href={href}
+              prefetch
               className={cn(
                 "rounded-md px-3 py-2 text-sm font-medium transition-colors",
                 active

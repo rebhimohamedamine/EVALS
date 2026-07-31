@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 
 import { fetchHomeProjects } from "@/lib/api/dashboard";
+import { useNavigationPathname, useDashboardNavigationFeedback } from "@/components/progress/DashboardNavigationFeedback";
 import { cn } from "@/lib/utils";
 import { Project } from "@/types/project";
 
@@ -42,7 +43,7 @@ const secondaryNav: NavItem[] = [
   { label: "Connectors", icon: PlugZap, href: "/dashboard/connectors" },
   { label: "Pipelines", icon: GitBranch, href: "/dashboard/pipelines" },
   { label: "Datasets", icon: Database, href: "/dashboard/datasets" },
-  { label: "Prompts", icon: MessageSquareText, href: "/dashboard/prompts" },
+  { label: "Prompt Studio", icon: MessageSquareText, href: "/dashboard/prompts" },
   { label: "Metrics", icon: LineChart, href: "/dashboard/metrics" },
 ];
 
@@ -69,9 +70,11 @@ function projectSwitchHref(pathname: string, projectId: string) {
 }
 
 export function Sidebar() {
-  const pathname = usePathname();
+  const pathname = useNavigationPathname();
+  const { beginNavigation } = useDashboardNavigationFeedback();
   const router = useRouter();
-  const matchedProjectId = pathname.match(/^\/dashboard\/projects\/([^/]+)/)?.[1];
+  const routePathname = usePathname();
+  const matchedProjectId = routePathname.match(/^\/dashboard\/projects\/([^/]+)/)?.[1];
   const [projects, setProjects] = useState<Project[]>([]);
   const [collapsed, setCollapsed] = useState(false);
   const [storedProjectId, setStoredProjectId] = useState<string | null>(null);
@@ -129,7 +132,7 @@ export function Sidebar() {
 
   useEffect(() => {
     setProjectPickerOpen(false);
-  }, [pathname, collapsed]);
+  }, [routePathname, collapsed]);
 
   const activeProjectId = matchedProjectId ?? storedProjectId;
   const fallbackProject = useMemo<Project>(
@@ -209,6 +212,7 @@ export function Sidebar() {
                 <Link
                   key={item.label}
                   href={item.href}
+                  prefetch
                   className={cn(
                     "relative flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm transition-colors",
                     collapsed && "justify-center px-2",
@@ -237,6 +241,7 @@ export function Sidebar() {
               >
                 <Link
                   href={`${projectRoot}/test-runs`}
+                  prefetch
                   className={cn(
                     "flex min-w-0 flex-1 items-center gap-2 px-4 py-[7px]",
                     collapsed && "justify-center px-2",
@@ -285,7 +290,9 @@ export function Sidebar() {
                             );
                             setStoredProjectId(project.id);
                             setProjectPickerOpen(false);
-                            router.push(projectSwitchHref(pathname, project.id));
+                            const href = projectSwitchHref(routePathname, project.id);
+                            beginNavigation(href);
+                            router.push(href);
                           }}
                           className={cn(
                             "flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-accent-soft",
@@ -315,6 +322,7 @@ export function Sidebar() {
                     <Link
                       key={item.label}
                       href={item.href}
+                      prefetch
                       className={cn(
                         "relative flex w-full items-center gap-2 rounded-md py-[7px] text-sm transition-colors",
                         collapsed ? "justify-center px-2" : "px-3",
@@ -344,6 +352,7 @@ export function Sidebar() {
                 <Link
                   key={item.label}
                   href={item.href}
+                  prefetch
                   className={cn(
                     "relative flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm transition-colors",
                     collapsed && "justify-center px-2",
@@ -363,6 +372,7 @@ export function Sidebar() {
         <div className="space-y-3 border-t border-border px-2 py-3">
           <Link
             href="/dashboard/docs"
+            prefetch
             className={cn(
               "flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm text-text-secondary transition-colors hover:bg-accent-soft hover:text-text-primary",
               collapsed && "justify-center px-2",

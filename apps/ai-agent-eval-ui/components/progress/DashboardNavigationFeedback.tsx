@@ -12,10 +12,9 @@ import {
   type ReactNode,
 } from "react";
 
-import { PageLoadingSkeleton } from "@/components/progress/PageLoadingSkeleton";
-
 type DashboardNavigationContextValue = {
   beginNavigation: (destination: string) => void;
+  pendingPathname: string | null;
 };
 
 const DashboardNavigationContext =
@@ -27,16 +26,17 @@ function internalDestination(anchor: HTMLAnchorElement) {
   return `${destination.pathname}${destination.search}${destination.hash}`;
 }
 
-function skeletonVariant(destination: string | null) {
-  if (
-    destination &&
-    /\/(connectors|prompts|pipelines|experiments|integrations)(?:\/|\?|$)/.test(
-      destination,
-    )
-  ) {
-    return "list" as const;
+function pathnameOf(destination: string) {
+  try {
+    return new URL(destination, window.location.origin).pathname;
+  } catch {
+    return null;
   }
-  return "table" as const;
+}
+
+function isSoftNavigation(destination: string, currentPathname: string) {
+  const nextPath = pathnameOf(destination);
+  return nextPath === currentPathname;
 }
 
 export function DashboardNavigationFeedback({
@@ -50,13 +50,27 @@ export function DashboardNavigationFeedback({
     null,
   );
   const routeKey = `${pathname}?${searchParams.toString()}`;
-  const beginNavigation = useCallback((destination: string) => {
-    setPendingDestination(destination);
-  }, []);
+
+  const beginNavigation = useCallback(
+    (destination: string) => {
+      if (isSoftNavigation(destination, pathname)) {
+        setPendingDestination(null);
+        return;
+      }
+      setPendingDestination(destination);
+    },
+    [pathname],
+  );
 
   useEffect(() => {
     setPendingDestination(null);
   }, [routeKey]);
+
+  useEffect(() => {
+    if (!pendingDestination) return;
+    const timer = window.setTimeout(() => setPendingDestination(null), 8_000);
+    return () => window.clearTimeout(timer);
+  }, [pendingDestination]);
 
   function handleClick(event: MouseEvent<HTMLDivElement>) {
     if (
@@ -86,19 +100,30 @@ export function DashboardNavigationFeedback({
     beginNavigation(destination);
   }
 
+  const pendingPathname = pendingDestination
+    ? pathnameOf(pendingDestination)
+    : null;
+
   const value = useMemo(
-    () => ({ beginNavigation }),
-    [beginNavigation],
+    () => ({ beginNavigation, pendingPathname }),
+    [beginNavigation, pendingPathname],
   );
 
   return (
     <DashboardNavigationContext.Provider value={value}>
-      <div onClickCapture={handleClick}>
+      <div onClickCapture={handleClick} className="relative min-h-full">
         {pendingDestination ? (
-          <PageLoadingSkeleton variant={skeletonVariant(pendingDestination)} />
-        ) : (
-          children
-        )}
+          <div
+            className="pointer-events-none fixed inset-x-0 top-0 z-[200] h-0.5 overflow-hidden bg-violet-100/40"
+            role="progressbar"
+            aria-label="Loading page"
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <div className="h-full w-1/3 animate-nav-progress bg-[#534AB7]" />
+          </div>
+        ) : null}
+        {children}
       </div>
     </DashboardNavigationContext.Provider>
   );
@@ -112,4 +137,11 @@ export function useDashboardNavigationFeedback() {
     );
   }
   return context;
+}
+
+/** Active path for nav highlighting — pending destination wins while loading. */
+export function useNavigationPathname() {
+  const pathname = usePathname();
+  const context = useContext(DashboardNavigationContext);
+  return context?.pendingPathname ?? pathname;
 }
