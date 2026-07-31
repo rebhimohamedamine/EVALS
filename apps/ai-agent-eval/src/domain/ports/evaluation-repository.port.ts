@@ -11,7 +11,27 @@ export interface EvaluationRepository {
   findRunById(id: EvaluationRunId): Promise<EvaluationRun | null>;
   listRuns(datasetId?: string): Promise<EvaluationRun[]>;
   saveResult(result: EvaluationResult): Promise<void>;
-  listResults(runId: EvaluationRunId): Promise<EvaluationResult[]>;
+  /**
+   * `includeRawArtifacts: false` drops `metadata.artifacts.rawResponse`,
+   * `metadata.artifacts.toolCalls`, and `metadata.connectorResponse.results`
+   * — raw agent/connector payloads that can run to several hundred KB per
+   * case. Safe for any endpoint that only *displays* results (e.g. the
+   * benchmark detail view's summary/case list), since none of those fields
+   * feed anything on the display path.
+   *
+   * Do NOT default this to `false` or apply it to `GET /runs/:runId/results`:
+   * that endpoint backs the tracing SDK's `recomputeMetrics` (rescore a
+   * prior run's outputs against a new metrics config without re-invoking the
+   * agent) — it forwards `metadata.connectorResponse` into a fresh
+   * `executeInline` call, where `chart-extractor.ts`/`tool-calls-extractor.ts`
+   * parse `connectorResponse.results[].trace.steps` back out of it to derive
+   * chart/tool-call metrics. Stripping it there would silently degrade
+   * rescoring for any run whose results were fetched with this flag on.
+   */
+  listResults(
+    runId: EvaluationRunId,
+    options?: { includeRawArtifacts?: boolean },
+  ): Promise<EvaluationResult[]>;
   updateRunStatus(
     id: EvaluationRunId,
     status: EvaluationRunStatus,

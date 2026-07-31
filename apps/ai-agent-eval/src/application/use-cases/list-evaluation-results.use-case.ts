@@ -8,9 +8,12 @@ import { EvaluationRunNotFoundError } from "../evaluation-errors";
 export class ListEvaluationResultsUseCase {
   constructor(private readonly evalRepo: EvaluationRepository) {}
 
-  async execute(runId: EvaluationRunId): Promise<EvaluationResult[]> {
+  async execute(
+    runId: EvaluationRunId,
+    options?: { includeRawArtifacts?: boolean },
+  ): Promise<EvaluationResult[]> {
     const run = await this.evalRepo.findRunById(runId);
     if (!run) throw new EvaluationRunNotFoundError(runId);
-    return this.evalRepo.listResults(runId);
+    return this.evalRepo.listResults(runId, options);
   }
 }

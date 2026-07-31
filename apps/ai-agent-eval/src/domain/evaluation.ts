@@ -324,7 +324,8 @@ export type EvaluationRunStatus =
   | "pending"
   | "running"
   | "completed"
-  | "failed";
+  | "failed"
+  | "stopped";
 
 export const PASS_THRESHOLD = 0.75;
 

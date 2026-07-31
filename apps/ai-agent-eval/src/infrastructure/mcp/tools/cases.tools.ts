@@ -1,11 +1,11 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type {
-  DatasetExampleId,
-  EvaluationRunId,
-} from "../../../domain/evaluation";
+import type { DatasetExampleId, EvaluationRunId } from "../../../domain/evaluation";
+import type { TraceId } from "../../../domain/trace";
+import { buildExecutionTree } from "../execution-tree";
+import { computeFailedCases } from "../failed-cases";
 import { errorContent, errorMessage, jsonContent } from "../content";
-import { authorizeDataset, getAuthorizedRun } from "./authorize";
+import { getAuthorizedRun, resolveCase } from "./authorize";
 import type { McpToolDeps } from "./deps";
 
 export function registerCaseTools(server: McpServer, deps: McpToolDeps): void {
@@ -19,25 +19,14 @@ export function registerCaseTools(server: McpServer, deps: McpToolDeps): void {
     },
     async (args) => {
       try {
-        const runId = args.runId as EvaluationRunId;
-        const exampleId = args.exampleId as DatasetExampleId;
-
-        const run = await deps.useCases.getEvaluationRun.execute(runId);
-        const { examples } = await authorizeDataset(deps, run.datasetId);
-        const example = examples.find((item) => item.id === exampleId);
-        if (!example) {
-          return errorContent(`Example not found in run's dataset: ${exampleId}`);
-        }
-
-        const results = await deps.useCases.listEvaluationResults.execute(runId);
-        const result = results.find((item) => item.exampleId === exampleId);
-        if (!result) {
-          return errorContent(`No result for example ${exampleId} in run ${runId}`);
-        }
-
+        const { example, result } = await resolveCase(
+          deps,
+          args.runId as EvaluationRunId,
+          args.exampleId as DatasetExampleId,
+        );
         return jsonContent({
           case: {
-            exampleId,
+            exampleId: result.exampleId,
             input: example.input,
             expectedOutput: example.goldenOutput,
             actualOutput: result.agentOutput,
@@ -67,21 +56,60 @@ export function registerCaseTools(server: McpServer, deps: McpToolDeps): void {
         const runId = args.runId as EvaluationRunId;
         await getAuthorizedRun(deps, runId);
         const results = await deps.useCases.listEvaluationResults.execute(runId);
+        return jsonContent(computeFailedCases(results, args.limit ?? 50));
+      } catch (error) {
+        return errorContent(errorMessage(error));
+      }
+    },
+  );
 
-        const failed = results
-          .filter((result) => result.metrics.some((metric) => !metric.passed))
-          .map((result) => ({
-            exampleId: result.exampleId,
-            failingMetrics: result.metrics.filter((metric) => !metric.passed),
-            averageScore:
-              result.metrics.reduce((sum, metric) => sum + metric.score, 0) /
-              Math.max(1, result.metrics.length),
-          }))
-          .sort((a, b) => a.averageScore - b.averageScore);
+  server.registerTool(
+    "explain_case",
+    {
+      title: "Explain evaluation case",
+      description:
+        "Get a case plus every metric's human-readable rationale, and — if its dataset example was created from a trace — that trace's execution tree, to help find why it scored the way it did.",
+      inputSchema: z.object({ runId: z.string(), exampleId: z.string() }),
+    },
+    async (args) => {
+      try {
+        const { example, result } = await resolveCase(
+          deps,
+          args.runId as EvaluationRunId,
+          args.exampleId as DatasetExampleId,
+        );
+
+        const judgeReasons = Object.fromEntries(
+          result.metrics
+            .filter((metric) => metric.detail)
+            .map((metric) => [metric.metric, metric.detail as string]),
+        );
+
+        const sourceTraceId = example.metadata?.["traceId"];
+        let executionTree: ReturnType<typeof buildExecutionTree> | null = null;
+        if (typeof sourceTraceId === "string" && sourceTraceId.length > 0) {
+          try {
+            const trace = await deps.useCases.getTrace.execute({
+              traceId: sourceTraceId as TraceId,
+              apiKey: deps.apiKey,
+            });
+            executionTree = buildExecutionTree(trace.steps);
+          } catch {
+            executionTree = null;
+          }
+        }
 
         return jsonContent({
-          totalFailed: failed.length,
-          cases: failed.slice(0, args.limit ?? 50),
+          case: {
+            exampleId: result.exampleId,
+            input: example.input,
+            expectedOutput: example.goldenOutput,
+            actualOutput: result.agentOutput,
+            metrics: result.metrics,
+            createdAt: result.createdAt,
+          },
+          judgeReasons,
+          executionTree,
         });
       } catch (error) {
         return errorContent(errorMessage(error));

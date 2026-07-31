@@ -137,4 +137,66 @@ export function registerTraceTools(server: McpServer, deps: McpToolDeps): void {
       }
     },
   );
+
+  server.registerTool(
+    "search_traces",
+    {
+      title: "Search traces",
+      description:
+        "Substring search (case-insensitive) over a trace's input, output, and metadata — e.g. find the trace where the agent queried a specific table. Scans within the projectId/status/since window, so narrow that window on large projects.",
+      inputSchema: z.object({
+        projectId: listTracesInputShape.projectId,
+        query: z.string().min(1),
+        status: listTracesInputShape.status,
+        since: listTracesInputShape.since,
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe("Max matches to return (default 20)"),
+        scanLimit: z
+          .number()
+          .int()
+          .min(1)
+          .max(1000)
+          .optional()
+          .describe("Max traces to scan before matching (default 200)"),
+      }),
+    },
+    async (args) => {
+      try {
+        const candidates = await deps.useCases.listTraces.execute({
+          apiKey: deps.apiKey,
+          filter: {
+            projectId: args.projectId,
+            status: args.status,
+            since: args.since ? new Date(args.since) : undefined,
+            limit: args.scanLimit ?? 200,
+          },
+        });
+
+        const needle = args.query.toLowerCase();
+        const matches = candidates.filter((trace) => {
+          const haystack = [
+            JSON.stringify(trace.input),
+            JSON.stringify(trace.output),
+            JSON.stringify(trace.metadata),
+          ]
+            .join(" ")
+            .toLowerCase();
+          return haystack.includes(needle);
+        });
+
+        return jsonContent({
+          scannedCount: candidates.length,
+          matchedCount: matches.length,
+          traces: matches.slice(0, args.limit ?? 20).map(toTraceSummary),
+        });
+      } catch (error) {
+        return errorContent(errorMessage(error));
+      }
+    },
+  );
 }

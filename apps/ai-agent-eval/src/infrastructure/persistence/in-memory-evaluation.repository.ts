@@ -48,6 +48,8 @@ export class InMemoryEvaluationRepository implements EvaluationRepository {
     }
   }
 
+  // `includeRawArtifacts` only matters for the Postgres backend; results
+  // already live in memory here either way.
   async listResults(runId: EvaluationRunId): Promise<EvaluationResult[]> {
     return this.results.filter((r) => r.runId === runId);
   }

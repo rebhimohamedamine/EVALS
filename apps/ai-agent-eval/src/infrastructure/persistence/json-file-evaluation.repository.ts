@@ -88,6 +88,9 @@ export class JsonFileEvaluationRepository implements EvaluationRepository {
     await writeCollection(RESULTS_FILE, all);
   }
 
+  // `includeRawArtifacts` only matters for the Postgres backend, where
+  // dropping it avoids detoasting/transferring huge JSONB payloads — the
+  // JSON-file store already holds everything in memory either way.
   async listResults(runId: EvaluationRunId): Promise<EvaluationResult[]> {
     const all = await this.loadResults();
     return all.filter((r) => r.runId === runId);

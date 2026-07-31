@@ -28,6 +28,7 @@ import type {
 import {
   DatasetNotFoundError,
   EvaluationRunNotFoundError,
+  EvaluationRunNotStoppableError,
   DatasetQualityGateError,
   EvaluationPreflightFailedError,
   ConversationDatasetNotFoundError,
@@ -1283,8 +1284,15 @@ export function createEvaluationRoutes(
     return result;
   }
 
+  // Deliberately does NOT go through getAuthorizedDataset: this only needs
+  // the dataset row's projectId for the access check, and callers (e.g.
+  // every run-detail endpoint, via getAuthorizedEvaluationRun) discard the
+  // examples anyway. Loading every example first — including datasets with
+  // tens of KB of embedded schema/context per example — just to check
+  // authorization was dominating run-detail latency for large datasets.
   async function authorizeDataset(c: any, datasetId: DatasetId) {
-    await getAuthorizedDataset(c, datasetId);
+    const dataset = await useCases.getDataset.executeDatasetOnly(datasetId);
+    requireProjectAccess(c, dataset.projectId);
   }
 
   async function getAuthorizedEvaluationRun(c: any, runId: EvaluationRunId) {
@@ -2997,13 +3005,30 @@ export function createEvaluationRoutes(
     const runId = c.req.param("runId") as EvaluationRunId;
     try {
       const run = await getAuthorizedEvaluationRun(c, runId);
-      const results = await useCases.listEvaluationResults.execute(runId);
-      const { examples } = await useCases.getDataset.execute(run.datasetId);
+      // This view never reads metadata.artifacts.rawResponse/toolCalls or
+      // metadata.connectorResponse.results (see the case-building code
+      // below) — they're scoring-time-only fields that can run several
+      // hundred KB per case for benchmarks against wide/production schemas
+      // (e.g. beaver), and pulling them for every case just to compute a
+      // pass rate is what made large runs slow to load and time out.
+      const results = await useCases.listEvaluationResults.execute(runId, {
+        includeRawArtifacts: false,
+      });
+      // Completeness needs every id in the dataset (to know how big the full
+      // dataset is), but the case-building below only ever looks up examples
+      // by the ids present in `results` — so only those are fetched in full.
+      // Some benchmark datasets (e.g. beaver, against a real production
+      // schema) carry tens of KB of embedded schema/context per example;
+      // loading all of them regardless of how many the run actually covers
+      // is what kept large-but-partial runs slow even after trimming
+      // eval_results.metadata.
+      const resultExampleIds = results.map((result) => result.exampleId);
+      const [datasetExampleIds, examples] = await Promise.all([
+        useCases.getDataset.executeIdsOnly(run.datasetId),
+        useCases.getDataset.executeForExampleIds(run.datasetId, resultExampleIds),
+      ]);
       const exampleById = new Map(examples.map((example) => [example.id, example]));
-      const completeness = computeRunCompleteness(
-        examples.map((example) => example.id),
-        results.map((result) => result.exampleId),
-      );
+      const completeness = computeRunCompleteness(datasetExampleIds, resultExampleIds);
       const benchmarkMeta = sql
         ? (
             await sql<{ benchmark_meta: BenchmarkMetaPayload | null }[]>`
@@ -3169,6 +3194,62 @@ export function createEvaluationRoutes(
         .map((item) => item.latencyMs)
         .filter((value): value is number => typeof value === "number");
 
+      // Score evolution needs every case in run order, not just the page
+      // being returned below, so it's derived here off the full `cases`
+      // array and shipped as a plain number array — cheap even for a huge
+      // run — rather than the UI trying to derive it from one page of cases.
+      const scoreEvolution = [...cases]
+        .sort((a, b) => a.index - b.index)
+        .map((item) => item.score);
+
+      // The difficulty filter's option list needs every difficulty seen in
+      // the run, not just whichever ones happen to land on the current page.
+      const difficultyOptions = Array.from(
+        new Set(cases.map((item) => item.difficulty)),
+      );
+
+      // Cases are filtered and paginated here, server-side: a "big"
+      // benchmark run can have thousands of cases, each carrying full
+      // per-metric execution samples, and shipping every case on every load
+      // is what was making large runs fail to load in the first place.
+      const resultFilterParam = c.req.query("result");
+      const difficultyFilterParam = c.req.query("difficulty");
+      const searchParam = c.req.query("search")?.trim().toLowerCase() ?? "";
+      const filteredCases = cases.filter((item) => {
+        if (resultFilterParam === "pass" && !item.passed) return false;
+        if (resultFilterParam === "fail" && item.passed) return false;
+        if (
+          difficultyFilterParam &&
+          difficultyFilterParam !== "all" &&
+          item.difficulty !== difficultyFilterParam
+        ) {
+          return false;
+        }
+        return (
+          !searchParam ||
+          item.question.toLowerCase().includes(searchParam) ||
+          item.predictedSql.toLowerCase().includes(searchParam) ||
+          item.goldenSql.toLowerCase().includes(searchParam)
+        );
+      });
+
+      const pageSizeParam = Number(c.req.query("pageSize"));
+      const pageSize =
+        Number.isFinite(pageSizeParam) && pageSizeParam > 0
+          ? Math.min(Math.trunc(pageSizeParam), 200)
+          : 25;
+      const totalFilteredCases = filteredCases.length;
+      const totalPages = Math.max(1, Math.ceil(totalFilteredCases / pageSize));
+      const pageParam = Number(c.req.query("page"));
+      const page =
+        Number.isFinite(pageParam) && pageParam > 0
+          ? Math.min(Math.trunc(pageParam), totalPages)
+          : 1;
+      const pagedCases = filteredCases.slice(
+        (page - 1) * pageSize,
+        page * pageSize,
+      );
+
       return c.json({
         run: {
           id: run.id,
@@ -3208,7 +3289,15 @@ export function createEvaluationRoutes(
           .sort((left, right) => right.avgScore - left.avgScore),
         difficulty: groupBreakdown("difficulty"),
         domains: groupBreakdown("domain"),
-        cases,
+        difficultyOptions,
+        scoreEvolution,
+        casesPagination: {
+          page,
+          pageSize,
+          total: totalFilteredCases,
+          totalPages,
+        },
+        cases: pagedCases,
       });
     } catch (err) {
       if (err instanceof EvaluationRunNotFoundError) {
@@ -3531,6 +3620,27 @@ export function createEvaluationRoutes(
         return c.json({ error: err.message }, 404);
       if (err instanceof EvaluationPreflightFailedError)
         return c.json({ error: err.message }, 422);
+      throw err;
+    }
+  });
+
+  // Marks a run as stopped when its execution was interrupted externally
+  // (e.g. a client-executed benchmark script killed with Ctrl+C) — the
+  // backend has no way to detect that on its own, since nothing calls
+  // updateRunStatus afterward, so the run would otherwise show "running"
+  // forever. Only valid from "pending"/"running"; already-terminal runs
+  // return 409 instead of silently no-oping.
+  app.post("/runs/:runId/stop", async (c) => {
+    const runId = c.req.param("runId") as EvaluationRunId;
+    try {
+      await getAuthorizedEvaluationRun(c, runId);
+      const run = await useCases.getEvaluationRun.stop(runId);
+      return c.json({ run });
+    } catch (err) {
+      if (err instanceof EvaluationRunNotFoundError)
+        return c.json({ error: err.message }, 404);
+      if (err instanceof EvaluationRunNotStoppableError)
+        return c.json({ error: err.message }, 409);
       throw err;
     }
   });

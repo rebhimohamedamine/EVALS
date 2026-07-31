@@ -1,42 +1,10 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type {
-  DatasetId,
-  EvaluationResult,
-  EvaluationRunId,
-} from "../../../domain/evaluation";
+import type { DatasetId, EvaluationRunId } from "../../../domain/evaluation";
 import { assertProjectAccess } from "../../persistence/project-scope";
 import { errorContent, errorMessage, jsonContent } from "../content";
 import { getAuthorizedRun } from "./authorize";
 import type { McpToolDeps } from "./deps";
-
-function buildRunRollup(results: EvaluationResult[]) {
-  const scoresByMetric = new Map<string, number[]>();
-  let failedCount = 0;
-
-  for (const result of results) {
-    if (result.metrics.some((metric) => !metric.passed)) failedCount += 1;
-    for (const metric of result.metrics) {
-      const scores = scoresByMetric.get(metric.metric) ?? [];
-      scores.push(metric.score);
-      scoresByMetric.set(metric.metric, scores);
-    }
-  }
-
-  const metricAverages = Object.fromEntries(
-    [...scoresByMetric.entries()].map(([metric, scores]) => [
-      metric,
-      scores.reduce((sum, score) => sum + score, 0) / scores.length,
-    ]),
-  );
-
-  return {
-    resultCount: results.length,
-    passRate:
-      results.length > 0 ? (results.length - failedCount) / results.length : null,
-    metricAverages,
-  };
-}
 
 export function registerRunTools(server: McpServer, deps: McpToolDeps): void {
   server.registerTool(
@@ -85,15 +53,43 @@ export function registerRunTools(server: McpServer, deps: McpToolDeps): void {
     {
       title: "Get evaluation run",
       description:
-        "Get one evaluation run plus a results rollup: pass rate and average score per metric.",
+        "Get one evaluation run plus its summary: pass rate, overall average score, and averages/pass-rates broken down by metric category and by individual metric name.",
       inputSchema: z.object({ runId: z.string() }),
     },
     async (args) => {
       try {
         const runId = args.runId as EvaluationRunId;
         const run = await getAuthorizedRun(deps, runId);
-        const results = await deps.useCases.listEvaluationResults.execute(runId);
-        return jsonContent({ run, rollup: buildRunRollup(results) });
+        const summaries = await deps.useCases.listEvaluationRunSummaries.execute({
+          datasetId: run.datasetId,
+        });
+        const summary = summaries.find((item) => item.runId === runId);
+        return jsonContent({ run, summary: summary ?? null });
+      } catch (error) {
+        return errorContent(errorMessage(error));
+      }
+    },
+  );
+
+  server.registerTool(
+    "compare_runs",
+    {
+      title: "Compare two evaluation runs",
+      description:
+        "Diff two evaluation runs case-by-case: avg score, success rate, token/latency/cost deltas with win rates, a natural-language conclusion, and per-case improved/regressed/unchanged status. The two runs must belong to the same dataset.",
+      inputSchema: z.object({
+        runIdA: z.string().describe("Baseline (\"before\") run id"),
+        runIdB: z.string().describe("Candidate (\"after\") run id"),
+      }),
+    },
+    async (args) => {
+      try {
+        const runIdA = args.runIdA as EvaluationRunId;
+        const runIdB = args.runIdB as EvaluationRunId;
+        await getAuthorizedRun(deps, runIdA);
+        await getAuthorizedRun(deps, runIdB);
+        const result = await deps.useCases.compareVersions.execute({ runIdA, runIdB });
+        return jsonContent(result);
       } catch (error) {
         return errorContent(errorMessage(error));
       }

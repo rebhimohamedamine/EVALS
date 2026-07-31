@@ -237,11 +237,26 @@ export class PostgresEvaluationRepository implements EvaluationRepository {
     });
   }
 
-  async listResults(runId: EvaluationRunId): Promise<EvaluationResult[]> {
+  async listResults(
+    runId: EvaluationRunId,
+    options?: { includeRawArtifacts?: boolean },
+  ): Promise<EvaluationResult[]> {
     return withDbRetry("listing eval results", async () => {
-      const rows = await this.sql<ResultRow[]>`
-        SELECT * FROM eval_results WHERE run_id = ${runId} ORDER BY created_at ASC
-      `;
+      const rows =
+        options?.includeRawArtifacts === false
+          ? await this.sql<ResultRow[]>`
+              SELECT
+                id, run_id, example_id, agent_output, metrics,
+                metadata
+                  #- '{artifacts,rawResponse}'
+                  #- '{artifacts,toolCalls}'
+                  #- '{connectorResponse,results}' AS metadata,
+                created_at, updated_at
+              FROM eval_results WHERE run_id = ${runId} ORDER BY created_at ASC
+            `
+          : await this.sql<ResultRow[]>`
+              SELECT * FROM eval_results WHERE run_id = ${runId} ORDER BY created_at ASC
+            `;
       return rows.map(rowToResult);
     });
   }
