@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "product": "qwery-eval",
+  "categories": {
+    "observability": {
+      "label": "Observability",
+      "features": {
+        "tracing": {
+          "id": "observability.tracing",
+          "label": "Tracing",
+          "sync": "code-to-platform",
+          "surfaces": {
+            "api": ["/traces", "/v1/traces"],
+            "platform": {
+              "ui": ["/dashboard/projects/:id/observability/:streamId", "/dashboard/projects/:id/traces/:traceId"]
+            },
+            "code": {
+              "sdk": "packages/tracing-sdk"
+            },
+            "docs": "docs/architecture-upgrade/02-phase2.md"
+          }
+        },
+        "annotations": {
+          "id": "observability.annotations",
+          "label": "Annotations",
+          "sync": null,
+          "surfaces": {
+            "api": ["/annotations", "/annotations/queues"],
+            "platform": {
+              "ui": ["/dashboard/projects/:id/annotations"]
+            }
+          }
+        },
+        "metric-feedback": {
+          "id": "observability.metric-feedback",
+          "label": "Metric feedback (CLHF)",
+          "sync": null,
+          "surfaces": {
+            "api": ["/metrics/feedback"],
+            "platform": {
+              "ui": ["/dashboard/projects/:id/observability/:streamId"]
+            }
+          }
+        },
+        "adaptive-metrics": {
+          "id": "observability.adaptive-metrics",
+          "label": "Adaptive metrics (CLHF)",
+          "sync": null,
+          "surfaces": {
+            "api": [
+              "/metrics/adaptive",
+              "/metrics/adaptive/by-name/:metricName/retune",
+              "/metrics/adaptive/by-name/:metricName/recalculate",
+              "/metrics/calibration"
+            ],
+            "platform": {
+              "ui": ["/dashboard/metrics", "/dashboard/metrics/:id"]
+            }
+          }
+        }
+      }
+    },
+    "evaluations": {
+      "label": "Evaluations",
+      "features": {
+        "experiments": {
+          "id": "evaluations.experiments",
+          "label": "Experiments",
+          "sync": "code-to-platform",
+          "surfaces": {
+            "api": ["/evaluation"],
+            "platform": {
+              "ui": ["/dashboard/projects/:id/experiments", "/dashboard/projects/:id/test-runs"]
+            }
+          }
+        },
+        "monitors": {
+          "id": "evaluations.monitors",
+          "label": "Online monitors",
+          "sync": "platform-to-code",
+          "surfaces": {
+            "api": ["/evaluation/monitors"],
+            "platform": {
+              "ui": ["/dashboard/projects/:id/observability/:streamId"]
+            }
+          }
+        },
+        "alerts": {
+          "id": "evaluations.alerts",
+          "label": "Alerts",
+          "sync": null,
+          "surfaces": {
+            "api": ["/alerts"],
+            "platform": {
+              "ui": ["/dashboard/projects/:id/observability/:streamId"]
+            }
+          }
+        }
+      }
+    },
+    "agent-simulations": {
+      "label": "Agent simulations",
+      "features": {
+        "multi-turn": {
+          "id": "agent-simulations.multi-turn",
+          "label": "Multi-turn simulations",
+          "sync": null,
+          "surfaces": {
+            "api": ["/evaluation/simulations/run"],
+            "platform": {
+              "ui": ["/dashboard/projects/:id/experiments"]
+            },
+            "docs": "specs/simulations/multi-turn.feature"
+          }
+        },
+        "red-team": {
+          "id": "agent-simulations.red-team",
+          "label": "Red team",
+          "sync": null,
+          "surfaces": {
+            "api": ["/evaluation/red-team"],
+            "platform": {
+              "ui": ["/dashboard/projects/:id/red-team"]
+            }
+          }
+        }
+      }
+    },
+    "library": {
+      "label": "Library",
+      "features": {
+        "datasets": {
+          "id": "library.datasets",
+          "label": "Datasets",
+          "sync": "bidirectional",
+          "surfaces": {
+            "api": ["/evaluation/datasets", "/evaluation/datasets/from-traces"],
+            "platform": {
+              "ui": ["/dashboard/datasets"]
+            }
+          }
+        }
+      }
+    }
+  }
+}
