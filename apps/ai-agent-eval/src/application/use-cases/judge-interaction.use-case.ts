@@ -47,6 +47,7 @@ export interface LLMJudgeClient {
     rubric: Rubric;
     interaction: InteractionRow;
     prompt: { system: string; user: string };
+    topLogprobs?: number;
   }): Promise<JudgeResponse>;
 }
 

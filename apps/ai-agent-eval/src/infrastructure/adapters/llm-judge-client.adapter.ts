@@ -4,6 +4,11 @@ import type {
   LLMJudgeClient,
 } from "../../application/use-cases/judge-interaction.use-case";
 import type { MetricDetailValue } from "../../domain/evaluation";
+import {
+  calculateWeightedSummedScore,
+  type ChatCompletionLogprobToken,
+  type ChatCompletionWithLogprobs,
+} from "../../application/g-eval-scoring";
 
 type JudgeInput = Parameters<LLMJudgeClient["judge"]>[0];
 
@@ -238,6 +243,10 @@ class OpenAICompatibleJudgeClient implements LLMJudgeClient {
     if (responseFormat === "json_object") {
       body["response_format"] = { type: "json_object" };
     }
+    if (input.topLogprobs) {
+      body["logprobs"] = true;
+      body["top_logprobs"] = input.topLogprobs;
+    }
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
@@ -264,6 +273,7 @@ class OpenAICompatibleJudgeClient implements LLMJudgeClient {
     const raw = (await res.json()) as {
       choices?: Array<{
         message?: { content?: string | null };
+        logprobs?: { content?: ChatCompletionLogprobToken[] | null } | null;
       }>;
     };
 
@@ -292,18 +302,34 @@ class OpenAICompatibleJudgeClient implements LLMJudgeClient {
     }
 
     return {
-      model: json.model || this.model,
+      model: this.model,
       overallConfidence:
         typeof json.overall_confidence === "number"
           ? json.overall_confidence
           : null,
-      metrics: json.metrics.map((m) => ({
-        metricName: m.metric_name,
-        score: m.score,
-        label: m.label ?? null,
-        reason: m.reason ?? null,
-        details: m.details ?? {},
-      })),
+      metrics: json.metrics.map((m) => {
+        if (!input.topLogprobs) {
+          return {
+            metricName: m.metric_name,
+            score: m.score,
+            label: m.label ?? null,
+            reason: m.reason ?? null,
+            details: m.details ?? {},
+          };
+        }
+
+        const weighted = calculateWeightedSummedScore({
+          rawScore: m.score,
+          response: raw as ChatCompletionWithLogprobs,
+        });
+        return {
+          metricName: m.metric_name,
+          score: weighted.score,
+          label: m.label ?? null,
+          reason: m.reason ?? null,
+          details: { ...(m.details ?? {}), g_eval_weighted: weighted.usedLogprobWeighting },
+        };
+      }),
     };
   }
 }

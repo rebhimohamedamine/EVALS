@@ -219,7 +219,7 @@ function buildSessionUserBase(payload: JudgePromptPayload): string {
     .join("\n");
 }
 
-function buildUserBase(level: LlmJudgeMetricLevel, payload: JudgePromptPayload): string {
+export function buildUserBase(level: LlmJudgeMetricLevel, payload: JudgePromptPayload): string {
   if (level === "span") return buildSpanUserBase(payload);
   if (level === "trace") return buildTraceUserBase(payload);
   return buildSessionUserBase(payload);

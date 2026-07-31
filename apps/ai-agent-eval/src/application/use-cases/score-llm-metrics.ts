@@ -9,9 +9,13 @@ import {
   type MetricResult,
 } from "../../domain/evaluation";
 import { newInteractionId, type InteractionEnv } from "../../domain/interaction";
+import type { EvaluationMethod } from "../../domain/adaptive-metric";
 import { getRubric } from "../../rubrics";
 import { buildJudgePrompt } from "../../rubrics/llm-judge-prompt-builder";
+import { buildGEvalPrompt } from "../../rubrics/g-eval-prompt-builder";
 import type { AdaptiveMetricStore } from "../../infrastructure/persistence/adaptive-metric.store";
+
+const G_EVAL_TOP_LOGPROBS = 20;
 
 type JudgeCategory = Extract<MetricCategory, "span" | "trace" | "session">;
 
@@ -42,6 +46,8 @@ type ScoreLlmMetricsParams = {
     systemPrompt?: string;
     criteriaByMetric?: Record<string, string>;
     rubricVersion?: string;
+    evaluationMethod?: EvaluationMethod;
+    evaluationStepsByMetric?: Record<string, string[]>;
   };
 };
 
@@ -257,6 +263,22 @@ function withJudgeFailure(metric: MetricResult, err: unknown): MetricResult {
   };
 }
 
+type DispatchGroup = {
+  metricNames: string[];
+  prompt: { system: string; user: string };
+  topLogprobs?: number;
+};
+
+function withRequestedMetricsSuffix(
+  built: { system: string; user: string },
+  metricNames: string[],
+): { system: string; user: string } {
+  return {
+    ...built,
+    user: `${built.user}\n\nRequested metrics for this run: ${metricNames.join(", ")}.\nReturn exactly these metrics and no others.`,
+  };
+}
+
 export async function scoreLlmJudgedMetrics(
   params: ScoreLlmMetricsParams,
 ): Promise<MetricResult[]> {
@@ -297,22 +319,35 @@ export async function scoreLlmJudgedMetrics(
       payload,
     };
 
-    let prompt: { system: string; user: string };
     let rubricVersion = rubric.version;
     let versionIdsByMetric: Record<string, string> = {};
+    let groups: DispatchGroup[];
 
     if (params.promptOverrides) {
-      const built = buildJudgePrompt({
-        level: category,
-        payload,
-        metricNames: metricNameList,
-        criteriaByMetric: params.promptOverrides.criteriaByMetric,
-        systemPrompt: params.promptOverrides.systemPrompt,
-      });
-      prompt = {
-        ...built,
-        user: `${built.user}\n\nRequested metrics for this run: ${metricNameList.join(", ")}.\nReturn exactly these metrics and no others.`,
-      };
+      const method = params.promptOverrides.evaluationMethod ?? "rubric";
+      const built =
+        method === "g_eval"
+          ? buildGEvalPrompt({
+              level: category,
+              payload,
+              metricNames: metricNameList,
+              evaluationStepsByMetric: params.promptOverrides.evaluationStepsByMetric ?? {},
+              systemPrompt: params.promptOverrides.systemPrompt,
+            })
+          : buildJudgePrompt({
+              level: category,
+              payload,
+              metricNames: metricNameList,
+              criteriaByMetric: params.promptOverrides.criteriaByMetric,
+              systemPrompt: params.promptOverrides.systemPrompt,
+            });
+      groups = [
+        {
+          metricNames: metricNameList,
+          prompt: withRequestedMetricsSuffix(built, metricNameList),
+          topLogprobs: method === "g_eval" ? G_EVAL_TOP_LOGPROBS : undefined,
+        },
+      ];
       rubricVersion = params.promptOverrides.rubricVersion ?? "draft";
     } else if (params.projectId && params.adaptiveMetricStore) {
       const overrides = await params.adaptiveMetricStore.resolvePromptOverrides(
@@ -320,83 +355,114 @@ export async function scoreLlmJudgedMetrics(
         metricNameList,
       );
       versionIdsByMetric = overrides.versionIdsByMetric;
-      const built = buildJudgePrompt({
-        level: category,
-        payload,
-        metricNames: metricNameList,
-        criteriaByMetric: overrides.criteriaByMetric,
-        systemPrompt: overrides.systemPrompt,
-      });
-      prompt = {
-        ...built,
-        user: `${built.user}\n\nRequested metrics for this run: ${metricNameList.join(", ")}.\nReturn exactly these metrics and no others.`,
-      };
       rubricVersion = Object.values(versionIdsByMetric)[0] ?? rubric.version;
+
+      const rubricNames = metricNameList.filter(
+        (name) => (overrides.evaluationMethodByMetric[name] ?? "rubric") === "rubric",
+      );
+      const gEvalNames = metricNameList.filter(
+        (name) => overrides.evaluationMethodByMetric[name] === "g_eval",
+      );
+
+      groups = [];
+      if (rubricNames.length > 0) {
+        const built = buildJudgePrompt({
+          level: category,
+          payload,
+          metricNames: rubricNames,
+          criteriaByMetric: overrides.criteriaByMetric,
+          systemPrompt: overrides.systemPrompt,
+        });
+        groups.push({
+          metricNames: rubricNames,
+          prompt: withRequestedMetricsSuffix(built, rubricNames),
+        });
+      }
+      if (gEvalNames.length > 0) {
+        const built = buildGEvalPrompt({
+          level: category,
+          payload,
+          metricNames: gEvalNames,
+          evaluationStepsByMetric: overrides.evaluationStepsByMetric,
+          systemPrompt: overrides.systemPrompt,
+        });
+        groups.push({
+          metricNames: gEvalNames,
+          prompt: withRequestedMetricsSuffix(built, gEvalNames),
+          topLogprobs: G_EVAL_TOP_LOGPROBS,
+        });
+      }
     } else {
       const basePrompt = rubric.buildPrompt(domainInteraction);
-      prompt = {
-        ...basePrompt,
-        user: `${basePrompt.user}\n\nRequested metrics for this run: ${metricNameList.join(", ")}.\nReturn exactly these metrics and no others.`,
-      };
+      groups = [
+        {
+          metricNames: metricNameList,
+          prompt: withRequestedMetricsSuffix(basePrompt, metricNameList),
+        },
+      ];
     }
 
-    const selectedRubric = {
-      ...rubric,
-      metrics: rubric.metrics.filter((metric) => candidateNames.has(metric.name)),
-    };
+    for (const group of groups) {
+      const groupCandidateNames = new Set(group.metricNames);
+      const selectedRubric = {
+        ...rubric,
+        metrics: rubric.metrics.filter((metric) => groupCandidateNames.has(metric.name)),
+      };
 
-    try {
-      const response = await judgeClient.judge({
-        rubric: selectedRubric,
-        interaction: {
-          id: interactionId,
-          task_type: RUBRIC_TASK_TYPE[category],
-          env: domainInteraction.env,
-          app: domainInteraction.app,
-          agent_name: domainInteraction.agentName,
-          agent_version: domainInteraction.agentVersion,
-          model_name: domainInteraction.modelName,
-          model_version: domainInteraction.modelVersion,
-          payload,
-          created_at: createdAt,
-        },
-        prompt,
-      });
-
-      const judgedByMetric = new Map(
-        response.metrics
-          .filter((metric) => candidateNames.has(metric.metricName))
-          .map((metric) => [metric.metricName, metric] as const),
-      );
-
-      nextMetrics = nextMetrics.map((metric) => {
-        if (metric.category !== category || !candidateNames.has(metric.metric)) {
-          return metric;
-        }
-        const judged = judgedByMetric.get(metric.metric);
-        if (!judged) {
-          return {
-            ...metric,
-            detail: "LLM judge did not return this metric",
-          };
-        }
-        return makeJudgeResult({
-          source: metric,
-          score: judged.score,
-          label: judged.label,
-          reason: judged.reason,
-          model: response.model,
-          overallConfidence: response.overallConfidence,
-          details: judged.details,
-          rubricVersion: versionIdsByMetric[metric.metric] ?? rubricVersion,
+      try {
+        const response = await judgeClient.judge({
+          rubric: selectedRubric,
+          interaction: {
+            id: interactionId,
+            task_type: RUBRIC_TASK_TYPE[category],
+            env: domainInteraction.env,
+            app: domainInteraction.app,
+            agent_name: domainInteraction.agentName,
+            agent_version: domainInteraction.agentVersion,
+            model_name: domainInteraction.modelName,
+            model_version: domainInteraction.modelVersion,
+            payload,
+            created_at: createdAt,
+          },
+          prompt: group.prompt,
+          topLogprobs: group.topLogprobs,
         });
-      });
-    } catch (err) {
-      nextMetrics = nextMetrics.map((metric) =>
-        metric.category === category && candidateNames.has(metric.metric)
-          ? withJudgeFailure(metric, err)
-          : metric,
-      );
+
+        const judgedByMetric = new Map(
+          response.metrics
+            .filter((metric) => groupCandidateNames.has(metric.metricName))
+            .map((metric) => [metric.metricName, metric] as const),
+        );
+
+        nextMetrics = nextMetrics.map((metric) => {
+          if (metric.category !== category || !groupCandidateNames.has(metric.metric)) {
+            return metric;
+          }
+          const judged = judgedByMetric.get(metric.metric);
+          if (!judged) {
+            return {
+              ...metric,
+              detail: "LLM judge did not return this metric",
+            };
+          }
+          return makeJudgeResult({
+            source: metric,
+            score: judged.score,
+            label: judged.label,
+            reason: judged.reason,
+            model: response.model,
+            overallConfidence: response.overallConfidence,
+            details: judged.details,
+            rubricVersion: versionIdsByMetric[metric.metric] ?? rubricVersion,
+          });
+        });
+      } catch (err) {
+        nextMetrics = nextMetrics.map((metric) =>
+          metric.category === category && groupCandidateNames.has(metric.metric)
+            ? withJudgeFailure(metric, err)
+            : metric,
+        );
+      }
     }
   }
 

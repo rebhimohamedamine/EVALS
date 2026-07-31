@@ -176,7 +176,7 @@ function parseJudgeResponse(text: string, model: string): JudgeResponse {
     throw new Error("Judge response did not contain a metrics array.");
   }
   return {
-    model: parsed.model || model,
+    model,
     overallConfidence:
       typeof parsed.overall_confidence === "number"
         ? parsed.overall_confidence
