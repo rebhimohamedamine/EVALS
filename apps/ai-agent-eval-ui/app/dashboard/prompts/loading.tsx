@@ -4,7 +4,7 @@ export default function PromptsLoading() {
   return (
     <RouteLoadingProgress
       title="Loading prompts"
-      label="Prompts"
+      label="Prompt Studio"
       variant="list"
     />
   );

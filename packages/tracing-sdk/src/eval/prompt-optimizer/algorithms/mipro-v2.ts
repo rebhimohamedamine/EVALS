@@ -51,7 +51,13 @@ export class MIPROv2 implements AlgorithmRunner {
     const report = createReport(optimizationId, this.name, prompt);
     this.emit({ type: "start", algorithm: this.name, optimizationId });
 
-    const baseline = await this.evaluate("candidate-0", prompt, goldens, report);
+    const { demoPool, evalPool, heldOut } = splitDemoEvalPools(
+      goldens,
+      this.config.demosPerCandidate,
+      this.random,
+    );
+
+    const baseline = await this.evaluate("candidate-0", prompt, evalPool, report);
     let best = baseline;
 
     this.emit({
@@ -70,23 +76,30 @@ export class MIPROv2 implements AlgorithmRunner {
       type: "phase",
       algorithm: this.name,
       phase: "demo_bootstrap",
+      ...(this.config.demosPerCandidate > 0 && !heldOut
+        ? {
+            message:
+              "Not enough goldens to hold out a demo pool separate from the eval set; demos may overlap with scored goldens.",
+          }
+        : {}),
     });
     const bootstrapper = new DemoBootstrapper(this.random);
 
     this.emit({ type: "phase", algorithm: this.name, phase: "search" });
     for (let trial = 1; trial <= this.config.numTrials; trial += 1) {
       const candidateId = `candidate-${trial}`;
+      const parent = best;
       const instruction = this.random.pick(instructions);
-      const demos = bootstrapper.build(goldens, this.config.demosPerCandidate);
-      const candidatePrompt = buildPrompt(prompt, instruction, demos);
+      const demos = bootstrapper.build(demoPool, this.config.demosPerCandidate);
+      const candidatePrompt = buildPrompt(parent.prompt, instruction, demos);
 
-      report.parents[candidateId] = "candidate-0";
+      report.parents[candidateId] = parent.id;
       report.prompts[candidateId] = candidatePrompt.toJSON();
 
       const candidate = await this.evaluate(
         candidateId,
         candidatePrompt,
-        goldens,
+        evalPool,
         report,
       );
       const delta = candidate.aggregate - best.aggregate;
@@ -108,6 +121,8 @@ export class MIPROv2 implements AlgorithmRunner {
         best = candidate;
       } else if (Math.abs(delta) <= 0.0001) {
         this.emit({ type: "tie", candidateId, score: candidate.aggregate });
+      } else {
+        this.emit({ type: "rejected", candidateId, bestId: best.id, delta });
       }
     }
 
@@ -149,6 +164,13 @@ export class MIPROv2 implements AlgorithmRunner {
   }
 }
 
+/**
+ * Appends the instruction and demos onto `base` rather than replacing it.
+ * `base` is now the current best (see `execute`), so an accepted candidate's
+ * text becomes the foundation for the next trial — each accepted iteration
+ * nests one more "Base prompt:" layer instead of always restarting from the
+ * original prompt.
+ */
 function buildPrompt(base: Prompt, instruction: string, demos: string): Prompt {
   return base.cloneWithText(
     [
@@ -169,6 +191,40 @@ function buildPrompt(base: Prompt, instruction: string, demos: string): Prompt {
       .filter(Boolean)
       .join("\n"),
   );
+}
+
+const MIN_EVAL_POOL_SIZE = 1;
+
+/**
+ * Splits `goldens` into a demo pool (drawn from for few-shot examples) and an
+ * eval pool (scored against), so a golden's ground truth can never appear
+ * both inside a candidate's prompt and as one of the rows that candidate is
+ * graded on. Reserves roughly double what `demosPerCandidate` needs, so
+ * repeated shuffles across trials have room to vary instead of always
+ * drawing the same fixed set, while always leaving at least one golden for
+ * eval. Falls back to full overlap — the caller is expected to warn — only
+ * when the dataset is too small (fewer than two goldens) to split at all.
+ */
+function splitDemoEvalPools(
+  goldens: Golden[],
+  demosPerCandidate: number,
+  random: Random,
+): { demoPool: Golden[]; evalPool: Golden[]; heldOut: boolean } {
+  if (demosPerCandidate <= 0 || goldens.length < 2) {
+    return { demoPool: goldens, evalPool: goldens, heldOut: false };
+  }
+
+  const shuffled = random.shuffle(goldens);
+  const demoPoolSize = Math.min(
+    shuffled.length - MIN_EVAL_POOL_SIZE,
+    Math.max(demosPerCandidate * 2, 1),
+  );
+
+  return {
+    demoPool: shuffled.slice(0, demoPoolSize),
+    evalPool: shuffled.slice(demoPoolSize),
+    heldOut: true,
+  };
 }
 
 function createReport(

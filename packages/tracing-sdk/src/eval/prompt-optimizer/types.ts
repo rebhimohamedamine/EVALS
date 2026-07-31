@@ -12,6 +12,9 @@ import type { Rewriter } from "./rewriter";
 
 export type { Golden };
 
+/** A `Golden` for prompt optimization — `id` is optional and auto-assigned when omitted. */
+export type PromptOptimizerGolden = Omit<Golden, "id"> & { id?: string };
+
 export interface Metric {
   name: string;
   score(args: {
@@ -54,6 +57,12 @@ export type RunnerStatusEvent =
       type: "tie";
       candidateId: string;
       score: number;
+    }
+  | {
+      type: "rejected";
+      candidateId: string;
+      bestId: string;
+      delta: number;
     }
   | {
       type: "error";
@@ -119,13 +128,15 @@ export type MutationConfig = Record<string, unknown> & {
 
 export type PromptOptimizerOptions = {
   dataset?: EvalDataset;
-  goldens?: Golden[];
+  goldens?: PromptOptimizerGolden[];
   metrics?: BuiltInMetricsConfig;
   customMetrics?: CustomMetric[];
   localMetrics?: Metric[];
   modelCallback: ModelCallback;
-  optimizerModel: OptimizerModel;
-  algorithm: AlgorithmRunner;
+  /** Defaults to a wrapper around `modelCallback` when omitted. */
+  optimizerModel?: OptimizerModel;
+  /** Defaults to `new GEPA()` when omitted. */
+  algorithm?: AlgorithmRunner;
   asyncConfig?: AsyncConfig;
   evalConfig?: EvalConfig;
   displayConfig?: DisplayConfig;

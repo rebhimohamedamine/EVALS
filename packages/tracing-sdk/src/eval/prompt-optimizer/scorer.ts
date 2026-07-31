@@ -240,12 +240,9 @@ export class Scorer {
     if (this.prepared) return this.prepared;
 
     const datasetName =
-      this.options.evalConfig?.datasetName ?? this.options.dataset?.name;
-    if (!datasetName) {
-      throw new Error(
-        "[PromptOptimizer] Built-in metrics require dataset or evalConfig.datasetName",
-      );
-    }
+      this.options.evalConfig?.datasetName ??
+      this.options.dataset?.name ??
+      `prompt-optimizer-${new Date().toISOString()}`;
 
     const client = new EvalClient(this.options.evalConfig?.baseUrl);
     const datasetId = await client.findOrCreateDataset(

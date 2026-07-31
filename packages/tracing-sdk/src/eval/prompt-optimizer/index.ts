@@ -20,6 +20,7 @@ export type {
   MutationConfig,
   OptimizationReport,
   OptimizerModel,
+  PromptOptimizerGolden,
   PromptOptimizerOptions,
   RunnerStatusEvent,
   ScorePromptResult,

@@ -18,7 +18,7 @@ export type GEPAConfig = {
   improvementThreshold?: number;
 };
 
-type PoolItem = {
+export type PoolItem = {
   id: string;
   prompt: Prompt;
   aggregate: number;
@@ -90,6 +90,8 @@ export class GEPA implements AlgorithmRunner {
         best = candidate;
       } else if (Math.abs(delta) <= this.config.improvementThreshold) {
         this.emit({ type: "tie", candidateId, score: candidate.aggregate });
+      } else {
+        this.emit({ type: "rejected", candidateId, bestId: best.id, delta });
       }
 
       pool = keepParetoLikeTopK([...pool, candidate], this.config.poolSize);
@@ -133,23 +135,45 @@ export class GEPA implements AlgorithmRunner {
   }
 }
 
-function keepParetoLikeTopK(items: PoolItem[], topK: number): PoolItem[] {
-  const byAggregate = [...items].sort((a, b) => b.aggregate - a.aggregate);
-  const selected = byAggregate.slice(0, Math.max(1, topK));
+/**
+ * Keeps the genuine Pareto frontier (candidates not dominated on every golden
+ * by any single other candidate) so a per-golden specialist with a mediocre
+ * average can still survive as a future mutation parent. Falls back to
+ * aggregate ranking to fill remaining slots, or to cut the frontier down,
+ * so the pool never exceeds `topK`.
+ */
+export function keepParetoLikeTopK(items: PoolItem[], topK: number): PoolItem[] {
+  const cap = Math.max(1, topK);
+  const byAggregateDesc = (a: PoolItem, b: PoolItem) => b.aggregate - a.aggregate;
+  const frontier = paretoFrontier(items);
 
-  for (const item of byAggregate.slice(topK)) {
-    const improvesAnyGolden = item.scores.some((score, index) =>
-      selected.every(
-        (selectedItem) =>
-          score.aggregate >
-          (selectedItem.scores[index]?.aggregate ?? Number.NEGATIVE_INFINITY),
-      ),
-    );
-    if (improvesAnyGolden) selected.push(item);
-    if (selected.length >= topK) break;
+  if (frontier.length > cap) {
+    return [...frontier].sort(byAggregateDesc).slice(0, cap);
   }
 
-  return selected.slice(0, topK);
+  const frontierIds = new Set(frontier.map((item) => item.id));
+  const rest = items.filter((item) => !frontierIds.has(item.id)).sort(byAggregateDesc);
+  return [...frontier, ...rest].slice(0, cap).sort(byAggregateDesc);
+}
+
+/** Candidates with no other candidate dominating them across every golden index. */
+function paretoFrontier(items: PoolItem[]): PoolItem[] {
+  return items.filter((item) => !items.some((other) => dominates(other, item)));
+}
+
+/** True when `a` scores at least as well as `b` on every golden and strictly better on at least one. */
+function dominates(a: PoolItem, b: PoolItem): boolean {
+  if (a === b) return false;
+  let strictlyBetterSomewhere = false;
+
+  for (let index = 0; index < b.scores.length; index += 1) {
+    const aScore = a.scores[index]?.aggregate ?? Number.NEGATIVE_INFINITY;
+    const bScore = b.scores[index]?.aggregate ?? Number.NEGATIVE_INFINITY;
+    if (aScore < bScore) return false;
+    if (aScore > bScore) strictlyBetterSomewhere = true;
+  }
+
+  return strictlyBetterSomewhere;
 }
 
 function createReport(

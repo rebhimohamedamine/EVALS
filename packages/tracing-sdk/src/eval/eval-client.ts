@@ -1021,6 +1021,43 @@ export class EvalClient {
     );
   }
 
+  // ── Prompt Optimizations ──────────────────────────────────────────────────
+
+  /**
+   * Persists a prompt-optimizer `OptimizationReport` so it can be browsed in
+   * the dashboard. Opt-in — `PromptOptimizer` itself never calls this.
+   */
+  async recordPromptOptimization(params: {
+    optimizationId: string;
+    algorithm: string;
+    bestId: string;
+    acceptedIterations: Array<{
+      iteration: number;
+      beforeId: string;
+      afterId: string;
+      beforeScore: number;
+      afterScore: number;
+      delta: number;
+    }>;
+    parents: Record<string, string | null>;
+    scores: Record<string, unknown[]>;
+    prompts: Record<string, unknown>;
+    projectId?: string;
+    label?: string;
+  }): Promise<{ report: unknown }> {
+    return this.post("/evaluation/prompt-optimizations", params);
+  }
+
+  async listPromptOptimizations(projectId?: string): Promise<{ reports: unknown[] }> {
+    return this.get(
+      `/evaluation/prompt-optimizations${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
+    );
+  }
+
+  async getPromptOptimization(id: string): Promise<{ report: unknown }> {
+    return this.get(`/evaluation/prompt-optimizations/${encodeURIComponent(id)}`);
+  }
+
   // ── Internals ─────────────────────────────────────────────────────────────
 
   private async get<T>(path: string): Promise<T> {

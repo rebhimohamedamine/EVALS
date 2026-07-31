@@ -86,6 +86,20 @@ const METRIC_PACKS: Record<
     ],
     extractors: ["sql", "finalAnswer", "toolCalls"],
   },
+  // Replaces "sql" for new runs: execution_accuracy plus four parser-derived
+  // F1s (table/column/join/predicate) and one LLM-judged decomposition
+  // score, instead of the old pack's brittle string-match checks.
+  "sql-fine-grained": {
+    metrics: [
+      "execution_accuracy",
+      "table_retrieval_f1",
+      "column_mapping_f1",
+      "join_key_f1",
+      "domain_knowledge_f1",
+      "query_decomposition_score",
+    ],
+    extractors: ["sql", "finalAnswer", "toolCalls"],
+  },
   agent: {
     metrics: ["task_completion", "faithfulness"],
     extractors: ["finalAnswer", "toolCalls"],
@@ -285,6 +299,17 @@ function limitRows<T>(rows: T[], limit: unknown): T[] {
 
 function categoryForMetric(metric: string): keyof BuiltInMetricsConfig {
   if (metric.startsWith("sql_")) return "sql";
+  if (
+    [
+      "table_retrieval_f1",
+      "column_mapping_f1",
+      "join_key_f1",
+      "domain_knowledge_f1",
+      "query_decomposition_score",
+    ].includes(metric)
+  ) {
+    return "sql";
+  }
   if (metric.startsWith("chart_")) return "chart";
   if (metric.startsWith("tool_")) return "tool";
   if (
