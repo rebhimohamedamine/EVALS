@@ -30,13 +30,16 @@ import {
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  activateAdaptiveMetricVersion,
   createAdaptiveMetricVersion,
   fetchAdaptiveMetricByName,
+  fetchAdaptiveMetricVersions,
   type AdaptiveMetricConfiguration,
   type AdaptiveMetricJudge,
   type AdaptiveMetricOutputType,
   type AdaptiveMetricThreshold,
   type AdaptiveMetricThresholdOperator,
+  type AdaptiveMetricVersion,
 } from "@/lib/api/adaptive-metrics";
 import {
   createLLMMetricRun,
@@ -910,7 +913,133 @@ function PromptAssembly({
   );
 }
 
-function VersionHistoryTab({ metric }: { metric: DashboardMetricItem }) {
+const ADAPTIVE_VERSION_STATUS_STYLES: Record<AdaptiveMetricVersion["status"], string> = {
+  active: "bg-emerald-100 text-emerald-700",
+  draft: "bg-amber-100 text-amber-700",
+  archived: "bg-gray-100 text-gray-600",
+};
+
+function AdaptiveVersionRow({
+  version,
+  onActivate,
+  activating,
+}: {
+  version: AdaptiveMetricVersion;
+  onActivate?: () => void;
+  activating?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div className="px-5 py-4">
+      <div className="grid items-start gap-3 md:grid-cols-[100px_1fr_180px_auto]">
+        <div className="font-mono text-[13px] font-medium text-gray-900">v{version.version}</div>
+        <div className="space-y-1.5 text-[13px] text-gray-600">
+          <span
+            className={cn(
+              "inline-block rounded-full px-2 py-0.5 text-[11px] font-medium capitalize",
+              ADAPTIVE_VERSION_STATUS_STYLES[version.status],
+            )}
+          >
+            {version.status}
+          </span>
+          <p>
+            {version.feedbackCount} feedback row{version.feedbackCount === 1 ? "" : "s"}
+          </p>
+        </div>
+        <div className="text-[13px] text-gray-500">
+          <p title={formatMetricDetailDate(version.createdAt)}>
+            Created {formatRelativeTime(version.createdAt)}
+          </p>
+          {version.activatedAt ? (
+            <p title={formatMetricDetailDate(version.activatedAt)}>
+              Activated {formatRelativeTime(version.activatedAt)}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-3 md:justify-self-end">
+          {onActivate ? (
+            <button
+              type="button"
+              disabled={activating}
+              className="rounded-md border border-[#9333EA] px-2.5 py-1 text-[12px] font-medium text-[#6D28D9] hover:bg-[#9333EA]/10 disabled:opacity-60"
+              onClick={onActivate}
+            >
+              {activating ? "Activating..." : "Activate"}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="text-[12px] font-medium text-[#6D28D9] hover:text-[#4C1D95]"
+            onClick={() => setExpanded((current) => !current)}
+          >
+            {expanded ? "Hide criteria" : "View criteria"}
+          </button>
+        </div>
+      </div>
+      {expanded ? (
+        <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-gray-50 px-4 py-3 font-mono text-[12px] leading-6 text-gray-800">
+          {version.criteriaPrompt}
+        </pre>
+      ) : null}
+    </div>
+  );
+}
+
+function AdaptiveVersionHistory({ metric, projectId }: { metric: DashboardMetricItem; projectId: string }) {
+  const [versions, setVersions] = useState<AdaptiveMetricVersion[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    fetchAdaptiveMetricByName({ projectId, metricName: metricKey(metric) })
+      .then((payload) => fetchAdaptiveMetricVersions({ metricId: payload.metric.id }))
+      .then((rows) => {
+        if (cancelled) return;
+        setVersions([...rows].sort((left, right) => right.version - left.version));
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : "Failed to load version history.");
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [metric, projectId]);
+
+  if (loading) {
+    return <p className="py-16 text-center text-[13px] text-gray-500">Loading version history...</p>;
+  }
+  if (error) {
+    return <p className="py-16 text-center text-[13px] text-red-600">{error}</p>;
+  }
+  if (!versions || versions.length === 0) {
+    return (
+      <div className="py-16 text-center text-[13px] text-gray-500">
+        No adaptive versions yet. Autotune creates a new version once enough feedback is collected.
+      </div>
+    );
+  }
+
+  return (
+    <div className="divide-y divide-gray-200 border-y border-gray-200">
+      {versions.map((version) => (
+        <AdaptiveVersionRow key={version.id} version={version} />
+      ))}
+    </div>
+  );
+}
+
+function VersionHistoryTab({ metric, projectId }: { metric: DashboardMetricItem; projectId: string }) {
+  if (isLlmJudgeMetric(metricKey(metric))) {
+    return <AdaptiveVersionHistory metric={metric} projectId={projectId} />;
+  }
+
   const versions = buildVersionHistory(metric);
 
   if (versions.length === 0) {
@@ -945,7 +1074,13 @@ function VersionHistoryTab({ metric }: { metric: DashboardMetricItem }) {
   );
 }
 
-function AutotuneQueueTab({ metric }: { metric: DashboardMetricItem }) {
+function AutotuneQueueEmptyState({
+  metric,
+  error,
+}: {
+  metric: DashboardMetricItem;
+  error?: string | null;
+}) {
   return (
     <div className="grid min-h-[420px] place-items-center border-y border-gray-200 bg-white">
       <div className="max-w-md text-center">
@@ -955,9 +1090,127 @@ function AutotuneQueueTab({ metric }: { metric: DashboardMetricItem }) {
           Feedback submitted from metric result cards is collected here. Once enough feedback exists,
           Autotune can propose a new prompt version for {metric.name}.
         </p>
+        {error ? <p className="mt-3 text-[13px] text-red-600">{error}</p> : null}
       </div>
     </div>
   );
+}
+
+function isAutotuneProposal(version: AdaptiveMetricVersion) {
+  // The seed version created by getOrCreate() has no parent and was never queued;
+  // every retune-generated proposal sets parentVersionId to the version it was tuned from.
+  return version.parentVersionId != null;
+}
+
+function AutotuneQueuePanel({ metric, projectId }: { metric: DashboardMetricItem; projectId: string }) {
+  const [metricId, setMetricId] = useState<string | null>(null);
+  const [pending, setPending] = useState<AdaptiveMetricVersion[] | null>(null);
+  const [history, setHistory] = useState<AdaptiveMetricVersion[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [activatingId, setActivatingId] = useState<string | null>(null);
+
+  async function reload() {
+    setLoading(true);
+    setError(null);
+    try {
+      const adaptive = await fetchAdaptiveMetricByName({ projectId, metricName: metricKey(metric) });
+      setMetricId(adaptive.metric.id);
+      const versions = (await fetchAdaptiveMetricVersions({ metricId: adaptive.metric.id })).sort(
+        (left, right) => right.version - left.version,
+      );
+      setPending(versions.filter((version) => version.status === "draft"));
+      setHistory(versions.filter((version) => version.status !== "draft" && isAutotuneProposal(version)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load autotune queue.");
+      setPending(null);
+      setHistory([]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [metric, projectId]);
+
+  async function handleActivate(versionId: string) {
+    if (!metricId) return;
+    setActivatingId(versionId);
+    setError(null);
+    try {
+      await activateAdaptiveMetricVersion({
+        metricId,
+        versionId,
+        projectId,
+        recalculate: true,
+        async: true,
+      });
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to activate version.");
+    } finally {
+      setActivatingId(null);
+    }
+  }
+
+  if (loading) {
+    return <p className="py-16 text-center text-[13px] text-gray-500">Loading autotune queue...</p>;
+  }
+
+  if ((!pending || pending.length === 0) && history.length === 0) {
+    return <AutotuneQueueEmptyState metric={metric} error={error} />;
+  }
+
+  return (
+    <div className="space-y-6 px-1 py-4">
+      {error ? <p className="text-[13px] text-red-600">{error}</p> : null}
+
+      {pending && pending.length > 0 ? (
+        <section>
+          <h3 className="text-[13px] font-semibold text-gray-900">Pending proposals</h3>
+          <div className="mt-3 divide-y divide-gray-200 rounded-xl border border-gray-200">
+            {pending.map((version) => (
+              <AdaptiveVersionRow
+                key={version.id}
+                version={version}
+                onActivate={() => void handleActivate(version.id)}
+                activating={activatingId === version.id}
+              />
+            ))}
+          </div>
+        </section>
+      ) : (
+        <p className="text-[13px] text-gray-500">
+          No queued autotune proposal right now. Feedback submitted from metric result cards is
+          collected here, and Autotune can propose a new prompt version once enough feedback exists.
+        </p>
+      )}
+
+      {history.length > 0 ? (
+        <section>
+          <h3 className="text-[13px] font-semibold text-gray-900">Past proposals</h3>
+          <p className="mt-1 text-[12px] text-gray-500">
+            Earlier autotune proposals for this metric and how they were resolved.
+          </p>
+          <div className="mt-3 divide-y divide-gray-200 rounded-xl border border-gray-200">
+            {history.map((version) => (
+              <AdaptiveVersionRow key={version.id} version={version} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function AutotuneQueueTab({ metric, projectId }: { metric: DashboardMetricItem; projectId: string }) {
+  if (isLlmJudgeMetric(metricKey(metric))) {
+    return <AutotuneQueuePanel metric={metric} projectId={projectId} />;
+  }
+
+  return <AutotuneQueueEmptyState metric={metric} />;
 }
 
 function metricLevelForTest(metric: DashboardMetricItem): "span" | "trace" | "session" {
@@ -1397,7 +1650,16 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
   ]);
   const passThreshold = parsePassThreshold(metric.passCondition);
   const selectedIntegration = integrations.find((integration) => integration.id === selectedIntegrationId);
-  const configurationProjectId = requestedProjectId ?? selectedIntegration?.projectId ?? integrations[0]?.projectId ?? "default";
+  const [storedProjectId, setStoredProjectId] = useState<string | null>(null);
+  useEffect(() => {
+    setStoredProjectId(window.localStorage.getItem("evals-active-project-id"));
+  }, []);
+  const configurationProjectId =
+    requestedProjectId ??
+    selectedIntegration?.projectId ??
+    integrations[0]?.projectId ??
+    storedProjectId ??
+    "default";
   const showCalibration = isLlmJudgeMetric(metric.name);
   const defaultTab = isCopy ? "editor" : "configure";
   const configuration: AdaptiveMetricConfiguration = {
@@ -1709,11 +1971,11 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
         </TabsContent>
 
         <TabsContent value="history" className="mt-0">
-          <VersionHistoryTab metric={metric} />
+          <VersionHistoryTab metric={metric} projectId={configurationProjectId} />
         </TabsContent>
 
         <TabsContent value="autotune" className="mt-0">
-          <AutotuneQueueTab metric={metric} />
+          <AutotuneQueueTab metric={metric} projectId={configurationProjectId} />
         </TabsContent>
 
         {showCalibration ? (

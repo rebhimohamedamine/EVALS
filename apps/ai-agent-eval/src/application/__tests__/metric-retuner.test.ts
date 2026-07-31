@@ -31,6 +31,7 @@ describe("MetricRetuner heuristic mode", () => {
     status: "active",
     systemPrompt: "You are a judge.",
     criteriaPrompt: "Score faithfulness from 0 to 1.",
+    evaluationMethod: "rubric",
     fewShotExamples: [],
     parentVersionId: null,
     feedbackCount: 0,

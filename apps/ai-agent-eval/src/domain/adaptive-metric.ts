@@ -11,6 +11,10 @@ export type AdaptiveMetricVersionStatus = z.infer<
   typeof adaptiveMetricVersionStatusSchema
 >;
 
+export const evaluationMethodSchema = z.enum(["rubric", "g_eval"]);
+
+export type EvaluationMethod = z.infer<typeof evaluationMethodSchema>;
+
 export const adaptiveMetricFewShotExampleSchema = z.object({
   input: z.string(),
   output: z.string(),
@@ -147,6 +151,8 @@ export const adaptiveMetricVersionSchema = z.object({
   status: adaptiveMetricVersionStatusSchema,
   systemPrompt: z.string().min(1),
   criteriaPrompt: z.string().min(1),
+  evaluationMethod: evaluationMethodSchema.default("rubric"),
+  evaluationSteps: z.array(z.string()).optional(),
   fewShotExamples: z.array(adaptiveMetricFewShotExampleSchema).default([]),
   configuration: adaptiveMetricConfigurationSchema.optional(),
   parentVersionId: z.string().uuid().nullable().optional(),
@@ -165,6 +171,8 @@ export type AdaptiveMetricWithActiveVersion = AdaptiveMetric & {
 export const createAdaptiveMetricVersionSchema = z.object({
   systemPrompt: z.string().min(1),
   criteriaPrompt: z.string().min(1),
+  evaluationMethod: evaluationMethodSchema.optional(),
+  evaluationSteps: z.array(z.string()).optional(),
   fewShotExamples: z.array(adaptiveMetricFewShotExampleSchema).optional(),
   configuration: adaptiveMetricConfigurationSchema.optional(),
   parentVersionId: z.string().uuid().nullable().optional(),
@@ -180,6 +188,8 @@ export type AdaptivePromptOverrides = {
   criteriaByMetric: Record<string, string>;
   systemPrompt?: string;
   versionIdsByMetric: Record<string, string>;
+  evaluationMethodByMetric: Record<string, EvaluationMethod>;
+  evaluationStepsByMetric: Record<string, string[] | undefined>;
 };
 
 export type AdaptiveMetricLevel = LlmJudgeMetricLevel;

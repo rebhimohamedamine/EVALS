@@ -20,6 +20,13 @@ export class EvaluationRunNotFoundError extends Error {
   }
 }
 
+export class EvaluationRunNotStoppableError extends Error {
+  constructor(id: EvaluationRunId, status: string) {
+    super(`Run "${id}" is already ${status} — nothing to stop.`);
+    this.name = "EvaluationRunNotStoppableError";
+  }
+}
+
 export class DatasetQualityGateError extends Error {
   readonly report: DatasetQualityReport;
 

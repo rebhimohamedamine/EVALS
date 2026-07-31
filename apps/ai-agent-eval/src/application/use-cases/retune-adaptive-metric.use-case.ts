@@ -76,6 +76,8 @@ export class RetuneAdaptiveMetricUseCase {
       {
         systemPrompt: proposal.systemPrompt,
         criteriaPrompt: proposal.criteriaPrompt,
+        evaluationMethod: activeVersion.evaluationMethod,
+        evaluationSteps: proposal.evaluationSteps,
         fewShotExamples: proposal.fewShotExamples,
         parentVersionId: activeVersion.id,
         feedbackCount: feedback.length,

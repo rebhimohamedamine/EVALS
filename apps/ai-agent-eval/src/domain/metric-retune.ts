@@ -5,6 +5,7 @@ export const RETUNE_MIN_FEEDBACK = 5;
 
 export const metricRetuneProposalSchema = z.object({
   criteriaPrompt: z.string().min(1),
+  evaluationSteps: z.array(z.string().min(1)).optional(),
   fewShotExamples: z.array(adaptiveMetricFewShotExampleSchema).default([]),
   systemPrompt: z.string().min(1),
   changelog: z.string().min(1),
@@ -14,7 +15,8 @@ export const metricRetuneProposalSchema = z.object({
 export type MetricRetuneProposal = z.infer<typeof metricRetuneProposalSchema>;
 
 export const llmMetricRetuneResponseSchema = z.object({
-  criteria_prompt: z.string().min(1),
+  criteria_prompt: z.string().min(1).optional(),
+  evaluation_steps: z.array(z.string().min(1)).optional(),
   few_shot_examples: z
     .array(
       z.object({

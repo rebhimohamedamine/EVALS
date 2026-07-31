@@ -80,6 +80,30 @@ function buildApiUrl(path: string, query?: Record<string, string | undefined>) {
   return url.toString();
 }
 
+export type AdaptiveMetricSummary = {
+  id: string;
+  projectId: string;
+  name: string;
+  level: string;
+  baseRubricId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  activeVersion?: AdaptiveMetricVersion | null;
+};
+
+export async function listAdaptiveMetrics(projectId: string): Promise<AdaptiveMetricSummary[]> {
+  const response = await fetch(buildApiUrl("/metrics/adaptive", { projectId }), {
+    cache: "no-store",
+    headers: withAuthHeaders(),
+  });
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(`Adaptive metric API failed (${response.status}): ${message}`);
+  }
+  const data = (await response.json()) as { metrics: AdaptiveMetricSummary[] };
+  return data.metrics;
+}
+
 export type MetricScoreComparison = {
   entityLevel: "case" | "span" | "trace" | "session";
   entityId: string;
@@ -181,6 +205,7 @@ export async function activateAdaptiveMetricVersion(params: {
   versionId: string;
   projectId: string;
   recalculate?: boolean;
+  async?: boolean;
 }): Promise<{
   version: AdaptiveMetricVersion;
   recalculation?: RecalculateAdaptiveMetricResult | { error: string };
@@ -191,6 +216,7 @@ export async function activateAdaptiveMetricVersion(params: {
       {
         projectId: params.projectId,
         recalculate: params.recalculate ? "true" : undefined,
+        async: params.async ? "true" : undefined,
       },
     ),
     {
@@ -346,6 +372,24 @@ export async function fetchAdaptiveMetricByName(params: {
       activeVersion: AdaptiveMetricVersion | null;
     };
   };
+}
+
+export async function fetchAdaptiveMetricVersions(params: {
+  metricId: string;
+}): Promise<AdaptiveMetricVersion[]> {
+  const response = await fetch(buildApiUrl(`/metrics/adaptive/${params.metricId}/versions`), {
+    cache: "no-store",
+    headers: withAuthHeaders({
+      "x-user-id": "local-user",
+      "x-user-role": "annotator",
+    }),
+  });
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(`Adaptive metric API failed (${response.status}): ${message}`);
+  }
+  const payload = (await response.json()) as { versions: AdaptiveMetricVersion[] };
+  return payload.versions;
 }
 
 export async function createAdaptiveMetricVersion(params: {

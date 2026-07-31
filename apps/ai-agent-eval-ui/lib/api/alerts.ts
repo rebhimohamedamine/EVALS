@@ -95,20 +95,25 @@ async function request<T>(
   return (await response.json()) as T;
 }
 
+export async function fetchAlertMetrics(projectId: string) {
+  const response = await request<{ metrics: AlertMetricOption[] }>("/metrics", undefined, {
+    projectId,
+  });
+  return response.metrics;
+}
+
 export async function fetchAlertConfiguration(
   projectId: string,
   streamId: string,
 ) {
-  const [metricResponse, ruleResponse] = await Promise.all([
-    request<{ metrics: AlertMetricOption[] }>("/metrics", undefined, {
-      projectId,
-    }),
+  const [metrics, ruleResponse] = await Promise.all([
+    fetchAlertMetrics(projectId),
     request<{ rules: AlertRule[] }>("/rules", undefined, {
       projectId,
       streamId,
     }),
   ]);
-  return { metrics: metricResponse.metrics, rules: ruleResponse.rules };
+  return { metrics, rules: ruleResponse.rules };
 }
 
 export async function createAlertRule(input: SaveAlertRuleInput) {

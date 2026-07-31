@@ -37,6 +37,8 @@ type VersionRow = {
   status: AdaptiveMetricVersion["status"];
   system_prompt: string;
   criteria_prompt: string;
+  evaluation_method: AdaptiveMetricVersion["evaluationMethod"];
+  evaluation_steps: AdaptiveMetricVersion["evaluationSteps"] | null;
   few_shot_examples: AdaptiveMetricVersion["fewShotExamples"];
   configuration: AdaptiveMetricVersion["configuration"] | null;
   parent_version_id: string | null;
@@ -66,6 +68,8 @@ function rowToVersion(row: VersionRow): AdaptiveMetricVersion {
     status: row.status,
     systemPrompt: row.system_prompt,
     criteriaPrompt: row.criteria_prompt,
+    evaluationMethod: row.evaluation_method ?? "rubric",
+    evaluationSteps: row.evaluation_steps ?? undefined,
     fewShotExamples: row.few_shot_examples ?? [],
     configuration: row.configuration ?? undefined,
     parentVersionId: row.parent_version_id,
@@ -133,6 +137,14 @@ export class AdaptiveMetricStore {
         ADD COLUMN IF NOT EXISTS configuration JSONB NOT NULL DEFAULT '{}'
     `;
     await this.sql`
+      ALTER TABLE adaptive_metric_versions
+        ADD COLUMN IF NOT EXISTS evaluation_method TEXT NOT NULL DEFAULT 'rubric'
+    `;
+    await this.sql`
+      ALTER TABLE adaptive_metric_versions
+        ADD COLUMN IF NOT EXISTS evaluation_steps JSONB
+    `;
+    await this.sql`
       CREATE INDEX IF NOT EXISTS idx_adaptive_metric_versions_metric_status
         ON adaptive_metric_versions (metric_id, status)
     `;
@@ -198,6 +210,8 @@ export class AdaptiveMetricStore {
     await this.initialize();
     const criteriaByMetric: Record<string, string> = {};
     const versionIdsByMetric: Record<string, string> = {};
+    const evaluationMethodByMetric: Record<string, AdaptiveMetricVersion["evaluationMethod"]> = {};
+    const evaluationStepsByMetric: Record<string, string[] | undefined> = {};
     let systemPrompt: string | undefined;
 
     for (const metricName of metricNames) {
@@ -206,10 +220,18 @@ export class AdaptiveMetricStore {
       if (!active) continue;
       criteriaByMetric[metricName] = active.criteriaPrompt;
       versionIdsByMetric[metricName] = active.id;
+      evaluationMethodByMetric[metricName] = active.evaluationMethod;
+      evaluationStepsByMetric[metricName] = active.evaluationSteps;
       systemPrompt ??= active.systemPrompt;
     }
 
-    return { criteriaByMetric, systemPrompt, versionIdsByMetric };
+    return {
+      criteriaByMetric,
+      systemPrompt,
+      versionIdsByMetric,
+      evaluationMethodByMetric,
+      evaluationStepsByMetric,
+    };
   }
 
   async listVersions(metricId: string): Promise<AdaptiveMetricVersion[]> {
@@ -259,6 +281,8 @@ export class AdaptiveMetricStore {
       status,
       systemPrompt: input.systemPrompt,
       criteriaPrompt: input.criteriaPrompt,
+      evaluationMethod: input.evaluationMethod ?? "rubric",
+      evaluationSteps: input.evaluationSteps,
       fewShotExamples: input.fewShotExamples ?? [],
       configuration: input.configuration,
       parentVersionId: input.parentVersionId ?? null,
@@ -291,6 +315,7 @@ export class AdaptiveMetricStore {
     await this.sql`
       INSERT INTO adaptive_metric_versions (
         id, metric_id, version, status, system_prompt, criteria_prompt,
+        evaluation_method, evaluation_steps,
         few_shot_examples, configuration, parent_version_id, feedback_count, created_by,
         created_at, activated_at
       ) VALUES (
@@ -300,6 +325,8 @@ export class AdaptiveMetricStore {
         ${version.status},
         ${version.systemPrompt},
         ${version.criteriaPrompt},
+        ${version.evaluationMethod},
+        ${version.evaluationSteps ? this.sql.json(toJsonValue(version.evaluationSteps)) : null},
         ${this.sql.json(toJsonValue(version.fewShotExamples))},
         ${this.sql.json(toJsonValue(version.configuration ?? {}))},
         ${sqlNull(version.parentVersionId)},

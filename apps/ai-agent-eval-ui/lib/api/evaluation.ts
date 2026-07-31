@@ -494,9 +494,27 @@ export async function fetchProjectTestRuns(projectId: string) {
   return fetchEvaluationJson<TestRunsResponse>("/test-runs", { projectId });
 }
 
-export async function fetchBenchmarkRunDetail(runId: string) {
+export type BenchmarkRunCasesQuery = {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  result?: "all" | "pass" | "fail";
+  difficulty?: string;
+};
+
+export async function fetchBenchmarkRunDetail(
+  runId: string,
+  query?: BenchmarkRunCasesQuery,
+) {
   return fetchEvaluationJson<BenchmarkRunDetail>(
     `/benchmarks/runs/${encodeURIComponent(runId)}/detail`,
+    {
+      page: query?.page,
+      pageSize: query?.pageSize,
+      search: query?.search || undefined,
+      result: query?.result === "all" ? undefined : query?.result,
+      difficulty: query?.difficulty === "all" ? undefined : query?.difficulty,
+    },
   );
 }
 
@@ -527,6 +545,16 @@ export async function rerunEvaluationCases(runId: string, exampleIds: string[]) 
       method: "POST",
       body: { exampleIds },
     },
+  );
+}
+
+/** Marks a run "stopped" — for a run whose execution was interrupted
+ *  externally (e.g. a client-executed benchmark script killed with
+ *  Ctrl+C) and would otherwise show "running" forever. */
+export async function stopEvaluationRun(runId: string) {
+  return sendEvaluationJson<{ run: { id: string; status: string } }>(
+    `/runs/${encodeURIComponent(runId)}/stop`,
+    { method: "POST", body: undefined },
   );
 }
 

@@ -27,6 +27,24 @@ Respond with JSON only using this schema:
   "changelog": "string — concise summary of what changed and why"
 }`;
 
+const RETUNE_SYSTEM_PROMPT_G_EVAL = `You improve LLM-as-judge evaluation steps for AI agent metrics.
+Given the current evaluation steps and human reviewer feedback on automated scores, produce a revised list of evaluation steps and few-shot examples.
+Respond with JSON only using this schema:
+{
+  "evaluation_steps": ["string — one evaluation step", ...],
+  "few_shot_examples": [
+    {
+      "input": "string — scenario or excerpt being judged",
+      "output": "string — expected judge label or summary",
+      "score": 0.0-1.0,
+      "reason": "string — why this score applies",
+      "verdict": "agree" | "disagree" (optional)
+    }
+  ],
+  "system_prompt": "string (optional — keep unchanged unless feedback requires it)",
+  "changelog": "string — concise summary of what changed and why"
+}`;
+
 type RetuneParams = {
   metricName: string;
   activeVersion: AdaptiveMetricVersion;
@@ -43,19 +61,35 @@ export class MetricRetuner {
   private async proposeWithLlm(
     params: RetuneParams,
   ): Promise<MetricRetuneProposal | null> {
+    const isGEval = params.activeVersion.evaluationMethod === "g_eval";
     const userPrompt = buildRetuneUserPrompt(params);
     const raw = await completeJudgeJsonPrompt({
-      system: RETUNE_SYSTEM_PROMPT,
+      system: isGEval ? RETUNE_SYSTEM_PROMPT_G_EVAL : RETUNE_SYSTEM_PROMPT,
       user: userPrompt,
     });
     if (!raw) return null;
 
     try {
       const parsed = llmMetricRetuneResponseSchema.parse(JSON.parse(raw));
+      const systemPrompt = parsed.system_prompt?.trim() || params.activeVersion.systemPrompt;
+
+      if (isGEval) {
+        if (!parsed.evaluation_steps || parsed.evaluation_steps.length === 0) return null;
+        return {
+          criteriaPrompt: params.activeVersion.criteriaPrompt,
+          evaluationSteps: parsed.evaluation_steps,
+          fewShotExamples: parsed.few_shot_examples.slice(0, 12),
+          systemPrompt,
+          changelog: parsed.changelog.trim(),
+          mode: "llm",
+        };
+      }
+
+      if (!parsed.criteria_prompt) return null;
       return {
         criteriaPrompt: parsed.criteria_prompt.trim(),
         fewShotExamples: parsed.few_shot_examples.slice(0, 12),
-        systemPrompt: parsed.system_prompt?.trim() || params.activeVersion.systemPrompt,
+        systemPrompt,
         changelog: parsed.changelog.trim(),
         mode: "llm",
       };
@@ -70,19 +104,35 @@ export class MetricRetuner {
       .map((row) => row.qualitativeFeedback?.trim())
       .filter((value): value is string => Boolean(value));
 
+    const fewShotExamples = buildFewShotExamples(params.feedback);
+    const changelog = `Heuristic retune from ${params.feedback.length} feedback items (${disagreeItems.length} corrections incorporated). Review and activate the draft before scoring production traffic.`;
+
+    if (params.activeVersion.evaluationMethod === "g_eval") {
+      const evaluationSteps = [
+        ...(params.activeVersion.evaluationSteps ?? []),
+        ...correctionLines.map((line) => `Reviewer correction: ${line}`),
+      ];
+      return {
+        criteriaPrompt: params.activeVersion.criteriaPrompt,
+        evaluationSteps,
+        fewShotExamples,
+        systemPrompt: params.activeVersion.systemPrompt,
+        changelog,
+        mode: "heuristic",
+      };
+    }
+
     const correctionsBlock =
       correctionLines.length > 0
         ? `\n\n## Human reviewer corrections\n${correctionLines.map((line) => `- ${line}`).join("\n")}`
         : "";
-
     const criteriaPrompt = `${params.activeVersion.criteriaPrompt.trim()}${correctionsBlock}`.trim();
-    const fewShotExamples = buildFewShotExamples(params.feedback);
 
     return {
       criteriaPrompt,
       fewShotExamples,
       systemPrompt: params.activeVersion.systemPrompt,
-      changelog: `Heuristic retune from ${params.feedback.length} feedback items (${disagreeItems.length} corrections incorporated). Review and activate the draft before scoring production traffic.`,
+      changelog,
       mode: "heuristic",
     };
   }
@@ -109,14 +159,21 @@ function buildRetuneUserPrompt(params: RetuneParams): string {
     })
     .join("\n");
 
+  const currentContentBlock =
+    params.activeVersion.evaluationMethod === "g_eval"
+      ? [
+          "Current evaluation steps:",
+          JSON.stringify(params.activeVersion.evaluationSteps ?? [], null, 2),
+        ]
+      : ["Current criteria prompt:", params.activeVersion.criteriaPrompt];
+
   return [
     `Metric name: ${params.metricName}`,
     "",
     "Current system prompt:",
     params.activeVersion.systemPrompt,
     "",
-    "Current criteria prompt:",
-    params.activeVersion.criteriaPrompt,
+    ...currentContentBlock,
     "",
     "Existing few-shot examples:",
     JSON.stringify(params.activeVersion.fewShotExamples, null, 2),
@@ -124,7 +181,7 @@ function buildRetuneUserPrompt(params: RetuneParams): string {
     "Human feedback on automated scores:",
     feedbackLines,
     "",
-    "Revise the criteria and few-shot examples so future automated scores align with reviewer judgments.",
+    "Revise so future automated scores align with reviewer judgments.",
     "Preserve metric intent; incorporate disagree feedback as explicit scoring guidance.",
     "Do not auto-relax thresholds — explain tradeoffs in the changelog.",
   ].join("\n");

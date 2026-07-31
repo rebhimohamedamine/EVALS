@@ -119,6 +119,20 @@ export type BenchmarkRunDetail = {
   }>;
   difficulty: BenchmarkBreakdownRow[];
   domains: BenchmarkBreakdownRow[];
+  /** Every difficulty value seen across the whole run, for the filter
+   *  dropdown — `cases` below is just the current page. */
+  difficultyOptions: string[];
+  /** Every case's score, in run order, across the whole run — not just the
+   *  current page — for the "Score evolution" chart on in-progress runs. */
+  scoreEvolution: number[];
+  casesPagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+  };
+  /** The current page of cases only — filtered and paginated server-side,
+   *  per `casesPagination` (see GET /benchmarks/runs/:runId/detail). */
   cases: Array<{
     id: string;
     exampleId: string;
