@@ -13,6 +13,7 @@ import { PostgresPromptRepository } from "./persistence/postgres-prompt.reposito
 import { JsonFilePromptRepository } from "./persistence/json-file-prompt.repository";
 import { getDataDir } from "./persistence/json-file-store";
 import { AnnotationStore } from "./persistence/annotation.store";
+import { PromptOptimizationStore } from "../application/prompt-optimization-store";
 import { ConnectorAgentExecutorAdapter } from "./adapters/connector-agent-executor.adapter";
 import {
   createLLMJudgeClient,
@@ -73,6 +74,7 @@ import { NoCodePipelineRepository } from "./persistence/nocode-pipeline.reposito
 import { LLMJudgeIntegrationStore } from "./persistence/llm-judge-integration.store";
 import { ObservabilityMetricStore } from "./persistence/observability-metric.store";
 import { MonitorStore } from "./persistence/monitor.store";
+import { DashboardRecordStore } from "./persistence/dashboard-record.store";
 import { AlertRuleStore } from "./persistence/alert-rule.store";
 import { AlertHistoryStore } from "./persistence/alert-history.store";
 import { AnnotationQueueStore } from "./persistence/annotation-queue.store";
@@ -181,6 +183,7 @@ function buildContainer() {
   const llmJudgeIntegrationStore = new LLMJudgeIntegrationStore(sql);
   const observabilityMetricStore = new ObservabilityMetricStore(sql);
   const monitorStore = new MonitorStore(sql);
+  const dashboardRecordStore = new DashboardRecordStore(sql);
   const alertRuleStore = new AlertRuleStore(sql);
   const alertHistoryStore = new AlertHistoryStore(sql);
   const annotationQueueStore = new AnnotationQueueStore(sql);
@@ -218,7 +221,12 @@ function buildContainer() {
   const exportAdaptiveMetric = new ExportAdaptiveMetricUseCase(adaptiveMetricService);
   const importAdaptiveMetric = new ImportAdaptiveMetricUseCase(adaptiveMetricService);
   const redTeamRunStore = new RedTeamRunStore(sql);
+  const promptOptimizationStore = new PromptOptimizationStore(sql);
   const testBankStore = new TestBankStore(sql);
+  const synthesizeRedTeamScenariosUseCase = new SynthesizeRedTeamScenariosUseCase(
+    llmJudgeClient,
+    testBankStore,
+  );
   if (sql) {
     configureRepositoryExperimentRunStore(sql);
   }
@@ -322,14 +330,15 @@ function buildContainer() {
       executeRedTeamInline: new ExecuteRedTeamInlineUseCase(llmJudgeClient),
       listRedTeamRuns: new ListRedTeamRunsUseCase(redTeamRunStore),
       getRedTeamRun: new GetRedTeamRunUseCase(redTeamRunStore),
-      createRedTeamRun: new CreateRedTeamRunUseCase(redTeamRunStore, testBankStore),
+      createRedTeamRun: new CreateRedTeamRunUseCase(
+        redTeamRunStore,
+        testBankStore,
+        synthesizeRedTeamScenariosUseCase,
+      ),
       startRedTeamScenario: new StartRedTeamScenarioUseCase(redTeamRunStore),
       appendRedTeamTurn: new AppendRedTeamTurnUseCase(redTeamRunStore),
       finalizeRedTeamRun: new FinalizeRedTeamRunUseCase(redTeamRunStore),
-      synthesizeRedTeamScenarios: new SynthesizeRedTeamScenariosUseCase(
-        llmJudgeClient,
-        testBankStore,
-      ),
+      synthesizeRedTeamScenarios: synthesizeRedTeamScenariosUseCase,
       getRedTeamTestBank: new GetRedTeamTestBankUseCase(testBankStore),
       listRedTeamTestBanks: new ListRedTeamTestBanksUseCase(testBankStore),
       // ── Prompt Studio ──────────────────────────────────────────────────────
@@ -343,10 +352,12 @@ function buildContainer() {
     llmJudgeIntegrationStore,
     observabilityMetricStore,
     monitorStore,
+    dashboardRecordStore,
     alertRuleStore,
     alertHistoryStore,
     traceEvalStore,
     metricFeedbackService,
+    promptOptimizationStore,
     adaptiveMetricService,
     adaptiveMetricStore,
     retuneAdaptiveMetric,

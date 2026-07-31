@@ -10,7 +10,6 @@ import {
   ProjectActivity,
   ProjectLog,
   ProjectOverviewStats,
-  PromptItem,
 } from "@/types/dashboard-data";
 
 export type ObservabilityStream = {
@@ -628,33 +627,6 @@ export const datasets: DatasetItem[] = [
     rows: 6400,
     owner: "Research",
     updatedAt: "3d ago",
-  },
-];
-
-export const promptLibrary: PromptItem[] = [
-  {
-    id: "pr-1",
-    name: "Support System Prompt",
-    category: "system",
-    version: "v1.4",
-    updatedAt: "2h ago",
-    favorite: true,
-  },
-  {
-    id: "pr-2",
-    name: "Hallucination Evaluator",
-    category: "evaluation",
-    version: "v2.1",
-    updatedAt: "1d ago",
-    favorite: false,
-  },
-  {
-    id: "pr-3",
-    name: "Intent Router",
-    category: "routing",
-    version: "v0.9",
-    updatedAt: "2d ago",
-    favorite: true,
   },
 ];
 

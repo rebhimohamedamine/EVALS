@@ -44,6 +44,15 @@ const config: Config = {
         card: "10px",
         control: "7px",
       },
+      keyframes: {
+        "nav-progress": {
+          "0%": { transform: "translateX(-100%)" },
+          "100%": { transform: "translateX(400%)" },
+        },
+      },
+      animation: {
+        "nav-progress": "nav-progress 1.05s ease-in-out infinite",
+      },
     },
   },
   plugins: [],

@@ -632,6 +632,31 @@ const SESSION_ATTRIBUTE_KEYS = [
 const TOOL_CALL_PATTERN = /tool[_\s.-]*(call|invoke|invocation)/i;
 const TOOL_STEP_PATTERN = /tool[_\s.-]*step|step[_\s.-]*tool/i;
 
+function isToolSpan(span: DashboardSpan) {
+  const kind = (span.attributes["openinference.span.kind"] ?? "").toLowerCase();
+  if (kind === "tool") return true;
+  if (span.operationName.startsWith("tool.")) return true;
+  return TOOL_CALL_PATTERN.test(span.operationName);
+}
+
+function toolNameFromSpan(span: DashboardSpan) {
+  if (span.operationName.startsWith("tool.")) {
+    return span.operationName.slice("tool.".length) || span.operationName;
+  }
+  return span.operationName;
+}
+
+export function extractToolNamesFromDetail(detail: DashboardTraceDetail): string[] {
+  const names: string[] = [];
+  for (const span of detail.spans) {
+    if (!isToolSpan(span)) continue;
+    const name = toolNameFromSpan(span).trim();
+    if (name.length === 0) continue;
+    names.push(name);
+  }
+  return names;
+}
+
 function findSessionIdInAttributes(attributes: Record<string, string>) {
   for (const key of SESSION_ATTRIBUTE_KEYS) {
     const value = attributes[key];
@@ -692,7 +717,7 @@ function extractTraceDetailMetrics(
       .find((value) => typeof value === "string" && value.trim().length > 0) ??
     fallbackTrace.sessionId;
 
-  const toolCallsFromDetail = detail.spans.filter((span) => spanContainsPattern(span, TOOL_CALL_PATTERN)).length;
+  const toolCallsFromDetail = detail.spans.filter((span) => isToolSpan(span)).length;
   const toolStepsFromSpans = detail.spans.filter((span) => spanContainsPattern(span, TOOL_STEP_PATTERN)).length;
   const toolStepsFromEvents = countToolStepEvents(detail);
 

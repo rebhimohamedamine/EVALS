@@ -142,8 +142,22 @@ function toListItem(trace: Trace): DashboardTraceListItem {
       completion: trace.totalTokenUsage.completionTokens,
     },
     cost: { usd: readTraceCostUsd(trace) },
-    toolCalls: trace.steps.filter((s) => s.type === 'tool_call').map((s) => s.name),
+    toolCalls: extractToolCallNames(trace),
   };
+}
+
+function extractToolCallNames(trace: Trace): string[] {
+  const fromSteps = trace.steps
+    .filter((step) => step.type === "tool_call")
+    .map((step) => step.name)
+    .filter((name) => name.trim().length > 0);
+  if (fromSteps.length > 0) return fromSteps;
+
+  const meta = trace.metadata["toolCalls"];
+  if (Array.isArray(meta)) {
+    return meta.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
+  }
+  return [];
 }
 
 function toSpanDetail(trace: Trace): DashboardTraceDetail {

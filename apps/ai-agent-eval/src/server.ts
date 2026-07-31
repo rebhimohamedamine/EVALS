@@ -12,7 +12,9 @@ import { createRepositoryExperimentRoutes } from "./infrastructure/http/reposito
 import { createLLMJudgeIntegrationRoutes } from "./infrastructure/http/llm-judge-integrations.controller";
 import { createAlertRoutes } from "./infrastructure/http/alerts.controller";
 import { createRedTeamRoutes } from "./infrastructure/http/red-team.controller";
+import { createPromptOptimizationRoutes } from "./infrastructure/http/prompt-optimization.controller";
 import { createMonitorRoutes } from "./infrastructure/http/monitors.controller";
+import { createDashboardRecordRoutes } from "./infrastructure/http/dashboard-records.controller";
 import { createSimulationRoutes } from "./infrastructure/http/simulations.controller";
 import { createAnnotationQueueRoutes } from "./annotation/annotation-queue.controller";
 import { registerMonitorTraceListener } from "./infrastructure/monitors/monitor-trace-listener";
@@ -98,12 +100,14 @@ export function createApp() {
     llmJudgeIntegrationStore,
     observabilityMetricStore,
     monitorStore,
+    dashboardRecordStore,
     alertRuleStore,
     alertHistoryStore,
     evaluateTraceMonitor,
     simulationRunner,
     traceEvalStore,
     metricFeedbackService,
+    promptOptimizationStore,
     adaptiveMetricService,
     adaptiveMetricStore,
     retuneAdaptiveMetric,
@@ -265,6 +269,10 @@ export function createApp() {
       evaluateTraceMonitor,
     }),
   );
+  app.route(
+    "/evaluation/dashboards",
+    createDashboardRecordRoutes({ dashboardRecordStore }),
+  );
   app.route("/evaluation/simulations", createSimulationRoutes(simulationRunner));
   app.route(
     "/evaluation/llm-judge",
@@ -282,10 +290,14 @@ export function createApp() {
       getEvaluationRun: useCases.getEvaluationRun,
       listEvaluationRuns: useCases.listEvaluationRuns,
       listEvaluationResults: useCases.listEvaluationResults,
+      listEvaluationRunSummaries: useCases.listEvaluationRunSummaries,
+      compareVersions: useCases.compareVersions,
       getDataset: useCases.getDataset,
       listDatasets: useCases.listDatasets,
       getTrace: useCases.getTrace,
       listTraces: useCases.listTraces,
+      startEvaluationRun: useCases.startEvaluationRun,
+      executeEvaluationInline: useCases.executeEvaluationInline,
     }),
   );
 
@@ -323,6 +335,16 @@ export function createApp() {
       synthesizeRedTeamScenarios: useCases.synthesizeRedTeamScenarios,
       getRedTeamTestBank: useCases.getRedTeamTestBank,
       listRedTeamTestBanks: useCases.listRedTeamTestBanks,
+    }),
+  );
+
+  app.route(
+    "/evaluation/prompt-optimizations",
+    createPromptOptimizationRoutes({
+      store: promptOptimizationStore,
+      getDataset: useCases.getDataset,
+      llmJudgeIntegrationStore,
+      pushPrompt: useCases.pushPrompt,
     }),
   );
 

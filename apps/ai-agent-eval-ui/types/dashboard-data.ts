@@ -59,15 +59,6 @@ export type DatasetItem = {
   updatedAt: string;
 };
 
-export type PromptItem = {
-  id: string;
-  name: string;
-  category: "system" | "evaluation" | "routing";
-  version: string;
-  updatedAt: string;
-  favorite: boolean;
-};
-
 export type MetricItem = {
   id: string;
   name: string;

@@ -33,3 +33,31 @@ body {
   color: rgb(var(--foreground));
   font-family: var(--font-inter), sans-serif;
 }
+
+@keyframes nav-progress {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(400%);
+  }
+}
+
+.dashboard-widget-canvas .react-grid-item.react-grid-placeholder {
+  background: rgb(var(--accent) / 0.18);
+  border-radius: 0.75rem;
+  opacity: 1;
+}
+
+.dashboard-widget-canvas .react-grid-item > .react-resizable-handle {
+  opacity: 0;
+}
+
+.dashboard-widget-canvas .react-grid-item:hover > .react-resizable-handle,
+.dashboard-widget-canvas .react-grid-item.resizing > .react-resizable-handle {
+  opacity: 1;
+}
+
+.dashboard-widget-canvas .react-grid-item > .react-resizable-handle::after {
+  border-color: rgb(var(--text-tertiary)) !important;
+}
