@@ -774,19 +774,6 @@ export function LogsToolbar({
           </button>
           Expand cells
         </label>
-
-        <div className="ml-auto">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={metricsComputing}
-            className="h-8 rounded-md border-[#534AB7] bg-[#534AB7] px-3 text-[13px] font-medium text-white hover:bg-[#463E9F]"
-            onClick={() => setShowMetricPicker((current) => !current)}
-          >
-            {metricsComputing ? "Computing..." : "Compute Metrics"}
-          </Button>
-
-        </div>
       </div>
 
       {showMetricPicker ? (

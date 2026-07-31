@@ -11,7 +11,6 @@ import {
   type HierarchyNode,
 } from "@/components/observability/EvaluationHierarchyPanel";
 import { AnnotationPanel } from "@/components/annotations/AnnotationPanel";
-import { useDashboardNavigationFeedback } from "@/components/progress/DashboardNavigationFeedback";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { DashboardSpan, DashboardTraceDetail, ObservabilityTrace } from "@/types/observability";
@@ -1761,7 +1760,6 @@ export function TraceSessionInspector({
 }: TraceSessionInspectorProps) {
   const router = useRouter();
   const pathname = usePathname();
-  const { beginNavigation } = useDashboardNavigationFeedback();
   const orderedTraces = useMemo(() => {
     return [...traces].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
   }, [traces]);
@@ -1864,9 +1862,10 @@ export function TraceSessionInspector({
       return;
     }
 
+    // Soft URL update — never show full-page navigation skeleton for step clicks.
     const href = `/dashboard/projects/${projectId}/traces/${nextTraceId}?${params.toString()}`;
-    beginNavigation(href);
-    router.push(href);
+    window.history.replaceState(window.history.state, "", href);
+    router.replace(href);
   }
 
   function showSessionView() {
@@ -1883,7 +1882,9 @@ export function TraceSessionInspector({
     params.set("sessionId", sessionId);
     params.set("focus", "session");
     params.set("view", selectedView);
-    router.push(`${pathname}?${params.toString()}`);
+    const href = `${pathname}?${params.toString()}`;
+    window.history.replaceState(window.history.state, "", href);
+    router.replace(href);
   }
 
   function handleNodeSelect(node: HierarchyNode) {

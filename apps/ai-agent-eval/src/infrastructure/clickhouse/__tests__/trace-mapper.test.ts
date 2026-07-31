@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
-import type { Trace } from "../../../domain/trace";
 import {
   normalizeTraceForClickHouse,
+  summaryRowToTrace,
   traceToSummaryRow,
+  type ClickHouseSummaryRow,
 } from "../trace-mapper";
 
 describe("trace mapper", () => {
@@ -56,5 +56,36 @@ describe("trace mapper", () => {
     } as unknown as Trace);
 
     expect(normalized.apiKey).toBe("local-dev");
+  });
+
+  it("list stubs preserve tool_call steps from ToolCalls JSON", () => {
+    const row: ClickHouseSummaryRow = {
+      TraceId: "trace-tools",
+      ApiKey: "local-dev",
+      ConversationId: "conv",
+      AgentVersion: "1",
+      ModelName: "gpt-4o",
+      Status: "completed",
+      Input: "q",
+      Output: "a",
+      Error: null,
+      TotalLatencyMs: 100,
+      PromptTokens: 1,
+      CompletionTokens: 2,
+      TotalTokens: 3,
+      SpanCount: 5,
+      ToolCalls: JSON.stringify(["getSchema", "runQuery"]),
+      Metadata: "{}",
+      CostUsd: null,
+      StartedAt: "2026-06-17 10:00:00.000",
+      EndedAt: "2026-06-17 10:00:01.000",
+    };
+
+    const trace = summaryRowToTrace("qwery-core", row, []);
+    const toolSteps = trace.steps.filter((step) => step.type === "tool_call");
+
+    expect(toolSteps.map((step) => step.name)).toEqual(["getSchema", "runQuery"]);
+    expect(trace.metadata["toolCalls"]).toEqual(["getSchema", "runQuery"]);
+    expect(trace.steps).toHaveLength(4);
   });
 });

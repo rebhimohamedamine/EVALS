@@ -143,6 +143,54 @@ export type ClickHouseSpanRow = {
   EndedAt: string;
 };
 
+function buildListStubSteps(
+  traceId: Trace["id"],
+  startedAt: Date,
+  spanCount: number,
+  toolCalls: string[],
+): TraceStep[] {
+  // List queries do not load span rows. Keep tool_call typing so dashboard
+  // toListItem can surface ToolCalls (previously stubs were always "custom").
+  const toolSteps: TraceStep[] = toolCalls.map((name, index) => ({
+    id: "" as TraceStep["id"],
+    traceId,
+    parentId: null,
+    sequence: index,
+    type: "tool_call",
+    name,
+    input: null,
+    output: null,
+    error: null,
+    latencyMs: 0,
+    tokenUsage: null,
+    metadata: {},
+    artifacts: [],
+    startedAt,
+    endedAt: startedAt,
+  }));
+
+  const remaining = Math.max(0, spanCount - 1 - toolSteps.length);
+  const padding: TraceStep[] = Array.from({ length: remaining }, (_, index) => ({
+    id: "" as TraceStep["id"],
+    traceId,
+    parentId: null,
+    sequence: toolSteps.length + index,
+    type: "custom",
+    name: "step",
+    input: null,
+    output: null,
+    error: null,
+    latencyMs: 0,
+    tokenUsage: null,
+    metadata: {},
+    artifacts: [],
+    startedAt,
+    endedAt: startedAt,
+  }));
+
+  return [...toolSteps, ...padding];
+}
+
 export function summaryRowToTrace(
   projectId: string,
   row: ClickHouseSummaryRow,
@@ -151,23 +199,13 @@ export function summaryRowToTrace(
   const metadata = safeParseJson(row.Metadata);
   const toolCalls = safeParseStringArray(row.ToolCalls);
   const spanCount = Math.max(1, Number(row.SpanCount ?? 1));
-  const stubSteps = Array.from({ length: Math.max(0, spanCount - 1) }, (_, index) => ({
-    id: "" as TraceStep["id"],
-    traceId: row.TraceId as Trace["id"],
-    parentId: null,
-    sequence: index,
-    type: "custom" as const,
-    name: toolCalls[index] ?? "step",
-    input: null,
-    output: null,
-    error: null,
-    latencyMs: 0,
-    tokenUsage: null,
-    metadata: {},
-    artifacts: [],
-    startedAt: parseDateTime64(row.StartedAt),
-    endedAt: parseDateTime64(row.StartedAt),
-  }));
+  const startedAt = parseDateTime64(row.StartedAt);
+  const stubSteps = buildListStubSteps(
+    row.TraceId as Trace["id"],
+    startedAt,
+    spanCount,
+    toolCalls,
+  );
 
   return {
     id: row.TraceId as Trace["id"],
@@ -192,9 +230,10 @@ export function summaryRowToTrace(
     metadata: {
       ...metadata,
       spanCount,
+      toolCalls,
     },
     apiKey: row.ApiKey,
-    startedAt: parseDateTime64(row.StartedAt),
+    startedAt,
     endedAt: row.EndedAt ? parseDateTime64(row.EndedAt) : null,
   };
 }

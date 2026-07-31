@@ -1,7 +1,7 @@
 "use client";
 
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Maximize2, Minimize2, Moon, Settings2, Sun, X } from "lucide-react";
 
@@ -27,9 +27,11 @@ import {
 } from "@/components/observability/SpanExecutionsTable";
 import { TraceTable } from "@/components/observability/TraceTable";
 import { TrendsView } from "@/components/observability/TrendsView";
+import { AgentGraphView } from "@/components/observability/AgentGraphView";
 import { AlertsView } from "@/components/observability/AlertsView";
 import {
   buildObservabilityStreams,
+  extractToolNamesFromDetail,
   fetchDashboardProjectSpans,
   fetchProjectObservabilityTraces,
   fetchTraceDetailsAndMetricsForTraces,
@@ -489,12 +491,15 @@ export default function ObservabilityLogsPage() {
   );
 
   const tabParam = searchParams.get("tab");
-  const activeTab: ObservabilityTab =
+  const tabFromUrl: ObservabilityTab =
     tabParam === "trends" ||
     tabParam === "agent-graph" ||
     tabParam === "alerts"
       ? tabParam
       : "logs";
+  const [activeTab, setActiveTab] = useState<ObservabilityTab>(tabFromUrl);
+  const deferredTab = useDeferredValue(activeTab);
+  const tabContentPending = deferredTab !== activeTab;
 
   const [activeLogsView, setActiveLogsView] = useState<LogsView>(logsViewParam);
   const [viewMode, setViewMode] = useState<ViewMode>(viewModeParam);
@@ -533,6 +538,19 @@ export default function ObservabilityLogsPage() {
   const [metricValuesByView, setMetricValuesByView] = useState<
     Record<LogsView, MetricResultValues>
   >({ sessions: {}, traces: {}, spans: {} });
+
+  useEffect(() => {
+    setActiveTab((current) => (current === tabFromUrl ? current : tabFromUrl));
+  }, [tabFromUrl]);
+
+  function selectObservabilityTab(tab: ObservabilityTab) {
+    setActiveTab(tab);
+    const href =
+      tab === "logs"
+        ? `/dashboard/projects/${encodeURIComponent(params.id)}/observability/${encodeURIComponent(effectiveStreamId)}`
+        : `/dashboard/projects/${encodeURIComponent(params.id)}/observability/${encodeURIComponent(effectiveStreamId)}?tab=${encodeURIComponent(tab)}`;
+    router.replace(href, { scroll: false });
+  }
 
   useEffect(() => {
     const nextLogsView = parseLogsView(searchParams.get("logsView"));
@@ -649,10 +667,16 @@ export default function ObservabilityLogsPage() {
   }, [detailMetricsByTraceId, timeRange, tracesForStream, viewMode]);
 
   const orderedTracesBase = useMemo(() => {
-    return [...filteredByRangeAndView].sort(
-      (left, right) => safeDateMs(right.createdAt) - safeDateMs(left.createdAt),
-    );
-  }, [filteredByRangeAndView]);
+    return [...filteredByRangeAndView]
+      .map((trace) => {
+        const detail = traceDetailsByTraceId[trace.traceId];
+        if (!detail || trace.toolCalls.length > 0) return trace;
+        const toolsFromSpans = extractToolNamesFromDetail(detail);
+        if (toolsFromSpans.length === 0) return trace;
+        return { ...trace, toolCalls: toolsFromSpans };
+      })
+      .sort((left, right) => safeDateMs(right.createdAt) - safeDateMs(left.createdAt));
+  }, [filteredByRangeAndView, traceDetailsByTraceId]);
 
   const filteredTraceRows = useMemo(() => {
     return orderedTracesBase.filter((trace) => {
@@ -1789,9 +1813,8 @@ export default function ObservabilityLogsPage() {
     return (
       <div className="space-y-5">
         <ObservabilityTabs
-          projectId={params.id}
-          streamId={effectiveStreamId}
           activeTab={activeTab}
+          onTabChange={selectObservabilityTab}
         />
         <PageLoadingSkeleton
           variant="table"
@@ -1805,7 +1828,7 @@ export default function ObservabilityLogsPage() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <ObservabilityTabs projectId={params.id} streamId={effectiveStreamId} activeTab={activeTab} />
+        <ObservabilityTabs activeTab={activeTab} onTabChange={selectObservabilityTab} />
         {activeTab === "logs" ? (
           <Button
             variant="outline"
@@ -1825,7 +1848,8 @@ export default function ObservabilityLogsPage() {
         </section>
       ) : null}
 
-      {activeTab === "logs" && (
+      <div className={tabContentPending ? "opacity-60 transition-opacity duration-150" : "transition-opacity duration-150"}>
+      {deferredTab === "logs" && (
         <>
           <LogsToolbar
             activeLogsView={activeLogsView}
@@ -2055,7 +2079,7 @@ export default function ObservabilityLogsPage() {
         </div>
       ) : null}
 
-      {activeTab === "trends" && (
+      {deferredTab === "trends" && (
         <TrendsView
           traces={tracesForStream}
           traceDetailsByTraceId={traceDetailsByTraceId}
@@ -2064,21 +2088,17 @@ export default function ObservabilityLogsPage() {
         />
       )}
 
-      {activeTab === "agent-graph" && (
-        <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
-          <h2 className="text-lg font-semibold text-gray-900">Agent Graph</h2>
-          <p className="mt-2 text-sm text-gray-600">Mock graph nodes were removed.</p>
-          <p className="mt-1 text-sm text-gray-500">
-            {tracesForStream.length > 0
-              ? "Trace data is available, but graph rendering is disabled until backend graph relationships are provided."
-              : "No traces loaded yet."}
-          </p>
-        </section>
+      {deferredTab === "agent-graph" && (
+        <AgentGraphView
+          traces={tracesForStream}
+          traceDetailsByTraceId={traceDetailsByTraceId}
+        />
       )}
 
-      {activeTab === "alerts" && (
+      {deferredTab === "alerts" && (
         <AlertsView projectId={params.id} streamId={effectiveStreamId} />
       )}
+      </div>
 
       <MetricConfigurationDrawer
         open={metricConfigurationOpen}

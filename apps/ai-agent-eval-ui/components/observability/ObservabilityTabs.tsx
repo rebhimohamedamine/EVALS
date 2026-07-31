@@ -1,4 +1,5 @@
-import Link from "next/link";
+"use client";
+
 import { Bell, ChartColumnBig, FileText, Share2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -6,34 +7,35 @@ import { cn } from "@/lib/utils";
 const tabs = [
   { key: "logs", label: "Logs", icon: FileText },
   { key: "trends", label: "Trends", icon: ChartColumnBig },
-  { key: "agent-graph", label: "Agent graph", icon: Share2 },
+  { key: "agent-graph", label: "Agent map", icon: Share2 },
   { key: "alerts", label: "Alerts", icon: Bell },
 ] as const;
 
-type ObservabilityTabKey = (typeof tabs)[number]["key"];
+export type ObservabilityTabKey = (typeof tabs)[number]["key"];
 
 type ObservabilityTabsProps = {
-  projectId: string;
-  streamId: string;
   activeTab: ObservabilityTabKey;
+  onTabChange: (tab: ObservabilityTabKey) => void;
 };
 
-export function ObservabilityTabs({ projectId, streamId, activeTab }: ObservabilityTabsProps) {
+export function ObservabilityTabs({ activeTab, onTabChange }: ObservabilityTabsProps) {
   return (
     <nav className="border-b border-gray-200 bg-white px-1">
-      <div className="flex flex-wrap gap-1">
+      <div className="flex flex-wrap gap-1" role="tablist" aria-label="Observability views">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = tab.key === activeTab;
-          const href =
-            tab.key === "logs"
-              ? `/dashboard/projects/${projectId}/observability/${streamId}`
-              : `/dashboard/projects/${projectId}/observability/${streamId}?tab=${tab.key}`;
 
           return (
-            <Link
+            <button
               key={tab.key}
-              href={href}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              data-test={`observability-tab-${tab.key}`}
+              onClick={() => {
+                if (tab.key !== activeTab) onTabChange(tab.key);
+              }}
               className={cn(
                 "inline-flex items-center border-b-2 px-3 py-3 text-sm font-medium transition-colors",
                 isActive
@@ -43,7 +45,7 @@ export function ObservabilityTabs({ projectId, streamId, activeTab }: Observabil
             >
               <Icon className="mr-2 h-4 w-4" />
               {tab.label}
-            </Link>
+            </button>
           );
         })}
       </div>

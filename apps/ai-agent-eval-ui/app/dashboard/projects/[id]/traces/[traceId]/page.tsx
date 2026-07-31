@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ChevronLeft, ChevronRight, Settings2 } from "lucide-react";
 
-import { TraceSessionInspector } from "@/components/observability/TraceSessionInspector";
+import { TraceDetailsWorkspace } from "@/components/observability/TraceDetailsWorkspace";
 import type {
   MetricResultValue,
   MetricResultValues,
@@ -243,19 +243,17 @@ export default async function TraceDetailsPage({ params, searchParams = {} }: Tr
         </div>
       </header>
 
-      <TraceSessionInspector
+      <TraceDetailsWorkspace
         projectId={params.id}
         projectName={projectName}
         sessionId={effectiveSessionId}
         traces={sessionTraces}
         traceDetailsByTraceId={traceDetailsByTraceId}
-        activeTraceId={selectedTrace.traceId}
-        activeSpanId={activeSpanId}
-        activeEventKey={activeEventKey}
-        focus={focus}
-        view={view}
-        embedded
-        theme="light"
+        initialTraceId={selectedTrace.traceId}
+        initialSpanId={activeSpanId}
+        initialEventKey={activeEventKey}
+        initialFocus={focus}
+        initialView={view}
         metricValuesByView={metricValuesByView}
       />
     </div>
