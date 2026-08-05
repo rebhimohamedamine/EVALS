@@ -20,11 +20,14 @@ import {
 
 import { MetricCalibrationTab } from "@/components/metrics/MetricCalibrationTab";
 import { CopyButton } from "@/components/metrics/CopyButton";
+import { MetricUsageCodeBlock } from "@/components/metrics/MetricUsageCodeBlock";
 import { isLlmJudgeMetric } from "@/components/metrics/metric-calibration-utils";
 import {
+  buildMetricUsageSnippet,
   buildVersionHistory,
   formatMetricDetailDate,
   formatRelativeTime,
+  isLlmMetricType,
   parsePassThreshold,
 } from "@/components/metrics/metrics-utils";
 import { Button } from "@/components/ui/button";
@@ -165,24 +168,14 @@ const DEFAULT_CRITERIA_BY_METRIC: Record<string, string> = {
 - 0.5: Some instructions followed, some ignored
 - 0.25: Few instructions followed
 - 0.0: No instructions followed`,
-  tool_selection_accuracy: `Score guidelines for "tool_selection_accuracy":
-- 1.0: Correct tool selected for the task
-- 0.75: Acceptable alternative tool selected
-- 0.5: Wrong tool but still produced output
-- 0.25: Wrong tool, poor output
-- 0.0: No tool called or completely wrong tool`,
+  tool_selection_accuracy: `Deterministic exact-match ratio for expected tool names:
+- 1.0: Every expected tool name matched
+- 0.0: No expected tool names matched
+- Partial scores: matched expected tools / total expected tools`,
   argument_correctness: `Score guidelines for "argument_correctness":
-- 1.0: All arguments correct and complete
-- 0.75: Minor argument errors
-- 0.5: Some incorrect arguments
-- 0.25: Mostly incorrect arguments
-- 0.0: All arguments incorrect`,
-  hallucination_rate: `Score guidelines for "hallucination_rate":
-- 1.0: No hallucinations, all facts verifiable
-- 0.75: Minor unverified claims
-- 0.5: Some unverified claims
-- 0.25: Many unverified claims
-- 0.0: Significant hallucinations or fabrications`,
+- 1.0: Every expected argument object matched exactly
+- 0.0: No expected argument objects matched
+- Partial scores: exact argument matches / total expected argument sets`,
   reasoning_quality: `Score guidelines for "reasoning_quality":
 - 1.0: Sound reasoning, clear logic chain
 - 0.75: Mostly sound reasoning, minor gaps
@@ -784,9 +777,7 @@ function LockedNotice({ onDuplicate }: { onDuplicate: () => void }) {
       <div className="flex gap-3">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-gray-600" />
         <div className="space-y-1 text-[13px] leading-6 text-gray-700">
-          <p className="font-medium text-gray-950">
-            Built-in LLM metric prompts are not editable.
-          </p>
+          <p className="font-medium text-gray-950">Built-in LLM metric prompts are not editable.</p>
           <p>
             To customize this metric, duplicate it first. Feedback from metric results can still
             improve future versions through Autotune.
@@ -797,6 +788,35 @@ function LockedNotice({ onDuplicate }: { onDuplicate: () => void }) {
         <Copy className="mr-2 h-4 w-4" />
         Duplicate metric
       </Button>
+    </div>
+  );
+}
+
+function CodeMetricOverview({ metric }: { metric: DashboardMetricItem }) {
+  const usageSnippet = buildMetricUsageSnippet(metric);
+
+  return (
+    <div className="bg-white px-5 py-6">
+      <div className="overflow-hidden rounded-md border border-violet-100 bg-white">
+        <div className="flex items-center justify-between gap-3 border-b border-violet-100 bg-violet-50/60 px-4 py-3">
+          <div>
+            <h2 className="text-[13px] font-medium text-gray-950">Run this metric</h2>
+            <p className="mt-1 text-[12px] text-gray-500">
+              Call-site snippet — plug in any agent and score with{" "}
+              <span className="font-mono text-violet-700">{metric.id}</span>.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="rounded bg-violet-100 px-2 py-0.5 font-mono text-[11px] font-medium text-violet-700">
+              TypeScript
+            </span>
+            <CopyButton value={usageSnippet} label="Copy" />
+          </div>
+        </div>
+        <div className="max-h-[32rem] overflow-auto">
+          <MetricUsageCodeBlock code={usageSnippet} />
+        </div>
+      </div>
     </div>
   );
 }
@@ -1660,8 +1680,10 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
     integrations[0]?.projectId ??
     storedProjectId ??
     "default";
-  const showCalibration = isLlmJudgeMetric(metric.name);
-  const defaultTab = isCopy ? "editor" : "configure";
+  const isLlm = isLlmMetricType(metric.type);
+  const showCalibration =
+    isLlm && (isLlmJudgeMetric(metric.id) || isLlmJudgeMetric(metric.name));
+  const defaultTab = isCopy && isLlm ? "editor" : "configure";
   const configuration: AdaptiveMetricConfiguration = {
     selectedModel,
     integrationId: selectedIntegrationId,
@@ -1670,7 +1692,7 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
     outputType,
     thresholds,
   };
-  const validationErrors = validateConfiguration(configuration);
+  const validationErrors = isLlm ? validateConfiguration(configuration) : [];
 
   useEffect(() => {
     setCriteria(defaultCriteria);
@@ -1679,7 +1701,7 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
 
   useEffect(() => {
     let cancelled = false;
-    if (!editable) return;
+    if (!editable || !isLlm) return;
 
     fetchLLMJudgeIntegrations(requestedProjectId)
       .then((rows) => {
@@ -1702,11 +1724,11 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [editable, judgeCount, requestedProjectId, selectedModel]);
+  }, [editable, isLlm, judgeCount, requestedProjectId, selectedModel]);
 
   useEffect(() => {
     let cancelled = false;
-    if (!editable) return;
+    if (!editable || !isLlm) return;
 
     fetchAdaptiveMetricByName({ projectId: configurationProjectId, metricName: metricKey(metric) })
       .then((payload) => {
@@ -1737,7 +1759,7 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [configurationProjectId, editable, integrations, metric]);
+  }, [configurationProjectId, editable, integrations, isLlm, metric]);
 
   function handleModelSelect(integration: LLMJudgeIntegration) {
     setSelectedIntegrationId(integration.id);
@@ -1803,23 +1825,25 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
     }
   }
 
-  const tabs = useMemo(
-    () =>
-      isCopy
-        ? [
-            ["editor", "Metric editor"],
-            ["history", "Version history"],
-            ["test", "Test metric"],
-            ["autotune", "Autotune Queue"],
-          ]
-        : [
-            ["configure", "Configure"],
-            ["autotune", "Autotune Queue"],
-            ["history", "Version History"],
-            ...(showCalibration ? [["calibration", "Calibration"]] : []),
-          ],
-    [isCopy, showCalibration],
-  );
+  const tabs = useMemo(() => {
+    if (!isLlm) {
+      return [["configure", "Overview"]];
+    }
+    if (isCopy) {
+      return [
+        ["editor", "Metric editor"],
+        ["history", "Version history"],
+        ["test", "Test metric"],
+        ["autotune", "Autotune Queue"],
+      ];
+    }
+    return [
+      ["configure", "Configure"],
+      ["autotune", "Autotune Queue"],
+      ["history", "Version History"],
+      ...(showCalibration ? [["calibration", "Calibration"]] : []),
+    ];
+  }, [isCopy, isLlm, showCalibration]);
 
   function duplicateMetric() {
     router.push(`/dashboard/metrics/${encodeURIComponent(metric.id)}?duplicate=1`);
@@ -1841,7 +1865,7 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
               <Clock3 className="h-4 w-4" />
               Updated {formatRelativeTime(metric.updatedAt)}
             </span>
-            {editable ? (
+            {editable && isLlm ? (
               <Button type="button" size="sm" onClick={() => void saveMetric()} disabled={saving}>
                 {saved ? <Check className="mr-2 h-4 w-4" /> : <Save className="mr-2 h-4 w-4" />}
                 {saving ? "Saving..." : saved ? "Saved draft" : "Save metric"}
@@ -1850,8 +1874,14 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
           </div>
         </div>
         <div className="mt-6 max-w-4xl">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl font-semibold text-gray-950">{displayName}</h1>
+            <span className="inline-flex items-center rounded-md bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600">
+              {metric.type || "Code"}
+            </span>
+            <span className="inline-flex items-center rounded-md bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600">
+              {metric.level}
+            </span>
             {!editable ? (
               <span className="inline-flex items-center gap-1 rounded-md bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600">
                 <Lock className="h-3 w-3" />
@@ -1865,7 +1895,10 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
             )}
           </div>
           <p className="mt-2 text-[13px] leading-6 text-gray-600">
-            {metric.description || "Measure this behavior with an LLM judge over runtime evidence."}
+            {metric.description ||
+              (isLlm
+                ? "Measure this behavior with an LLM judge over runtime evidence."
+                : "Computed directly by the evaluation engine from artifacts and evidence.")}
           </p>
         </div>
       </div>
@@ -1881,7 +1914,12 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
           </TabsList>
         </div>
 
-        <TabsContent value={isCopy ? "editor" : "configure"} className="mt-0">
+        <TabsContent value={isCopy && isLlm ? "editor" : "configure"} className="mt-0">
+          {!isLlm ? (
+            <div className="border-t border-gray-200">
+              <CodeMetricOverview metric={metric} />
+            </div>
+          ) : (
           <div className="grid min-h-[680px] grid-cols-1 border-t border-gray-200 lg:grid-cols-[368px_1fr]">
             <SidebarConfig
               metric={metric}
@@ -1959,29 +1997,34 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
               ) : null}
             </main>
           </div>
+          )}
         </TabsContent>
 
-        <TabsContent value="test" className="mt-0">
-          <TestMetricTab
-            metric={metric}
-            projectId={configurationProjectId}
-            integrationId={selectedIntegrationId}
-            criteria={criteria}
-          />
-        </TabsContent>
+        {isLlm ? (
+          <>
+            <TabsContent value="test" className="mt-0">
+              <TestMetricTab
+                metric={metric}
+                projectId={configurationProjectId}
+                integrationId={selectedIntegrationId}
+                criteria={criteria}
+              />
+            </TabsContent>
 
-        <TabsContent value="history" className="mt-0">
-          <VersionHistoryTab metric={metric} projectId={configurationProjectId} />
-        </TabsContent>
+            <TabsContent value="history" className="mt-0">
+              <VersionHistoryTab metric={metric} projectId={configurationProjectId} />
+            </TabsContent>
 
-        <TabsContent value="autotune" className="mt-0">
-          <AutotuneQueueTab metric={metric} projectId={configurationProjectId} />
-        </TabsContent>
+            <TabsContent value="autotune" className="mt-0">
+              <AutotuneQueueTab metric={metric} projectId={configurationProjectId} />
+            </TabsContent>
 
-        {showCalibration ? (
-          <TabsContent value="calibration" className="mt-0 px-6 py-6">
-            <MetricCalibrationTab metricName={metric.name} projectId="demo" />
-          </TabsContent>
+            {showCalibration ? (
+              <TabsContent value="calibration" className="mt-0 px-6 py-6">
+                <MetricCalibrationTab metricName={metric.name} projectId="demo" />
+              </TabsContent>
+            ) : null}
+          </>
         ) : null}
       </Tabs>
     </div>

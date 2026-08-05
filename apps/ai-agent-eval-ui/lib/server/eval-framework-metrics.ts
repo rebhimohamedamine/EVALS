@@ -34,9 +34,6 @@ const METRIC_CRITERIA_CONSTANTS: Record<string, string> = {
   faithfulness: "FAITHFULNESS_CRITERIA",
   relevance: "RELEVANCE_CRITERIA",
   instruction_adherence: "INSTRUCTION_ADHERENCE_CRITERIA",
-  tool_selection_accuracy: "TOOL_SELECTION_CRITERIA",
-  argument_correctness: "ARGUMENT_CORRECTNESS_CRITERIA",
-  hallucination_rate: "HALLUCINATION_CRITERIA",
   reasoning_quality: "REASONING_QUALITY_CRITERIA",
   context_precision: "CONTEXT_PRECISION_CRITERIA",
   context_recall: "CONTEXT_RECALL_CRITERIA",
@@ -116,8 +113,7 @@ const REQUIRED_INPUTS_BY_METRIC: Record<string, string[]> = {
   sql_exact_match: ["Predicted SQL", "Golden SQL"],
   sql_normalized_match: ["Predicted SQL", "Golden SQL"],
   sql_syntax_valid: ["Predicted SQL"],
-  sql_columns_match: ["Predicted SQL", "Golden SQL"],
-  valid_sql_rate: ["Predicted SQL", "Datasource path"],
+  sql_execution_valid: ["Predicted SQL", "Datasource path"],
   execution_accuracy: ["Predicted SQL", "Golden SQL", "Datasource path"],
   chart_svg_valid: ["Generated chart or SVG"],
   chart_type_match: ["Generated chart", "Golden chart"],
@@ -287,7 +283,7 @@ function scoringMethod(metricName: string, type: string, rubrics: RubricInfo[]) 
   if (metricName === "execution_accuracy") {
     return "Executes predicted and golden read-only SQL, normalizes their result sets, then compares rows.";
   }
-  if (metricName === "valid_sql_rate") {
+  if (metricName === "sql_execution_valid") {
     return "Executes the predicted read-only SQL against the configured datasource; successful execution scores 1.";
   }
   return "Computed deterministically by the evaluation engine from the available artifacts and evidence.";
@@ -405,7 +401,9 @@ async function buildMetricCatalog(): Promise<DashboardMetricItem[]> {
       definitionSource:
         draft.type === "LLM"
           ? "apps/ai-agent-eval/src/rubrics/index.ts"
-          : "apps/ai-agent-eval/src/domain/evaluation.ts and application/metric-router.ts",
+          : draft.id.startsWith("bird_")
+            ? "apps/ai-agent-eval/src/application/bird-metric-scorer.ts"
+            : "apps/ai-agent-eval/src/domain/evaluation.ts and application/metric-router.ts",
       selectionStorage:
         "Evaluator node config.metrics in data/pipelines/pipelines.json; copied to eval_runs.metrics when an evaluation starts.",
       requiredInputs: draft.requiredInputs,

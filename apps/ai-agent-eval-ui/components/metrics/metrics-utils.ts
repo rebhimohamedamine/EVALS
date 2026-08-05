@@ -113,23 +113,87 @@ function sampleForEvidence(label: string) {
   return `[Sample ${label.toLowerCase()}]`;
 }
 
+export function isLlmMetricType(type: string) {
+  return type.trim().toUpperCase() === "LLM";
+}
+
+const METRIC_BUCKET_BY_LEVEL: Record<string, string> = {
+  sql: "sql",
+  chart: "chart",
+  tool: "tool",
+  overall: "overall",
+  span: "span",
+  trace: "trace",
+  session: "session",
+};
+
+export function metricBucketFor(metric: Pick<DashboardMetricItem, "id" | "level">) {
+  const fromLevel = METRIC_BUCKET_BY_LEVEL[metric.level.trim().toLowerCase()];
+  if (fromLevel) return fromLevel;
+
+  const id = metric.id.trim().toLowerCase();
+  if (id.startsWith("sql_") || id === "execution_accuracy") return "sql";
+  if (id.startsWith("chart_")) return "chart";
+  if (id.startsWith("tool_")) return "tool";
+  if (id.startsWith("bird_")) return "trace";
+  return "overall";
+}
+
+function sampleCaseForBucket(bucket: string) {
+  if (bucket === "sql") {
+    return {
+      input: "'How many orders are there?'",
+      groundTruth: "'SELECT COUNT(*) FROM orders'",
+    };
+  }
+  if (bucket === "chart") {
+    return {
+      input: "'Draw a bar chart of monthly revenue'",
+      groundTruth: "'<svg>...</svg>'",
+    };
+  }
+  if (bucket === "tool") {
+    return {
+      input: "'Look up order 42'",
+      groundTruth: "'order found'",
+    };
+  }
+  return {
+    input: "'What is 2+2?'",
+    groundTruth: "'4'",
+  };
+}
+
+/** Call-site snippet: run this metric against any agent via the tracing-sdk eval toolkit. */
+export function buildMetricUsageSnippet(metric: DashboardMetricItem) {
+  const bucket = metricBucketFor(metric);
+  const sample = sampleCaseForBucket(bucket);
+  const metricId = metric.id;
+
+  return [
+    `import { evalSuite } from "@qwery/tracing-sdk/eval";`,
+    "",
+    `// Replace myAgent.run with whatever agent you want to score.`,
+    `await evalSuite("${metric.name} eval", {`,
+    `  datasetName: "my-agent-${metricId}",`,
+    `  metrics: { ${bucket}: ["${metricId}"] },`,
+    `  cases: [`,
+    `    {`,
+    `      id: "case-1",`,
+    `      input: ${sample.input},`,
+    `      groundTruth: ${sample.groundTruth},`,
+    `      agent: async (input) => myAgent.run(input),`,
+    `    },`,
+    `  ],`,
+    `});`,
+  ].join("\n");
+}
+
 export function buildExamplePrompt(metric: DashboardMetricItem) {
   const inputs = metric.runtimeInputs.length > 0 ? metric.runtimeInputs : metric.requiredInputs;
 
-  if (metric.type !== "LLM") {
-    return [
-      `# ${metric.name} — deterministic evaluation`,
-      "",
-      "This metric is computed directly by the evaluation engine without an LLM judge prompt.",
-      "",
-      "## Required evidence",
-      ...inputs.map((input) => `- ${input}: ${sampleForEvidence(input)}`),
-      "",
-      "## Scoring",
-      metric.scoringMethod ?? "Computed from available artifacts at evaluation time.",
-      "",
-      metric.passCondition ?? "Score passes when it is at least 0.8.",
-    ].join("\n");
+  if (!isLlmMetricType(metric.type)) {
+    return buildMetricUsageSnippet(metric);
   }
 
   return [
