@@ -1,6 +1,7 @@
 import { EvalClient } from "./eval-client";
 import type {
   ConversationCaseResult,
+  ConversationAgentTurn,
   ConversationEvalCase,
   ConversationEvalSuiteOptions,
   ConversationEvalSuiteResult,
@@ -196,22 +197,35 @@ async function runCase(
   const transcript: ConversationMessage[] = [];
   const turns: ConversationInlineOutput["turns"] = [];
   let error: string | undefined;
+  let state = { ...(c.initialState ?? {}) };
+  let stopReason: ConversationInlineOutput["stopReason"];
 
   for (const turn of c.turns) {
     const userInput = resolveTurnInput(turn);
     const turnGroundTruth = resolveTurnGroundTruth(turn);
     const startedAt = Date.now();
     try {
-      const response = await c.agent(history, userInput);
+      const rawResponse = await c.agent(history, userInput, state);
+      const response: ConversationAgentTurn =
+        typeof rawResponse === "string"
+          ? { output: rawResponse }
+          : rawResponse;
+      const generatedOutput = response.output;
       const durationMs = Date.now() - startedAt;
-      const trace = await resolveEvidence(turn.trace, response, userInput);
+      const trace = await resolveEvidence(
+        turn.trace,
+        generatedOutput,
+        userInput,
+      );
+      const stateBefore = { ...state };
+      const stateAfter = response.state ? { ...response.state } : stateBefore;
 
       const turnCustomMetrics: ConversationInlineOutput["turns"][number]["customMetrics"] =
         [];
       for (const cm of c.customTurnMetrics ?? []) {
         try {
           const raw = await cm.fn(
-            response,
+            generatedOutput,
             turnGroundTruth ?? undefined,
             history,
           );
@@ -231,19 +245,42 @@ async function runCase(
         }
       }
 
-      history.push({ role: "user", content: userInput });
-      history.push({ role: "assistant", content: response });
-      transcript.push({ role: "user", content: userInput });
-      transcript.push({ role: "assistant", content: response });
+      const turnMessages =
+        response.messages?.length
+          ? response.messages
+          : [
+              { role: "user" as const, content: userInput },
+              { role: "assistant" as const, content: generatedOutput },
+              ...(response.toolCalls ?? []).map((toolCall) => ({
+                role: "tool" as const,
+                name: toolCall.name,
+                content:
+                  toolCall.error ??
+                  JSON.stringify(toolCall.result ?? toolCall.arguments ?? null),
+              })),
+            ];
+      history.push(...turnMessages);
+      transcript.push(...turnMessages);
 
       turns.push({
-        generatedOutput: response,
+        generatedOutput,
         durationMs,
         customMetrics: turnCustomMetrics,
+        messages: turnMessages,
+        toolCalls: response.toolCalls,
+        stateBefore,
+        stateAfter,
+        goalProgress: response.goalProgress,
         ...(trace ? { trace } : {}),
       });
+      state = stateAfter;
+      if (c.stopWhenGoalReached && response.goalProgress === 1) {
+        stopReason = "goal_reached";
+        break;
+      }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
+      stopReason = "agent_error";
       turns.push({
         generatedOutput: "",
         durationMs: Date.now() - startedAt,
@@ -285,7 +322,12 @@ async function runCase(
   );
 
   return {
-    output: { exampleId, turns, ...(session ? { session } : {}) },
+    output: {
+      exampleId,
+      turns,
+      ...(session ? { session } : {}),
+      ...(stopReason ? { stopReason } : {}),
+    },
     customConversationMetrics,
     ...(error ? { error } : {}),
   };
@@ -387,17 +429,24 @@ export async function evalConversation(
       return result;
     }
 
-    const turns = server.turns.map((t) => ({
-      turnIndex: t.turnIndex,
-      input: t.input,
-      generatedOutput: t.generatedOutput,
-      groundTruth: t.groundTruth ?? null,
-      actualTools: t.actualTools,
-      turnMetrics: (t.turnMetrics ?? []).map((m) => metricToScore(m, "turn")),
-      turnScore: t.turnScore,
-      durationMs: t.durationMs,
-      ...(t.error ? { error: t.error } : {}),
-    }));
+    const turns = server.turns.map((t) => {
+      const row = t as typeof t & {
+        userMessage?: string;
+        agentResponse?: string;
+        goldenResponse?: string | null;
+      };
+      return {
+        turnIndex: row.turnIndex,
+        input: row.input ?? row.userMessage ?? "",
+        generatedOutput: row.generatedOutput ?? row.agentResponse ?? "",
+        groundTruth: row.groundTruth ?? row.goldenResponse ?? null,
+        actualTools: row.actualTools,
+        turnMetrics: (row.turnMetrics ?? []).map((m) => metricToScore(m, "turn")),
+        turnScore: row.turnScore,
+        durationMs: row.durationMs,
+        ...(row.error ? { error: row.error } : {}),
+      };
+    });
 
     const conversationMetrics: MetricScore[] = [
       ...(server.conversationMetrics ?? []).map((m) =>

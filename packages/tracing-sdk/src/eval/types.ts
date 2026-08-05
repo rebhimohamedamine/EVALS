@@ -4,7 +4,13 @@ export type SqlMetricName =
   | "sql_exact_match"
   | "sql_normalized_match"
   | "sql_syntax_valid"
-  | "sql_columns_match";
+  | "sql_execution_valid"
+  | "execution_accuracy"
+  | "table_retrieval_f1"
+  | "column_mapping_f1"
+  | "join_key_f1"
+  | "predicate_f1"
+  | "query_decomposition_score";
 
 export type ChartMetricName =
   | "chart_svg_valid"
@@ -23,13 +29,7 @@ export type OverallMetricName =
   | "string_similarity"
   | "pass_fail"
   | "json_exact_match"
-  | "contains_match"
-  | "task_completion"
-  | "argument_correctness"
-  | "tool_correctness"
-  | "step_efficiency"
-  | "plan_adherence"
-  | "plan_quality";
+  | "contains_match";
 
 export type SpanMetricName =
   | "faithfulness"
@@ -37,7 +37,6 @@ export type SpanMetricName =
   | "instruction_adherence"
   | "tool_selection_accuracy"
   | "argument_correctness"
-  | "hallucination_rate"
   | "reasoning_quality"
   | "context_precision"
   | "context_recall"
@@ -49,24 +48,23 @@ export type SpanMetricName =
 
 export type TraceMetricName =
   | "exact_match"
-  | "execution_accuracy"
-  | "valid_sql_rate"
   | "soft_f1"
   | "recovery_success"
   | "cost_per_trace"
   | "time_to_final_answer_ms"
   | "failure_mode"
-  | "failure_recovery"
   | "tool_efficiency"
-  | "agentic_planning_quality";
+  | "agentic_planning_quality"
+  | "goal_completion"
+  | "trajectory_quality"
+  | "answer_correctness"
+  | "final_answer_faithfulness";
 
 export type SessionMetricName =
   | "task_completion_rate"
   | "session_satisfaction_proxy"
   | "cost_per_success"
   | "session_success"
-  | "production_reliability"
-  | "long_session_stability"
   | "consistency"
   | "context_retention"
   | "user_correction_recovery";
@@ -648,8 +646,26 @@ export type InlineExecuteResponse = {
 // ─── Conversation eval types ─────────────────────────────────────────────────
 
 export type ConversationMessage = {
-  role: "user" | "assistant";
+  role: "system" | "user" | "assistant" | "tool";
   content: string;
+  name?: string;
+  toolCallId?: string;
+  turnIndex?: number;
+};
+
+export type ConversationToolCall = {
+  name: string;
+  arguments?: unknown;
+  result?: unknown;
+  error?: string;
+};
+
+export type ConversationAgentTurn = {
+  output: string;
+  messages?: ConversationMessage[];
+  toolCalls?: ConversationToolCall[];
+  state?: Record<string, unknown>;
+  goalProgress?: number;
 };
 
 export type ConversationTurnSpec = {
@@ -664,13 +680,7 @@ export type ConversationTurnSpec = {
   trace?: EvalEvidenceResolver<EvalTraceEvidence>;
 };
 
-export type ConversationMetricName =
-  | "context_retention"
-  | "conversation_coherence"
-  | "task_completion"
-  | "turn_consistency"
-  | "no_contradictions"
-  | "length_efficiency";
+export type ConversationMetricName = SessionMetricName;
 
 export type ConversationMetricsConfig = {
   perTurn?: BuiltInMetricsConfig;
@@ -701,7 +711,13 @@ export type ConversationEvalCase = {
   metadata?: FreeformMetadata;
 
   turns: ConversationTurnSpec[];
-  agent: (history: ConversationMessage[], input: string) => Promise<string>;
+  agent: (
+    history: ConversationMessage[],
+    input: string,
+    state?: Readonly<Record<string, unknown>>,
+  ) => Promise<string | ConversationAgentTurn>;
+  initialState?: Record<string, unknown>;
+  stopWhenGoalReached?: boolean;
   customTurnMetrics?: ConversationCustomTurnMetric[];
   customConversationMetrics?: ConversationCustomMetric[];
   session?: EvalEvidenceResolver<EvalSessionEvidence>;
@@ -806,10 +822,21 @@ export type ConversationEvalRunRow = {
 export type ConversationInlineOutput = {
   exampleId: string;
   session?: EvalSessionEvidence;
+  stopReason?:
+    | "agent_error"
+    | "goal_reached"
+    | "loop_detected"
+    | "max_turns"
+    | "policy_stop";
   turns: Array<{
     generatedOutput: string;
 
     actualTools?: ExpectedToolCall[];
+    messages?: ConversationMessage[];
+    toolCalls?: ConversationToolCall[];
+    stateBefore?: Record<string, unknown>;
+    stateAfter?: Record<string, unknown>;
+    goalProgress?: number;
     metadata?: FreeformMetadata;
     durationMs?: number;
     customMetrics?: {
@@ -874,6 +901,31 @@ export type ConversationInlineExecuteResponse = {
   }>;
 };
 
+export type ComparisonPairStatus = "paired" | "missing_a" | "missing_b";
+
+export type ComparisonConfidenceInterval = {
+  mean: number;
+  lo: number;
+  hi: number;
+  samples: number;
+  alpha: number;
+};
+
+export type PairedComparisonStats = {
+  nPaired: number;
+  nMissingA: number;
+  nMissingB: number;
+  meanDelta: number | null;
+  meanA: number | null;
+  meanB: number | null;
+  winRate: number | null;
+  lossRate: number | null;
+  tieRate: number | null;
+  bootstrapCI: ComparisonConfidenceInterval | null;
+  significant: boolean;
+  direction: "improved" | "regressed" | "inconclusive";
+};
+
 export type ConversationVersionComparisonResult = {
   dataset: { id: string; name: string };
   versionA: { runId: string; agentVersion: string; completedAt: string | null };
@@ -886,6 +938,7 @@ export type ConversationVersionComparisonResult = {
     avgScoreB: number;
     avgDelta: number;
   };
+  stats: PairedComparisonStats;
   cases: Array<{
     exampleId: string;
     caseId: string | null;
@@ -893,6 +946,7 @@ export type ConversationVersionComparisonResult = {
     scoreB: number;
     delta: number;
     status: "improved" | "regressed" | "unchanged";
+    pairStatus: ComparisonPairStatus;
     turnsA: unknown[];
     turnsB: unknown[];
     conversationMetricsA: unknown[];
