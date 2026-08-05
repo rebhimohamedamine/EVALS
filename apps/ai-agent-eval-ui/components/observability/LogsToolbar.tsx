@@ -25,19 +25,20 @@ export type ExportFormat = "csv" | "jsonl";
 export type ExportColumnOption = { key: string; label: string };
 export type SpanMetricName =
   | "faithfulness" | "relevance" | "instruction_adherence"
-  | "tool_selection_accuracy" | "argument_correctness" | "hallucination_rate"
+  | "tool_selection_accuracy" | "argument_correctness"
   | "reasoning_quality" | "context_precision" | "context_recall"
   | "execution_success_rate" | "exception_rate" | "runtime_ms" | "latency_ms"
   | "retry_count";
 export type TraceMetricName =
-  | "exact_match" | "execution_accuracy" | "valid_sql_rate" | "soft_f1"
+  | "exact_match" | "soft_f1"
   | "recovery_success" | "cost_per_trace" | "time_to_final_answer_ms"
-  | "failure_mode" | "failure_recovery" | "tool_efficiency"
-  | "agentic_planning_quality";
+  | "failure_mode" | "tool_efficiency" | "agentic_planning_quality"
+  | "goal_completion" | "trajectory_quality" | "answer_correctness"
+  | "final_answer_faithfulness";
 export type SessionMetricName =
   | "task_completion_rate" | "session_satisfaction_proxy" | "cost_per_success"
-  | "session_success" | "production_reliability" | "long_session_stability"
-  | "consistency" | "context_retention" | "user_correction_recovery";
+  | "session_success" | "consistency" | "context_retention"
+  | "user_correction_recovery";
 export type ObservabilityMetricName = SpanMetricName | TraceMetricName | SessionMetricName;
 
 type LogsToolbarProps = {
@@ -171,7 +172,7 @@ export function LogsToolbar({
         activeLogsView === "sessions"
           ? "session_success"
           : activeLogsView === "traces"
-            ? "execution_accuracy"
+            ? "exact_match"
             : "execution_success_rate",
       ]),
     );
@@ -209,10 +210,8 @@ export function LogsToolbar({
     activeLogsView === "sessions"
       ? [
           { value: "session_success", label: "Session Success", description: "Whether the session completed without trace failures." },
-          { value: "task_completion_rate", label: "Task Completion Rate", description: "Share of traces that produced a final answer." },
-          { value: "production_reliability", label: "Production Reliability", description: "Share of traces without a failure mode." },
-          { value: "long_session_stability", label: "Long Session Stability", description: "Stability across turns in a longer session." },
-          { value: "cost_per_success", label: "Cost per Success", description: "Total session cost in USD." },
+          { value: "task_completion_rate", label: "Task Completion Rate", description: "Share of traces with a final answer and no failure." },
+          { value: "cost_per_success", label: "Cost per Success", description: "Session cost divided by successful traces." },
           { value: "user_correction_recovery", label: "User Correction Recovery", description: "Recovery after user corrections." },
           { value: "session_satisfaction_proxy", label: "Session Satisfaction Proxy", description: "LLM-judged session satisfaction." },
           { value: "consistency", label: "Consistency", description: "LLM-judged consistency across the session." },
@@ -220,17 +219,18 @@ export function LogsToolbar({
         ]
       : activeLogsView === "traces"
         ? [
-            { value: "execution_accuracy", label: "Execution Accuracy", description: "Exact match with token-F1 fallback." },
             { value: "exact_match", label: "Exact Match", description: "Exact normalized output match." },
             { value: "soft_f1", label: "Soft F1", description: "Token overlap between expected and final output." },
-            { value: "valid_sql_rate", label: "Valid SQL Rate", description: "Share of SQL candidates that are syntactically valid." },
             { value: "time_to_final_answer_ms", label: "Time to Final Answer", description: "Total trace latency in milliseconds." },
             { value: "cost_per_trace", label: "Cost per Trace", description: "Trace cost in USD." },
             { value: "failure_mode", label: "Failure Mode", description: "Classified trace failure mode." },
-            { value: "failure_recovery", label: "Failure Recovery", description: "Whether the trace recovered after a failure." },
-            { value: "recovery_success", label: "Recovery Success", description: "Successful output after failure evidence." },
+            { value: "recovery_success", label: "Recovery Success", description: "A successful span and final output after the last failure." },
             { value: "tool_efficiency", label: "Tool Efficiency", description: "Tool failures and retries." },
             { value: "agentic_planning_quality", label: "Agentic Planning Quality", description: "LLM-judged planning quality." },
+            { value: "goal_completion", label: "Goal Completion", description: "LLM-judged end-to-end goal completion." },
+            { value: "trajectory_quality", label: "Trajectory Quality", description: "LLM-judged execution trajectory." },
+            { value: "answer_correctness", label: "Answer Correctness", description: "LLM-judged final answer correctness." },
+            { value: "final_answer_faithfulness", label: "Final Answer Faithfulness", description: "LLM-judged grounding in execution evidence." },
           ]
         : [
             { value: "execution_success_rate", label: "Execution Success Rate", description: "Share of spans without errors." },
@@ -243,7 +243,6 @@ export function LogsToolbar({
             { value: "faithfulness", label: "Faithfulness", description: "LLM-judged span faithfulness." },
             { value: "relevance", label: "Relevance", description: "LLM-judged span relevance." },
             { value: "instruction_adherence", label: "Instruction Adherence", description: "LLM-judged instruction adherence." },
-            { value: "hallucination_rate", label: "Hallucination Rate", description: "LLM-judged hallucination rate." },
             { value: "reasoning_quality", label: "Reasoning Quality", description: "LLM-judged reasoning quality." },
             { value: "context_precision", label: "Context Precision", description: "LLM-judged context precision." },
             { value: "context_recall", label: "Context Recall", description: "LLM-judged context recall." },
@@ -252,14 +251,18 @@ export function LogsToolbar({
     "faithfulness",
     "relevance",
     "instruction_adherence",
-    "hallucination_rate",
     "reasoning_quality",
     "context_precision",
     "context_recall",
     "agentic_planning_quality",
+    "goal_completion",
+    "trajectory_quality",
+    "answer_correctness",
+    "final_answer_faithfulness",
     "session_satisfaction_proxy",
     "consistency",
     "context_retention",
+    "user_correction_recovery",
   ]);
   const hasSelectedLlmMetric = Array.from(selectedMetrics).some((metric) =>
     llmMetricNames.has(metric),

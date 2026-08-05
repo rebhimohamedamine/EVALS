@@ -1,105 +1,160 @@
-# Qwery's Thank You Page
+# qwery-eval's Thank You Page
 
-Qwery would not be possible without the support and assistance of other open-source tools and communities who believe in giving back to the OSS ecosystem. On this page, we want to recognize the most important open-source technologies that power our stack.
+qwery-eval would not be possible without the open-source tools and
+communities that make up its stack. This page credits what actually powers
+`apps/ai-agent-eval`, `apps/ai-agent-eval-ui`, and `packages/tracing-sdk*`.
 
-## Agentic AI Technologies
+## Backend runtime & framework
 
-**LangChain / LangGraph**
+**Bun**
 
-Framework for developing applications powered by large language models, enabling our AI-driven query generation and agents.
+Fast all-in-one JavaScript/TypeScript runtime — runs the `ai-agent-eval`
+backend and its workers.
 
-https://www.langchain.com
+https://bun.sh
 
-## Core Technologies
+**Hono**
 
-**React**
+Lightweight, runtime-agnostic web framework powering the backend's HTTP API,
+routing, and middleware.
 
-A JavaScript library for building user interfaces with a focus on component-based architecture and declarative programming.
+https://hono.dev
 
-https://react.dev
+**Model Context Protocol SDK**
 
-**React Router**
+Powers the `/mcp` endpoint that exposes runs, traces, metrics, and reports as
+tools for AI coding assistants.
 
-Declarative routing for React applications, enabling powerful navigation and data loading patterns.
+https://modelcontextprotocol.io
 
-https://reactrouter.com
+## Data & queue
+
+**PostgreSQL** (via the `postgres` npm client)
+
+Primary relational store for datasets, runs, monitors, and configuration.
+
+https://www.postgresql.org
+
+**ClickHouse**
+
+Column-store analytics database used for high-volume trace/span telemetry
+when `CLICKHOUSE_URL` is configured.
+
+https://clickhouse.com
+
+**DuckDB**
+
+Embedded analytical database used to execute golden/candidate SQL for
+execution-accuracy benchmark scoring.
+
+https://duckdb.org
+
+**pg-boss**
+
+Postgres-backed job queue running eval-run execution, LLM-judge calls, OTLP
+ingest, and monitor evaluation in the background worker.
+
+https://github.com/timgit/pg-boss
+
+## Validation, logging & observability
+
+**Zod**
+
+Schema validation for HTTP request/response bodies, OTLP payloads, and
+LLM-judge JSON output, throughout the backend.
+
+https://zod.dev
+
+**pino**
+
+Structured logging for the backend and its workers.
+
+https://getpino.io
+
+**OpenTelemetry**
+
+Semantic conventions and SDKs behind the `/v1/traces` OTLP ingest path and
+the `tooling/evals` functional-eval CLI.
+
+https://opentelemetry.io
+
+## Frontend
+
+**Next.js** & **React**
+
+App Router framework and UI library behind the `ai-agent-eval-ui` dashboard.
+
+https://nextjs.org · https://react.dev
 
 **TypeScript**
 
-TypeScript is a strongly typed programming language that builds on JavaScript, giving you better tooling at any scale.
+Strongly typed JavaScript used across every package in this monorepo.
 
 https://www.typescriptlang.org
 
 **Tailwind CSS**
 
-A utility-first CSS framework for rapidly building custom user interfaces with modern design patterns.
+Utility-first styling for the dashboard.
 
 https://tailwindcss.com
 
-**Shadcn UI**
+**Radix UI**
 
-Beautifully designed components that you can copy and paste into your apps. Accessible. Customizable. Open Source.
+Unstyled, accessible component primitives behind the dashboard's
+shadcn-style UI components.
 
-https://ui.shadcn.com
+https://www.radix-ui.com
 
-**Electron**
+**TanStack Table**, **@xyflow/react**, **Recharts**, **react-grid-layout**
 
-Build cross-platform desktop apps with JavaScript, HTML, and CSS. Powers our desktop application.
+Power the dashboard's trace/dataset tables, agent graph view, charts, and
+custom dashboard builder respectively.
 
-https://www.electronjs.org
+https://tanstack.com/table · https://xyflow.com · https://recharts.org · https://github.com/react-grid-layout/react-grid-layout
 
-## Build & Development Tools
+**Storybook**
+
+Component development and visual documentation for the dashboard.
+
+https://storybook.js.org
+
+## Build & test tooling
 
 **Turborepo**
 
-High-performance build system for JavaScript and TypeScript monorepos, helping us scale our development workflow.
+High-performance task runner across this pnpm monorepo.
 
 https://turbo.build
 
 **pnpm**
 
-Fast, disk space efficient package manager that powers our dependency management across the monorepo.
+Fast, disk-space-efficient package manager and workspace manager.
 
 https://pnpm.io
 
-**Vite**
+**Vite** & **Vitest**
 
-Next generation frontend tooling. It's fast and provides an excellent development experience.
+Vitest (built on Vite) runs the test suite — including istanbul coverage —
+across the backend, frontend, and SDKs.
 
-https://vitejs.dev
+https://vitejs.dev · https://vitest.dev
 
-**Vitest**
+**ESLint** & **Prettier**
 
-A blazing fast unit test framework powered by Vite, ensuring our code quality.
+Linting and formatting, enforced consistently across the monorepo.
 
-https://vitest.dev
+https://eslint.org · https://prettier.io
 
-**Docker**
-
-Docker enables developers to package and deploy applications inside containers that can run on any platform.
-
-https://www.docker.com
-
-**Testcontainers**
-
-Testcontainers provides lightweight, throwaway instances of databases and other services for testing.
-
-https://testcontainers.com
-
-## Community & Collaboration
-
-**Discord**
-
-Discord provides us with a vibrant community platform where data professionals collaborate and share knowledge.
-
-https://discord.com
+## Community & collaboration
 
 **GitHub**
 
-The platform that hosts our code, manages our issues, and enables collaboration from contributors worldwide.
+Hosts the code, issues, and pull requests at
+[Guepard-Corp/evals](https://github.com/Guepard-Corp/evals).
 
 https://github.com
 
 ---
 
-We are grateful to the maintainers and contributors of these projects for their tireless work in building and maintaining these incredible tools. The open-source community makes projects like Qwery possible. ❤️
+Thank you to the maintainers and contributors of these projects for their
+work — qwery-eval is built on top of it. ❤️

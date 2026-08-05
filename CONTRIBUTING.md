@@ -4,7 +4,7 @@ Thank you for your interest in contributing! Contributions are very welcome. We 
 
 ## Code Contributions
 
-Most issues open for contribution are tagged with [good first issue](https://github.com/Guepard-Corp/qwery-core/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22) or [help-welcome](https://github.com/Guepard-Corp/qwery-core/issues?q=is%3Aopen+is%3Aissue+label%3Ahelp-welcome).
+Most issues open for contribution are tagged with [good first issue](https://github.com/Guepard-Corp/evals/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22) or [help-welcome](https://github.com/Guepard-Corp/evals/issues?q=is%3Aopen+is%3Aissue+label%3Ahelp-welcome).
 
 ## Contributions we accept
 

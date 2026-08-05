@@ -152,9 +152,6 @@ const OVERALL_METRICS = [
   { id: "exact_match", label: "Exact match" },
   { id: "string_similarity", label: "String similarity" },
   { id: "contains_match", label: "Contains" },
-  { id: "task_completion", label: "Task completion" },
-  { id: "tool_correctness", label: "Tool correctness" },
-  { id: "step_efficiency", label: "Step efficiency" },
 ];
 
 const EVALUATOR_METRIC_GROUPS = [
@@ -170,7 +167,13 @@ const EVALUATOR_METRIC_GROUPS = [
       { id: "sql_exact_match", label: "SQL exact match" },
       { id: "sql_normalized_match", label: "SQL normalized match" },
       { id: "sql_syntax_valid", label: "SQL syntax valid" },
-      { id: "sql_columns_match", label: "SQL columns match" },
+      { id: "sql_execution_valid", label: "SQL execution valid" },
+      { id: "execution_accuracy", label: "Execution accuracy" },
+      { id: "table_retrieval_f1", label: "Table retrieval F1" },
+      { id: "column_mapping_f1", label: "Column mapping F1" },
+      { id: "join_key_f1", label: "Join key F1" },
+      { id: "predicate_f1", label: "Predicate F1" },
+      { id: "query_decomposition_score", label: "Query decomposition" },
     ],
   },
   {
@@ -181,8 +184,7 @@ const EVALUATOR_METRIC_GROUPS = [
       { id: "bird_valid_efficiency_score", label: "Valid Efficiency Score (VES)" },
       { id: "bird_soft_f1", label: "Soft F1-score" },
       { id: "bird_success_rate", label: "Success Rate (SR)" },
-      { id: "execution_accuracy", label: "Execution accuracy" },
-      { id: "valid_sql_rate", label: "Valid SQL rate" },
+      { id: "goal_completion", label: "Goal completion" },
       { id: "soft_f1", label: "Soft F1" },
       { id: "exact_match", label: "Trace exact match" },
     ],
@@ -2537,7 +2539,7 @@ export function PipelineBuilder({
             : "visual-pipeline-v1",
         metrics: graph.evaluatorNode
           ? asMetricsByCategory(graph.evaluatorNode.config)
-          : { overall: ["task_completion"] },
+          : { overall: ["string_similarity"] },
       }, (event) => {
         if (event.type === "node") {
           const node = runnableNodes.find((item) => item.id === event.nodeId);

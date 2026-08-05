@@ -659,13 +659,13 @@ flowchart TD
 
 Metric definitions live in `domain/evaluation.ts` (~1,800 lines) and are organised by **scope**: `case`, `span`, `trace`, `session`. Categories include:
 
-- **SQL:** `sql_exact_match`, `sql_normalized_match`, `sql_syntax_valid`, `sql_columns_match`, `valid_sql_rate`, `execution_accuracy`.
+- **SQL:** `sql_exact_match`, `sql_normalized_match`, `sql_syntax_valid`, `sql_execution_valid`, `execution_accuracy`, `table_retrieval_f1`, `column_mapping_f1`, `join_key_f1`, `predicate_f1`, `query_decomposition_score`.
 - **Chart:** `chart_svg_valid`, `chart_type_match`, `chart_svg_similarity` (weighted values/labels/marks), `chart_data_present`.
 - **Tool:** `tool_called`, `tool_args_exact`, `tool_args_similarity`, `tool_sequence_correct`, `tool_selection_accuracy`, `argument_correctness`.
-- **General:** `exact_match`, `string_similarity`, `pass_fail`, `json_exact_match`, `contains_match`, `task_completion`, `faithfulness`.
-- **Span (execution-level):** heuristics (`execution_success_rate`, `exception_rate`, `latency_ms`, `retry_count`) + LLM-judged (`faithfulness`, `relevance`, `instruction_adherence`, `hallucination_rate`, `reasoning_quality`, `context_precision`, `context_recall`).
-- **Trace (end-to-end):** heuristics (`soft_f1`, `time_to_final_answer_ms`, `cost_per_trace`, `tool_efficiency`, `execution_accuracy`) + LLM-judged (`agentic_planning_quality`, `goal_completion`, `trajectory_quality`, `answer_correctness`, `final_answer_faithfulness`).
-- **Session (multi-turn):** heuristics (`task_completion_rate`, `session_success`, `production_reliability`) + LLM-judged (`session_satisfaction_proxy`, `consistency`, `context_retention`).
+- **General:** `exact_match`, `string_similarity`, `pass_fail`, `json_exact_match`, `contains_match`.
+- **Span (execution-level):** code (`execution_success_rate`, `exception_rate`, `latency_ms`, `retry_count`, `tool_selection_accuracy`, `argument_correctness`) + LLM-judged (`faithfulness`, `relevance`, `instruction_adherence`, `reasoning_quality`, `context_precision`, `context_recall`).
+- **Trace (end-to-end):** code (`soft_f1`, `time_to_final_answer_ms`, `cost_per_trace`, `tool_efficiency`, `recovery_success`) + LLM-judged (`agentic_planning_quality`, `goal_completion`, `trajectory_quality`, `answer_correctness`, `final_answer_faithfulness`).
+- **Session (multi-turn):** code (`task_completion_rate`, `session_success`, `cost_per_success`) + LLM-judged (`session_satisfaction_proxy`, `consistency`, `context_retention`, `user_correction_recovery`).
 
 **Registries** (`domain/registries/`) make these pluggable:
 - `metric.registry.ts` — concrete metric definitions with `type ∈ code|llm_judge|hybrid`, `scope`, and `requires` (artifact dependencies).

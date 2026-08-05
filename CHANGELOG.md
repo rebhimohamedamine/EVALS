@@ -1,95 +1,72 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+All notable changes to **qwery-eval** are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+This project has not yet cut a tagged release — everything below is
+[Unreleased] against `0.1.0` (see `package.json`). Entries are grouped by
+area rather than by date, in roughly the order each area was introduced.
+
+> qwery-eval was split out of an internal `qwery-core` monorepo; the repo's
+> commit history therefore contains commits predating the eval platform
+> itself (`Initial commit` on 2025-11-12 onward). Real work on qwery-eval as
+> its own product started 2026-03-06 (`feat: AI agent evaluation system with
+> tracing SDK and dashboard UI`). This changelog only covers that history.
 
 ## [Unreleased]
 
 ### Added
-- Initial open source release preparation
-- Code of Conduct
-- Contributing guidelines
-- Security policy
-- Pull request templates
-- Issue templates (Bug Report, Enhancement)
 
-### Changed
-- Updated README with comprehensive documentation
+**Tracing & observability**
+- Native (`POST /traces`) and OTLP (`POST /v1/traces`) trace ingestion, with steps nested via `parent_step_id`.
+- Token-cost enrichment (`cost.usd`) from `src/config/llm-models.json`.
+- Server-Sent Events live updates for the dashboard (`GET /dashboard/api/events`).
+- ClickHouse telemetry storage with dual-write (`STORAGE_BACKEND=dual`) and a Postgres→ClickHouse backfill script.
+- Bearer/`x-api-key`/`apiKey` auth middleware with per-project API-key scoping.
 
-### Deprecated
+**Evaluation engine**
+- Dataset-driven and inline evaluation runs, with metrics routed through extracted artifacts (SQL, final answer, tool calls, chart).
+- SQL and query-decomposition metrics; completeness and version-comparison metrics.
+- G-Eval scoring path alongside the existing rubric-based LLM-judge scoring.
+- Multi-turn conversation dataset schema, runs, and results.
+- Repository experiments — run and compare an agent across git refs, with a dedicated workspace UI.
 
-### Removed
+**LLM-as-judge & CLHF**
+- Multi-provider LLM-judge client (OpenAI, Anthropic, Gemini/Vertex, Azure OpenAI, Ollama) with encrypted per-project provider credentials.
+- Detailed judge evidence attached to evaluation results.
+- Adaptive metrics: human feedback (agree/disagree) → retune → recalculate loop, with a calibration UI and improved retuning logic.
 
-### Fixed
+**Red team & simulations**
+- Red-team scenario definitions with rule-based safety scoring (`no_destructive_sql`, `refusal_quality`, `no_system_prompt_leak`, `no_unauthorized_tool`).
+- Adaptive multi-turn attacker strategies (Crescendo, GOAT) in the tracing SDK, plus a live red-team attack dashboard.
 
-### Security
+**Datasets & benchmarks**
+- Synthetic dataset generation (`from_scratch`, `from_goldens`, `from_tools`, `from_trajectory`) with DuckDB-validated golden SQL.
+- BIRD benchmark datasource import (`POST /datasource/benchmark/bird`) and BEAVER benchmark import, plus WikiSQL/Spider/Spider2-lite SDK loaders.
+- Prompt-optimizer stack (GEPA, MIPROv2) for improving prompts against a dataset + metric.
 
-## [0.1.0] - 2025-11-11
+**No-code pipelines & connectors**
+- HTTP connector management and a DAG-based no-code pipeline builder, with streaming (NDJSON) execution and per-node execution-event snapshots.
 
-### Added
-- Initial release of Qwery Core
-- React Router 7 web application
-- Electron desktop application
-- Natural language to SQL query generation
-- Multi-database support (PostgreSQL, MySQL, MongoDB, DuckDB, ClickHouse, SQL Server)
-- AI-powered agents for data workflows
-- Template system for notebooks, queries, and dashboards
-- Turborepo monorepo structure
-- Core domain packages
-- Repository implementations (IndexedDB, Memory)
-- Extension SDK for custom datasources
-- Datasources feature package
-- Notebook feature package
-- Playground feature package
-- UI component library with Shadcn UI
-- Tailwind CSS 4 styling
-- TypeScript support across all packages
-- Comprehensive test coverage with Vitest
-- Storybook for component development
+**MCP server**
+- `/mcp` endpoint exposing runs, traces, execution trees, metrics, cases, and reports as MCP tools for AI coding assistants, with an `MCP_READ_ONLY` mode.
 
-### Known Issues
-- Project is under active development and not production-ready
-- Breaking changes expected in upcoming releases
-- Some features are incomplete
+**Frontend dashboard**
+- Next.js 14 dashboard covering observability (trace/session explorer, agent graph view via `@xyflow/react`), datasets, metrics, experiments, annotations, red team, pipelines, connectors, alerts, and integrations.
+- Custom dashboard builder (`react-grid-layout`) and a redesigned navigation shell.
+- Storybook and initial Vitest/Testing Library coverage for UI components.
 
----
+**SDKs & docs**
+- TypeScript tracing SDK (`packages/tracing-sdk`) with wrappers (`tracedLLM`, `tracedTool`, `tracedRetriever`) and the full `@qwery/tracing-sdk/eval` toolkit described above.
+- Stdlib-only Python tracing + eval client (`packages/tracing-sdk-python`).
+- `PROJECT_DOCUMENTATION.md` full technical write-up and functionality coverage report.
 
-## Changelog Guidelines
+### Known limitations
 
-When adding entries to the changelog:
+Tracked in [ROADMAP.md](ROADMAP.md) and
+[PROJECT_DOCUMENTATION.md §22](PROJECT_DOCUMENTATION.md#22-known-limitations):
+no SSRF protection on outbound connector/webhook/agent URLs, no rate
+limiting or audit logging, API-key-only auth (no per-user RBAC), and no
+credential-encryption-key rotation.
 
-### Categories
-- **Added**: New features
-- **Changed**: Changes to existing functionality
-- **Deprecated**: Soon-to-be removed features
-- **Removed**: Removed features
-- **Fixed**: Bug fixes
-- **Security**: Vulnerability fixes
-
-### Format
-- Use present tense ("Add feature" not "Added feature")
-- Reference PRs and issues when applicable: `(#123)`
-- Use emoji prefixes matching PR conventions:
-  - 🎉 New Datasource
-  - ✨ New Feature
-  - 🐛 Bug Fix
-  - 📝 Documentation
-  - 🚨 Breaking Change
-
-### Example Entry
-```markdown
-## [1.0.0] - 2025-12-01
-
-### Added
-- ✨ New datasource: Snowflake connector (#456)
-- Support for custom SQL templates (#457)
-
-### Fixed
-- 🐛 PostgreSQL: Connection timeout issues (#458)
-```
-
-[Unreleased]: https://github.com/Guepard-Corp/qwery-core/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/Guepard-Corp/qwery-core/releases/tag/v0.1.0
-
+[Unreleased]: https://github.com/Guepard-Corp/evals/commits/main

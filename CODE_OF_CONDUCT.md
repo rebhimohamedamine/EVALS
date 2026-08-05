@@ -1,6 +1,6 @@
 # Code of Conduct
 
-If you're interacting in Discord, codebases, mailing lists, events, or any other Qwery activity, you must follow the Code of Conduct. Please review it before getting started.
+If you're interacting in this codebase, its issues/pull requests, or any other qwery-eval project space, you must follow this Code of Conduct. Please review it before getting started.
 
 ## Our Pledge
 
@@ -40,41 +40,9 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may be repor
 
 Project maintainers who don't follow or enforce the Code of Conduct in good faith may face temporary or permanent repercussions as determined by other members of the project's leadership.
 
-## Discord Community Guidelines
-
-Qwery's Discord community is a space for data professionals to collaborate and learn. Please follow these guidelines to maintain a welcoming environment:
-
-### Be respectful
-
-Qwery takes respect seriously. While the occasional breach of etiquette is forgivable, disrespectful behavior is not condoned.
-
-### Use the right channels
-
-Use topic-specific channels so members can opt-in on conversations. Post in the most relevant channel and respect channel-specific reminders.
-
-### Don't double-post
-
-Be considerate of community members' time. Check if your question has been asked before. Discord is a community of volunteers, not a customer service platform.
-
-### Ask thoughtful questions
-
-Our members are knowledgeable and willing to help for free. Well-researched, thoughtful questions show consideration for their time.
-
-### Keep it public
-
-Do not contact individual members without their express permission. This is a public forum.
-
-### No soliciting
-
-This community is for anyone working with data to discuss their work and share ideas—not for generating leads or recruiting.
-
-### Use threads
-
-Keep conversations organized by using threads for discussions and follow-ups.
-
 ## Report Violations
 
-If you see a message or receive a direct message that violates any of these rules, please contact a Qwery team member at [conduct@qwery.run](mailto:conduct@qwery.run). We'll take appropriate moderation action immediately. Qwery has zero tolerance for intentional rule-breaking and hate speech.
+If you see a message, commit, comment, or other contribution that violates any of these rules, please contact a project maintainer at [conduct@qwery.run](mailto:conduct@qwery.run). We'll take appropriate moderation action immediately. qwery-eval has zero tolerance for intentional rule-breaking and hate speech.
 
 ## Attribution
 

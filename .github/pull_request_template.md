@@ -1,10 +1,10 @@
 <!--
-Thank you for contributing to Qwery! 
+Thank you for contributing to qwery-eval!
 
 Please follow the PR title conventions:
-🎉 New Datasource: [name]
-✨ Datasource [name]: add feature
-🐛 Datasource [name]: fix bug
+🎉 New capability: [area]: [what]
+✨ [area]: add feature
+🐛 [area]: fix bug
 📝 Documentation update
 🚨 Breaking change
 

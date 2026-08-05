@@ -221,8 +221,8 @@ For the full, current list see `src/domain/evaluation.ts` and `src/domain/regist
 |---|---|
 | `sql_exact_match` | Exact match after lowercasing and whitespace normalization |
 | `sql_normalized_match` | Same as above but also strips comments and trailing semicolons |
-| `sql_syntax_valid` | Output starts with a valid DML/DDL keyword and has balanced parentheses |
-| `sql_columns_match` | Column list in `SELECT … FROM` matches between agent and golden |
+| `sql_syntax_valid` | Parses successfully under a supported SQL dialect |
+| `column_mapping_f1` | Parser-derived F1 over referenced columns |
 
 #### Chart (`computeChartMetrics`) — illustrative
 

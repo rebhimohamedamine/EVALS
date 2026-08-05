@@ -64,7 +64,7 @@ When contributing to Qwery:
 
 ## Security Updates
 
-Security advisories will be published on our [GitHub Security Advisories](https://github.com/Guepard-Corp/qwery-core/security/advisories) page.
+Security advisories will be published on our [GitHub Security Advisories](https://github.com/Guepard-Corp/evals/security/advisories) page.
 
 ## Questions
 

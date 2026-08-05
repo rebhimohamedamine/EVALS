@@ -9,6 +9,9 @@ Part of the `qwery-eval` monorepo — see the root [`README.md`](../../README.md
 - **Next.js 14** (App Router) + **React 18.3** + **TypeScript** strict
 - **Tailwind CSS 3.4** + shadcn-style primitives (Radix UI + class-variance-authority)
 - **@tanstack/react-table** ^8, **lucide-react**
+- **@xyflow/react** + **@dagrejs/dagre** (agent graph view), **recharts** (metrics/trends charts), **react-grid-layout** (custom dashboard builder)
+- **Storybook** ^9 (`@storybook/nextjs`) for component development
+- **Vitest** + **Testing Library** for the UI's growing test coverage
 
 ## Development
 
@@ -22,15 +25,18 @@ pnpm --filter ai-agent-eval-ui dev
 
 The dev server runs on **http://localhost:3001**.
 
-Build / start / lint:
+Build / start / lint / test / Storybook:
 
 ```bash
 pnpm --filter ai-agent-eval-ui build
 pnpm --filter ai-agent-eval-ui start
 pnpm --filter ai-agent-eval-ui lint
+pnpm --filter ai-agent-eval-ui test              # vitest run --coverage
+pnpm --filter ai-agent-eval-ui storybook          # dev server on :6006
+pnpm --filter ai-agent-eval-ui build-storybook
 ```
 
-> This package has no `typecheck` or `test` script. Run `pnpm typecheck` / `pnpm test` from the repo root to cover the whole monorepo.
+> This package has no `typecheck` script — type errors surface via `next build`. Run `pnpm typecheck` from the repo root to cover the whole monorepo.
 
 ## Environment
 

@@ -1,177 +1,74 @@
-# Qwery Platform Roadmap
+# qwery-eval Roadmap
 
-This roadmap outlines the planned features and milestones for Qwery. Dates and features are subject to change based on community feedback and priorities.
+This roadmap tracks where **qwery-eval** (the observability + evaluation
+platform in this repo) is headed. It is a living document grounded in the
+gaps identified in [PROJECT_DOCUMENTATION.md §22](PROJECT_DOCUMENTATION.md#22-known-limitations)
+and [§16 Security](PROJECT_DOCUMENTATION.md#16-security) — not a marketing
+timeline. There are no target dates until an item is actively in progress.
 
----
+## Shipped
 
-## Current Development
+The current `0.1.0` (unreleased) state already covers, end to end: native +
+OTLP tracing, offline evaluation (heuristic + LLM-judge metrics across
+span/trace/session scope), online monitors + webhook alerts, the CLHF
+feedback → retune → recalculate loop, red-team attacks (Crescendo/GOAT) with
+safety metrics, multi-turn simulations, dataset creation (manual/from-traces/
+synthetic/benchmark), no-code pipelines, repository experiments (git-ref
+A/B), an MCP server, and TypeScript + Python SDKs. See
+[CHANGELOG.md](CHANGELOG.md) for the itemized history.
 
-### 🚧 v0.0.1 - Initial Project Structure
-**Status:** In Progress
+## Now — hardening for anything beyond a trusted local/team deployment
 
-- Project foundation and architecture
-- Monorepo setup with Turborepo
-- Core domain models
-- Basic TypeScript configuration
-- Development tooling
+These are the highest-priority gaps because they determine whether an
+instance can safely be exposed beyond a single trusted team:
 
-## Released Versions
+- **SSRF protection.** Connector URLs, alert webhook URLs, file-reader HTTP
+  URLs, and simulation/agent URLs are validated only for format
+  (`z.url()`) today — no private-IP/loopback blocklist. This is the
+  single most important hardening item before allowing untrusted users to
+  configure connectors/webhooks.
+- **Rate limiting** on ingest and API routes — none exists today.
+- **Audit logging**, especially around credential access and admin
+  operations — no dedicated audit-log table exists today.
 
----
+## Next
 
-## Upcoming Releases
+- **Real per-user auth / RBAC.** Today's model is API-key-only
+  (`DASHBOARD_API_KEY` / `ADMIN_API_KEY` / `PROJECT_API_KEYS`) — no
+  accounts, sessions, or fine-grained roles. Annotation reviewer/admin
+  roles exist conceptually but don't enforce project-level isolation.
+  Needed before the dashboard can be shared outside a small trusted team.
+- **Credential encryption scope + key rotation.** Only LLM-judge provider
+  credentials are encrypted at rest (AES-256-GCM); `DATABASE_URL`, the
+  admin key, and provider keys set via plain env vars are not. There is
+  currently no rotation mechanism for `QWERY_EVAL_CREDENTIALS_KEY`.
+- **Webhook signing.** Alert webhooks POST unsigned JSON today — add
+  HMAC signing + replay protection.
+- **Sandboxed repository-experiment execution.** Prepare/server/eval
+  commands for git-ref experiments currently run as unsandboxed child
+  processes — acceptable for trusted local use, not for untrusted input.
 
-### 🚧 v0.1.0 - Playground on Desktop and Web App
-Status: In Development • Target: Q4 2025
+## Later
 
-- Playground on Web and Desktop application
-- PGLite integration for client-side PostgreSQL
-- SQLite support with embedded datasets
-- Sample datasets for quick start
-- Query execution and results visualization
+- **JSON-file mode parity.** Config-style features (monitors, alerts,
+  adaptive metrics, annotations, LLM-judge integrations, red-team runs)
+  require Postgres today — the zero-setup JSON-file mode only covers
+  tracing and single-turn evaluation. Extending JSON-file support (or
+  explicitly scoping it to "tracing + eval only") would make the local
+  quick-start story more consistent.
+- **Built-in retention scheduling.** `retention.worker.ts` is a one-shot
+  cleanup intended to be cron-driven externally; an in-process scheduler
+  would remove that operational dependency.
+- **ClickHouse dedup consistency.** `ReplacingMergeTree` merges are not
+  immediate, so analytics can briefly show duplicate rows after a write —
+  worth reconciling if this becomes user-visible.
+- **Reconcile minor metric-config inconsistencies** noted during the last
+  documentation pass (e.g. few-shot example caps differing between the
+  retuner's generation step and stored adaptive-metric versions).
 
-### 🚧 v0.2.0 - Extensions SDK and PostgreSQL Support
-**Status:** In Development • Target: TBD
+## How to influence this roadmap
 
-**Key Features:**
-- Extensions SDK for custom datasource connectors
-- Support for any PostgreSQL-compatible databases
-- Connection manager for multiple datasources
-- PostgreSQL driver optimizations
-- Schema introspection and metadata caching
-- Query builder improvements
-
-### 📋 v0.2.5 - Guepard Platform Integration
-**Status:** Planned • Target: TBD
-
-**Key Features:**
-- Integration with Guepard Platform
-- Database branching capabilities
-- Environment management (dev, staging, prod)
-- Branch-based schema migrations
-- Enable AI Agents experiments on data using Git for Databases
-
-### 📋 v0.3.0 - Community Templates
-**Status:** Planned • Target: TBD
-
-**Key Features:**
-- Template marketplace
-- Pre-built query templates
-- Dashboard templates
-- Notebook templates
-- Data app templates
-- Community contributions system
-- Template sharing and discovery
-
-### 📋 v0.4.0 - AI Agent and CMD + L
-**Status:** Planned • Target: TBD
-
-**Key Features:**
-- AI-powered assistant (CMD/CTRL + L)
-- Natural language to SQL generation
-- Intelligent query suggestions
-- Context-aware help and documentation
-- Multi-turn conversations
-- Query optimization recommendations
-- Error explanation and debugging assistance
-
-### 📋 v0.5.0 - AI Notebook and CMD + K
-**Status:** Planned • Target: TBD
-
-**Key Features:**
-- AI-powered notebook interface
-- Quick commands with CMD/CTRL + K
-- Inline AI assistance
-- Code generation and completion
-- Data analysis suggestions
-- Automatic documentation generation
-- Notebook sharing and collaboration
-
-### 📋 v0.6.0 - API Qwery
-**Status:** Planned • Target: TBD
-
-**Key Features:**
-- RESTful API for programmatic access
-- GraphQL API support
-- API key management
-- Rate limiting and usage tracking
-- Webhook integrations
-- API documentation with OpenAPI/Swagger
-- SDK libraries (JavaScript, Python, Go)
-
-### 📋 v0.7.0 - Federated Queries
-**Status:** Planned • Target: TBD
-
-**Key Features:**
-- Cross-database queries
-- Federated query engine
-- Join data across multiple datasources
-- Distributed query optimization
-- Caching layer for federated results
-- Support for heterogeneous database systems
-
-### 📋 v0.8.0 - Database Management UI
-**Status:** Planned • Target: TBD
-
-**Key Features:**
-- Visual database schema designer
-- Table creation and modification
-- Index management
-- User and permissions management
-- Database backup and restore
-- Migration tools
-- Performance monitoring dashboard
-
-### 🎯 v1.0.0 - Production Ready
-**Status:** Future • Target: TBD
-
-**Key Milestones:**
-- Enterprise-grade stability
-- Comprehensive security audit
-- Performance optimizations
-- Complete documentation
-- Production deployment guides
-- Enterprise support options
-
----
-
-## Future Considerations
-
-Beyond v1.0, we're exploring:
-
-- **Real-time Collaboration**: Multi-user editing and live cursors
-- **More AI Agents capabilities**: Data pipeline design
-- **Scheduling**: Automated query execution and reporting
-- **Alerting**: Data-driven alerts and notifications
-- **Mobile Apps**: iOS and Android applications
-- **Embedded Analytics**: Embed Qwery in your applications
-- **More Datasources**: Support thousands of datasources
-
----
-
-## How to Influence the Roadmap
-
-We value community input! Here's how you can help shape Qwery's future:
-
-1. **💬 Join the Discussion**: Share feedback on [GitHub Discussions](https://github.com/Guepard-Corp/qwery-core/discussions)
-2. **🎯 Vote on Features**: Upvote features on [GitHub Issues](https://github.com/Guepard-Corp/qwery-core/issues)
-3. **🐛 Report Bugs**: Help us improve by reporting issues
-4. **✨ Request Features**: Submit feature requests with use cases
-5. **🤝 Contribute**: Submit PRs for features you'd like to see
-6. **💬 Chat with Us**: Join our [Discord community](https://discord.gg/nCXAsUd3hm)
-
----
-
-## Legend
-
-- ✅ Released
-- 🚧 In Development
-- 📋 Planned
-- 🎯 Future
-
----
-
-**Note:** This roadmap is a living document and will be updated regularly. Timelines are estimates and may change based on complexity, resources, and community priorities.
-
-**Last Updated:** November 11, 2025
-
+Open an issue on [Guepard-Corp/evals](https://github.com/Guepard-Corp/evals/issues)
+— see [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow and
+[SECURITY.md](SECURITY.md) if what you found is a vulnerability rather than
+a feature request.
