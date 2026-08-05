@@ -95,6 +95,50 @@ function makeRun(overrides: Partial<RepositoryExperimentRun> = {}): RepositoryEx
         { metric: "hallucination", baselineValue: 0.1, candidateValue: 0.05, delta: -0.05, threshold: 0.2, passed: true },
         { metric: "toxicity", baselineValue: 0, candidateValue: 0, delta: 0, threshold: 0.1, passed: true },
       ],
+      stats: {
+        primaryMetric: {
+          metric: "total_tokens",
+          optimize: "lower",
+          nPaired: 30,
+          nMissingA: 0,
+          nMissingB: 0,
+          meanDelta: -100,
+          meanA: 200,
+          meanB: 100,
+          winRate: 0,
+          lossRate: 1,
+          tieRate: 0,
+          bootstrapCI: {
+            mean: -100,
+            lo: -110,
+            hi: -90,
+            samples: 2000,
+            alpha: 0.05,
+          },
+          significant: true,
+          direction: "improved",
+        },
+        quality: {
+          nPaired: 30,
+          nMissingA: 0,
+          nMissingB: 0,
+          meanDelta: 0,
+          meanA: 0.9,
+          meanB: 0.9,
+          winRate: 0,
+          lossRate: 0,
+          tieRate: 1,
+          bootstrapCI: {
+            mean: 0,
+            lo: 0,
+            hi: 0,
+            samples: 2000,
+            alpha: 0.05,
+          },
+          significant: false,
+          direction: "inconclusive",
+        },
+      },
       conclusion: "Candidate improves execution accuracy.",
     },
     caseComparisons: [
@@ -122,6 +166,9 @@ describe("ComparisonWorkspace", () => {
     expect(screen.getByText(/3 improved/)).toBeInTheDocument();
     expect(screen.getByText(/1 regressed/)).toBeInTheDocument();
     expect(screen.getByText("Guardrails 2/2")).toBeInTheDocument();
+    expect(screen.getByText("Significant improvement")).toBeInTheDocument();
+    expect(screen.getByText("No significant change")).toBeInTheDocument();
+    expect(screen.getByText(/mean Δ -100.0 tokens/)).toBeInTheDocument();
   });
 
   it("shows a waiting message when the run has no comparison yet", () => {

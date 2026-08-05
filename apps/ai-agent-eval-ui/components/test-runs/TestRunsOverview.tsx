@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   BarChart3,
   CalendarDays,
@@ -12,18 +13,16 @@ import {
   GitCompareArrows,
   Grid3X3,
   LineChart,
+  Loader2,
   MessageSquareText,
   Play,
   Search,
   Sparkles,
+  Table2,
 } from "lucide-react";
-
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { BenchmarkRunsView } from "@/components/test-runs/BenchmarkRunsView";
-import { SingleTurnRunDetail } from "@/components/test-runs/run-detail/SingleTurnRunDetail";
-import { MultiTurnRunDetail } from "@/components/test-runs/run-detail/MultiTurnRunDetail";
 import { fetchProjectTestRuns } from "@/lib/api/evaluation";
 import { subscribeDashboardStream } from "@/lib/api/dashboard-events";
 import { cn } from "@/lib/utils";
@@ -32,6 +31,57 @@ import type {
   TestRunsResponse,
   TestRunVersion,
 } from "@/types/evaluation-run-series";
+import {
+  dateRange,
+  formatDate,
+  formatPercent,
+  runTypeLabel,
+  scoreColor,
+  scoreTextColor,
+  type DatePreset,
+} from "@/components/test-runs/test-runs-format";
+
+function TabLoadingFallback() {
+  return (
+    <div className="flex min-h-[280px] items-center justify-center">
+      <Loader2 className="h-5 w-5 animate-spin text-gray-400" />
+    </div>
+  );
+}
+
+// Only one of these renders at a time (gated by typeFilter/openRunDetail
+// below), so loading them lazily keeps their bundles (recharts, syntax
+// highlighting, etc.) out of the initial Test Runs page load.
+const BenchmarkRunsView = dynamic(
+  () =>
+    import("@/components/test-runs/BenchmarkRunsView").then(
+      (mod) => mod.BenchmarkRunsView,
+    ),
+  { ssr: false, loading: TabLoadingFallback },
+);
+const SingleTurnRunDetail = dynamic(
+  () =>
+    import("@/components/test-runs/run-detail/SingleTurnRunDetail").then(
+      (mod) => mod.SingleTurnRunDetail,
+    ),
+  { ssr: false, loading: TabLoadingFallback },
+);
+const MultiTurnRunDetail = dynamic(
+  () =>
+    import("@/components/test-runs/run-detail/MultiTurnRunDetail").then(
+      (mod) => mod.MultiTurnRunDetail,
+    ),
+  { ssr: false, loading: TabLoadingFallback },
+);
+// recharts-heavy; only needed outside the Benchmarks tab, so keep it out of
+// that tab's bundle.
+const PerformanceOverview = dynamic(
+  () =>
+    import("@/components/test-runs/PerformanceOverview").then(
+      (mod) => mod.PerformanceOverview,
+    ),
+  { ssr: false, loading: TabLoadingFallback },
+);
 
 type TestRunsOverviewProps = {
   projectId: string;
@@ -39,8 +89,7 @@ type TestRunsOverviewProps = {
 };
 
 type RunTypeFilter = "all" | "single-turn" | "multi-turn" | "benchmark";
-type DatePreset = "all" | "today" | "yesterday" | "7d" | "30d" | "3m" | "12m";
-type BreakdownMode = "heatmap" | "bar" | "line";
+type BreakdownMode = "heatmap" | "bar" | "table";
 
 const datePresets: Array<{ value: DatePreset; label: string }> = [
   { value: "all", label: "All time" },
@@ -51,45 +100,6 @@ const datePresets: Array<{ value: DatePreset; label: string }> = [
   { value: "3m", label: "3M" },
   { value: "12m", label: "12M" },
 ];
-
-function startOfDay(date: Date) {
-  const result = new Date(date);
-  result.setHours(0, 0, 0, 0);
-  return result;
-}
-
-function dateRange(preset: DatePreset): { from: number; to: number } | null {
-  if (preset === "all") return null;
-  const now = new Date();
-  const today = startOfDay(now);
-  if (preset === "today") {
-    return { from: today.getTime(), to: now.getTime() };
-  }
-  if (preset === "yesterday") {
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-    return { from: yesterday.getTime(), to: today.getTime() - 1 };
-  }
-  const from = new Date(now);
-  if (preset === "7d") from.setDate(from.getDate() - 7);
-  if (preset === "30d") from.setDate(from.getDate() - 30);
-  if (preset === "3m") from.setMonth(from.getMonth() - 3);
-  if (preset === "12m") from.setMonth(from.getMonth() - 12);
-  return { from: from.getTime(), to: now.getTime() };
-}
-
-function formatPercent(value: number) {
-  return `${Math.round(value * 100)}%`;
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(value));
-}
 
 function formatRelativeTime(value: string) {
   const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);
@@ -110,11 +120,6 @@ function formatRelativeTime(value: string) {
   return formatter.format(seconds, "second");
 }
 
-function runTypeLabel(series: TestRunSeries) {
-  if (series.sourceType === "benchmark") return "Benchmark";
-  return series.turnType === "multi-turn" ? "Multi-turn" : "Single-turn";
-}
-
 function versionMatchesDate(version: TestRunVersion, preset: DatePreset) {
   const range = dateRange(preset);
   if (!range) return true;
@@ -126,155 +131,6 @@ function seriesMatchesType(series: TestRunSeries, filter: RunTypeFilter) {
   if (filter === "all") return true;
   if (filter === "benchmark") return series.sourceType === "benchmark";
   return series.turnType === filter && series.sourceType !== "benchmark";
-}
-
-function scoreColor(score: number) {
-  if (score >= 0.8) return "bg-emerald-500";
-  if (score >= 0.6) return "bg-amber-500";
-  return "bg-rose-500";
-}
-
-// Cycled by order of first appearance among distinct agentVersions — stable
-// enough for a session (the same model keeps the same color as the filter
-// selection changes) without needing a fixed model->color registry.
-const CHART_PALETTE = [
-  "#2563eb", "#dc2626", "#16a34a", "#9333ea",
-  "#ea580c", "#0891b2", "#db2777", "#65a30d",
-];
-
-function PerformanceChart({
-  series,
-}: {
-  series: Array<TestRunSeries & { visibleVersions: TestRunVersion[] }>;
-}) {
-  const points = series
-    .flatMap((item) =>
-      item.visibleVersions.map((version) => ({
-        ...version,
-        identifier: item.identifier,
-      })),
-    )
-    .sort(
-      (left, right) =>
-        new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime(),
-    );
-
-  if (points.length === 0) {
-    return (
-      <div className="flex h-64 items-center justify-center text-sm text-gray-500">
-        No test runs match the current filters.
-      </div>
-    );
-  }
-
-  const agentVersions = Array.from(
-    new Set(points.map((point) => point.agentVersion)),
-  );
-  const colorByVersion = new Map(
-    agentVersions.map((version, index) => [
-      version,
-      CHART_PALETTE[index % CHART_PALETTE.length],
-    ]),
-  );
-  const comparingVersions = agentVersions.length > 1;
-
-  const width = 1000;
-  const height = 250;
-  const padding = 34;
-  const usableWidth = width - padding * 2;
-  const usableHeight = height - padding * 2;
-  const coordinates = points.map((point, index) => ({
-    ...point,
-    color: colorByVersion.get(point.agentVersion) ?? CHART_PALETTE[0],
-    x:
-      points.length === 1
-        ? width / 2
-        : padding + (index / (points.length - 1)) * usableWidth,
-    y: padding + (1 - point.avgScore) * usableHeight,
-  }));
-  // One polyline per agent version, drawn over the shared time axis above —
-  // this is what actually makes selecting several models in the filter read
-  // as a comparison instead of one merged, uncolored line.
-  const linesByVersion = agentVersions.map((version) => ({
-    version,
-    color: colorByVersion.get(version) ?? CHART_PALETTE[0],
-    points: coordinates
-      .filter((point) => point.agentVersion === version)
-      .map((point) => `${point.x},${point.y}`)
-      .join(" "),
-  }));
-
-  return (
-    <div className="space-y-2">
-      {comparingVersions ? (
-        <div className="flex flex-wrap gap-x-4 gap-y-1 px-1">
-          {agentVersions.map((version) => (
-            <div key={version} className="flex items-center gap-1.5 text-xs text-gray-600">
-              <span
-                className="h-2.5 w-2.5 rounded-full"
-                style={{ backgroundColor: colorByVersion.get(version) }}
-              />
-              {version}
-            </div>
-          ))}
-        </div>
-      ) : null}
-      <div className="h-64 w-full overflow-hidden">
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          className="h-full w-full"
-          role="img"
-          aria-label="Average test run score over time"
-        >
-          {[0, 0.25, 0.5, 0.75, 1].map((value) => {
-            const y = padding + (1 - value) * usableHeight;
-            return (
-              <g key={value}>
-                <line
-                  x1={padding}
-                  x2={width - padding}
-                  y1={y}
-                  y2={y}
-                  stroke="#e5e7eb"
-                  strokeWidth="1"
-                />
-                <text x="3" y={y + 4} fill="#9ca3af" fontSize="11">
-                  {Math.round(value * 100)}
-                </text>
-              </g>
-            );
-          })}
-          {linesByVersion.map(({ version, color, points: linePoints }) => (
-            <polyline
-              key={version}
-              points={linePoints}
-              fill="none"
-              stroke={color}
-              strokeWidth="3"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-          ))}
-          {coordinates.map((point) => (
-            <g key={point.runId}>
-              <circle
-                cx={point.x}
-                cy={point.y}
-                r="6"
-                fill="white"
-                stroke={point.color}
-                strokeWidth="3"
-              >
-                <title>
-                  {`${point.identifier} · ${point.agentVersion} · ${Math.round(point.avgScore * 100)}%`}
-                </title>
-              </circle>
-            </g>
-          ))}
-        </svg>
-      </div>
-    </div>
-  );
 }
 
 export function TestRunsOverview({
@@ -298,13 +154,38 @@ export function TestRunsOverview({
     new Set(),
   );
 
+  // Mirrors typeFilter into a ref (assigned during render, no extra effect)
+  // so the SSE handler below always scopes its refetch to whichever tab is
+  // currently active without needing to resubscribe the stream on every tab
+  // switch.
+  const typeFilterRef = useRef(typeFilter);
+  typeFilterRef.current = typeFilter;
+
   useEffect(() => {
     const unsubscribe = subscribeDashboardStream({
       projectId,
       onEvent: (event) => {
         if (event.type !== "eval.run.completed") return;
-        void fetchProjectTestRuns(projectId)
-          .then(setData)
+        const activeType = typeFilterRef.current;
+        void fetchProjectTestRuns(projectId, { type: activeType })
+          .then((response) => {
+            setData((current) => ({
+              ...response,
+              // The backend always returns a project-wide accurate `summary`
+              // regardless of `type`, but `series` is narrowed to the active
+              // tab — merge it back into the other tabs' already-loaded
+              // series instead of dropping them.
+              series:
+                activeType === "all"
+                  ? response.series
+                  : [
+                      ...current.series.filter(
+                        (series) => !seriesMatchesType(series, activeType),
+                      ),
+                      ...response.series,
+                    ],
+            }));
+          })
           .catch(() => undefined);
       },
     });
@@ -608,19 +489,16 @@ export function TestRunsOverview({
         ) : null}
           </section>
 
-          <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div className="border-b border-gray-200 px-5 py-4">
-          <h2 className="text-base font-semibold text-gray-950">
-            Test Run Performance
-          </h2>
-          <p className="mt-1 text-sm text-gray-500">
-            Average metric score across {visibleRunCount} visible test run
-            versions.
-          </p>
-        </div>
-        <div className="px-4 py-3">
-          <PerformanceChart series={filteredSeries} />
-        </div>
+          <section className="space-y-3">
+            <div>
+              <h2 className="text-base font-semibold text-gray-950">
+                Test Run Performance
+              </h2>
+              <p className="mt-1 text-sm text-gray-500">
+                Overview across {visibleRunCount} visible test run versions.
+              </p>
+            </div>
+            <PerformanceOverview series={filteredSeries} datePreset={datePreset} />
           </section>
 
           <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
@@ -638,7 +516,7 @@ export function TestRunsOverview({
               [
                 ["heatmap", Grid3X3, "Heatmap"],
                 ["bar", BarChart3, "Bar"],
-                ["line", LineChart, "Line"],
+                ["table", Table2, "Table"],
               ] as const
             ).map(([value, Icon, label]) => (
               <button
@@ -670,10 +548,42 @@ export function TestRunsOverview({
             </button>
           </div>
         </div>
-        <div className="grid min-h-48 gap-3 p-5 sm:grid-cols-2 lg:grid-cols-5">
+        <div
+          className={cn(
+            "grid min-h-48 gap-3 p-5",
+            breakdownMode === "table"
+              ? "grid-cols-1"
+              : "sm:grid-cols-2 lg:grid-cols-5",
+          )}
+        >
           {metricRows.length === 0 ? (
             <div className="col-span-full flex min-h-36 items-center justify-center text-sm text-gray-500">
               No metric data to break down.
+            </div>
+          ) : breakdownMode === "table" ? (
+            <div className="overflow-hidden rounded-lg border border-gray-200">
+              <table className="w-full text-sm">
+                <thead className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Metric</th>
+                    <th className="px-4 py-2.5">
+                      {scoreMode === "score" ? "Avg score" : "Pass rate"}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {metricRows.map((row) => (
+                    <tr key={row.metric} className="border-b border-gray-100">
+                      <td className="px-4 py-2.5 text-gray-700">
+                        {row.metric.replaceAll("_", " ")}
+                      </td>
+                      <td className={cn("px-4 py-2.5 font-medium", scoreTextColor(row.score))}>
+                        {formatPercent(row.score)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           ) : (
             metricRows.map((row) => (

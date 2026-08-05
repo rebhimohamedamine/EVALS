@@ -1,14 +1,21 @@
-import type {
-  DatasetId,
-  EvaluationResult,
-  EvaluationRun,
-  EvaluationRunId,
+import {
+  averageQualityScore,
+  type DatasetId,
+  type EvaluationResult,
+  type EvaluationRun,
+  type EvaluationRunId,
 } from "../../domain/evaluation";
 import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
 import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 import { EvaluationRunNotFoundError } from "../evaluation-errors";
 import { DatasetNotFoundError } from "../evaluation-errors";
 import { computeRunCompleteness, type RunCompleteness } from "../../domain/run-completeness";
+import {
+  buildPairedScoreDiffs,
+  pairedComparisonStats,
+  type PairedComparisonStats,
+  type PairStatus,
+} from "../../domain/comparison-stats";
 
 function toOptionalString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
@@ -29,6 +36,7 @@ export type CaseDiff = {
   scoreB: number;
   delta: number;
   status: CaseDiffStatus;
+  pairStatus: PairStatus;
   operational: {
     latencyMsA: number | null;
     latencyMsB: number | null;
@@ -78,6 +86,9 @@ export type VersionComparisonResult = {
     variantB: OperationalSummary;
     delta: OperationalDelta;
   };
+  // Paired statistics over the union of example ids (missing cases counted, not
+  // zero-filled). A regression is only flagged when the bootstrap CI excludes 0.
+  stats: PairedComparisonStats;
   diagnostics: ComparisonDiagnostics;
   cases: CaseDiff[];
 };
@@ -190,6 +201,7 @@ export class CompareVersionsUseCase {
           scoreB: avgB,
           delta,
           status,
+          pairStatus: (rB ? "paired" : "missing_b") as PairStatus,
           operational: {
             latencyMsA: opA.latencyMs,
             latencyMsB: opB.latencyMs,
@@ -208,6 +220,16 @@ export class CompareVersionsUseCase {
       })
       .sort((a, b) => a.delta - b.delta); // regressions first
 
+    const scoresA = new Map(
+      resultsA.map((r) => [r.exampleId, averageScore(r.metrics)] as const),
+    );
+    const scoresB = new Map(
+      resultsB.map((r) => [r.exampleId, averageScore(r.metrics)] as const),
+    );
+    const stats = pairedComparisonStats(buildPairedScoreDiffs(scoresA, scoresB), {
+      seed: 1,
+    });
+
     const avgScoreA = avg(cases.map((c) => c.scoreA));
     const avgScoreB = avg(cases.map((c) => c.scoreB));
     const operationalA = summarizeOperational(resultsA);
@@ -225,6 +247,7 @@ export class CompareVersionsUseCase {
       versionB,
       completenessA,
       completenessB,
+      stats,
     });
 
     return {
@@ -260,6 +283,7 @@ export class CompareVersionsUseCase {
         variantB: operationalB,
         delta: operationalDelta(operationalA, operationalB),
       },
+      stats,
       diagnostics,
       cases,
     };
@@ -284,7 +308,7 @@ export class CompareVersionsUseCase {
     const exampleMap = new Map(rawExamples.map((e) => [e.id, e]));
     const datasetExampleIds = rawExamples.map((e) => e.id);
 
-    const allRuns = await this.evalRepo.listRuns(dataset.id);
+    const allRuns = await this.evalRepo.listRuns({ datasetId: dataset.id });
     const byCreatedAtDesc = (a: EvaluationRun, b: EvaluationRun) =>
       new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     const runsA = allRuns.filter((r) => r.agentVersion === versionA).sort(byCreatedAtDesc);
@@ -335,8 +359,8 @@ export class CompareVersionsUseCase {
     const datasetExampleIds = rawExamples.map((e) => e.id);
 
     const [resultsA, resultsB] = await Promise.all([
-      this.evalRepo.listResults(runA.id),
-      this.evalRepo.listResults(runB.id),
+      this.evalRepo.listResults(runA.id, { includeRawArtifacts: false }),
+      this.evalRepo.listResults(runB.id, { includeRawArtifacts: false }),
     ]);
     const completenessA = computeRunCompleteness(datasetExampleIds, resultsA.map((r) => r.exampleId));
     const completenessB = computeRunCompleteness(datasetExampleIds, resultsB.map((r) => r.exampleId));
@@ -375,7 +399,11 @@ async function findMostRecentCompleteRun(
   let fallback: { run: EvaluationRun; results: EvaluationResult[]; completeness: RunCompleteness } | null =
     null;
   for (const run of candidates) {
-    const results = await evalRepo.listResults(run.id);
+    // Only reads metadata.durationMs/tokenUsage/costUsd (see operationalOf),
+    // never metadata.artifacts.*/connectorResponse — safe to drop those.
+    const results = await evalRepo.listResults(run.id, {
+      includeRawArtifacts: false,
+    });
     const completeness = computeRunCompleteness(
       datasetExampleIds,
       results.map((result) => result.exampleId),
@@ -387,8 +415,7 @@ async function findMostRecentCompleteRun(
 }
 
 function averageScore(metrics: EvaluationResult["metrics"]): number {
-  if (!metrics || metrics.length === 0) return 0;
-  return metrics.reduce((sum, m) => sum + m.score, 0) / metrics.length;
+  return averageQualityScore(metrics);
 }
 
 function avg(nums: number[]): number {
@@ -567,6 +594,7 @@ function buildDiagnostics(input: {
   versionB: string;
   completenessA: RunCompleteness;
   completenessB: RunCompleteness;
+  stats: PairedComparisonStats;
 }): ComparisonDiagnostics {
   const reasons: string[] = [];
   const paired = input.cases.filter((item) => input.mapB.has(item.exampleId)).length;
@@ -687,8 +715,8 @@ function buildDiagnostics(input: {
   const totalTokens = metrics.find((item) => item.metric === "total_tokens");
   const avgScore = metrics.find((item) => item.metric === "avg_score");
   const conclusion = valid
-    ? conclusionText(totalTokens, avgScore)
-    : `Comparison invalid. ${reasons[0] ?? "The variants did not complete equivalent work."}`;
+    ? `${conclusionText(totalTokens, avgScore)} ${significanceText(input.stats)}`
+    : `Comparison invalid. ${reasons[0] ?? "The variants did not complete equivalent work."} ${significanceText(input.stats)}`;
 
   return {
     valid,
@@ -704,6 +732,20 @@ function buildDiagnostics(input: {
     metrics,
     conclusion,
   };
+}
+
+function significanceText(stats: PairedComparisonStats): string {
+  if (stats.nPaired === 0 || stats.bootstrapCI === null) {
+    return "No paired cases to test for significance.";
+  }
+  const ci = stats.bootstrapCI;
+  const ciText = `95% CI [${ci.lo.toFixed(3)}, ${ci.hi.toFixed(3)}]`;
+  if (!stats.significant) {
+    return `Score delta is not statistically significant (${ciText} includes 0).`;
+  }
+  return stats.direction === "improved"
+    ? `Significant improvement in paired scores (${ciText}).`
+    : `Significant regression in paired scores (${ciText}).`;
 }
 
 function conclusionText(

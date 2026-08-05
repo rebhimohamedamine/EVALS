@@ -490,8 +490,18 @@ export async function fetchEvalDatasets(projectId?: string) {
   return data.datasets;
 }
 
-export async function fetchProjectTestRuns(projectId: string) {
-  return fetchEvaluationJson<TestRunsResponse>("/test-runs", { projectId });
+export type TestRunsQuery = {
+  type?: "single-turn" | "multi-turn" | "benchmark" | "all";
+};
+
+export async function fetchProjectTestRuns(
+  projectId: string,
+  query?: TestRunsQuery,
+) {
+  return fetchEvaluationJson<TestRunsResponse>("/test-runs", {
+    projectId,
+    type: query?.type,
+  });
 }
 
 export type BenchmarkRunCasesQuery = {

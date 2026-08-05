@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   ArrowLeft,
   ChevronDown,
@@ -10,6 +11,7 @@ import {
   Filter,
   FlaskConical,
   GitCompareArrows,
+  Loader2,
   MoreHorizontal,
   Play,
   RotateCcw,
@@ -43,13 +45,35 @@ import {
 import { SummaryCards } from "./benchmark-detail/SummaryCards";
 import { InsightsPanel } from "./benchmark-detail/InsightsPanel";
 import { BreakdownBars } from "./benchmark-detail/BreakdownBars";
-import { SqlCodeBlock } from "./benchmark-detail/SqlCodeBlock";
 import { ExecutionComparisonTable } from "./benchmark-detail/ExecutionComparisonTable";
 import { MetricScoresTable } from "./benchmark-detail/MetricScoresTable";
 import { MetadataCard } from "./benchmark-detail/MetadataCard";
-import { CompareRunsPanel } from "./benchmark-detail/CompareRunsPanel";
 import { exportCasesToCsv } from "./benchmark-detail/csv-export";
 import { ExecutionRowsMiniTable } from "./benchmark-detail/ExecutionRowsMiniTable";
+
+function InlineLoadingFallback() {
+  return (
+    <div className="flex h-24 items-center justify-center">
+      <Loader2 className="h-4 w-4 animate-spin text-text-tertiary" />
+    </div>
+  );
+}
+
+// Behind conditional UI toggles (expand a case's SQL / open compare mode),
+// so lazy-loading keeps react-syntax-highlighter and the compare panel out
+// of the initial benchmark view's bundle.
+const SqlCodeBlock = dynamic(
+  () =>
+    import("./benchmark-detail/SqlCodeBlock").then((mod) => mod.SqlCodeBlock),
+  { ssr: false, loading: InlineLoadingFallback },
+);
+const CompareRunsPanel = dynamic(
+  () =>
+    import("./benchmark-detail/CompareRunsPanel").then(
+      (mod) => mod.CompareRunsPanel,
+    ),
+  { ssr: false, loading: InlineLoadingFallback },
+);
 
 export type VisibleBenchmarkSeries = TestRunSeries & {
   visibleVersions: TestRunVersion[];
@@ -279,7 +303,7 @@ const FINE_GRAINED_SQL_AXIS_KEYS = [
   "table_retrieval_f1",
   "column_mapping_f1",
   "join_key_f1",
-  "domain_knowledge_f1",
+  "predicate_f1",
   "query_decomposition_score",
 ] as const;
 const FINE_GRAINED_SQL_AXES: RadarAxis[] = FINE_GRAINED_SQL_AXIS_KEYS.map((key) => ({

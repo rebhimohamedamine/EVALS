@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { RepositoryExperimentResult } from "../../../domain/repository-experiments";
+import type {
+  RepositoryExperimentDefinition,
+  RepositoryExperimentResult,
+} from "../../../domain/repository-experiments";
 import { resolveRuntimeCommand } from "../../../infrastructure/runtime/process-variant-runtime.executor";
 import { aggregateRepetitions } from "../execute-repository-experiment-run-v2.use-case";
+import { compareExperimentResults } from "../execute-repository-experiment-run.use-case";
 
 function result(input: {
   totalTokens: number | null;
@@ -35,6 +39,86 @@ function result(input: {
 }
 
 describe("repository experiment runner", () => {
+  it("reports significant token reduction with unchanged quality", () => {
+    const cases = Array.from({ length: 30 }, (_, index) => ({
+      id: `case-${index}`,
+      score: 0.9,
+      passed: true,
+      latencyMs: 100,
+      tokens: {
+        prompt: 180,
+        completion: 20,
+        total: 200,
+        source: "provider" as const,
+      },
+    }));
+    const baseline: RepositoryExperimentResult = {
+      summary: {
+        total: cases.length,
+        passed: cases.length,
+        failed: 0,
+        avgScore: 0.9,
+        totalTokens: 6000,
+      },
+      cases,
+    };
+    const candidate: RepositoryExperimentResult = {
+      summary: {
+        total: cases.length,
+        passed: cases.length,
+        failed: 0,
+        avgScore: 0.9,
+        totalTokens: 3000,
+      },
+      cases: cases.map((item) => ({
+        ...item,
+        tokens: {
+          prompt: 80,
+          completion: 20,
+          total: 100,
+          source: "provider" as const,
+        },
+      })),
+    };
+    const experiment = {
+      primaryMetric: {
+        name: "total_tokens",
+        direction: "lower_is_better",
+      },
+      metrics: ["avg_score", "success_rate"],
+      guardrails: [],
+    } as RepositoryExperimentDefinition;
+
+    const output = compareExperimentResults({
+      experiment,
+      baseline,
+      candidate,
+    });
+
+    expect(output.comparison.stats?.primaryMetric).toMatchObject({
+      metric: "total_tokens",
+      nPaired: 30,
+      significant: true,
+      direction: "improved",
+      meanDelta: -100,
+    });
+    expect(output.comparison.stats?.primaryMetric.bootstrapCI?.hi).toBeLessThan(
+      0,
+    );
+    expect(output.comparison.stats?.quality).toMatchObject({
+      nPaired: 30,
+      significant: false,
+      direction: "inconclusive",
+      meanDelta: 0,
+    });
+    expect(output.comparison.conclusion).toContain(
+      "total_tokens improved significantly",
+    );
+    expect(output.comparison.conclusion).toContain(
+      "Quality is statistically unchanged",
+    );
+  });
+
   it("aggregates repetitions with median operational metrics", () => {
     const aggregated = aggregateRepetitions([
       result({ totalTokens: 100, latencyMs: 1000, score: 1 }),

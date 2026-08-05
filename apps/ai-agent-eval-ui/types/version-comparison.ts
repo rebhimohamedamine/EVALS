@@ -1,5 +1,30 @@
 export type CaseDiffStatus = "improved" | "regressed" | "unchanged";
 
+export type PairStatus = "paired" | "missing_a" | "missing_b";
+
+export type ConfidenceInterval = {
+  mean: number;
+  lo: number;
+  hi: number;
+  samples: number;
+  alpha: number;
+};
+
+export type PairedComparisonStats = {
+  nPaired: number;
+  nMissingA: number;
+  nMissingB: number;
+  meanDelta: number | null;
+  meanA: number | null;
+  meanB: number | null;
+  winRate: number | null;
+  lossRate: number | null;
+  tieRate: number | null;
+  bootstrapCI: ConfidenceInterval | null;
+  significant: boolean;
+  direction: "improved" | "regressed" | "inconclusive";
+};
+
 export type CaseDiff = {
   exampleId: string;
   caseId: string | null;
@@ -11,6 +36,7 @@ export type CaseDiff = {
   scoreB: number;
   delta: number;
   status: CaseDiffStatus;
+  pairStatus: PairStatus;
   operational: {
     latencyMsA: number | null;
     latencyMsB: number | null;
@@ -102,6 +128,7 @@ export type VersionComparisonResult = {
     variantB: OperationalSummary;
     delta: OperationalDelta;
   };
+  stats: PairedComparisonStats;
   diagnostics: ComparisonDiagnostics;
   cases: CaseDiff[];
 };

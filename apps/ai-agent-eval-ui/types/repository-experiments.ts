@@ -99,6 +99,27 @@ export type ExperimentGuardrailResult = {
   reason?: string;
 };
 
+export type ExperimentPairedStats = {
+  nPaired: number;
+  nMissingA: number;
+  nMissingB: number;
+  meanDelta: number | null;
+  meanA: number | null;
+  meanB: number | null;
+  winRate: number | null;
+  lossRate: number | null;
+  tieRate: number | null;
+  bootstrapCI: {
+    mean: number;
+    lo: number;
+    hi: number;
+    samples: number;
+    alpha: number;
+  } | null;
+  significant: boolean;
+  direction: "improved" | "regressed" | "inconclusive";
+};
+
 export type ExperimentComparison = {
   winner: "baseline" | "candidate" | "tie" | "inconclusive";
   valid: boolean;
@@ -118,6 +139,13 @@ export type ExperimentComparison = {
   };
   metrics: ExperimentMetricComparison[];
   guardrails: ExperimentGuardrailResult[];
+  stats?: {
+    primaryMetric: ExperimentPairedStats & {
+      metric: string;
+      optimize: "higher" | "lower";
+    };
+    quality: ExperimentPairedStats;
+  };
   conclusion: string;
 };
 

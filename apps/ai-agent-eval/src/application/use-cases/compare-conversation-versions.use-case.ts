@@ -10,6 +10,12 @@ import {
   ConversationDatasetNotFoundError,
   ConversationEvalRunNotFoundError,
 } from "../evaluation-errors";
+import {
+  buildPairedScoreDiffs,
+  pairedComparisonStats,
+  type PairedComparisonStats,
+  type PairStatus,
+} from "../../domain/comparison-stats";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -24,6 +30,7 @@ export type ConversationCaseDiff = {
   scoreB: number;
   delta: number;
   status: ConversationCaseDiffStatus;
+  pairStatus: PairStatus;
   conversationMetricsA: ConversationEvalResult["conversationMetrics"];
   conversationMetricsB: ConversationEvalResult["conversationMetrics"];
 };
@@ -48,6 +55,7 @@ export type ConversationVersionComparisonResult = {
     avgScoreB: number;
     avgDelta: number;
   };
+  stats: PairedComparisonStats;
   cases: ConversationCaseDiff[];
 };
 
@@ -74,7 +82,7 @@ export class CompareConversationVersionsUseCase {
       );
     }
 
-    const allRuns = await this.evalRepo.listRuns(dataset.id);
+    const allRuns = await this.evalRepo.listRuns({ datasetId: dataset.id });
     const runsA = allRuns
       .filter((r) => r.agentVersion === versionA)
       .sort(
@@ -135,11 +143,22 @@ export class CompareConversationVersionsUseCase {
           scoreB,
           delta,
           status,
+          pairStatus: (rB ? "paired" : "missing_b") as PairStatus,
           conversationMetricsA: rA.conversationMetrics,
           conversationMetricsB: rB?.conversationMetrics ?? [],
         };
       })
       .sort((a, b) => a.delta - b.delta);
+
+    const scoresA = new Map(
+      resultsA.map((r) => [r.exampleId as string, r.overallScore] as const),
+    );
+    const scoresB = new Map(
+      resultsB.map((r) => [r.exampleId as string, r.overallScore] as const),
+    );
+    const stats = pairedComparisonStats(buildPairedScoreDiffs(scoresA, scoresB), {
+      seed: 1,
+    });
 
     const avgScoreA = avg(cases.map((c) => c.scoreA));
     const avgScoreB = avg(cases.map((c) => c.scoreB));
@@ -164,6 +183,7 @@ export class CompareConversationVersionsUseCase {
         avgScoreB,
         avgDelta: avgScoreB - avgScoreA,
       },
+      stats,
       cases,
     };
   }

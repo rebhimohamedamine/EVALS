@@ -24,6 +24,11 @@ import type {
   RepositoryExperimentServer,
 } from "../../domain/repository-experiments";
 import type { CompareVersionsUseCase } from "./compare-versions.use-case";
+import {
+  buildPairedScoreDiffs,
+  pairedComparisonStats,
+  type PairedComparisonStats,
+} from "../../domain/comparison-stats";
 import { getRepositoryExperiment } from "../../infrastructure/repositories/experiment-discovery";
 import {
   appendRepositoryExperimentLog,
@@ -475,6 +480,12 @@ export function compareExperimentResults(input: {
       ? candidatePrimary - baselinePrimary
       : null;
   const caseComparisons = compareCases(input.baseline, input.candidate);
+  const stats = buildExperimentStats({
+    baseline: input.baseline,
+    candidate: input.candidate,
+    metricName,
+    direction,
+  });
   const guardrails = evaluateGuardrails({
     config: input.experiment.guardrailConfig,
     legacy: input.experiment.guardrails,
@@ -524,6 +535,7 @@ export function compareExperimentResults(input: {
       };
     }),
     guardrails,
+    stats,
     conclusion: conclusionFor({
       metricName,
       direction,
@@ -534,10 +546,135 @@ export function compareExperimentResults(input: {
     }) +
       (usageSourcesCompatible
         ? ""
-        : " Token usage sources differ between variants."),
+        : " Token usage sources differ between variants.") +
+      ` ${experimentSignificanceText(stats.primaryMetric, metricName)}` +
+      ` ${experimentQualityText(stats.quality)}`,
   };
 
   return { comparison, caseComparisons, guardrails };
+}
+
+function buildExperimentStats(input: {
+  baseline: RepositoryExperimentResult;
+  candidate: RepositoryExperimentResult;
+  metricName: string;
+  direction: "higher" | "lower";
+}): NonNullable<RepositoryExperimentComparison["stats"]> {
+  const primary = pairedStatsForMetric(
+    input.baseline,
+    input.candidate,
+    input.metricName,
+  );
+  const primaryDirection =
+    !primary.significant || primary.meanDelta === null
+      ? "inconclusive"
+      : input.direction === "lower"
+        ? primary.meanDelta < 0
+          ? "improved"
+          : "regressed"
+        : primary.meanDelta > 0
+          ? "improved"
+          : "regressed";
+
+  return {
+    primaryMetric: {
+      ...primary,
+      direction: primaryDirection,
+      metric: input.metricName,
+      optimize: input.direction,
+    },
+    quality: pairedStatsForMetric(
+      input.baseline,
+      input.candidate,
+      "avg_score",
+    ),
+  };
+}
+
+function pairedStatsForMetric(
+  baseline: RepositoryExperimentResult,
+  candidate: RepositoryExperimentResult,
+  metric: string,
+): PairedComparisonStats {
+  const baselineScores = new Map<string, number>();
+  const candidateScores = new Map<string, number>();
+  for (const item of baseline.cases) {
+    const value = caseMetricValue(item, metric);
+    if (value !== null) baselineScores.set(item.id, value);
+  }
+  for (const item of candidate.cases) {
+    const value = caseMetricValue(item, metric);
+    if (value !== null) candidateScores.set(item.id, value);
+  }
+  return pairedComparisonStats(
+    buildPairedScoreDiffs(baselineScores, candidateScores),
+    { seed: 1 },
+  );
+}
+
+function caseMetricValue(
+  item: RepositoryExperimentResult["cases"][number],
+  metric: string,
+): number | null {
+  switch (metric) {
+    case "score":
+    case "avg_score":
+    case "avgScore":
+      return optionalNumber(item.score);
+    case "success_rate":
+    case "successRate":
+      return typeof item.passed === "boolean" ? (item.passed ? 1 : 0) : null;
+    case "latency_ms":
+    case "avg_latency_ms":
+    case "latencyMs":
+      return optionalNumber(item.latencyMs);
+    case "prompt_tokens":
+    case "promptTokens":
+      return optionalNumber(item.tokens?.prompt);
+    case "completion_tokens":
+    case "completionTokens":
+      return optionalNumber(item.tokens?.completion);
+    case "total_tokens":
+    case "totalTokens":
+      return optionalNumber(item.tokens?.total);
+    case "cost_usd":
+    case "costUsd":
+    case "cost":
+      return optionalNumber(item.costUsd);
+    default:
+      return optionalNumber(item.metadata?.[metric]);
+  }
+}
+
+function experimentSignificanceText(
+  stats: NonNullable<RepositoryExperimentComparison["stats"]>["primaryMetric"],
+  metricName: string,
+): string {
+  if (stats.bootstrapCI === null) {
+    return `No paired ${metricName} values are available for significance testing.`;
+  }
+  const ci = stats.bootstrapCI;
+  const interval = `95% CI [${ci.lo.toFixed(3)}, ${ci.hi.toFixed(3)}]`;
+  if (!stats.significant) {
+    return `${metricName} change is inconclusive (${interval} includes 0).`;
+  }
+  return stats.direction === "improved"
+    ? `${metricName} improved significantly (${interval}).`
+    : `${metricName} regressed significantly (${interval}).`;
+}
+
+function experimentQualityText(stats: PairedComparisonStats): string {
+  if (stats.bootstrapCI === null) {
+    return "No paired quality scores are available.";
+  }
+  const ci = stats.bootstrapCI;
+  const interval = `95% CI [${ci.lo.toFixed(3)}, ${ci.hi.toFixed(3)}]`;
+  if (!stats.significant) {
+    return `Quality is statistically unchanged (${interval} includes 0).`;
+  }
+  return stats.direction === "improved"
+    ? `Quality improved significantly (${interval}).`
+    : `Quality regressed significantly (${interval}).`;
 }
 
 function isTokenMetric(metric: string): boolean {

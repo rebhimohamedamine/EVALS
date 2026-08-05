@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 import type {
   ExperimentCase,
   ExperimentCaseComparison,
+  ExperimentPairedStats,
   RepositoryExperimentRun,
 } from "@/types/repository-experiments";
 
@@ -218,6 +219,74 @@ function RunSummaryStrip({ run }: { run: RepositoryExperimentRun }) {
   );
 }
 
+function StatsCard({
+  label,
+  stats,
+  unit,
+}: {
+  label: string;
+  stats: ExperimentPairedStats;
+  unit?: string;
+}) {
+  const ci = stats.bootstrapCI;
+  const headline =
+    stats.nPaired === 0
+      ? "No paired data"
+      : stats.direction === "improved"
+        ? "Significant improvement"
+        : stats.direction === "regressed"
+          ? "Significant regression"
+          : "No significant change";
+  const tone =
+    stats.direction === "improved"
+      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+      : stats.direction === "regressed"
+        ? "border-red-200 bg-red-50 text-red-800"
+        : "border-gray-200 bg-gray-50 text-gray-700";
+  const formatDelta = (value: number) =>
+    `${value > 0 ? "+" : ""}${value.toFixed(unit === "tokens" ? 1 : 3)}${
+      unit ? ` ${unit}` : ""
+    }`;
+
+  return (
+    <div className={cn("rounded-md border px-3 py-2.5", tone)}>
+      <p className="text-[11px] font-medium uppercase tracking-wide opacity-70">{label}</p>
+      <p className="mt-0.5 text-[13px] font-semibold">{headline}</p>
+      <p className="mt-1 text-[11px] tabular-nums opacity-80">
+        {stats.nPaired} paired
+        {stats.nMissingA + stats.nMissingB > 0
+          ? ` · ${stats.nMissingA + stats.nMissingB} missing excluded`
+          : ""}
+        {ci
+          ? ` · mean Δ ${formatDelta(ci.mean)} · 95% CI [${formatDelta(ci.lo)}, ${formatDelta(ci.hi)}]`
+          : ""}
+      </p>
+    </div>
+  );
+}
+
+function ExperimentStatistics({ run }: { run: RepositoryExperimentRun }) {
+  const stats = run.comparison?.stats;
+  if (!stats) return null;
+  const primaryUnit = stats.primaryMetric.metric.toLowerCase().includes("token")
+    ? "tokens"
+    : undefined;
+
+  return (
+    <section
+      data-test="experiment-significance"
+      className="grid gap-2 border-b border-gray-200 px-5 py-3 md:grid-cols-2"
+    >
+      <StatsCard
+        label={`${stats.primaryMetric.metric} impact`}
+        stats={stats.primaryMetric}
+        unit={primaryUnit}
+      />
+      <StatsCard label="Quality impact" stats={stats.quality} />
+    </section>
+  );
+}
+
 export function ComparisonWorkspace({
   run,
   experimentName,
@@ -283,7 +352,10 @@ export function ComparisonWorkspace({
       ) : null}
 
       {run.comparison ? (
-        <RunSummaryStrip run={run} />
+        <>
+          <RunSummaryStrip run={run} />
+          <ExperimentStatistics run={run} />
+        </>
       ) : (
         <div className="flex items-center gap-3 border-b border-gray-200 bg-gray-50 px-5 py-4">
           <Clock3 className="h-4 w-4 text-gray-500" />

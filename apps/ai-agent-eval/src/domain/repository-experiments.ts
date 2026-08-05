@@ -1,3 +1,5 @@
+import type { PairedComparisonStats } from "./comparison-stats";
+
 export type ExperimentMetricDirection =
   | "higher_is_better"
   | "lower_is_better";
@@ -141,6 +143,13 @@ export type RepositoryExperimentComparison = {
     deltaPct: number | null;
   }>;
   guardrails: RepositoryExperimentGuardrailResult[];
+  stats?: {
+    primaryMetric: PairedComparisonStats & {
+      metric: string;
+      optimize: "higher" | "lower";
+    };
+    quality: PairedComparisonStats;
+  };
   conclusion: string;
 };
 

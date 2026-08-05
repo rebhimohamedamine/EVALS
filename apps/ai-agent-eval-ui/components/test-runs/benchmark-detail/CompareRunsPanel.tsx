@@ -7,7 +7,10 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { compareVersions } from "@/lib/api/evaluation";
 import type { VisibleBenchmarkSeries } from "../BenchmarkRunsView";
-import type { VersionComparisonResult } from "@/types/version-comparison";
+import type {
+  PairedComparisonStats,
+  VersionComparisonResult,
+} from "@/types/version-comparison";
 import { formatDate, formatLatency, formatPercent } from "./format";
 
 const CASE_DIFF_PAGE_SIZE = 100;
@@ -31,6 +34,40 @@ function DeltaPill({ value, suffix = "" }: { value: number | null; suffix?: stri
       {value.toFixed(suffix ? 1 : 2)}
       {suffix}
     </span>
+  );
+}
+
+function SignificanceBanner({ stats }: { stats: PairedComparisonStats }) {
+  const ci = stats.bootstrapCI;
+  const tone =
+    stats.direction === "improved"
+      ? "border-success/30 bg-success-soft text-success"
+      : stats.direction === "regressed"
+        ? "border-error/30 bg-error-soft text-error"
+        : "border-border bg-background text-text-secondary";
+  const headline =
+    stats.nPaired === 0
+      ? "No paired cases to test"
+      : stats.direction === "improved"
+        ? "Significant improvement"
+        : stats.direction === "regressed"
+          ? "Significant regression"
+          : "Not statistically significant";
+  const missing = stats.nMissingA + stats.nMissingB;
+  return (
+    <div className={cn("rounded-card border p-3 text-sm", tone)}>
+      <p className="font-medium">{headline}</p>
+      <p className="mt-1 text-xs">
+        {stats.nPaired} paired case{stats.nPaired === 1 ? "" : "s"}
+        {missing > 0 ? ` · ${missing} unpaired (excluded)` : ""}
+        {ci
+          ? ` · mean Δ ${ci.mean.toFixed(3)}, 95% CI [${ci.lo.toFixed(3)}, ${ci.hi.toFixed(3)}]`
+          : ""}
+        {stats.winRate !== null
+          ? ` · win ${formatPercent(stats.winRate)} / loss ${formatPercent(stats.lossRate ?? 0)}`
+          : ""}
+      </p>
+    </div>
   );
 }
 
@@ -182,6 +219,8 @@ export function CompareRunsPanel({
                   <DeltaPill value={result.operational.delta.totalCostPct} suffix="%" />
                 </div>
               </div>
+
+              <SignificanceBanner stats={result.stats} />
 
               <p className="rounded-control bg-background p-3 text-sm text-text-secondary">{result.diagnostics.conclusion}</p>
 

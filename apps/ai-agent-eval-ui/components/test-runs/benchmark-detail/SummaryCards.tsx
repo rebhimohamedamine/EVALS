@@ -64,7 +64,7 @@ export function SummaryCards({
     "table_retrieval_f1",
     "column_mapping_f1",
     "join_key_f1",
-    "domain_knowledge_f1",
+    "predicate_f1",
     "query_decomposition_score",
   ]);
   const otherMetrics = detail.metrics.filter((item) => item.name !== "execution_accuracy");
