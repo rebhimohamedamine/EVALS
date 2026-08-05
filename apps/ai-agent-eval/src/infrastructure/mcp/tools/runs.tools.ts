@@ -27,7 +27,7 @@ export function registerRunTools(server: McpServer, deps: McpToolDeps): void {
           const datasetId = args.datasetId as DatasetId;
           const { dataset } = await deps.useCases.getDataset.execute(datasetId);
           assertProjectAccess({ apiKey: deps.apiKey, projectId: dataset.projectId });
-          const runs = await deps.useCases.listEvaluationRuns.execute(datasetId);
+          const runs = await deps.useCases.listEvaluationRuns.execute({ datasetId });
           return jsonContent({ runs });
         }
 
@@ -37,10 +37,8 @@ export function registerRunTools(server: McpServer, deps: McpToolDeps): void {
 
         assertProjectAccess({ apiKey: deps.apiKey, projectId: args.projectId });
         const datasets = await deps.useCases.listDatasets.execute(args.projectId);
-        const datasetIds = new Set(datasets.map((dataset) => dataset.id));
-        const runs = (await deps.useCases.listEvaluationRuns.execute()).filter(
-          (run) => datasetIds.has(run.datasetId),
-        );
+        const datasetIds = datasets.map((dataset) => dataset.id);
+        const runs = await deps.useCases.listEvaluationRuns.execute({ datasetIds });
         return jsonContent({ runs });
       } catch (error) {
         return errorContent(errorMessage(error));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { runPromptOptimization } from "../../prompt-optimization-runner";
-import type { DatasetExample } from "../../../domain/evaluation";
+import { runPromptOptimization } from "../prompt-optimization-runner";
+import type { DatasetExample } from "../../domain/evaluation";
 
 function example(id: string, input: string, goldenOutput: string): DatasetExample {
   return {

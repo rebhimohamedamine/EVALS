@@ -22,7 +22,7 @@ const F1_METRICS: Array<{
   { id: "table_retrieval_f1", field: "tables", label: "tables" },
   { id: "column_mapping_f1", field: "columns", label: "columns" },
   { id: "join_key_f1", field: "joinKeys", label: "join keys" },
-  { id: "domain_knowledge_f1", field: "predicates", label: "predicates" },
+  { id: "predicate_f1", field: "predicates", label: "predicates" },
 ];
 
 type ResultRow = {

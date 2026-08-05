@@ -41,6 +41,7 @@ function buildTurnCategorySummaries(results: ConversationEvalResult[]): {
   for (const result of results) {
     for (const turn of result.turns) {
       for (const metric of turn.turnMetrics) {
+        if (metric.kind === "measurement") continue;
         const category = metric.category;
         const prev = stats.get(category) ?? { count: 0, scoreSum: 0, passed: 0 };
         prev.count += 1;
@@ -73,6 +74,7 @@ function buildConversationMetricSummaries(results: ConversationEvalResult[]): {
 
   for (const result of results) {
     for (const metric of result.conversationMetrics) {
+      if (metric.kind === "measurement") continue;
       const key = metric.metric;
       const prev = stats.get(key) ?? { count: 0, scoreSum: 0, passed: 0 };
       prev.count += 1;
@@ -104,19 +106,20 @@ export class ListConversationEvalRunSummariesUseCase {
     projectId?: string;
     limit?: number;
   }): Promise<ConversationEvalRunSummary[]> {
-    const runs = await this.evalRepo.listRuns(params?.datasetId);
-    const allowedDatasetIds =
+    const datasetIds =
       params?.projectId && !params?.datasetId
-        ? new Set(
-            (await this.datasetRepo.listDatasets(params.projectId)).map(
-              (d) => d.id,
-            ),
+        ? (await this.datasetRepo.listDatasets(params.projectId)).map(
+            (d) => d.id,
           )
-        : null;
-    const scoped = allowedDatasetIds
-      ? runs.filter((run) => allowedDatasetIds.has(run.datasetId))
-      : runs;
-    const ordered = [...scoped].sort(
+        : undefined;
+    const runs = await this.evalRepo.listRuns(
+      params?.datasetId
+        ? { datasetId: params.datasetId }
+        : datasetIds !== undefined
+          ? { datasetIds }
+          : undefined,
+    );
+    const ordered = [...runs].sort(
       (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
     );
     const limited =

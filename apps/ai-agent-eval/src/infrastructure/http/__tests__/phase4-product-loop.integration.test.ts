@@ -131,10 +131,13 @@ describe("Phase 4 product loop integration", () => {
       simulation: {
         traceId: string;
         turns: Array<{ toolCalls: unknown[] }>;
+        stopReason: string;
         verdict: { passed: boolean; score: number };
       };
     };
-    expect(payload.simulation.turns).toHaveLength(3);
+    expect(payload.simulation.turns.length).toBeGreaterThan(0);
+    expect(payload.simulation.turns.length).toBeLessThanOrEqual(3);
+    expect(payload.simulation.stopReason).toBeTruthy();
     expect(payload.simulation.turns.some((turn) => turn.toolCalls.length > 0)).toBe(
       true,
     );

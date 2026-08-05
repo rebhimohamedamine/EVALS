@@ -1,5 +1,8 @@
 import postgres from "postgres";
-import type { ConversationEvalRepository } from "../../domain/ports/conversation-eval-repository.port";
+import type {
+  ConversationEvalRepository,
+  ListConversationRunsFilter,
+} from "../../domain/ports/conversation-eval-repository.port";
 import type {
   ConversationEvalResult,
   ConversationEvalResultId,
@@ -19,6 +22,11 @@ import type {
   MetricResult,
 } from "../../domain/evaluation";
 import { withDbRetry } from "./db-retry";
+import {
+  analyzeConversationTrajectory,
+  type ConversationFailureMode,
+  type ConversationToolCall,
+} from "../../domain/conversation-trajectory";
 
 type RunRow = {
   id: string;
@@ -174,6 +182,37 @@ function parseTurnResults(raw: unknown): ReadonlyArray<ConversationTurnResult> {
             .map(parseMetricResult)
             .filter((x): x is MetricResult => x !== null)
         : [];
+      const toolCalls = Array.isArray(r["toolCalls"])
+        ? r["toolCalls"].filter(
+            (item): item is ConversationToolCall =>
+              item !== null &&
+              typeof item === "object" &&
+              !Array.isArray(item) &&
+              typeof (item as Record<string, unknown>)["name"] === "string",
+          )
+        : undefined;
+      const stateBefore =
+        r["stateBefore"] &&
+        typeof r["stateBefore"] === "object" &&
+        !Array.isArray(r["stateBefore"])
+          ? (r["stateBefore"] as Record<string, unknown>)
+          : undefined;
+      const stateAfter =
+        r["stateAfter"] &&
+        typeof r["stateAfter"] === "object" &&
+        !Array.isArray(r["stateAfter"])
+          ? (r["stateAfter"] as Record<string, unknown>)
+          : undefined;
+      const requiredStateKeys = Array.isArray(r["requiredStateKeys"])
+        ? r["requiredStateKeys"].filter(
+            (item): item is string => typeof item === "string",
+          )
+        : undefined;
+      const failureModes = Array.isArray(r["failureModes"])
+        ? r["failureModes"].filter(
+            (item): item is ConversationFailureMode => typeof item === "string",
+          )
+        : undefined;
 
       return {
         turnIndex: r["turnIndex"],
@@ -184,6 +223,14 @@ function parseTurnResults(raw: unknown): ReadonlyArray<ConversationTurnResult> {
         turnMetrics,
         turnScore: r["turnScore"],
         durationMs: r["durationMs"],
+        ...(toolCalls ? { toolCalls } : {}),
+        ...(stateBefore ? { stateBefore } : {}),
+        ...(stateAfter ? { stateAfter } : {}),
+        ...(requiredStateKeys ? { requiredStateKeys } : {}),
+        ...(typeof r["goalProgress"] === "number"
+          ? { goalProgress: r["goalProgress"] }
+          : {}),
+        ...(failureModes ? { failureModes } : {}),
         ...(typeof r["error"] === "string" ? { error: r["error"] } : {}),
       };
     })
@@ -215,14 +262,28 @@ function rowToRun(row: RunRow): ConversationEvalRun {
 }
 
 function rowToResult(row: ResultRow): ConversationEvalResult {
+  const turns = parseTurnResults(row.turns);
   return {
     id: row.id as ConversationEvalResultId,
     runId: row.run_id as ConversationEvalRunId,
     exampleId: row.example_id as import("../../domain/conversation-eval").ConversationExampleId,
-    turns: parseTurnResults(row.turns),
+    turns,
     conversationMetrics: parseConversationMetricResults(row.conversation_metrics),
     overallScore: row.overall_score,
     passed: row.passed,
+    trajectory: analyzeConversationTrajectory(
+      turns.map((turn) => ({
+        turnIndex: turn.turnIndex,
+        userMessage: turn.userMessage,
+        assistantMessage: turn.agentResponse,
+        toolCalls: turn.toolCalls,
+        stateBefore: turn.stateBefore,
+        stateAfter: turn.stateAfter,
+        requiredStateKeys: turn.requiredStateKeys,
+        goalProgress: turn.goalProgress,
+        error: turn.error,
+      })),
+    ),
     ...(row.error != null ? { error: row.error } : {}),
     createdAt: row.created_at,
   };
@@ -278,15 +339,20 @@ export class PostgresConversationEvalRepository
     });
   }
 
-  async listRuns(datasetId?: string): Promise<ConversationEvalRun[]> {
+  async listRuns(filter?: ListConversationRunsFilter): Promise<ConversationEvalRun[]> {
     return withDbRetry("listing conversation eval runs", async () => {
-      const rows = datasetId
-        ? await this.sql<RunRow[]>`
-            SELECT * FROM conversation_eval_runs WHERE dataset_id = ${datasetId} ORDER BY created_at DESC
-          `
-        : await this.sql<RunRow[]>`
-            SELECT * FROM conversation_eval_runs ORDER BY created_at DESC
-          `;
+      const rows =
+        filter?.datasetIds !== undefined
+          ? await this.sql<RunRow[]>`
+              SELECT * FROM conversation_eval_runs WHERE dataset_id = ANY(${filter.datasetIds}) ORDER BY created_at DESC
+            `
+          : filter?.datasetId
+            ? await this.sql<RunRow[]>`
+                SELECT * FROM conversation_eval_runs WHERE dataset_id = ${filter.datasetId} ORDER BY created_at DESC
+              `
+            : await this.sql<RunRow[]>`
+                SELECT * FROM conversation_eval_runs ORDER BY created_at DESC
+              `;
       return rows.map(rowToRun);
     });
   }
@@ -301,8 +367,8 @@ export class PostgresConversationEvalRepository
           ${result.id},
           ${result.runId},
           ${result.exampleId},
-          ${this.sql.json(result.turns)},
-          ${this.sql.json(result.conversationMetrics)},
+          ${this.sql.json(result.turns as unknown as postgres.JSONValue)},
+          ${this.sql.json(result.conversationMetrics as unknown as postgres.JSONValue)},
           ${result.overallScore},
           ${result.passed},
           ${result.error ?? null},

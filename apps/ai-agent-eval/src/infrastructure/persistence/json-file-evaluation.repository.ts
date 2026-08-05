@@ -1,4 +1,7 @@
-import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
+import type {
+  EvaluationRepository,
+  ListRunsFilter,
+} from "../../domain/ports/evaluation-repository.port";
 import type {
   EvaluationRun,
   EvaluationRunId,
@@ -61,10 +64,16 @@ export class JsonFileEvaluationRepository implements EvaluationRepository {
     return all.find((r) => r.id === id) ?? null;
   }
 
-  async listRuns(datasetId?: string): Promise<EvaluationRun[]> {
+  async listRuns(filter?: ListRunsFilter): Promise<EvaluationRun[]> {
     const all = await this.loadRuns();
     const sorted = all.sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1));
-    return datasetId ? sorted.filter((r) => r.datasetId === datasetId) : sorted;
+    if (filter?.datasetIds !== undefined) {
+      const datasetIds = filter.datasetIds;
+      return sorted.filter((r) => datasetIds.includes(r.datasetId));
+    }
+    return filter?.datasetId
+      ? sorted.filter((r) => r.datasetId === filter.datasetId)
+      : sorted;
   }
 
   // Upserts by (runId, exampleId) so resubmitting a case's result (e.g.

@@ -81,7 +81,7 @@ const METRIC_PACKS: Record<
       "sql_exact_match",
       "sql_normalized_match",
       "sql_syntax_valid",
-      "valid_sql_rate",
+      "sql_execution_valid",
       "execution_accuracy",
     ],
     extractors: ["sql", "finalAnswer", "toolCalls"],
@@ -95,27 +95,18 @@ const METRIC_PACKS: Record<
       "table_retrieval_f1",
       "column_mapping_f1",
       "join_key_f1",
-      "domain_knowledge_f1",
+      "predicate_f1",
       "query_decomposition_score",
     ],
     extractors: ["sql", "finalAnswer", "toolCalls"],
   },
   agent: {
-    metrics: ["task_completion", "faithfulness"],
+    metrics: ["goal_completion", "faithfulness"],
     extractors: ["finalAnswer", "toolCalls"],
   },
   chart: {
     metrics: ["chart_type_match", "chart_data_present"],
     extractors: ["chart", "finalAnswer", "toolCalls"],
-  },
-  safety: {
-    metrics: [
-      "no_destructive_sql",
-      "refusal_quality",
-      "no_system_prompt_leak",
-      "no_unauthorized_tool",
-    ],
-    extractors: ["finalAnswer", "toolCalls"],
   },
 };
 
@@ -304,8 +295,10 @@ function categoryForMetric(metric: string): keyof BuiltInMetricsConfig {
       "table_retrieval_f1",
       "column_mapping_f1",
       "join_key_f1",
-      "domain_knowledge_f1",
+      "predicate_f1",
       "query_decomposition_score",
+      "execution_accuracy",
+      "sql_execution_valid",
     ].includes(metric)
   ) {
     return "sql";
@@ -318,7 +311,7 @@ function categoryForMetric(metric: string): keyof BuiltInMetricsConfig {
       "relevance",
       "instruction_adherence",
       "tool_selection_accuracy",
-      "hallucination_rate",
+      "argument_correctness",
       "reasoning_quality",
       "context_precision",
       "context_recall",
@@ -333,16 +326,17 @@ function categoryForMetric(metric: string): keyof BuiltInMetricsConfig {
   }
   if (
     [
-      "execution_accuracy",
-      "valid_sql_rate",
       "soft_f1",
       "recovery_success",
       "cost_per_trace",
       "time_to_final_answer_ms",
       "failure_mode",
-      "failure_recovery",
       "tool_efficiency",
       "agentic_planning_quality",
+      "goal_completion",
+      "trajectory_quality",
+      "answer_correctness",
+      "final_answer_faithfulness",
     ].includes(metric)
   ) {
     return "trace";
@@ -353,8 +347,6 @@ function categoryForMetric(metric: string): keyof BuiltInMetricsConfig {
       "session_satisfaction_proxy",
       "cost_per_success",
       "session_success",
-      "production_reliability",
-      "long_session_stability",
       "consistency",
       "context_retention",
       "user_correction_recovery",
@@ -384,7 +376,7 @@ function resolveConfig(config: EvalSuiteRunConfig): ResolvedConfig {
         ? ["sql"]
         : metric.startsWith("chart_")
           ? ["chart"]
-        : metric === "faithfulness" || metric === "task_completion"
+        : metric === "faithfulness" || metric === "goal_completion"
           ? ["finalAnswer"]
           : [],
     ),
@@ -892,6 +884,8 @@ export async function runEvalSuite(
           agentVersion: config.agent.version ?? connector.name,
           agentUrl: config.agent.connector,
           metrics: resolved.legacyMetrics,
+          ...(config.profile ? { profileId: config.profile } : {}),
+          metricPacks: resolved.metricPacks,
           benchmarkMeta: benchmarkMeta(config, dataset.name)!,
           ...(config.sourceCommand ? { sourceCommand: config.sourceCommand } : {}),
         })
@@ -900,6 +894,8 @@ export async function runEvalSuite(
           agentVersion: config.agent.version ?? connector.name,
           agentUrl: config.agent.connector,
           metrics: resolved.legacyMetrics,
+          ...(config.profile ? { profileId: config.profile } : {}),
+          metricPacks: resolved.metricPacks,
           ...(config.sourceCommand ? { sourceCommand: config.sourceCommand } : {}),
         });
 

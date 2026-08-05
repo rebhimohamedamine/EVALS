@@ -95,7 +95,7 @@ export class BirdBenchmark {
       agentVersion: options.agentVersion ?? '1.0.0',
       caseConcurrency: options.concurrency ?? 1,
       metrics: {
-        sql: ['sql_normalized_match', 'sql_syntax_valid', 'sql_columns_match'],
+        sql: ['sql_normalized_match', 'sql_syntax_valid', 'column_mapping_f1'],
       },
       cases,
     });

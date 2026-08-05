@@ -146,7 +146,7 @@ export function registerMetricTools(server: McpServer, deps: McpToolDeps): void 
         const datasetId = args.datasetId as DatasetId;
         await authorizeDataset(deps, datasetId);
 
-        const allRuns = await deps.useCases.listEvaluationRuns.execute(datasetId);
+        const allRuns = await deps.useCases.listEvaluationRuns.execute({ datasetId });
         const runs = allRuns
           .filter((run) => !args.agentVersion || run.agentVersion === args.agentVersion)
           .filter((run) => run.status === "completed")

@@ -2,13 +2,12 @@ import postgres from "postgres";
 import type { DatasetExample, MetricResult } from "../domain/evaluation";
 import type { EvaluationContext } from "../domain/eval-architecture";
 import {
-  executeMysql,
-  executeSql,
   isReadOnlySql,
   resolveDatabasePath,
   resolveGoldenSql,
   resolveMysqlConnection,
 } from "../application/metric-router";
+import { executeMysql, executeSql } from "../infrastructure/sql/composite-sql-executor.adapter";
 import { sampleExecutionRows } from "../application/execution-row-sample";
 
 // One-off backfill for eval_results whose execution_accuracy /

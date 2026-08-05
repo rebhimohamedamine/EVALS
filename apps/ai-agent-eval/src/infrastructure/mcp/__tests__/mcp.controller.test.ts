@@ -284,7 +284,7 @@ describe("MCP controller", () => {
           agentOutput: "output",
           metrics: [
             {
-              metric: "task_completion",
+              metric: "goal_completion",
               category: "overall",
               score: runId === "run-a" ? 0.5 : 0.9,
               passed: true,
@@ -300,7 +300,7 @@ describe("MCP controller", () => {
 
     const result = await mcpPost(app, sessionId, "tools/call", {
       name: "compare_metrics",
-      arguments: { runIds: ["run-a", "run-b"], metrics: ["task_completion"] },
+      arguments: { runIds: ["run-a", "run-b"], metrics: ["goal_completion"] },
     });
 
     const data = JSON.parse(toolText(result)) as {
@@ -310,7 +310,7 @@ describe("MCP controller", () => {
         compared: Array<{ value: number; delta: number }>;
       }>;
     };
-    expect(data.deltas?.[0]?.metric).toBe("task_completion");
+    expect(data.deltas?.[0]?.metric).toBe("goal_completion");
     expect(data.deltas?.[0]?.baseline.value).toBe(0.5);
     expect(data.deltas?.[0]?.compared[0]?.value).toBe(0.9);
     expect(data.deltas?.[0]?.compared[0]?.delta).toBeCloseTo(0.4);
@@ -487,7 +487,7 @@ describe("MCP controller", () => {
           runId: "run-1",
           exampleId: "ex-1",
           agentOutput: "ok",
-          metrics: [{ metric: "task_completion", category: "overall", score: 1, passed: true }],
+          metrics: [{ metric: "goal_completion", category: "trace", score: 1, passed: true }],
           createdAt: new Date(),
         },
       ],

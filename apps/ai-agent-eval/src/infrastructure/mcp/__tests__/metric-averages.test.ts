@@ -56,15 +56,15 @@ describe("averageMetricsByName", () => {
 
   it("ignores metrics that only appear in some results when averaging others", () => {
     const results = [
-      result("ex-1", [metric({ metric: "task_completion", score: 1 })]),
+      result("ex-1", [metric({ metric: "goal_completion", score: 1 })]),
       result("ex-2", [
-        metric({ metric: "task_completion", score: 1 }),
+        metric({ metric: "goal_completion", score: 1 }),
         metric({ metric: "faithfulness", score: 0.4 }),
       ]),
     ];
 
     const averages = averageMetricsByName(results);
-    expect(averages.task_completion).toBe(1);
+    expect(averages.goal_completion).toBe(1);
     expect(averages.faithfulness).toBe(0.4);
   });
 });

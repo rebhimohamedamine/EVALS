@@ -1,9 +1,11 @@
+import { describe, expect, it } from "vitest";
 import {
   normalizeTraceForClickHouse,
   summaryRowToTrace,
   traceToSummaryRow,
   type ClickHouseSummaryRow,
 } from "../trace-mapper";
+import type { Trace } from "../../../domain/trace";
 
 describe("trace mapper", () => {
   it("fills missing token usage when mapping legacy traces", () => {

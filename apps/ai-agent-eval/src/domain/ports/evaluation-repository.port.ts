@@ -5,11 +5,16 @@ import type {
   EvaluationRunStatus,
 } from "../evaluation";
 
+export type ListRunsFilter = {
+  datasetId?: string;
+  datasetIds?: readonly string[];
+};
+
 export interface EvaluationRepository {
   saveRun(run: EvaluationRun): Promise<void>;
   updateRun(run: EvaluationRun): Promise<void>;
   findRunById(id: EvaluationRunId): Promise<EvaluationRun | null>;
-  listRuns(datasetId?: string): Promise<EvaluationRun[]>;
+  listRuns(filter?: ListRunsFilter): Promise<EvaluationRun[]>;
   saveResult(result: EvaluationResult): Promise<void>;
   /**
    * `includeRawArtifacts: false` drops `metadata.artifacts.rawResponse`,

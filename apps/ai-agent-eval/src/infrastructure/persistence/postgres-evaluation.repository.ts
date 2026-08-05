@@ -1,5 +1,8 @@
 import postgres from "postgres";
-import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
+import type {
+  EvaluationRepository,
+  ListRunsFilter,
+} from "../../domain/ports/evaluation-repository.port";
 import type {
   EvaluationRun,
   EvaluationRunId,
@@ -198,15 +201,20 @@ export class PostgresEvaluationRepository implements EvaluationRepository {
     });
   }
 
-  async listRuns(datasetId?: string): Promise<EvaluationRun[]> {
+  async listRuns(filter?: ListRunsFilter): Promise<EvaluationRun[]> {
     return withDbRetry("listing eval runs", async () => {
-      const rows = datasetId
-        ? await this.sql<
-            RunRow[]
-          >`SELECT * FROM eval_runs WHERE dataset_id = ${datasetId} ORDER BY created_at DESC`
-        : await this.sql<
-            RunRow[]
-          >`SELECT * FROM eval_runs ORDER BY created_at DESC`;
+      const rows =
+        filter?.datasetIds !== undefined
+          ? await this.sql<
+              RunRow[]
+            >`SELECT * FROM eval_runs WHERE dataset_id = ANY(${filter.datasetIds}) ORDER BY created_at DESC`
+          : filter?.datasetId
+            ? await this.sql<
+                RunRow[]
+              >`SELECT * FROM eval_runs WHERE dataset_id = ${filter.datasetId} ORDER BY created_at DESC`
+            : await this.sql<
+                RunRow[]
+              >`SELECT * FROM eval_runs ORDER BY created_at DESC`;
       return rows.map(rowToRun);
     });
   }

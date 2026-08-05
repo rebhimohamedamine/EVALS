@@ -1,6 +1,8 @@
-import type {
-  EvaluationResult,
-  EvaluationRun,
+import {
+  averageQualityScore,
+  PASS_THRESHOLD,
+  type EvaluationResult,
+  type EvaluationRun,
 } from "../../domain/evaluation";
 import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
 import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
@@ -24,14 +26,14 @@ export type EvaluationRunSummary = {
 };
 
 function caseScore(result: EvaluationResult): number {
-  if (result.metrics.length === 0) return 0;
-  const total = result.metrics.reduce((sum, metric) => sum + metric.score, 0);
-  return total / result.metrics.length;
+  return averageQualityScore(result.metrics);
 }
 
 function casePassed(result: EvaluationResult): boolean {
-  if (result.metrics.length === 0) return false;
-  return result.metrics.every((metric) => metric.passed);
+  const qualityMetrics = result.metrics.filter(
+    (metric) => metric.kind !== "measurement",
+  );
+  return qualityMetrics.length > 0 && averageQualityScore(qualityMetrics) >= PASS_THRESHOLD;
 }
 
 function average(values: number[]): number {
@@ -50,6 +52,7 @@ function buildCategorySummaries(results: EvaluationResult[]): {
 
   for (const result of results) {
     for (const metric of result.metrics) {
+      if (metric.kind === "measurement") continue;
       const category = metric.category;
       const prev = stats.get(category) ?? { count: 0, scoreSum: 0, passed: 0 };
       prev.count += 1;
@@ -107,19 +110,20 @@ export class ListEvaluationRunSummariesUseCase {
     projectId?: string;
     limit?: number;
   }): Promise<EvaluationRunSummary[]> {
-    const runs = await this.evalRepo.listRuns(params?.datasetId);
-    const allowedDatasetIds =
+    const datasetIds =
       params?.projectId && !params?.datasetId
-        ? new Set(
-            (await this.datasetRepo.listDatasets(params.projectId)).map(
-              (d) => d.id,
-            ),
+        ? (await this.datasetRepo.listDatasets(params.projectId)).map(
+            (d) => d.id,
           )
-        : null;
-    const scoped = allowedDatasetIds
-      ? runs.filter((run) => allowedDatasetIds.has(run.datasetId))
-      : runs;
-    const ordered = [...scoped].sort(
+        : undefined;
+    const runs = await this.evalRepo.listRuns(
+      params?.datasetId
+        ? { datasetId: params.datasetId }
+        : datasetIds !== undefined
+          ? { datasetIds }
+          : undefined,
+    );
+    const ordered = [...runs].sort(
       (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
     );
     const limited =

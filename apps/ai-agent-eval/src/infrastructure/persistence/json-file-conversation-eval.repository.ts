@@ -1,4 +1,7 @@
-import type { ConversationEvalRepository } from "../../domain/ports/conversation-eval-repository.port";
+import type {
+  ConversationEvalRepository,
+  ListConversationRunsFilter,
+} from "../../domain/ports/conversation-eval-repository.port";
 import type {
   ConversationEvalResult,
   ConversationEvalRun,
@@ -55,10 +58,16 @@ export class JsonFileConversationEvalRepository
     return all.find((r) => r.id === id) ?? null;
   }
 
-  async listRuns(datasetId?: string): Promise<ConversationEvalRun[]> {
+  async listRuns(filter?: ListConversationRunsFilter): Promise<ConversationEvalRun[]> {
     const all = await this.loadRuns();
     const sorted = all.sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1));
-    return datasetId ? sorted.filter((r) => r.datasetId === datasetId) : sorted;
+    if (filter?.datasetIds !== undefined) {
+      const datasetIds = filter.datasetIds;
+      return sorted.filter((r) => datasetIds.includes(r.datasetId));
+    }
+    return filter?.datasetId
+      ? sorted.filter((r) => r.datasetId === filter.datasetId)
+      : sorted;
   }
 
   async saveResult(result: ConversationEvalResult): Promise<void> {

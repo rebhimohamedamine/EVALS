@@ -1,5 +1,5 @@
 /**
- * One-off backfill: re-score faithfulness/hallucination_rate for already-persisted
+ * One-off backfill: re-score faithfulness for already-persisted
  * eval_results rows that were judged with no source context (context_used was
  * always empty because the uploading client never set example.context /
  * trace.metadata.context — see score-llm-metrics.ts buildPayload()). Does NOT
@@ -27,7 +27,7 @@ import {
   scoreLlmJudgedMetrics,
 } from "../application/use-cases/score-llm-metrics";
 
-const RESCORE_METRIC_NAMES = new Set(["faithfulness", "hallucination_rate"]);
+const RESCORE_METRIC_NAMES = new Set(["faithfulness"]);
 
 type ResultRow = {
   id: string;
@@ -122,7 +122,7 @@ async function main() {
       console.log(`[rescore-context-metrics] Updated ${row.id} (${updated}/${targetRows.length}).`);
     }
     console.log(
-      `[rescore-context-metrics] Done. Updated ${updated}, skipped ${skipped} (no faithfulness/hallucination_rate metric present).`,
+      `[rescore-context-metrics] Done. Updated ${updated}, skipped ${skipped} (no faithfulness metric present).`,
     );
   } finally {
     await sql.end();

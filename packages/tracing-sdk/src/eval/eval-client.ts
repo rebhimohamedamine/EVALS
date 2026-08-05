@@ -521,6 +521,8 @@ export class EvalClient {
     /** agentUrl is required by the schema but unused for inline runs — use a placeholder. */
     agentUrl?: string;
     metrics: BuiltInMetricsConfig;
+    profileId?: string;
+    metricPacks?: string[];
     /** See EvalSuiteOptions.sourceCommand — enables case-scoped reruns from the UI. */
     sourceCommand?: { command: string; workingDirectory?: string; timeoutMs?: number };
   }): Promise<string> {
@@ -537,6 +539,8 @@ export class EvalClient {
         trace: params.metrics.trace ?? [],
         session: params.metrics.session ?? [],
       },
+      ...(params.profileId ? { profileId: params.profileId } : {}),
+      ...(params.metricPacks ? { metricPacks: params.metricPacks } : {}),
       ...(params.sourceCommand ? { sourceCommand: params.sourceCommand } : {}),
     });
     return run.id;
@@ -549,6 +553,8 @@ export class EvalClient {
     agentUrl?: string;
     metrics: BuiltInMetricsConfig;
     benchmarkMeta: BenchmarkRunMeta;
+    profileId?: string;
+    metricPacks?: string[];
     /** See EvalSuiteOptions.sourceCommand — enables case-scoped reruns from the UI. */
     sourceCommand?: { command: string; workingDirectory?: string; timeoutMs?: number };
   }): Promise<string> {
@@ -566,6 +572,8 @@ export class EvalClient {
         session: params.metrics.session ?? [],
       },
       benchmarkMeta: params.benchmarkMeta,
+      ...(params.profileId ? { profileId: params.profileId } : {}),
+      ...(params.metricPacks ? { metricPacks: params.metricPacks } : {}),
       ...(params.sourceCommand ? { sourceCommand: params.sourceCommand } : {}),
     });
     return run.id;
@@ -851,10 +859,16 @@ export class EvalClient {
       turns: output.turns.map((turn) => ({
         agentResponse: turn.generatedOutput,
         durationMs: turn.durationMs,
+        messages: turn.messages,
+        toolCalls: turn.toolCalls,
+        stateBefore: turn.stateBefore,
+        stateAfter: turn.stateAfter,
+        goalProgress: turn.goalProgress,
         customMetrics: turn.customMetrics ?? [],
         trace: turn.trace,
       })),
       session: output.session,
+      stopReason: output.stopReason,
     }));
 
     return this.post<ConversationInlineExecuteResponse>(

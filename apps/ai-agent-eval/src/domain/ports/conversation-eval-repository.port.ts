@@ -5,11 +5,16 @@ import type {
 } from "../conversation-eval";
 import type { EvaluationRunStatus } from "../evaluation";
 
+export type ListConversationRunsFilter = {
+  datasetId?: string;
+  datasetIds?: readonly string[];
+};
+
 export interface ConversationEvalRepository {
   saveRun(run: ConversationEvalRun): Promise<void>;
   updateRun(run: ConversationEvalRun): Promise<void>;
   findRunById(id: ConversationEvalRunId): Promise<ConversationEvalRun | null>;
-  listRuns(datasetId?: string): Promise<ConversationEvalRun[]>;
+  listRuns(filter?: ListConversationRunsFilter): Promise<ConversationEvalRun[]>;
   saveResult(result: ConversationEvalResult): Promise<void>;
   listResults(runId: ConversationEvalRunId): Promise<ConversationEvalResult[]>;
   updateRunStatus(

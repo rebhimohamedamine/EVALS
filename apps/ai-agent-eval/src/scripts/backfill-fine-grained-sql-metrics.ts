@@ -28,7 +28,7 @@ const F1_FIELDS: Array<{ metric: string; field: FineGrainedFields }> = [
   { metric: "table_retrieval_f1", field: "tables" },
   { metric: "column_mapping_f1", field: "columns" },
   { metric: "join_key_f1", field: "joinKeys" },
-  { metric: "domain_knowledge_f1", field: "predicates" },
+  { metric: "predicate_f1", field: "predicates" },
 ];
 
 type CaseReport = {
