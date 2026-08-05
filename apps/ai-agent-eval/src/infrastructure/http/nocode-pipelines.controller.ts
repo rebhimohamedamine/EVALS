@@ -14,14 +14,13 @@ import type {
   DatasetId,
   EvaluationRunId,
   EvaluationMetricsConfig,
-  MetricResult,
 } from "../../domain/evaluation";
 import {
-  computeAllMetrics,
+  createDatasetExample,
+  newDatasetId,
   PASS_THRESHOLD,
 } from "../../domain/evaluation";
 import type { EvalTraceEvidence } from "../../domain/evaluation";
-import { sampleExecutionRows } from "../../application/execution-row-sample";
 import type {
   EvalConnector,
   EvalConnectorId,
@@ -48,17 +47,19 @@ import {
 import {
   buildDuckDbFromSQLite,
   type BuildDuckDbFromSQLiteParams,
-  importDuckDb,
 } from "../duckdb/sqlite-to-duckdb";
 import { NoCodePipelineRepository } from "../persistence/nocode-pipeline.repository";
 import { executePipelineFileReader } from "../../application/pipeline-file-reader";
+import { resolveBenchmarkMetricsConfig } from "../../application/benchmark-metric-config";
 import type { AuthVariables } from "./auth.middleware";
 import { requireOptionalProjectAccess, requireProjectAccess } from "./project-auth";
+import type { CaseMetricScorer } from "../../application/case-metric-scorer";
 
 type NoCodePipelineUseCases = {
   getDataset: GetDatasetUseCase;
   startEvaluationRun: StartEvaluationRunUseCase;
   executeEvaluationInline: ExecuteEvaluationInlineUseCase;
+  scoreCaseMetrics: CaseMetricScorer;
 };
 
 const httpMethodSchema = z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]);
@@ -202,70 +203,8 @@ type PipelineInlineOutput = {
   metadata?: Record<string, unknown>;
 };
 
-const DEFAULT_METRICS: Partial<EvaluationMetricsConfig> = {
-  trace: [
-    "bird_execution_accuracy" as never,
-    "bird_valid_efficiency_score" as never,
-    "bird_soft_f1" as never,
-    "bird_success_rate" as never,
-  ],
-};
-
-// BIRD's default additionally seeds the generic execution_accuracy trace
-// metric (on top of its own bird_* metrics) so the SQL extractor it depends
-// on for predicted-SQL capture always runs alongside BIRD's bespoke scoring.
-const BIRD_DEFAULT_METRICS: Partial<EvaluationMetricsConfig> = {
-  ...DEFAULT_METRICS,
-  trace: [...(DEFAULT_METRICS.trace ?? []), "execution_accuracy"],
-};
-
-// WikiSQL/Spider/Beaver examples resolve to a real, locally executable
-// database (sqlite/duckdb/mysql — see resolveDatabasePath and
-// resolveMysqlConnection in metric-router.ts), so execution_accuracy is
-// meaningful for them exactly like it is for BIRD.
-const SQL_EXECUTION_BENCHMARK_METRICS: Partial<EvaluationMetricsConfig> = {
-  sql: ["sql_exact_match"],
-  trace: ["execution_accuracy"],
-};
-
-// Spider2-Lite questions target live cloud warehouses (BigQuery/Snowflake)
-// with no local database file to execute against, so only text-based SQL
-// comparison is viable — execution_accuracy would just fail with "missing
-// datasource path" for every case.
-const SQL_TEXT_MATCH_BENCHMARK_METRICS: Partial<EvaluationMetricsConfig> = {
-  sql: ["sql_exact_match", "sql_normalized_match"],
-};
-
-const SQL_EXECUTION_BENCHMARK_IDS = new Set(["wikisql", "spider", "beaver"]);
-
-/**
- * Picks the metrics config a pipeline should fall back to when neither the
- * request body nor the pipeline's evaluator node configure one explicitly.
- * DEFAULT_METRICS is BIRD-shaped (bird_* trace metrics); without this,
- * every other benchmark silently inherited it too — none of those metric
- * IDs trigger the SQL extractor or resolve against a non-BIRD database, so
- * predicted-vs-golden SQL never populated for anything but BIRD.
- */
-function defaultMetricsForBenchmark(
-  benchmarkId: string | undefined,
-): Partial<EvaluationMetricsConfig> {
-  if (benchmarkId === "bird") return BIRD_DEFAULT_METRICS;
-  if (benchmarkId && SQL_EXECUTION_BENCHMARK_IDS.has(benchmarkId)) {
-    return SQL_EXECUTION_BENCHMARK_METRICS;
-  }
-  if (benchmarkId === "spider2-lite") return SQL_TEXT_MATCH_BENCHMARK_METRICS;
-  return DEFAULT_METRICS;
-}
-
 const DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS = 600_000;
 const DEFAULT_PIPELINE_CODE_NODE_TIMEOUT_MS = 300_000;
-
-const BIRD_METRIC_NAMES = new Set([
-  "bird_execution_accuracy",
-  "bird_valid_efficiency_score",
-  "bird_soft_f1",
-  "bird_success_rate",
-]);
 
 type CodeNodeHelpers = {
   existsSync: typeof existsSync;
@@ -314,9 +253,16 @@ function evaluatorConfig(
   const node = findNode(pipeline, "evaluator");
   const config = node?.config ?? {};
   return {
-    metrics:
-      (config["metrics"] as Partial<EvaluationMetricsConfig> | undefined) ??
-      defaultMetricsForBenchmark(benchmarkId),
+    metrics: resolveBenchmarkMetricsConfig({
+      metrics: config["metrics"] as Partial<EvaluationMetricsConfig> | undefined,
+      benchmarkId,
+      profileId: stringConfigValue(config, "profileId"),
+      metricPacks: Array.isArray(config["metricPacks"])
+        ? config["metricPacks"].filter(
+            (value): value is string => typeof value === "string",
+          )
+        : undefined,
+    }),
     agentVersion: stringConfigValue(config, "agentVersion"),
   };
 }
@@ -432,20 +378,6 @@ async function executePythonCodeNode(
   }
 }
 
-function resolveBirdSqlitePath(params: {
-  rawSqlitePath: string;
-  databaseId: string;
-}): string {
-  const candidates = [
-    params.rawSqlitePath,
-    ...birdDatasourceRoots().map((root) =>
-      resolve(root, "dev_databases", params.databaseId, `${params.databaseId}.sqlite`),
-    ),
-  ].filter(Boolean);
-
-  return candidates.find((candidate) => existsSync(candidate)) ?? params.rawSqlitePath;
-}
-
 function recordsFromValue(value: unknown, depth = 0): Record<string, unknown>[] {
   if (depth > 4) return [];
   if (Array.isArray(value)) {
@@ -472,51 +404,6 @@ function firstRecordValue(
     }
   }
   return undefined;
-}
-
-function birdDatasourceRoots(): string[] {
-  const roots = [
-    process.env["BIRD_SQLITE_ROOT"],
-    process.env["BIRD_DATASET_ROOT"],
-    process.env["BIRD_DB_ROOT"],
-    process.env["BIRD_DATASOURCE_ROOT"],
-    process.env["QWERY_EVAL_BIRD_ROOT"],
-    resolve(
-      process.cwd(),
-      "..",
-      "..",
-      "..",
-      "another-qwery",
-      "qwery-core",
-      "packages",
-      "agent-factory-sdk",
-      "evals-regression",
-      "data",
-      "bird-mini-dev",
-      "minidev",
-      "MINIDEV",
-    ),
-    resolve(
-      process.cwd(),
-      "..",
-      "..",
-      "..",
-      "qwery-core",
-      "packages",
-      "agent-factory-sdk",
-      "evals-regression",
-      "data",
-      "bird-mini-dev",
-      "minidev",
-      "MINIDEV",
-    ),
-  ];
-
-  return Array.from(
-    new Set(
-      roots.filter((root): root is string => typeof root === "string" && root.length > 0),
-    ),
-  );
 }
 
 async function applyCodeNodes(
@@ -1029,216 +916,6 @@ function defaultCandidateOutput(input: unknown): unknown {
   );
 }
 
-function selectedMetricNames(config: EvaluationMetricsConfig): string[] {
-  return [
-    ...config.sql,
-    ...config.chart,
-    ...config.tool,
-    ...config.overall,
-    ...config.span,
-    ...config.trace,
-    ...config.session,
-  ];
-}
-
-function metricIsSelected(config: EvaluationMetricsConfig, metricName: string): boolean {
-  return selectedMetricNames(config).includes(metricName);
-}
-
-function extractSqlCandidate(value: unknown): string {
-  if (typeof value === "string") return value;
-  const record = objectRecord(value);
-  if (!record) return stringifyOutput(value);
-  const candidate = firstDefined(
-    record["predictedSql"],
-    record["generatedSql"],
-    record["sql"],
-    record["query"],
-    record["generatedOutput"],
-    record["output"],
-    record["answer"],
-  );
-  return stringifyOutput(candidate);
-}
-
-function scalarFingerprint(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
-  if (typeof value === "boolean") return value ? "true" : "false";
-  return String(value).trim().toLowerCase();
-}
-
-function rowFingerprint(row: Record<string, unknown>): string {
-  const values = Object.values(row).map(scalarFingerprint).sort();
-  return JSON.stringify(values);
-}
-
-function tableFingerprint(rows: Array<Record<string, unknown>>): string[] {
-  return rows.map(rowFingerprint).sort();
-}
-
-function exactResultSetMatch(
-  left: Array<Record<string, unknown>>,
-  right: Array<Record<string, unknown>>,
-): boolean {
-  const leftRows = tableFingerprint(left);
-  const rightRows = tableFingerprint(right);
-  if (leftRows.length !== rightRows.length) return false;
-  return leftRows.every((row, index) => row === rightRows[index]);
-}
-
-function tableCellCounts(rows: Array<Record<string, unknown>>): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    for (const value of Object.values(row)) {
-      const key = scalarFingerprint(value);
-      if (!key) continue;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-  }
-  return counts;
-}
-
-function softTableF1(
-  predictedRows: Array<Record<string, unknown>>,
-  expectedRows: Array<Record<string, unknown>>,
-): number {
-  const predicted = tableCellCounts(predictedRows);
-  const expected = tableCellCounts(expectedRows);
-  const predictedTotal = Array.from(predicted.values()).reduce((sum, value) => sum + value, 0);
-  const expectedTotal = Array.from(expected.values()).reduce((sum, value) => sum + value, 0);
-  if (predictedTotal === 0 && expectedTotal === 0) return 1;
-  if (predictedTotal === 0 || expectedTotal === 0) return 0;
-
-  let overlap = 0;
-  for (const [key, expectedCount] of expected.entries()) {
-    overlap += Math.min(expectedCount, predicted.get(key) ?? 0);
-  }
-
-  const precision = overlap / predictedTotal;
-  const recall = overlap / expectedTotal;
-  return precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
-}
-
-export async function executeSqlForBird(params: {
-  sql: string;
-  sqlitePath: string;
-  databaseId: string;
-}): Promise<{ rows: Array<Record<string, unknown>>; durationMs: number; databasePath: string }> {
-  const databasePath = resolve(params.sqlitePath);
-  if (!databasePath.toLowerCase().endsWith(".duckdb")) {
-    const sqlite = await import("bun:sqlite");
-    const database = new sqlite.Database(databasePath, { readonly: true });
-    const started = performance.now();
-    try {
-      const rows = database.query(params.sql).all() as Array<Record<string, unknown>>;
-      return {
-        rows,
-        durationMs: Math.max(0, performance.now() - started),
-        databasePath,
-      };
-    } finally {
-      database.close();
-    }
-  }
-
-  const duckdb = await importDuckDb();
-  const instance = await duckdb.DuckDBInstance.create(databasePath);
-  const connection = await instance.connect();
-  const started = performance.now();
-  try {
-    const result = await connection.run(params.sql);
-    const rows = await result.getRowObjectsJS();
-    return {
-      rows,
-      durationMs: Math.max(0, performance.now() - started),
-      databasePath,
-    };
-  } finally {
-    connection.closeSync();
-    instance.closeSync();
-  }
-}
-
-export function resolveBirdMetricInput(params: {
-  candidate: unknown;
-  normalizedInput: unknown;
-  normalizedCase: unknown;
-  expectedOutput: string;
-}): {
-  predictedSql: string;
-  groundTruthSql: string;
-  question: string;
-  databaseId: string;
-  sqlitePath: string;
-} {
-  const inputRecords = recordsFromValue(params.normalizedInput);
-  const caseRecords = recordsFromValue(params.normalizedCase);
-  const records = [...inputRecords, ...caseRecords];
-
-  const predictedSql = extractSqlCandidate(params.candidate);
-  const groundTruthSql = stringifyOutput(
-    firstDefined(
-      firstRecordValue(inputRecords, ["groundTruth"]),
-      firstRecordValue(caseRecords, ["groundTruth"]),
-      firstRecordValue(records, [
-        "goldenSql",
-        "groundTruth",
-        "birdGroundTruthSql",
-        "birdGoldenSql",
-      ]),
-      params.expectedOutput,
-    ),
-  );
-  const question = stringifyOutput(
-    firstDefined(
-      firstRecordValue(inputRecords, ["question"]),
-      firstRecordValue(caseRecords, ["question"]),
-      firstRecordValue(records, ["question", "birdQuestion"]),
-      "",
-    ),
-  );
-  const databaseId = stringifyOutput(
-    firstDefined(
-      firstRecordValue(inputRecords, ["databaseId"]),
-      firstRecordValue(caseRecords, ["databaseId"]),
-      firstRecordValue(records, ["databaseId", "birdDbId", "benchmarkTask", "db_id"]),
-      "bird",
-    ),
-  );
-  const rawSqlitePath = stringifyOutput(
-    firstDefined(
-      firstRecordValue(inputRecords, ["sqlitePath", "datasourcePath"]),
-      firstRecordValue(caseRecords, ["sqlitePath", "datasourcePath"]),
-      firstRecordValue(records, ["sqlitePath", "datasourcePath"]),
-      "",
-    ),
-  );
-
-  return {
-    predictedSql,
-    groundTruthSql,
-    question,
-    databaseId,
-    sqlitePath: resolveBirdSqlitePath({ rawSqlitePath, databaseId }),
-  };
-}
-
-function birdFailureMetrics(
-  config: EvaluationMetricsConfig,
-  detail: string,
-): MetricResult[] {
-  return selectedMetricNames(config)
-    .filter((metric) => BIRD_METRIC_NAMES.has(metric))
-    .map((metric) => ({
-      metric: metric as never,
-      category: "trace",
-      score: 0,
-      passed: false,
-      detail,
-    }));
-}
-
 function evaluatorCustomMetrics(value: unknown):
   | Array<{ name: string; score: number; passed: boolean; detail?: string }>
   | undefined {
@@ -1281,146 +958,12 @@ function evaluatorScore(value: unknown): { score: number; passed: boolean } | nu
   };
 }
 
-async function computeBirdMetrics(params: {
-  config: EvaluationMetricsConfig;
-  candidate: unknown;
-  normalizedInput: unknown;
-  normalizedCase: unknown;
-  expectedOutput: string;
-}): Promise<{ metrics: MetricResult[]; context: Record<string, unknown> }> {
-  const birdInput = resolveBirdMetricInput(params);
-  const metrics = selectedMetricNames(params.config).filter((metric) =>
-    BIRD_METRIC_NAMES.has(metric),
-  );
-  if (metrics.length === 0) return { metrics: [], context: birdInput };
-
-  if (!birdInput.predictedSql.trim()) {
-    return {
-      metrics: birdFailureMetrics(params.config, "Missing predicted SQL."),
-      context: birdInput,
-    };
-  }
-  if (!birdInput.groundTruthSql.trim()) {
-    return {
-      metrics: birdFailureMetrics(params.config, "Missing ground-truth SQL."),
-      context: birdInput,
-    };
-  }
-  if (!birdInput.sqlitePath || !existsSync(birdInput.sqlitePath)) {
-    return {
-      metrics: birdFailureMetrics(
-        params.config,
-        `Missing BIRD database for ${birdInput.databaseId}.`,
-      ),
-      context: birdInput,
-    };
-  }
-
-  try {
-    const [predicted, expected] = await Promise.all([
-      executeSqlForBird({
-        sql: birdInput.predictedSql,
-        sqlitePath: birdInput.sqlitePath,
-        databaseId: birdInput.databaseId,
-      }),
-      executeSqlForBird({
-        sql: birdInput.groundTruthSql,
-        sqlitePath: birdInput.sqlitePath,
-        databaseId: birdInput.databaseId,
-      }),
-    ]);
-    const exPassed = exactResultSetMatch(predicted.rows, expected.rows);
-    const softF1 = softTableF1(predicted.rows, expected.rows);
-    const ves = exPassed
-      ? Math.min(
-          1,
-          Math.sqrt(
-            Math.max(1, expected.durationMs) / Math.max(1, predicted.durationMs),
-          ),
-        )
-      : 0;
-    const successRate = exPassed ? 1 : 0;
-    const detail = `question="${birdInput.question.slice(0, 120)}", db=${birdInput.databaseId}, predictedRows=${predicted.rows.length}, expectedRows=${expected.rows.length}, predictedMs=${predicted.durationMs.toFixed(2)}, expectedMs=${expected.durationMs.toFixed(2)}`;
-    const executionRowSample = sampleExecutionRows({
-      goldenRows: expected.rows,
-      predictedRows: predicted.rows,
-    });
-
-    return {
-      context: {
-        ...birdInput,
-        databasePath: predicted.databasePath,
-        predictedRows: predicted.rows.length,
-        expectedRows: expected.rows.length,
-        predictedExecutionMs: predicted.durationMs,
-        groundTruthExecutionMs: expected.durationMs,
-      },
-      metrics: metrics.map((metric) => {
-        if (metric === "bird_execution_accuracy") {
-          return {
-            metric: metric as never,
-            category: "trace",
-            score: exPassed ? 1 : 0,
-            passed: exPassed,
-            detail,
-            kind: "score",
-            value: exPassed,
-            unit: "ratio",
-            details: { execution: executionRowSample },
-          };
-        }
-        if (metric === "bird_valid_efficiency_score") {
-          return {
-            metric: metric as never,
-            category: "trace",
-            score: ves,
-            passed: ves >= PASS_THRESHOLD,
-            detail,
-            kind: "score",
-            value: ves,
-            unit: "ratio",
-          };
-        }
-        if (metric === "bird_soft_f1") {
-          return {
-            metric: metric as never,
-            category: "trace",
-            score: softF1,
-            passed: softF1 >= PASS_THRESHOLD,
-            detail,
-            kind: "score",
-            value: softF1,
-            unit: "ratio",
-          };
-        }
-        return {
-          metric: metric as never,
-          category: "trace",
-          score: successRate,
-          passed: successRate >= PASS_THRESHOLD,
-          detail,
-          kind: "score",
-          value: successRate,
-          unit: "ratio",
-        };
-      }),
-    };
-  } catch (error) {
-    return {
-      metrics: birdFailureMetrics(
-        params.config,
-        error instanceof Error ? error.message : String(error),
-      ),
-      context: birdInput,
-    };
-  }
-}
-
 async function evaluatePipelineNode(params: {
   node: EvalPipelineNode;
   input: unknown;
   caseInput?: unknown;
   exampleGolden?: string;
+  metricScorer: CaseMetricScorer;
 }): Promise<Record<string, unknown>> {
   const normalizedInput = normalizeNodeInput(params.input);
   const normalizedCase = normalizeNodeInput(params.caseInput ?? {});
@@ -1454,29 +997,50 @@ async function evaluatePipelineNode(params: {
       ["benchmarkId"],
     ) ?? "",
   ) || undefined;
-  const metricsConfig = completeMetricsConfig(
-    params.node.config["metrics"] ?? defaultMetricsForBenchmark(benchmarkId),
-  );
-  const birdMetrics = await computeBirdMetrics({
-    config: metricsConfig,
-    candidate,
-    normalizedInput,
-    normalizedCase,
-    expectedOutput,
+  const metricsConfig = resolveBenchmarkMetricsConfig({
+    metrics: objectRecord(params.node.config["metrics"]) as
+      | Partial<EvaluationMetricsConfig>
+      | undefined,
+    benchmarkId,
+    profileId: stringConfigValue(params.node.config, "profileId"),
+    metricPacks: Array.isArray(params.node.config["metricPacks"])
+      ? params.node.config["metricPacks"].filter(
+          (value): value is string => typeof value === "string",
+        )
+      : undefined,
   });
-  const metrics = computeAllMetrics({
+  const example = createDatasetExample({
+    datasetId: newDatasetId(),
+    input: stringifyOutput(
+      firstDefined(
+        valueAtPath(context, "case.input"),
+        valueAtPath(context, "case.question"),
+        valueAtPath(context, "input.input"),
+        valueAtPath(context, "input.question"),
+        "",
+      ),
+    ),
+    context: stringifyOutput(normalizedCase),
+    goldenOutput: expectedOutput,
+    metadata: recordsFromValue(normalizedCase)[0] ?? {},
+  });
+  const scored = await params.metricScorer.score({
+    example,
     goldenOutput: expectedOutput,
     agentOutput: generatedOutput,
-    config: {
-      ...metricsConfig,
-      trace: metricsConfig.trace.filter((metric) => !BIRD_METRIC_NAMES.has(metric)),
+    metrics: metricsConfig,
+    benchmarkId,
+    birdContext: {
+      candidate,
+      normalizedInput,
+      normalizedCase,
     },
     trace: {
       finalOutput: generatedOutput,
       expectedOutput,
     },
-  }).filter((metric) => !BIRD_METRIC_NAMES.has(metric.metric));
-  const allMetrics = [...metrics, ...birdMetrics.metrics];
+  });
+  const allMetrics = scored.metrics;
   const score =
     allMetrics.length > 0
       ? allMetrics.reduce((sum, metric) => sum + metric.score, 0) / allMetrics.length
@@ -1493,7 +1057,7 @@ async function evaluatePipelineNode(params: {
     generatedOutput,
     groundTruth: expectedOutput,
     metricsConfig,
-    bird: birdMetrics.context,
+    bird: scored.birdContext,
     input: normalizedInput,
   };
 }
@@ -2255,6 +1819,7 @@ export function createNoCodePipelineRoutes(
               input: connectedNodeInput(body.edges, node.id, outputsByNodeId),
               caseInput: context,
               exampleGolden: stringifyOutput(context["groundTruth"]),
+              metricScorer: useCases.scoreCaseMetrics,
             });
             outputsByNodeId.set(node.id, output);
             results.push({
@@ -2353,8 +1918,10 @@ export function createNoCodePipelineRoutes(
         },
         benchmarkId,
       );
-      const metrics =
-        body.metrics ?? evalConfig.metrics ?? defaultMetricsForBenchmark(benchmarkId);
+      const metrics = resolveBenchmarkMetricsConfig({
+        metrics: (body.metrics ?? evalConfig.metrics) as Partial<EvaluationMetricsConfig>,
+        benchmarkId,
+      });
       const agentVersion =
         body.agentVersion ?? evalConfig.agentVersion ?? `workflow:${pipeline.name}`;
 
@@ -2601,6 +2168,7 @@ export function createNoCodePipelineRoutes(
                           input: inputValue,
                           caseInput: currentCase,
                           exampleGolden: example?.goldenOutput ?? "",
+                          metricScorer: useCases.scoreCaseMetrics,
                         })),
                       };
                     } else if (node.type === "aggregator") {
@@ -3053,6 +2621,7 @@ export function createNoCodePipelineRoutes(
                   input: connectedNodeInput(workflowEdges, node.id, outputsByNodeId),
                   caseInput: context,
                   exampleGolden: example?.goldenOutput ?? "",
+                  metricScorer: useCases.scoreCaseMetrics,
                 });
                 outputsByNodeId.set(node.id, output);
                 generatedOutput = output;
@@ -3080,11 +2649,18 @@ export function createNoCodePipelineRoutes(
 
           if (!failed) {
             const score = evaluatorScore(generatedOutput);
+            const evaluatorOutput = objectRecord(generatedOutput);
+            const evaluatedMetrics = evaluatorCustomMetrics(generatedOutput);
+            const customMetrics = datasetPayload ? undefined : evaluatedMetrics;
             outputs.push({
               exampleId: example?.id ?? "workflow",
-              generatedOutput: stringifyOutput(generatedOutput),
+              generatedOutput:
+                datasetPayload &&
+                typeof evaluatorOutput?.["generatedOutput"] === "string"
+                  ? evaluatorOutput["generatedOutput"]
+                  : stringifyOutput(generatedOutput),
               groundTruth: example?.goldenOutput ?? "",
-              customMetrics: evaluatorCustomMetrics(generatedOutput),
+              customMetrics,
               metadata: {
                 pipelineId: pipeline.id,
                 ...(score ? { score: score.score, passed: score.passed } : {}),

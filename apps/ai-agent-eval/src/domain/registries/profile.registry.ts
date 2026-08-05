@@ -8,6 +8,7 @@ const profiles: ProfileDefinition[] = [
   {
     id: "default",
     extractors: ["finalAnswer"],
+    metricPacks: ["exact-match"],
   },
   {
     id: "comprehensive",

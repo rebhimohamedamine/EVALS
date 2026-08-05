@@ -98,7 +98,10 @@ import { EvaluateTraceMonitorUseCase } from "../application/use-cases/evaluate-t
 import { SimulationRunner } from "../application/simulation/simulation-runner";
 import { AnnotationQueueService } from "../annotation/annotation-queue.service";
 import { getClickHouseClient } from "./clickhouse/client";
-
+import { CaseMetricScorer } from "../application/case-metric-scorer";
+import { BirdMetricScorer } from "../application/bird-metric-scorer";
+import { CompositeSqlExecutor } from "./sql/composite-sql-executor.adapter";
+import { BirdDatasourceResolver } from "./sql/bird-datasource-resolver.adapter";
 
 // ─── Wire once, reuse everywhere ─────────────────────────────────────────────
 
@@ -180,6 +183,16 @@ function buildContainer() {
   const llmJudgeClient = isLLMJudgeClientConfigured()
     ? createLLMJudgeClient()
     : undefined;
+  const sqlExecutor = new CompositeSqlExecutor();
+  const birdMetricScorer = new BirdMetricScorer(
+    sqlExecutor,
+    new BirdDatasourceResolver(),
+  );
+  const caseMetricScorer = new CaseMetricScorer(
+    llmJudgeClient,
+    sqlExecutor,
+    birdMetricScorer,
+  );
   const llmJudgeIntegrationStore = new LLMJudgeIntegrationStore(sql);
   const observabilityMetricStore = new ObservabilityMetricStore(sql);
   const monitorStore = new MonitorStore(sql);
@@ -241,6 +254,7 @@ function buildContainer() {
     new AddStepUseCase(traceRepository),
     new CompleteTraceUseCase(traceRepository),
     agentExecutor,
+    llmJudgeClient,
   );
 
   if (!databaseUrl) {
@@ -271,7 +285,13 @@ function buildContainer() {
       getDataset: new GetDatasetUseCase(datasetRepository),
       assessDatasetQuality: new AssessDatasetQualityUseCase(datasetRepository),
       startEvaluationRun: new StartEvaluationRunUseCase(datasetRepository, evaluationRepository),
-      executeEvaluationRun: new ExecuteEvaluationRunUseCase(datasetRepository, evaluationRepository, agentExecutor),
+      executeEvaluationRun: new ExecuteEvaluationRunUseCase(
+        datasetRepository,
+        evaluationRepository,
+        agentExecutor,
+        caseMetricScorer,
+      ),
+      scoreCaseMetrics: caseMetricScorer,
       rerunEvaluationCases: new RerunEvaluationCasesUseCase(evaluationRepository, datasetRepository),
       getEvaluationRun: new GetEvaluationRunUseCase(evaluationRepository),
       listEvaluationRuns: new ListEvaluationRunsUseCase(evaluationRepository),
@@ -284,7 +304,7 @@ function buildContainer() {
         datasetRepository,
         evaluationRepository,
         promptRepository,
-        llmJudgeClient,
+        caseMetricScorer,
       ),
       compareVersions: new CompareVersionsUseCase(datasetRepository, evaluationRepository),
       // ── Conversation Evaluation ────────────────────────────────────────────
@@ -308,6 +328,7 @@ function buildContainer() {
         conversationDatasetRepository,
         conversationEvaluationRepository,
         llmJudgeClient,
+        caseMetricScorer,
       ),
       getConversationEvalRun: new GetConversationEvalRunUseCase(
         conversationEvaluationRepository,

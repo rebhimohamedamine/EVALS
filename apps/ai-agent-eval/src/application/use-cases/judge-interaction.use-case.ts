@@ -1,10 +1,18 @@
 import type postgres from "postgres";
 import type { Logger } from "pino";
 import type { InteractionEnv, InteractionId } from "../../domain/interaction";
-import type { MetricDetailValue, MetricResult } from "../../domain/evaluation";
-import type { Rubric } from "../../rubrics";
+import type { MetricResult } from "../../domain/evaluation";
 import { getRubric } from "../../rubrics";
 import { newInteractionEvalId } from "../../domain/interaction";
+import type {
+  JudgeMetricInput,
+  JudgeResponse,
+  LLMJudgeClient,
+} from "../../domain/ports/llm-judge.port";
+
+// Re-exported so existing importers keep working; the canonical definitions
+// now live in domain/ports/llm-judge.port.
+export type { JudgeMetricInput, JudgeResponse, LLMJudgeClient };
 
 export type JudgeInteractionParams = {
   interactionId: InteractionId;
@@ -27,29 +35,6 @@ type InteractionRow = {
   payload: unknown;
   created_at: Date;
 };
-
-export type JudgeMetricInput = {
-  metricName: string;
-  score: number;
-  label?: string | null;
-  reason?: string | null;
-  details?: Record<string, MetricDetailValue>;
-};
-
-export type JudgeResponse = {
-  model: string;
-  overallConfidence: number | null;
-  metrics: JudgeMetricInput[];
-};
-
-export interface LLMJudgeClient {
-  judge(input: {
-    rubric: Rubric;
-    interaction: InteractionRow;
-    prompt: { system: string; user: string };
-    topLogprobs?: number;
-  }): Promise<JudgeResponse>;
-}
 
 export class JudgeInteractionUseCase {
   constructor(

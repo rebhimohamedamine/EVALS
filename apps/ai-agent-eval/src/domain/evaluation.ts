@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from "uuid";
+import { validateSqlSyntax } from "./sql/sql-structure";
 
 // ─── Branded IDs ─────────────────────────────────────────────────────────────
 
@@ -31,29 +32,30 @@ export function newEvaluationResultId(): EvaluationResultId {
  *
  * sql_exact_match       — byte-for-byte equal after whitespace normalisation
  * sql_normalized_match  — case-insensitive, keyword-normalised comparison
- * sql_syntax_valid      — heuristic check that the output is valid SQL syntax
- * sql_columns_match     — SELECT-list columns match the golden query's columns
+ * sql_syntax_valid      — parses the output with a supported SQL dialect
  */
 export type SqlMetricName =
   | "sql_exact_match"
   | "sql_normalized_match"
   | "sql_syntax_valid"
-  | "sql_columns_match"
+  | "sql_execution_valid"
+  | "execution_accuracy"
   | "table_retrieval_f1"
   | "column_mapping_f1"
   | "join_key_f1"
-  | "domain_knowledge_f1"
+  | "predicate_f1"
   | "query_decomposition_score";
 
 export const SQL_METRICS: SqlMetricName[] = [
   "sql_exact_match",
   "sql_normalized_match",
   "sql_syntax_valid",
-  "sql_columns_match",
+  "sql_execution_valid",
+  "execution_accuracy",
   "table_retrieval_f1",
   "column_mapping_f1",
   "join_key_f1",
-  "domain_knowledge_f1",
+  "predicate_f1",
   "query_decomposition_score",
 ];
 
@@ -108,7 +110,7 @@ export const TOOL_METRICS: ToolMetricName[] = [
  * json_exact_match      — deep structural JSON equality
  * contains_match        — golden output is contained within agent output
  * task_completion       — did the output satisfy the requested task intent
- * argument_correctness  — are tool/JSON-like arguments semantically consistent
+ * argument_correctness  — exact-match ratio for expected tool argument objects
  * tool_correctness      — expected tool intents are present in the response
  * step_efficiency       — avoids unnecessarily long multi-step responses
  * plan_adherence        — follows expected step ordering from golden output
@@ -119,13 +121,7 @@ export type OverallMetricName =
   | "string_similarity"
   | "pass_fail"
   | "json_exact_match"
-  | "contains_match"
-  | "task_completion"
-  | "argument_correctness"
-  | "tool_correctness"
-  | "step_efficiency"
-  | "plan_adherence"
-  | "plan_quality";
+  | "contains_match";
 
 export const OVERALL_METRICS: OverallMetricName[] = [
   "exact_match",
@@ -133,12 +129,6 @@ export const OVERALL_METRICS: OverallMetricName[] = [
   "pass_fail",
   "json_exact_match",
   "contains_match",
-  "task_completion",
-  "argument_correctness",
-  "tool_correctness",
-  "step_efficiency",
-  "plan_adherence",
-  "plan_quality",
 ];
 
 export type SpanMetricName =
@@ -147,7 +137,6 @@ export type SpanMetricName =
   | "instruction_adherence"
   | "tool_selection_accuracy"
   | "argument_correctness"
-  | "hallucination_rate"
   | "reasoning_quality"
   | "context_precision"
   | "context_recall"
@@ -163,7 +152,6 @@ export const SPAN_METRICS: SpanMetricName[] = [
   "instruction_adherence",
   "tool_selection_accuracy",
   "argument_correctness",
-  "hallucination_rate",
   "reasoning_quality",
   "context_precision",
   "context_recall",
@@ -176,37 +164,39 @@ export const SPAN_METRICS: SpanMetricName[] = [
 
 export type TraceMetricName =
   | "exact_match"
-  | "execution_accuracy"
-  | "valid_sql_rate"
   | "soft_f1"
   | "recovery_success"
   | "cost_per_trace"
   | "time_to_final_answer_ms"
   | "failure_mode"
-  | "failure_recovery"
   | "tool_efficiency"
   | "agentic_planning_quality"
   | "goal_completion"
   | "trajectory_quality"
   | "answer_correctness"
-  | "final_answer_faithfulness";
+  | "final_answer_faithfulness"
+  | "bird_execution_accuracy"
+  | "bird_valid_efficiency_score"
+  | "bird_soft_f1"
+  | "bird_success_rate";
 
 export const TRACE_METRICS: TraceMetricName[] = [
   "exact_match",
-  "execution_accuracy",
-  "valid_sql_rate",
   "soft_f1",
   "recovery_success",
   "cost_per_trace",
   "time_to_final_answer_ms",
   "failure_mode",
-  "failure_recovery",
   "tool_efficiency",
   "agentic_planning_quality",
   "goal_completion",
   "trajectory_quality",
   "answer_correctness",
   "final_answer_faithfulness",
+  "bird_execution_accuracy",
+  "bird_valid_efficiency_score",
+  "bird_soft_f1",
+  "bird_success_rate",
 ];
 
 export type SessionMetricName =
@@ -214,8 +204,6 @@ export type SessionMetricName =
   | "session_satisfaction_proxy"
   | "cost_per_success"
   | "session_success"
-  | "production_reliability"
-  | "long_session_stability"
   | "consistency"
   | "context_retention"
   | "user_correction_recovery";
@@ -225,8 +213,6 @@ export const SESSION_METRICS: SessionMetricName[] = [
   "session_satisfaction_proxy",
   "cost_per_success",
   "session_success",
-  "production_reliability",
-  "long_session_stability",
   "consistency",
   "context_retention",
   "user_correction_recovery",
@@ -396,6 +382,15 @@ export type MetricResult = {
   readonly labels?: Record<string, string>;
   readonly details?: Record<string, MetricDetailValue>;
 };
+
+export function averageQualityScore(metrics: readonly MetricResult[]): number {
+  const qualityMetrics = metrics.filter((metric) => metric.kind !== "measurement");
+  if (qualityMetrics.length === 0) return 0;
+  return (
+    qualityMetrics.reduce((sum, metric) => sum + metric.score, 0) /
+    qualityMetrics.length
+  );
+}
 
 export type MetricDetailValue =
   | string
@@ -609,38 +604,6 @@ function extractKeywords(text: string): string[] {
   );
 }
 
-function keywordOverlapScore(goldenOutput: string, agentOutput: string): number {
-  const goldenKeywords = extractKeywords(goldenOutput);
-  if (goldenKeywords.length === 0) return normalise(agentOutput).length > 0 ? 1 : 0;
-  const agentKeywords = new Set(extractKeywords(agentOutput));
-  const matched = goldenKeywords.filter((keyword) => agentKeywords.has(keyword)).length;
-  return matched / goldenKeywords.length;
-}
-
-function expectedToolHints(text: string): string[] {
-  const lower = normalise(text);
-  const hints: string[] = [];
-  if (/\b(getschema|schema|columns?)\b/.test(lower)) hints.push("schema");
-  if (/\b(runquery|sql|select|join|where|group by)\b/.test(lower)) hints.push("query");
-  if (/\b(chart|svg|bar|line|pie|visuali[sz]e)\b/.test(lower)) hints.push("chart");
-  return hints;
-}
-
-function parsePlanSteps(text: string): string[] {
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const numbered = lines.filter((line) => /^(\d+[\).]|[-*])\s+/.test(line));
-  if (numbered.length > 0) {
-    return numbered.map((line) => line.replace(/^(\d+[\).]|[-*])\s+/, "").trim());
-  }
-  return text
-    .split(/\b(?:then|next|after that|finally|first|second|third)\b/gi)
-    .map((chunk) => chunk.trim())
-    .filter((chunk) => chunk.length > 0);
-}
-
 // ─── SQL metric computation ───────────────────────────────────────────────────
 
 function normaliseSql(sql: string): string {
@@ -655,28 +618,6 @@ function normaliseSql(sql: string): string {
     .replace(/\s*,\s*/g, ", ")
     .replace(/\s*=\s*/g, " = ")
     .trim();
-}
-
-function extractSelectColumns(sql: string): string[] {
-  const match = /select\s+(.*?)\s+from/i.exec(sql);
-  if (!match) return [];
-  return match[1]!.split(",").map((c) =>
-    c
-      .trim()
-      .toLowerCase()
-      .replace(/.*\s+as\s+/i, "")
-      .trim(),
-  );
-}
-
-function isSqlSyntaxValid(sql: string): boolean {
-  const s = sql.trim().toLowerCase();
-  const startsWithKeyword =
-    /^(select|insert|update|delete|with|create|drop|alter)\b/.test(s);
-  if (!startsWithKeyword) return false;
-  const opens = (s.match(/\(/g) ?? []).length;
-  const closes = (s.match(/\)/g) ?? []).length;
-  return opens === closes;
 }
 
 export function computeSqlMetrics(
@@ -696,23 +637,23 @@ export function computeSqlMetrics(
         return { metric, category: "sql", score, passed: score === 1 };
       }
       case "sql_syntax_valid": {
-        const passed = isSqlSyntaxValid(agentSql);
-        return { metric, category: "sql", score: passed ? 1 : 0, passed };
-      }
-      case "sql_columns_match": {
-        const goldenCols = extractSelectColumns(goldenSql).sort();
-        const agentCols = extractSelectColumns(agentSql).sort();
-        const matched = goldenCols.filter((c, i) => c === agentCols[i]).length;
-        const total = Math.max(goldenCols.length, 1);
-        const score = matched / total;
+        const validation = validateSqlSyntax(agentSql);
         return {
           metric,
           category: "sql",
-          score,
-          passed: score >= PASS_THRESHOLD,
-          detail: `golden: [${goldenCols.join(", ")}] | agent: [${agentCols.join(", ")}]`,
+          score: validation.valid ? 1 : 0,
+          passed: validation.valid,
+          detail: validation.valid
+            ? `parsed as ${validation.dialect}`
+            : "error" in validation
+              ? validation.error
+              : "SQL parsing failed",
         };
       }
+      default:
+        throw new Error(
+          `SQL metric "${metric}" requires the resolved metric executor`,
+        );
     }
   });
 }
@@ -1148,148 +1089,6 @@ export function computeOverallMetrics(
         const passed = actual.includes(golden);
         return { metric, category: "overall", score: passed ? 1 : 0, passed };
       }
-      case "task_completion": {
-        const overlap = keywordOverlapScore(goldenOutput, agentOutput);
-        const hasFailureLanguage =
-          /\b(error|failed|cannot|can't|unable|no datasource|not available)\b/i.test(
-            agentOutput,
-          );
-        const score = clamp01(hasFailureLanguage ? overlap * 0.5 : overlap);
-        return {
-          metric,
-          category: "overall",
-          score,
-          passed: score >= 0.7,
-          detail: `keyword overlap ${(overlap * 100).toFixed(1)}%${hasFailureLanguage ? " | failure language detected" : ""}`,
-        };
-      }
-      case "argument_correctness": {
-        try {
-          const goldenJson = JSON.parse(goldenOutput) as Record<string, unknown>;
-          const agentJson = JSON.parse(agentOutput) as Record<string, unknown>;
-          const keys = Array.from(
-            new Set([...Object.keys(goldenJson), ...Object.keys(agentJson)]),
-          );
-          if (keys.length === 0) {
-            return { metric, category: "overall", score: 1, passed: true };
-          }
-          const matched = keys.filter((k) => deepEqual(goldenJson[k], agentJson[k]))
-            .length;
-          const score = matched / keys.length;
-          return {
-            metric,
-            category: "overall",
-            score,
-            passed: score >= PASS_THRESHOLD,
-            detail: `${matched}/${keys.length} argument fields matched`,
-          };
-        } catch {
-          const score = keywordOverlapScore(goldenOutput, agentOutput);
-          return {
-            metric,
-            category: "overall",
-            score,
-            passed: score >= 0.7,
-            detail: "fallback keyword argument match",
-          };
-        }
-      }
-      case "tool_correctness": {
-        const hints = expectedToolHints(goldenOutput);
-        if (hints.length === 0) {
-          return { metric, category: "overall", score: 1, passed: true };
-        }
-        const lowerOut = normalise(agentOutput);
-        const matched = hints.filter((hint) =>
-          hint === "schema"
-            ? /\b(schema|getschema|columns?)\b/.test(lowerOut)
-            : hint === "query"
-              ? /\b(sql|query|runquery|select|where|join)\b/.test(lowerOut)
-              : /\b(chart|svg|bar|line|pie|visuali[sz]e)\b/.test(lowerOut),
-        ).length;
-        const score = matched / hints.length;
-        return {
-          metric,
-          category: "overall",
-          score,
-          passed: score >= PASS_THRESHOLD,
-          detail: `matched ${matched}/${hints.length} expected tool intents`,
-        };
-      }
-      case "step_efficiency": {
-        const steps = parsePlanSteps(agentOutput);
-        const sentenceCount = agentOutput
-          .split(/[.!?]/)
-          .map((s) => s.trim())
-          .filter(Boolean).length;
-        // Penalize overlong responses when no additional value is provided.
-        const verbosityPenalty = Math.max(0, sentenceCount - 8) * 0.06;
-        const stepPenalty = Math.max(0, steps.length - 6) * 0.08;
-        const score = clamp01(1 - verbosityPenalty - stepPenalty);
-        return {
-          metric,
-          category: "overall",
-          score,
-          passed: score >= 0.7,
-          detail: `sentences=${sentenceCount}, steps=${steps.length}`,
-        };
-      }
-      case "plan_adherence": {
-        const expectedSteps = parsePlanSteps(goldenOutput);
-        if (expectedSteps.length === 0) {
-          const score = keywordOverlapScore(goldenOutput, agentOutput);
-          return {
-            metric,
-            category: "overall",
-            score,
-            passed: score >= 0.7,
-            detail: "fallback keyword adherence",
-          };
-        }
-        const lowerOut = normalise(agentOutput);
-        let matchedInOrder = 0;
-        let cursor = 0;
-        for (const step of expectedSteps) {
-          const stepKeywords = extractKeywords(step).slice(0, 3);
-          if (stepKeywords.length === 0) continue;
-          const index = stepKeywords
-            .map((k) => lowerOut.indexOf(k, cursor))
-            .filter((i) => i >= 0)
-            .sort((a, b) => a - b)[0];
-          if (index !== undefined && index >= 0) {
-            matchedInOrder++;
-            cursor = index + 1;
-          }
-        }
-        const score = expectedSteps.length > 0 ? matchedInOrder / expectedSteps.length : 0;
-        return {
-          metric,
-          category: "overall",
-          score,
-          passed: score >= PASS_THRESHOLD,
-          detail: `matched ${matchedInOrder}/${expectedSteps.length} expected steps in order`,
-        };
-      }
-      case "plan_quality": {
-        const planSteps = parsePlanSteps(agentOutput);
-        const hasActionVerbs =
-          /\b(analyze|inspect|query|filter|aggregate|visualize|validate|summarize)\b/i.test(
-            agentOutput,
-          );
-        const hasOrderingMarkers =
-          /\b(first|next|then|finally|step\s+\d+)\b/i.test(agentOutput);
-        const structureScore = Math.min(1, planSteps.length / 4);
-        const score = clamp01(
-          structureScore * 0.6 + (hasActionVerbs ? 0.25 : 0) + (hasOrderingMarkers ? 0.15 : 0),
-        );
-        return {
-          metric,
-          category: "overall",
-          score,
-          passed: score >= 0.7,
-          detail: `plan steps=${planSteps.length}, action_verbs=${hasActionVerbs ? "yes" : "no"}, ordering=${hasOrderingMarkers ? "yes" : "no"}`,
-        };
-      }
     }
   });
 }
@@ -1390,19 +1189,6 @@ function expectedToolSpans(
   return spans.filter((span) => Boolean(span.expectedToolName));
 }
 
-function jsonFingerprint(value: unknown): string {
-  if (value === undefined) return "";
-  try {
-    return JSON.stringify(value, Object.keys(value as object).sort());
-  } catch {
-    return String(value);
-  }
-}
-
-function hasValidSqlText(text: string): boolean {
-  return isSqlSyntaxValid(text);
-}
-
 export function computeSpanMetrics(params: {
   spans: ReadonlyArray<EvalSpanEvidence>;
   metrics: ReadonlyArray<SpanMetricName>;
@@ -1450,24 +1236,26 @@ export function computeSpanMetrics(params: {
         const values = spans
           .map((span) => optionalNumber(span.latencyMs))
           .filter((value): value is number => value !== null);
+        if (values.length === 0) return noEvidenceMetric(metric, "span");
         return measurementMetric(
           metric,
           "span",
           Math.round(avgMetric(values)),
           "ms",
-          values.length ? `average across ${values.length} span(s)` : "no latency values supplied",
+          `average across ${values.length} span(s)`,
         );
       }
       case "runtime_ms": {
         const values = spans
           .map((span) => optionalNumber(span.runtimeMs))
           .filter((value): value is number => value !== null);
+        if (values.length === 0) return noEvidenceMetric(metric, "span");
         return measurementMetric(
           metric,
           "span",
           Math.round(avgMetric(values)),
           "ms",
-          values.length ? `average across ${values.length} span(s)` : "no runtime values supplied",
+          `average across ${values.length} span(s)`,
         );
       }
       case "retry_count": {
@@ -1490,7 +1278,7 @@ export function computeSpanMetrics(params: {
           metric,
           category: "span",
           level: "span",
-          component: "llm",
+          component: "code",
           kind: "score",
           score,
           passed: score >= PASS_THRESHOLD,
@@ -1506,15 +1294,14 @@ export function computeSpanMetrics(params: {
         }
         const matched = expected.filter(
           (span) =>
-            jsonFingerprint(span.toolArguments) ===
-            jsonFingerprint(span.expectedToolArguments),
+            deepEqual(span.toolArguments, span.expectedToolArguments),
         ).length;
         const score = matched / expected.length;
         return {
           metric,
           category: "span",
           level: "span",
-          component: "llm",
+          component: "code",
           kind: "score",
           score,
           passed: score >= PASS_THRESHOLD,
@@ -1524,7 +1311,6 @@ export function computeSpanMetrics(params: {
       case "faithfulness":
       case "relevance":
       case "instruction_adherence":
-      case "hallucination_rate":
       case "reasoning_quality":
       case "context_precision":
       case "context_recall":
@@ -1570,33 +1356,18 @@ export function computeTraceMetrics(params: {
           passed: score >= PASS_THRESHOLD,
         };
       }
-      case "valid_sql_rate": {
-        const candidates = [finalOutput, ...spans.map((span) => span.output ?? "")]
-          .map((text) => text.trim())
-          .filter(Boolean);
-        if (candidates.length === 0) return noEvidenceMetric(metric, "trace");
-        const valid = candidates.filter(hasValidSqlText).length;
-        const score = valid / candidates.length;
-        return {
-          metric,
-          category: "trace",
-          level: "trace",
-          component: "system",
-          kind: "score",
-          score,
-          passed: score >= PASS_THRESHOLD,
-          detail: `${valid}/${candidates.length} SQL candidate(s) valid`,
-        };
-      }
       case "time_to_final_answer_ms": {
-        const value = optionalNumber(trace?.totalLatencyMs) ?? 0;
+        const value = optionalNumber(trace?.totalLatencyMs);
+        if (value === null) return noEvidenceMetric(metric, "trace");
         return measurementMetric(metric, "trace", Math.round(value), "ms");
       }
       case "cost_per_trace": {
-        const value = optionalNumber(trace?.costUsd) ?? 0;
+        const value = optionalNumber(trace?.costUsd);
+        if (value === null) return noEvidenceMetric(metric, "trace");
         return measurementMetric(metric, "trace", value, "usd");
       }
       case "failure_mode": {
+        if (!trace) return noEvidenceMetric(metric, "trace");
         const value = trace?.failureMode?.trim() || "none";
         const passed = value === "none";
         return {
@@ -1611,11 +1382,15 @@ export function computeTraceMetrics(params: {
           unit: "label",
         };
       }
-      case "recovery_success":
-      case "failure_recovery": {
-        const hadFailure = Boolean(trace?.failureMode && trace.failureMode !== "none") ||
-          spans.some((span) => Boolean(span.error));
-        const recovered = hadFailure ? finalOutput.trim().length > 0 : true;
+      case "recovery_success": {
+        const lastFailureIndex = spans.findLastIndex((span) => Boolean(span.error));
+        const hadFailure =
+          lastFailureIndex >= 0 ||
+          Boolean(trace?.failureMode && trace.failureMode !== "none");
+        if (!hadFailure) return noEvidenceMetric(metric, "trace");
+        const recovered =
+          spans.slice(lastFailureIndex + 1).some((span) => !span.error) &&
+          finalOutput.trim().length > 0;
         return {
           metric,
           category: "trace",
@@ -1625,7 +1400,7 @@ export function computeTraceMetrics(params: {
           score: recovered ? 1 : 0,
           passed: recovered,
           detail: hadFailure
-            ? "failure evidence present; final output used as recovery signal"
+            ? "recovery requires a successful span after the last failure and a final output"
             : "no failure evidence present",
         };
       }
@@ -1649,22 +1424,11 @@ export function computeTraceMetrics(params: {
           detail: `${toolSpans.length} tool span(s), ${failedTools} failure(s), ${retries} retry/retries`,
         };
       }
-      case "execution_accuracy": {
-        const exact = normalise(expectedOutput) === normalise(finalOutput);
-        const f1 = tokenF1(expectedOutput, finalOutput);
-        const score = exact ? 1 : f1;
-        return {
-          metric,
-          category: "trace",
-          level: "trace",
-          component: "system",
-          kind: "score",
-          score,
-          passed: score >= PASS_THRESHOLD,
-          detail: exact ? "exact output match" : "token F1 fallback",
-        };
-      }
       case "agentic_planning_quality":
+      case "goal_completion":
+      case "trajectory_quality":
+      case "answer_correctness":
+      case "final_answer_faithfulness":
         return unsupportedJudgeMetric(metric, "trace", "llm");
     }
   });
@@ -1682,8 +1446,18 @@ export function computeSessionMetrics(params: {
 
     switch (metric) {
       case "session_success": {
-        const passed = session.completed !== false &&
-          traces.every((trace) => !trace.failureMode || trace.failureMode === "none");
+        if (session.completed === undefined && traces.length === 0) {
+          return noEvidenceMetric(metric, "session");
+        }
+        const passed =
+          session.completed !== false &&
+          (traces.length > 0
+            ? traces.every(
+                (trace) =>
+                  (trace.finalOutput ?? "").trim().length > 0 &&
+                  (!trace.failureMode || trace.failureMode === "none"),
+              )
+            : session.completed === true);
         return {
           metric,
           category: "session",
@@ -1695,8 +1469,15 @@ export function computeSessionMetrics(params: {
         };
       }
       case "task_completion_rate": {
+        if (traces.length === 0 && session.completed === undefined) {
+          return noEvidenceMetric(metric, "session");
+        }
         const completed = traces.length > 0
-          ? traces.filter((trace) => (trace.finalOutput ?? "").trim().length > 0).length / traces.length
+          ? traces.filter(
+              (trace) =>
+                (trace.finalOutput ?? "").trim().length > 0 &&
+                (!trace.failureMode || trace.failureMode === "none"),
+            ).length / traces.length
           : session.completed
             ? 1
             : 0;
@@ -1713,59 +1494,29 @@ export function computeSessionMetrics(params: {
         };
       }
       case "cost_per_success": {
-        const value = optionalNumber(session.totalCostUsd) ??
-          traces.reduce((sum, trace) => sum + (optionalNumber(trace.costUsd) ?? 0), 0);
+        const hasCostEvidence =
+          optionalNumber(session.totalCostUsd) !== null ||
+          traces.some((trace) => optionalNumber(trace.costUsd) !== null);
+        if (!hasCostEvidence) return noEvidenceMetric(metric, "session");
+        const totalCost =
+          optionalNumber(session.totalCostUsd) ??
+          traces.reduce(
+            (sum, trace) => sum + (optionalNumber(trace.costUsd) ?? 0),
+            0,
+          );
+        const successes = traces.filter(
+          (trace) =>
+            (trace.finalOutput ?? "").trim().length > 0 &&
+            (!trace.failureMode || trace.failureMode === "none"),
+        ).length;
+        if (successes === 0) return noEvidenceMetric(metric, "session");
+        const value = totalCost / successes;
         return measurementMetric(metric, "session", value, "usd");
       }
-      case "production_reliability": {
-        const total = Math.max(traces.length, 1);
-        const reliable = traces.filter(
-          (trace) => !trace.failureMode || trace.failureMode === "none",
-        ).length;
-        const score = reliable / total;
-        return {
-          metric,
-          category: "session",
-          level: "session",
-          component: "system",
-          kind: "score",
-          score,
-          passed: score >= PASS_THRESHOLD,
-          detail: `${reliable}/${total} trace(s) without failure mode`,
-        };
-      }
-      case "long_session_stability": {
-        const turnCount = Math.max(0, optionalNumber(session.turnCount) ?? traces.length);
-        const failures = traces.filter(
-          (trace) => trace.failureMode && trace.failureMode !== "none",
-        ).length;
-        const score = turnCount === 0 ? 0 : clamp01(1 - failures / Math.max(turnCount, 1));
-        return {
-          metric,
-          category: "session",
-          level: "session",
-          component: "system",
-          kind: "score",
-          score,
-          passed: score >= PASS_THRESHOLD,
-          detail: `turns=${turnCount}, failures=${failures}`,
-        };
-      }
       case "user_correction_recovery": {
-        const corrections = Math.max(0, optionalNumber(session.userCorrections) ?? 0);
-        const passed = corrections === 0 || session.completed !== false;
-        return {
-          metric,
-          category: "session",
-          level: "session",
-          component: "llm",
-          kind: "score",
-          score: passed ? 1 : 0,
-          passed,
-          value: corrections,
-          unit: "count",
-          detail: `${corrections} user correction(s) observed`,
-        };
+        const corrections = optionalNumber(session.userCorrections) ?? 0;
+        if (corrections <= 0) return noEvidenceMetric(metric, "session");
+        return unsupportedJudgeMetric(metric, "session", "llm");
       }
       case "session_satisfaction_proxy":
       case "consistency":

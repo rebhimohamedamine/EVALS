@@ -176,7 +176,7 @@ describe("executeResolvedMetrics — query_decomposition_score", () => {
     expect(judgeClient.calls[0]?.prompt.user).toContain("Count the rows");
   });
 
-  it("scores 0 with a clear detail message when the judge call throws", async () => {
+  it("omits the metric when the judge call throws", async () => {
     const failingClient: LLMJudgeClient = {
       judge: async () => {
         throw new Error("provider unavailable");
@@ -187,12 +187,12 @@ describe("executeResolvedMetrics — query_decomposition_score", () => {
       judgeClient: failingClient,
     });
 
-    const metric = results.find((r) => r.metric === "query_decomposition_score");
-    expect(metric?.score).toBe(0);
-    expect(metric?.detail).toContain("provider unavailable");
+    expect(
+      results.find((result) => result.metric === "query_decomposition_score"),
+    ).toBeUndefined();
   });
 
-  it("scores 0 when the judge response omits the metric", async () => {
+  it("omits the metric when the judge response omits it", async () => {
     const emptyClient = new FakeJudgeClient(() => ({
       model: "fake-judge-model",
       overallConfidence: 0.5,
@@ -203,8 +203,8 @@ describe("executeResolvedMetrics — query_decomposition_score", () => {
       judgeClient: emptyClient,
     });
 
-    const metric = results.find((r) => r.metric === "query_decomposition_score");
-    expect(metric?.score).toBe(0);
-    expect(metric?.detail).toBe("LLM judge did not return this metric");
+    expect(
+      results.find((result) => result.metric === "query_decomposition_score"),
+    ).toBeUndefined();
   });
 });

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { extractSqlStructure, extractSqlStructureAuto } from "../sql-structure";
+import {
+  extractSqlStructure,
+  extractSqlStructureAuto,
+  isReadOnlySqlSyntax,
+  validateSqlSyntax,
+} from "../sql-structure";
 
 describe("extractSqlStructure", () => {
   it("resolves aliases to base tables regardless of alias letters or join order", () => {
@@ -117,6 +122,32 @@ describe("extractSqlStructure", () => {
     expect(structure.tables).toEqual(new Set(["widgets"]));
     expect(structure.columns).toEqual(new Set(["widgets.id", "widgets.name", "widgets.status"]));
     expect(structure.predicates).toEqual(new Set(["widgets.status=active"]));
+  });
+});
+
+describe("validateSqlSyntax", () => {
+  it("rejects balanced but malformed SQL", () => {
+    const result = validateSqlSyntax("SELECT FROM widgets WHERE");
+
+    expect(result.valid).toBe(false);
+  });
+
+  it("accepts valid SQL using the first compatible dialect", () => {
+    const result = validateSqlSyntax(
+      "SELECT id, COUNT(*) OVER (PARTITION BY status) FROM widgets",
+    );
+
+    expect(result.valid).toBe(true);
+    if (result.valid) {
+      expect(["sqlite", "postgresql", "mysql"]).toContain(result.dialect);
+    }
+  });
+
+  it("rejects a mutating statement hidden after a select", () => {
+    expect(
+      isReadOnlySqlSyntax("WITH active AS (SELECT id FROM widgets) SELECT * FROM active"),
+    ).toBe(true);
+    expect(isReadOnlySqlSyntax("SELECT 1; DELETE FROM widgets")).toBe(false);
   });
 });
 

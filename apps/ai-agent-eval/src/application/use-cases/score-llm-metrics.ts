@@ -1,4 +1,5 @@
-import type { LLMJudgeClient } from "./judge-interaction.use-case";
+import type { LLMJudgeClient } from "../../domain/ports/llm-judge.port";
+import type { AdaptiveMetricPromptPort } from "../../domain/ports/adaptive-metric-prompt.port";
 import {
   PASS_THRESHOLD,
   type EvalSessionEvidence,
@@ -13,7 +14,6 @@ import type { EvaluationMethod } from "../../domain/adaptive-metric";
 import { getRubric } from "../../rubrics";
 import { buildJudgePrompt } from "../../rubrics/llm-judge-prompt-builder";
 import { buildGEvalPrompt } from "../../rubrics/g-eval-prompt-builder";
-import type { AdaptiveMetricStore } from "../../infrastructure/persistence/adaptive-metric.store";
 
 const G_EVAL_TOP_LOGPROBS = 20;
 
@@ -41,7 +41,7 @@ type ScoreLlmMetricsParams = {
   session?: EvalSessionEvidence;
   transcript?: TranscriptMessage[];
   projectId?: string;
-  adaptiveMetricStore?: AdaptiveMetricStore;
+  adaptiveMetricStore?: AdaptiveMetricPromptPort;
   promptOverrides?: {
     systemPrompt?: string;
     criteriaByMetric?: Record<string, string>;
@@ -58,7 +58,6 @@ const LLM_JUDGED_METRICS: Record<JudgeCategory, ReadonlySet<string>> = {
     "faithfulness",
     "relevance",
     "instruction_adherence",
-    "hallucination_rate",
     "reasoning_quality",
     "context_precision",
     "context_recall",
@@ -74,6 +73,7 @@ const LLM_JUDGED_METRICS: Record<JudgeCategory, ReadonlySet<string>> = {
     "session_satisfaction_proxy",
     "consistency",
     "context_retention",
+    "user_correction_recovery",
   ]),
 };
 
@@ -101,6 +101,14 @@ function metricNeedsJudge(metric: MetricResult): metric is MetricResult & {
   return (
     metric.detail === JUDGE_REQUIRED_DETAIL &&
     LLM_JUDGED_METRICS[metric.category].has(metric.metric)
+  );
+}
+
+function hasUnresolvedJudgeState(metric: MetricResult): boolean {
+  return (
+    metricNeedsJudge(metric) ||
+    metric.detail?.startsWith("LLM judge failed:") === true ||
+    metric.detail === "LLM judge did not return this metric"
   );
 }
 
@@ -222,6 +230,9 @@ function buildPayload(params: {
       (session?.userCorrections ?? 0) > 0
         ? [`${session?.userCorrections} user correction(s)`]
         : [],
+    goal: session?.metadata?.["conversationGoal"],
+    trajectory_summary: session?.metadata?.["trajectory"],
+    state_transitions: session?.metadata?.["stateTransitions"],
     traces: session?.traces ?? [],
   };
 }
@@ -283,7 +294,8 @@ export async function scoreLlmJudgedMetrics(
   params: ScoreLlmMetricsParams,
 ): Promise<MetricResult[]> {
   const { metrics, judgeClient } = params;
-  if (!judgeClient || !metrics.some(metricNeedsJudge)) return metrics;
+  if (!metrics.some(metricNeedsJudge)) return metrics;
+  if (!judgeClient) return metrics.filter((metric) => !metricNeedsJudge(metric));
 
   let nextMetrics = [...metrics];
 
@@ -466,5 +478,5 @@ export async function scoreLlmJudgedMetrics(
     }
   }
 
-  return nextMetrics;
+  return nextMetrics.filter((metric) => !hasUnresolvedJudgeState(metric));
 }

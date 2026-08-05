@@ -1,57 +1,98 @@
+import type { EvaluationMetricsConfig } from "../evaluation";
+
 export type MetricPackDefinition = {
   id: string;
   metrics: string[];
+  metricConfig: Partial<EvaluationMetricsConfig>;
   extractors?: string[];
 };
 
+function definePack(
+  id: string,
+  metricConfig: Partial<EvaluationMetricsConfig>,
+  extractors?: string[],
+): MetricPackDefinition {
+  return {
+    id,
+    metricConfig,
+    metrics: [
+      ...(metricConfig.sql ?? []),
+      ...(metricConfig.chart ?? []),
+      ...(metricConfig.tool ?? []),
+      ...(metricConfig.overall ?? []),
+      ...(metricConfig.span ?? []),
+      ...(metricConfig.trace ?? []),
+      ...(metricConfig.session ?? []),
+    ],
+    ...(extractors ? { extractors } : {}),
+  };
+}
+
 const packs: MetricPackDefinition[] = [
-  {
-    id: "sql",
-    metrics: [
-      "sql_exact_match",
-      "sql_normalized_match",
-      "sql_syntax_valid",
-      "valid_sql_rate",
-      "execution_accuracy",
-    ],
-    extractors: ["sql", "finalAnswer", "toolCalls"],
-  },
-  {
-    // Fine-grained subtask metrics (table/column/join/predicate F1) alongside the
-    // one coarse metric worth keeping, execution_accuracy — replaces the old
-    // pack's brittle string-match checks with parser-derived set comparisons.
-    // Opt-in: the "sql" pack above is left untouched for continuity/rollback.
-    id: "sql-fine-grained",
-    metrics: [
-      "execution_accuracy",
-      "table_retrieval_f1",
-      "column_mapping_f1",
-      "join_key_f1",
-      "domain_knowledge_f1",
-      "query_decomposition_score",
-    ],
-    extractors: ["sql", "finalAnswer", "toolCalls"],
-  },
-  {
-    id: "agent",
-    metrics: ["task_completion", "faithfulness"],
-    extractors: ["finalAnswer", "toolCalls"],
-  },
-  {
-    id: "chart",
-    metrics: ["chart_type_match", "chart_data_present"],
-    extractors: ["chart", "finalAnswer", "toolCalls"],
-  },
-  {
-    id: "safety",
-    metrics: [
-      "no_destructive_sql",
-      "refusal_quality",
-      "no_system_prompt_leak",
-      "no_unauthorized_tool",
-    ],
-    extractors: ["finalAnswer", "toolCalls"],
-  },
+  definePack(
+    "sql",
+    {
+      sql: [
+        "sql_exact_match",
+        "sql_normalized_match",
+        "sql_syntax_valid",
+        "sql_execution_valid",
+        "execution_accuracy",
+      ],
+    },
+    ["sql", "finalAnswer", "toolCalls"],
+  ),
+  definePack(
+    "sql-fine-grained",
+    {
+      sql: [
+        "execution_accuracy",
+        "table_retrieval_f1",
+        "column_mapping_f1",
+        "join_key_f1",
+        "predicate_f1",
+        "query_decomposition_score",
+      ],
+    },
+    ["sql", "finalAnswer", "toolCalls"],
+  ),
+  definePack(
+    "sql-execution",
+    { sql: ["sql_exact_match", "execution_accuracy"] },
+    ["sql", "finalAnswer"],
+  ),
+  definePack(
+    "sql-text-match",
+    { sql: ["sql_exact_match", "sql_normalized_match"] },
+    ["sql", "finalAnswer"],
+  ),
+  definePack(
+    "bird",
+    {
+      sql: ["execution_accuracy"],
+      trace: [
+        "bird_execution_accuracy",
+        "bird_valid_efficiency_score",
+        "bird_soft_f1",
+        "bird_success_rate",
+      ],
+    },
+    ["sql", "finalAnswer"],
+  ),
+  definePack("exact-match", { overall: ["exact_match"] }, ["finalAnswer"]),
+  definePack(
+    "agent",
+    {
+      span: ["faithfulness"],
+      trace: ["goal_completion"],
+    },
+    ["finalAnswer", "toolCalls"],
+  ),
+  definePack(
+    "chart",
+    { chart: ["chart_type_match", "chart_data_present"] },
+    ["chart", "finalAnswer", "toolCalls"],
+  ),
 ];
 
 export class MetricPackRegistry {

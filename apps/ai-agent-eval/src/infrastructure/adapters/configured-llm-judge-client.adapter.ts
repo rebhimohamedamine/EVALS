@@ -2,7 +2,7 @@ import { createSign } from "node:crypto";
 import type {
   LLMJudgeClient,
   JudgeResponse,
-} from "../../application/use-cases/judge-interaction.use-case";
+} from "../../domain/ports/llm-judge.port";
 import type {
   LLMJudgeCredentials,
   LLMJudgeIntegrationConfig,

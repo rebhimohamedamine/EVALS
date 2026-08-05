@@ -2,7 +2,7 @@ import { getLogger } from "../../lib/logger";
 import type {
   JudgeResponse,
   LLMJudgeClient,
-} from "../../application/use-cases/judge-interaction.use-case";
+} from "../../domain/ports/llm-judge.port";
 import type { MetricDetailValue } from "../../domain/evaluation";
 import {
   calculateWeightedSummedScore,

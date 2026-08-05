@@ -13,6 +13,7 @@ import {
   LLM_JUDGE_SYSTEM_PROMPT,
   type LlmJudgeMetricLevel,
 } from "../../rubrics/llm-judge-seeds";
+import type { AdaptiveMetricPromptPort } from "../../domain/ports/adaptive-metric-prompt.port";
 import { readCollection, updateCollection } from "./json-file-store";
 import { toJsonValue, sqlNull } from "./postgres-helpers";
 import type postgres from "postgres";
@@ -90,7 +91,7 @@ function seedVersionInput(metricName: string, createdBy: string): CreateAdaptive
   };
 }
 
-export class AdaptiveMetricStore {
+export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
   private initialized = false;
 
   constructor(private readonly sql?: postgres.Sql) {}

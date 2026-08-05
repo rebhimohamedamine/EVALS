@@ -1,7 +1,4 @@
-import {
-  computeAllMetrics,
-  newEvaluationResultId,
-} from "../../domain/evaluation";
+import { newEvaluationResultId } from "../../domain/evaluation";
 import type {
   EvaluationRunId,
   EvaluationResult,
@@ -18,6 +15,7 @@ import { getLogger } from "../../lib/logger";
 import { publishDashboardEvent } from "../../infrastructure/events/dashboard-event-bus";
 import { getClickHouseClient } from "../../infrastructure/clickhouse/client";
 import { writeEvalResultsToClickHouse } from "../../infrastructure/clickhouse/clickhouse-eval-results.writer";
+import { CaseMetricScorer } from "../case-metric-scorer";
 
 function contextToString(context: string | Record<string, unknown> | null): string | null {
   if (context === null) return null;
@@ -41,6 +39,7 @@ export class ExecuteEvaluationRunUseCase {
     private readonly datasetRepo: DatasetRepository,
     private readonly evalRepo: EvaluationRepository,
     private readonly agentExecutor: AgentExecutorPort,
+    private readonly metricScorer = new CaseMetricScorer(),
   ) {}
 
   async execute(
@@ -121,10 +120,11 @@ export class ExecuteEvaluationRunUseCase {
                   run.agentUrl,
                 )
               ).output;
-        const metrics = computeAllMetrics({
+        const scored = await this.metricScorer.score({
+          example,
           goldenOutput: example.goldenOutput,
           agentOutput: responseOutput,
-          config: run.metrics,
+          metrics: run.metrics,
         });
 
         const result: EvaluationResult = {
@@ -132,7 +132,10 @@ export class ExecuteEvaluationRunUseCase {
           runId,
           exampleId: example.id,
           agentOutput: responseOutput,
-          metrics,
+          metrics: scored.metrics,
+          metadata: {
+            artifacts: scored.artifacts,
+          },
           createdAt: new Date(),
         };
         await this.evalRepo.saveResult(result);

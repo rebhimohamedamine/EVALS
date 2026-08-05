@@ -57,30 +57,6 @@ Score guidelines for "instruction_adherence":
 - 0.25: Few instructions followed
 - 0.0: No instructions followed`;
 
-export const TOOL_SELECTION_CRITERIA = `
-Score guidelines for "tool_selection_accuracy":
-- 1.0: Correct tool selected for the task
-- 0.75: Acceptable alternative tool selected
-- 0.5: Wrong tool but still produced output
-- 0.25: Wrong tool, poor output
-- 0.0: No tool called or completely wrong tool`;
-
-export const ARGUMENT_CORRECTNESS_CRITERIA = `
-Score guidelines for "argument_correctness":
-- 1.0: All arguments correct and complete
-- 0.75: Minor argument errors
-- 0.5: Some incorrect arguments
-- 0.25: Mostly incorrect arguments
-- 0.0: All arguments incorrect`;
-
-export const HALLUCINATION_CRITERIA = `
-Score guidelines for "hallucination_rate":
-- 1.0: No hallucinations, all facts verifiable
-- 0.75: Minor unverified claims
-- 0.5: Some unverified claims
-- 0.25: Many unverified claims
-- 0.0: Significant hallucinations or fabrications`;
-
 export const REASONING_QUALITY_CRITERIA = `
 Score guidelines for "reasoning_quality":
 - 1.0: Sound reasoning, clear logic chain
@@ -181,9 +157,6 @@ export const DEFAULT_CRITERIA_BY_METRIC: Record<string, string> = {
   faithfulness: FAITHFULNESS_CRITERIA,
   relevance: RELEVANCE_CRITERIA,
   instruction_adherence: INSTRUCTION_ADHERENCE_CRITERIA,
-  tool_selection_accuracy: TOOL_SELECTION_CRITERIA,
-  argument_correctness: ARGUMENT_CORRECTNESS_CRITERIA,
-  hallucination_rate: HALLUCINATION_CRITERIA,
   reasoning_quality: REASONING_QUALITY_CRITERIA,
   context_precision: CONTEXT_PRECISION_CRITERIA,
   context_recall: CONTEXT_RECALL_CRITERIA,
@@ -204,9 +177,6 @@ export const METRIC_LEVEL_BY_NAME: Record<string, LlmJudgeMetricLevel> = {
   faithfulness: "span",
   relevance: "span",
   instruction_adherence: "span",
-  tool_selection_accuracy: "span",
-  argument_correctness: "span",
-  hallucination_rate: "span",
   reasoning_quality: "span",
   context_precision: "span",
   context_recall: "span",

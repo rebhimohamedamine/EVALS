@@ -7,7 +7,22 @@ export type BenchmarkDefinition = {
 const benchmarks: BenchmarkDefinition[] = [
   {
     id: "bird",
-    metricPacks: ["sql"],
+    metricPacks: ["bird"],
+    extractors: ["sql", "finalAnswer"],
+  },
+  {
+    id: "wikisql",
+    metricPacks: ["sql-execution"],
+    extractors: ["sql", "finalAnswer"],
+  },
+  {
+    id: "spider",
+    metricPacks: ["sql-execution"],
+    extractors: ["sql", "finalAnswer"],
+  },
+  {
+    id: "spider2-lite",
+    metricPacks: ["sql-text-match"],
     extractors: ["sql", "finalAnswer"],
   },
   {
@@ -17,7 +32,7 @@ const benchmarks: BenchmarkDefinition[] = [
   },
   {
     id: "beaver",
-    metricPacks: ["sql"],
+    metricPacks: ["sql-execution"],
     extractors: ["sql", "finalAnswer"],
   },
 ];

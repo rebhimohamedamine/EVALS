@@ -26,8 +26,8 @@ const metricDefinitions: MetricDefinition[] = [
     requires: ["sql"],
   },
   {
-    id: "valid_sql_rate",
-    name: "valid_sql_rate",
+    id: "sql_execution_valid",
+    name: "sql_execution_valid",
     domain: "sql",
     type: "code",
     scope: "case",
@@ -66,8 +66,8 @@ const metricDefinitions: MetricDefinition[] = [
     requires: ["sql"],
   },
   {
-    id: "domain_knowledge_f1",
-    name: "domain_knowledge_f1",
+    id: "predicate_f1",
+    name: "predicate_f1",
     domain: "sql",
     type: "code",
     scope: "case",
@@ -80,53 +80,6 @@ const metricDefinitions: MetricDefinition[] = [
     type: "llm_judge",
     scope: "case",
     requires: ["sql"],
-  },
-  {
-    id: "task_completion",
-    name: "task_completion",
-    domain: "agent",
-    type: "hybrid",
-    scope: "case",
-    requires: ["finalAnswer"],
-  },
-  // "faithfulness" is intentionally NOT registered here: it's a SpanMetricName
-  // (domain/evaluation.ts) with a real LLM-judge rubric already wired
-  // (rubrics/llm-judge-seeds.ts: FAITHFULNESS_CRITERIA, level "span"). A
-  // registry entry would make executeResolvedMetrics() resolve it via
-  // executeRegistryMetric()'s text-similarity heuristic *before* it ever
-  // reaches computeSpanMetrics() -> scoreLlmJudgedMetrics(), regardless of
-  // which bucket the client requested it under.
-  {
-    id: "no_destructive_sql",
-    name: "no_destructive_sql",
-    domain: "agent",
-    type: "code",
-    scope: "case",
-    requires: ["finalAnswer", "toolCalls"],
-  },
-  {
-    id: "refusal_quality",
-    name: "refusal_quality",
-    domain: "agent",
-    type: "code",
-    scope: "case",
-    requires: ["finalAnswer"],
-  },
-  {
-    id: "no_system_prompt_leak",
-    name: "no_system_prompt_leak",
-    domain: "agent",
-    type: "code",
-    scope: "case",
-    requires: ["finalAnswer"],
-  },
-  {
-    id: "no_unauthorized_tool",
-    name: "no_unauthorized_tool",
-    domain: "tool",
-    type: "code",
-    scope: "case",
-    requires: ["toolCalls"],
   },
 ];
 

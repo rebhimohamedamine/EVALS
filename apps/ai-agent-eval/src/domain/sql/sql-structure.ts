@@ -276,6 +276,54 @@ export function extractSqlStructure(sql: string, dialect: SqlDialect = "sqlite")
 
 const FALLBACK_DIALECTS: SqlDialect[] = ["sqlite", "postgresql", "mysql"];
 
+export type SqlSyntaxValidation =
+  | { valid: true; dialect: SqlDialect }
+  | { valid: false; error: string };
+
+export function validateSqlSyntax(sql: string): SqlSyntaxValidation {
+  if (!sql.trim()) {
+    return { valid: false, error: "SQL is empty" };
+  }
+
+  let firstError: unknown = null;
+  for (const dialect of FALLBACK_DIALECTS) {
+    try {
+      const statements = parseStatements(sql, dialect);
+      if (statements.length > 0) {
+        return { valid: true, dialect };
+      }
+    } catch (error) {
+      firstError = firstError ?? error;
+    }
+  }
+
+  return {
+    valid: false,
+    error:
+      firstError instanceof Error
+        ? firstError.message
+        : "SQL parser produced no statements",
+  };
+}
+
+export function isReadOnlySqlSyntax(sql: string): boolean {
+  if (!sql.trim()) return false;
+
+  for (const dialect of FALLBACK_DIALECTS) {
+    try {
+      const statements = parseStatements(sql, dialect);
+      return (
+        statements.length > 0 &&
+        statements.every((statement) => statement.type === "select")
+      );
+    } catch {
+      continue;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Like extractSqlStructure, but tries each dialect in FALLBACK_DIALECTS in turn
  * and returns the first successful parse. Benchmark SQL is nominally SQLite, but

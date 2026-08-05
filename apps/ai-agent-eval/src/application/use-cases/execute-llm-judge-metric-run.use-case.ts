@@ -24,7 +24,6 @@ const LLM_METRICS = new Set([
   "faithfulness",
   "relevance",
   "instruction_adherence",
-  "hallucination_rate",
   "reasoning_quality",
   "context_precision",
   "context_recall",

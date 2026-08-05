@@ -1,4 +1,4 @@
-import type { LLMJudgeClient } from "../../application/use-cases/judge-interaction.use-case";
+import type { LLMJudgeClient } from "../../domain/ports/llm-judge.port";
 import type { LLMJudgeIntegrationStore } from "../persistence/llm-judge-integration.store";
 import { createConfiguredLLMJudgeClient } from "./configured-llm-judge-client.adapter";
 import { createLLMJudgeClient } from "./llm-judge-client.adapter";

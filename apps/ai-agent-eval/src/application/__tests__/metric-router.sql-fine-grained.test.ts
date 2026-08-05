@@ -25,7 +25,7 @@ const FINE_GRAINED_SQL_METRICS = [
   "table_retrieval_f1",
   "column_mapping_f1",
   "join_key_f1",
-  "domain_knowledge_f1",
+  "predicate_f1",
 ] as const;
 
 function metricsByName(results: Awaited<ReturnType<typeof executeResolvedMetrics>>) {
@@ -89,7 +89,7 @@ describe("executeResolvedMetrics — fine-grained SQL metrics (real dispatch pat
     expect(byName.get("table_retrieval_f1")?.score).toBeCloseTo(0.2, 10);
     expect(byName.get("column_mapping_f1")?.score).toBe(0);
     expect(byName.get("join_key_f1")?.score).toBe(0);
-    expect(byName.get("domain_knowledge_f1")?.score).toBe(0);
+    expect(byName.get("predicate_f1")?.score).toBe(0);
 
     const joinKeyResult = byName.get("join_key_f1");
     expect(joinKeyResult?.passed).toBe(false);
@@ -101,12 +101,12 @@ describe("executeResolvedMetrics — fine-grained SQL metrics (real dispatch pat
     const results = await executeResolvedMetrics({
       goldenOutput: goldSql,
       agentOutput: "",
-      legacyConfig: { ...EMPTY_METRICS_CONFIG, sql: ["domain_knowledge_f1"] },
+      legacyConfig: { ...EMPTY_METRICS_CONFIG, sql: ["predicate_f1"] },
       artifacts: { rawResponse: "" },
       example: buildExample({ birdGroundTruthSql: goldSql }, goldSql),
     });
 
-    const result = metricsByName(results).get("domain_knowledge_f1");
+    const result = metricsByName(results).get("predicate_f1");
     expect(result?.score).toBe(0);
     expect(result?.detail).toBe("missing predicted SQL");
   });

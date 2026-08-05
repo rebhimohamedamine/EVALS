@@ -1,4 +1,4 @@
-import type { DatasetExample } from "./evaluation";
+import type { DatasetExample, EvaluationMetricsConfig } from "./evaluation";
 
 export type EvaluationArtifactToolCall = {
   name: string;
@@ -52,6 +52,7 @@ export type Extractor = {
 
 export type NormalizedRunConfig = {
   metrics: string[];
+  metricConfig: EvaluationMetricsConfig;
   extractors: string[];
   context?: {
     judgeModel?: string;

@@ -1,7 +1,4 @@
-import {
-  computeConversationMetrics,
-  newConversationEvalResultId,
-} from "../../domain/conversation-eval";
+import { newConversationEvalResultId } from "../../domain/conversation-eval";
 import type {
   ConversationEvalResult,
   ConversationEvalRunId,
@@ -10,9 +7,12 @@ import type {
   ConversationTurnResult,
 } from "../../domain/conversation-eval";
 import {
-  computeAllMetrics,
+  averageQualityScore,
   computeSessionMetrics,
+  createDatasetExample,
+  newDatasetId,
   PASS_THRESHOLD,
+  SESSION_METRICS,
 } from "../../domain/evaluation";
 import type {
   EvalSessionEvidence,
@@ -27,6 +27,15 @@ import type { ConversationEvalRepository } from "../../domain/ports/conversation
 import { ConversationEvalRunNotFoundError } from "../evaluation-errors";
 import type { LLMJudgeClient } from "./judge-interaction.use-case";
 import { scoreLlmJudgedMetrics } from "./score-llm-metrics";
+import { CaseMetricScorer } from "../case-metric-scorer";
+import {
+  analyzeConversationTrajectory,
+  detectConversationTurnFailures,
+  type ConversationStopReason,
+  type ConversationToolCall,
+  type ConversationTrajectorySummary,
+  type ConversationTrajectoryTurn,
+} from "../../domain/conversation-trajectory";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -34,6 +43,11 @@ export type ConversationInlineTurnOutput = {
   agentResponse: string;
   durationMs?: number;
   trace?: EvalTraceEvidence;
+  messages?: ConversationMessage[];
+  toolCalls?: ConversationToolCall[];
+  stateBefore?: Record<string, unknown>;
+  stateAfter?: Record<string, unknown>;
+  goalProgress?: number;
   customMetrics?: {
     name: string;
     score: number;
@@ -46,6 +60,7 @@ export type ConversationInlineOutput = {
   exampleId: string;
   turns: ConversationInlineTurnOutput[];
   session?: EvalSessionEvidence;
+  stopReason?: ConversationStopReason;
 };
 
 export type ExecuteConversationEvalInlineCommand = {
@@ -59,6 +74,7 @@ export type ConversationInlineCaseResult = {
   conversationMetrics: ConversationMetricResult[];
   overallScore: number;
   passed: boolean;
+  trajectory?: ConversationTrajectorySummary;
   error?: string;
 };
 
@@ -86,19 +102,17 @@ function turnDurationMs(value: number | undefined): number {
   return Math.max(0, Math.round(value));
 }
 
-const SESSION_METRIC_NAMES = new Set<string>([
-  "task_completion_rate",
-  "session_satisfaction_proxy",
-  "cost_per_success",
-  "session_success",
-  "production_reliability",
-  "long_session_stability",
-  "consistency",
-  "user_correction_recovery",
-]);
+const SESSION_METRIC_NAMES = new Set<string>(SESSION_METRICS);
 
 function isSessionMetricName(metric: string): metric is SessionMetricName {
   return SESSION_METRIC_NAMES.has(metric);
+}
+
+function stringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is string => typeof item === "string" && item.trim().length > 0,
+  );
 }
 
 // ─── Use Case ─────────────────────────────────────────────────────────────────
@@ -108,6 +122,7 @@ export class ExecuteConversationEvalInlineUseCase {
     private readonly datasetRepo: ConversationDatasetRepository,
     private readonly evalRepo: ConversationEvalRepository,
     private readonly llmJudgeClient?: LLMJudgeClient,
+    private readonly metricScorer = new CaseMetricScorer(llmJudgeClient),
   ) {}
 
   async execute(
@@ -149,6 +164,7 @@ export class ExecuteConversationEvalInlineUseCase {
       const maxTurns = Math.max(example.turns.length, output.turns.length);
       const turnResults: ConversationTurnResult[] = [];
       const transcript: ConversationMessage[] = [];
+      const trajectoryTurns: ConversationTrajectoryTurn[] = [];
 
       for (let i = 0; i < maxTurns; i++) {
         const expected = example.turns[i];
@@ -157,29 +173,45 @@ export class ExecuteConversationEvalInlineUseCase {
         const userMessage = expected?.input ?? "";
         const goldenResponse = expected?.groundTruth ?? "";
         const agentResponse = actual?.agentResponse ?? "";
+        const requiredStateKeys = stringArray(
+          expected?.metadata?.["requiredStateKeys"],
+        );
+        const trajectoryTurn: ConversationTrajectoryTurn = {
+          turnIndex: i,
+          userMessage,
+          assistantMessage: agentResponse,
+          toolCalls: actual?.toolCalls,
+          stateBefore: actual?.stateBefore,
+          stateAfter: actual?.stateAfter,
+          requiredStateKeys,
+          goalProgress: actual?.goalProgress,
+          ...(!actual ? { error: `Missing agent output for turn ${i}` } : {}),
+        };
+        trajectoryTurns.push(trajectoryTurn);
+        const failureModes = detectConversationTurnFailures(trajectoryTurn);
 
-        let builtInMetrics: MetricResult[] =
-          goldenResponse.length > 0
-            ? computeAllMetrics({
-                goldenOutput: goldenResponse,
-                agentOutput: agentResponse,
-                config: run.perTurnMetrics,
-                trace: actual?.trace,
-              })
-            : [];
-        builtInMetrics = await scoreLlmJudgedMetrics({
-          metrics: builtInMetrics,
-          judgeClient: this.llmJudgeClient,
-          example: {
-            id: example.id,
-            input: userMessage,
-            context: null,
-            goldenOutput: goldenResponse ?? "",
+        const turnExample = createDatasetExample({
+          datasetId: newDatasetId(),
+          input: userMessage,
+          context: JSON.stringify(example.metadata),
+          goldenOutput: goldenResponse,
+          metadata: {
+            ...example.metadata,
+            ...(expected?.metadata ?? {}),
           },
-          goldenOutput: goldenResponse ?? "",
-          agentOutput: agentResponse,
-          trace: actual?.trace,
         });
+        const builtInMetrics =
+          goldenResponse.length > 0
+            ? (
+                await this.metricScorer.score({
+                  example: turnExample,
+                  goldenOutput: goldenResponse,
+                  agentOutput: agentResponse,
+                  metrics: run.perTurnMetrics,
+                  trace: actual?.trace,
+                })
+              ).metrics
+            : [];
 
         const customMetrics: MetricResult[] = (actual?.customMetrics ?? []).map(
           (cm) => ({
@@ -192,10 +224,7 @@ export class ExecuteConversationEvalInlineUseCase {
         );
 
         const allTurnMetrics = [...builtInMetrics, ...customMetrics];
-        const turnScore =
-          allTurnMetrics.length > 0
-            ? avg(allTurnMetrics.map((m) => m.score))
-            : 0;
+        const turnScore = averageQualityScore(allTurnMetrics);
 
         const turnResult: ConversationTurnResult = {
           turnIndex: i,
@@ -205,27 +234,75 @@ export class ExecuteConversationEvalInlineUseCase {
           turnMetrics: allTurnMetrics,
           turnScore,
           durationMs: turnDurationMs(actual?.durationMs),
+          ...(actual?.toolCalls ? { toolCalls: actual.toolCalls } : {}),
+          ...(actual?.stateBefore ? { stateBefore: actual.stateBefore } : {}),
+          ...(actual?.stateAfter ? { stateAfter: actual.stateAfter } : {}),
+          ...(requiredStateKeys.length > 0 ? { requiredStateKeys } : {}),
+          ...(actual?.goalProgress === undefined
+            ? {}
+            : { goalProgress: clamp01(actual.goalProgress) }),
+          ...(failureModes.length > 0 ? { failureModes } : {}),
           ...(actual ? {} : { error: `Missing agent output for turn ${i}` }),
         };
         turnResults.push(turnResult);
 
-        transcript.push({ role: "user", content: userMessage });
-        transcript.push({ role: "assistant", content: agentResponse });
+        if (actual?.messages?.length) {
+          transcript.push(
+            ...actual.messages.map((message) => ({ ...message, turnIndex: i })),
+          );
+        } else {
+          transcript.push({ role: "user", content: userMessage, turnIndex: i });
+          transcript.push({
+            role: "assistant",
+            content: agentResponse,
+            turnIndex: i,
+          });
+          for (const toolCall of actual?.toolCalls ?? []) {
+            transcript.push({
+              role: "tool",
+              name: toolCall.name,
+              content:
+                toolCall.error ??
+                JSON.stringify(toolCall.result ?? toolCall.arguments ?? null),
+              turnIndex: i,
+            });
+          }
+        }
       }
 
-      const requestedConversationMetrics = run.conversationMetrics.filter(
-        (metric) => !isSessionMetricName(metric),
+      const trajectory = analyzeConversationTrajectory(
+        trajectoryTurns,
+        output.stopReason ?? null,
       );
-      const requestedSessionMetrics =
-        run.conversationMetrics.filter(isSessionMetricName);
-
-      const conversationMetrics = computeConversationMetrics({
-        transcript,
-        turns: example.turns,
-        metrics: requestedConversationMetrics,
-      });
+      const derivedTraces: EvalTraceEvidence[] = output.turns.map(
+        (turn, index) =>
+          turn.trace ?? {
+            finalOutput: turn.agentResponse,
+            expectedOutput: example.turns[index]?.groundTruth,
+          },
+      );
+      const sessionEvidence: EvalSessionEvidence = {
+        turnCount: maxTurns,
+        completed:
+          output.turns.length >= example.turns.length &&
+          output.turns.every((turn) => turn.agentResponse.trim().length > 0),
+        ...output.session,
+        traces: output.session?.traces ?? derivedTraces,
+        metadata: {
+          ...example.metadata,
+          ...(output.session?.metadata ?? {}),
+          conversationGoal: example.metadata["goal"] ?? null,
+          trajectory,
+          stateTransitions: trajectoryTurns.map((turn) => ({
+            turnIndex: turn.turnIndex,
+            stateBefore: turn.stateBefore,
+            stateAfter: turn.stateAfter,
+          })),
+        },
+      };
+      const requestedSessionMetrics = run.conversationMetrics.filter(isSessionMetricName);
       let sessionMetrics = computeSessionMetrics({
-        session: output.session,
+        session: sessionEvidence,
         metrics: requestedSessionMetrics,
       });
       sessionMetrics = await scoreLlmJudgedMetrics({
@@ -244,17 +321,70 @@ export class ExecuteConversationEvalInlineUseCase {
           .filter((message) => message.role === "assistant")
           .map((message) => message.content)
           .join("\n"),
-        session: output.session,
+        session: sessionEvidence,
         transcript,
       });
+      sessionMetrics = sessionMetrics.filter(
+        (metric) => metric.detail !== "No execution evidence supplied",
+      );
+      const trajectoryMetrics: ConversationMetricResult[] = [
+        {
+          metric: "conversation_trajectory_score",
+          category: "session",
+          level: "session",
+          component: "code",
+          kind: "score",
+          score: trajectory.score,
+          passed: trajectory.score >= PASS_THRESHOLD,
+          detail:
+            trajectory.failureModes.length > 0
+              ? `failure modes: ${trajectory.failureModes.join(", ")}`
+              : "trajectory completed without detected failure modes",
+        },
+        {
+          metric: "conversation_failure_mode",
+          category: "session",
+          level: "session",
+          component: "code",
+          kind: "classification",
+          score: trajectory.failureModes.length === 0 ? 1 : 0,
+          passed: trajectory.failureModes.length === 0,
+          value:
+            trajectory.failureModes.length > 0
+              ? trajectory.failureModes.join(",")
+              : "none",
+          unit: "label",
+        },
+        ...(trajectory.goalProgress === null
+          ? []
+          : [
+              {
+                metric: "goal_progress",
+                category: "session",
+                level: "session",
+                component: "code",
+                kind: "measurement",
+                score: 1,
+                passed: true,
+                value: trajectory.goalProgress,
+                unit: "ratio",
+              } satisfies ConversationMetricResult,
+            ]),
+      ];
       const allConversationMetrics: ConversationMetricResult[] = [
-        ...conversationMetrics,
         ...sessionMetrics,
+        ...trajectoryMetrics,
       ];
 
       const overallScore = avg([
-        ...turnResults.map((t) => t.turnScore),
-        ...allConversationMetrics.map((m) => m.score),
+        ...turnResults
+          .filter((turn) =>
+            turn.turnMetrics.some((metric) => metric.kind !== "measurement"),
+          )
+          .map((turn) => turn.turnScore),
+        ...allConversationMetrics
+          .filter((metric) => metric.kind !== "measurement")
+          .map((metric) => metric.score),
       ]);
       const passed = overallScore >= PASS_THRESHOLD;
 
@@ -269,6 +399,7 @@ export class ExecuteConversationEvalInlineUseCase {
         conversationMetrics: allConversationMetrics,
         overallScore,
         passed,
+        trajectory,
         createdAt: new Date(),
       };
       await this.evalRepo.saveResult(evalResult);
@@ -279,6 +410,7 @@ export class ExecuteConversationEvalInlineUseCase {
         conversationMetrics: allConversationMetrics,
         overallScore,
         passed,
+        trajectory,
       });
     }
 

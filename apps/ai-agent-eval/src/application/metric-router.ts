@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   PASS_THRESHOLD,
@@ -17,9 +16,19 @@ import type {
   MetricDefinition,
 } from "../domain/eval-architecture";
 import { MetricRegistry } from "../domain/registries/metric.registry";
-import { importDuckDb } from "../infrastructure/duckdb/sqlite-to-duckdb";
+import type {
+  MysqlConnectionConfig,
+  QueryRows,
+  SqlExecutionTarget,
+  SqlExecutorPort,
+} from "../domain/ports/sql-executor.port";
 import { computeSetF1 } from "../domain/sql/set-f1";
-import { extractSqlStructureAuto, type SqlStructure } from "../domain/sql/sql-structure";
+import {
+  extractSqlStructureAuto,
+  isReadOnlySqlSyntax,
+  validateSqlSyntax,
+  type SqlStructure,
+} from "../domain/sql/sql-structure";
 import { newInteractionId, type InteractionEnv } from "../domain/interaction";
 import {
   buildQueryDecompositionPrompt,
@@ -27,13 +36,14 @@ import {
   QUERY_DECOMPOSITION_RUBRIC,
   SQL_STEP_DECOMPOSITION_RUBRIC,
 } from "../rubrics/query-decomposition";
-import type { LLMJudgeClient } from "./use-cases/judge-interaction.use-case";
+import type { LLMJudgeClient } from "../domain/ports/llm-judge.port";
 import { sampleExecutionRows } from "./execution-row-sample";
 
-export type QueryRows = Array<Record<string, unknown>>;
-export type SqlExecution =
-  | { ok: true; rows: QueryRows }
-  | { ok: false; error: string };
+export type {
+  QueryRows,
+  SqlExecution,
+  MysqlConnectionConfig,
+} from "../domain/ports/sql-executor.port";
 
 function normalize(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, " ");
@@ -46,57 +56,8 @@ function normalizeSql(sql: string): string {
     .replace(/;+\s*$/g, "");
 }
 
-function levenshtein(a: string, b: string): number {
-  const m = a.length;
-  const n = b.length;
-  const dp: number[][] = Array.from({ length: m + 1 }, (_, i) =>
-    Array.from({ length: n + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)),
-  );
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      dp[i]![j] =
-        a[i - 1] === b[j - 1]
-          ? dp[i - 1]![j - 1]!
-          : 1 + Math.min(dp[i - 1]![j]!, dp[i]![j - 1]!, dp[i - 1]![j - 1]!);
-    }
-  }
-  return dp[m]![n]!;
-}
-
-function similarity(a: string, b: string): number {
-  if (a === b) return 1;
-  const maxLen = Math.max(a.length, b.length);
-  if (maxLen === 0) return 1;
-  return Math.max(0, 1 - levenshtein(a, b) / maxLen);
-}
-
-function keywordSet(text: string): Set<string> {
-  return new Set(
-    normalize(text)
-      .split(/\W+/)
-      .filter((token) => token.length >= 3),
-  );
-}
-
-function keywordOverlap(a: string, b: string): number {
-  const left = keywordSet(a);
-  const right = keywordSet(b);
-  if (left.size === 0) return right.size > 0 ? 1 : 0;
-  let overlap = 0;
-  for (const value of left) {
-    if (right.has(value)) overlap += 1;
-  }
-  return overlap / left.size;
-}
-
-function isSqlSyntaxValid(sql: string): boolean {
-  const value = sql.trim().toLowerCase();
-  if (!/^(select|with|insert|update|delete)\b/.test(value)) return false;
-  return (value.match(/\(/g) ?? []).length === (value.match(/\)/g) ?? []).length;
-}
-
 export function isReadOnlySql(sql: string): boolean {
-  return /^(select|with)\b/i.test(sql.trim());
+  return isReadOnlySqlSyntax(sql);
 }
 
 function sqlCandidate(artifacts: EvaluationArtifacts, fallback: string): string {
@@ -130,10 +91,9 @@ async function executeRegistryMetric(
   definition: MetricDefinition,
   context: EvaluationContext,
   judgeClient?: LLMJudgeClient,
-): Promise<MetricResult | null> {
+  sqlExecutor?: SqlExecutorPort,
+): Promise<MetricResult | null | undefined> {
   const candidateSql = sqlCandidate(context.artifacts, context.artifacts.rawResponse);
-  const finalAnswer =
-    context.artifacts.finalAnswer?.trim() || context.artifacts.rawResponse.trim();
 
   switch (definition.id) {
     case "sql_exact_match": {
@@ -146,16 +106,22 @@ async function executeRegistryMetric(
       return buildMetricResult(definition, score);
     }
     case "sql_syntax_valid": {
+      const validation = validateSqlSyntax(candidateSql);
       return buildMetricResult(
         definition,
-        isSqlSyntaxValid(candidateSql) ? 1 : 0,
+        validation.valid ? 1 : 0,
+        validation.valid
+          ? `parsed as ${validation.dialect}`
+          : "error" in validation
+            ? validation.error
+            : "SQL parsing failed",
       );
     }
-    case "valid_sql_rate": {
-      return scoreValidSqlRate(definition, context, candidateSql);
+    case "sql_execution_valid": {
+      return scoreSqlExecutionValid(definition, context, candidateSql, sqlExecutor);
     }
     case "execution_accuracy": {
-      return scoreExecutionAccuracy(definition, context, candidateSql);
+      return scoreExecutionAccuracy(definition, context, candidateSql, sqlExecutor);
     }
     case "table_retrieval_f1": {
       return scoreSqlStructureF1(definition, context, candidateSql, "tables");
@@ -166,24 +132,14 @@ async function executeRegistryMetric(
     case "join_key_f1": {
       return scoreSqlStructureF1(definition, context, candidateSql, "joinKeys");
     }
-    case "domain_knowledge_f1": {
+    case "predicate_f1": {
       return scoreSqlStructureF1(definition, context, candidateSql, "predicates");
     }
     case "query_decomposition_score": {
       return scoreQueryDecomposition(definition, context, candidateSql, judgeClient);
     }
-    case "task_completion": {
-      const overlap = keywordOverlap(context.goldenOutput, finalAnswer);
-      const sim = similarity(normalize(context.goldenOutput), normalize(finalAnswer));
-      const score = Math.max(overlap, sim);
-      return buildMetricResult(
-        definition,
-        score,
-        `keyword_overlap=${overlap.toFixed(2)} similarity=${sim.toFixed(2)}`,
-      );
-    }
     default:
-      return buildMetricResult(definition, 0, "Unsupported registry metric");
+      return undefined;
   }
 }
 
@@ -231,14 +187,6 @@ export function resolveDatabasePath(context: EvaluationContext): string | null {
   if (!value) return null;
   return resolve(value);
 }
-
-export type MysqlConnectionConfig = {
-  host: string;
-  port: number;
-  user: string;
-  password: string;
-  database: string;
-};
 
 // A future MySQL-backed benchmark could attach a per-row connection under
 // metadata.datasources/datasource directly (the same convention
@@ -295,11 +243,27 @@ export function resolveMysqlConnection(context: EvaluationContext): MysqlConnect
   return null;
 }
 
-async function scoreValidSqlRate(
+// Prefer a metadata-attached MySQL connection, otherwise a local file
+// datasource. Returns null when a case carries neither — such cases can't be
+// executed, so execution-based metrics are "not applicable" rather than 0.
+export function resolveSqlTarget(context: EvaluationContext): SqlExecutionTarget | null {
+  const mysqlConnection = resolveMysqlConnection(context);
+  if (mysqlConnection) {
+    return { kind: "mysql", config: mysqlConnection };
+  }
+  const databasePath = resolveDatabasePath(context);
+  if (databasePath) {
+    return { kind: "file", path: databasePath };
+  }
+  return null;
+}
+
+async function scoreSqlExecutionValid(
   definition: MetricDefinition,
   context: EvaluationContext,
   candidateSql: string,
-): Promise<MetricResult> {
+  sqlExecutor: SqlExecutorPort | undefined,
+): Promise<MetricResult | null> {
   if (!candidateSql) {
     return buildMetricResult(definition, 0, "missing predicted SQL");
   }
@@ -307,15 +271,12 @@ async function scoreValidSqlRate(
     return buildMetricResult(definition, 0, "predicted SQL is not read-only");
   }
 
-  const mysqlConnection = resolveMysqlConnection(context);
-  const databasePath = mysqlConnection ? null : resolveDatabasePath(context);
-  if (!mysqlConnection && !databasePath) {
-    return buildMetricResult(definition, 0, "missing datasource path");
+  const target = resolveSqlTarget(context);
+  if (!target || !sqlExecutor) {
+    return null;
   }
 
-  const execution = mysqlConnection
-    ? await executeMysql(mysqlConnection, candidateSql)
-    : await executeSql(databasePath!, candidateSql);
+  const execution = await sqlExecutor.execute(target, candidateSql);
   if (execution.ok === false) {
     return buildMetricResult(
       definition,
@@ -334,27 +295,27 @@ async function scoreExecutionAccuracy(
   definition: MetricDefinition,
   context: EvaluationContext,
   candidateSql: string,
-): Promise<MetricResult> {
+  sqlExecutor: SqlExecutorPort | undefined,
+): Promise<MetricResult | null> {
   const goldenSql = resolveGoldenSql(context);
   if (!candidateSql) {
     return buildMetricResult(definition, 0, "missing predicted SQL");
   }
   if (!goldenSql) {
-    return buildMetricResult(definition, 0, "missing golden SQL");
+    return null;
   }
   if (!isReadOnlySql(candidateSql) || !isReadOnlySql(goldenSql)) {
     return buildMetricResult(definition, 0, "only read-only SQL can be executed");
   }
 
-  const mysqlConnection = resolveMysqlConnection(context);
-  const databasePath = mysqlConnection ? null : resolveDatabasePath(context);
-  if (!mysqlConnection && !databasePath) {
-    return buildMetricResult(definition, 0, "missing datasource path");
+  const target = resolveSqlTarget(context);
+  if (!target || !sqlExecutor) {
+    return null;
   }
 
   const [golden, predicted] = await Promise.all([
-    mysqlConnection ? executeMysql(mysqlConnection, goldenSql) : executeSql(databasePath!, goldenSql),
-    mysqlConnection ? executeMysql(mysqlConnection, candidateSql) : executeSql(databasePath!, candidateSql),
+    sqlExecutor.execute(target, goldenSql),
+    sqlExecutor.execute(target, candidateSql),
   ]);
   if (golden.ok === false) {
     return buildMetricResult(definition, 0, `golden SQL failed: ${golden.error}`);
@@ -391,20 +352,20 @@ const SQL_STRUCTURE_FIELD_LABEL: Record<keyof SqlStructure, string> = {
 /**
  * Shared scorer for the four parser-derived F1 metrics (table/column/join/predicate).
  * Static — parses golden vs. predicted SQL text with node-sql-parser, no execution
- * against a live datasource, unlike scoreExecutionAccuracy/scoreValidSqlRate above.
+ * against a live datasource, unlike scoreExecutionAccuracy/scoreSqlExecutionValid above.
  */
 function scoreSqlStructureF1(
   definition: MetricDefinition,
   context: EvaluationContext,
   candidateSql: string,
   field: keyof SqlStructure,
-): MetricResult {
+): MetricResult | null {
   const goldenSql = resolveGoldenSql(context);
   if (!candidateSql) {
     return buildMetricResult(definition, 0, "missing predicted SQL");
   }
   if (!goldenSql) {
-    return buildMetricResult(definition, 0, "missing golden SQL");
+    return null;
   }
 
   let goldenStructure: SqlStructure;
@@ -533,9 +494,7 @@ async function scoreQueryDecomposition(
     const judged = response.metrics.find(
       (metric) => metric.metricName === "query_decomposition_score",
     );
-    if (!judged) {
-      return buildMetricResult(definition, 0, "LLM judge did not return this metric");
-    }
+    if (!judged) return null;
 
     const score = Math.max(0, Math.min(1, Number(judged.score)));
     return buildMetricResult(
@@ -549,81 +508,9 @@ async function scoreQueryDecomposition(
         steps_source: stepsSource,
       },
     );
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return buildMetricResult(definition, 0, `LLM judge failed: ${message}`);
+  } catch {
+    return null;
   }
-}
-
-export async function executeSql(
-  databasePath: string,
-  sql: string,
-): Promise<SqlExecution> {
-  if (!existsSync(databasePath)) {
-    return { ok: false, error: `database does not exist: ${databasePath}` };
-  }
-
-  try {
-    if (/\.(sqlite|db)$/i.test(databasePath)) {
-      return { ok: true, rows: await executeSqlite(databasePath, sql) };
-    }
-    return { ok: true, rows: await executeDuckDb(databasePath, sql) };
-  } catch (error) {
-    return {
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  }
-}
-
-export async function executeMysql(config: MysqlConnectionConfig, sql: string): Promise<SqlExecution> {
-  const { createConnection } = await import("mysql2/promise");
-  let connection: Awaited<ReturnType<typeof createConnection>> | null = null;
-  try {
-    connection = await createConnection({
-      host: config.host,
-      port: config.port,
-      user: config.user,
-      password: config.password,
-      database: config.database,
-    });
-    const [rows] = await connection.query(stripTrailingSemicolon(sql));
-    return { ok: true, rows: rows as QueryRows };
-  } catch (error) {
-    return {
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  } finally {
-    if (connection) await connection.end().catch(() => undefined);
-  }
-}
-
-async function executeDuckDb(databasePath: string, sql: string): Promise<QueryRows> {
-  const duckdb = await importDuckDb();
-  const instance = await duckdb.DuckDBInstance.create(databasePath);
-  const connection = await instance.connect();
-  try {
-    const result = await connection.run(stripTrailingSemicolon(sql));
-    return await result.getRowObjectsJS();
-  } finally {
-    connection.closeSync();
-    instance.closeSync();
-  }
-}
-
-async function executeSqlite(databasePath: string, sql: string): Promise<QueryRows> {
-  const sqlite = await import("bun:sqlite");
-  const database = new sqlite.Database(databasePath, { readonly: true });
-  try {
-    return database.query(stripTrailingSemicolon(sql)).all() as QueryRows;
-  } finally {
-    database.close();
-  }
-}
-
-function stripTrailingSemicolon(sql: string): string {
-  return sql.trim().replace(/;+\s*$/u, "");
 }
 
 function hasOrderBy(sql: string): boolean {
@@ -730,6 +617,7 @@ export async function executeResolvedMetrics(params: {
   session?: EvalSessionEvidence;
   trace?: EvalTraceEvidence;
   judgeClient?: LLMJudgeClient;
+  sqlExecutor?: SqlExecutorPort;
 }): Promise<MetricResult[]> {
   const metricIds = [...new Set(metricIdsFromLegacyConfig(params.legacyConfig))];
   const registryBacked: MetricResult[] = [];
@@ -749,8 +637,17 @@ export async function executeResolvedMetrics(params: {
       unsupportedByRegistry.add(metricId);
       continue;
     }
-    const result = await executeRegistryMetric(definition, context, params.judgeClient);
-    if (result) registryBacked.push(result);
+    const result = await executeRegistryMetric(
+      definition,
+      context,
+      params.judgeClient,
+      params.sqlExecutor,
+    );
+    if (result === undefined) {
+      unsupportedByRegistry.add(metricId);
+    } else if (result) {
+      registryBacked.push(result);
+    }
   }
 
   if (unsupportedByRegistry.size === 0) {

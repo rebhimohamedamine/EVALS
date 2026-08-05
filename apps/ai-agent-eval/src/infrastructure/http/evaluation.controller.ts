@@ -35,7 +35,6 @@ import {
   ConversationEvalRunNotFoundError,
 } from "../../application/evaluation-errors";
 import {
-  computeAllMetrics,
   computeSessionMetrics,
   computeSpanMetrics,
   computeTraceMetrics,
@@ -142,11 +141,12 @@ const sqlMetricSchema = z.enum([
   "sql_exact_match",
   "sql_normalized_match",
   "sql_syntax_valid",
-  "sql_columns_match",
+  "sql_execution_valid",
+  "execution_accuracy",
   "table_retrieval_f1",
   "column_mapping_f1",
   "join_key_f1",
-  "domain_knowledge_f1",
+  "predicate_f1",
   "query_decomposition_score",
 ]);
 const chartMetricSchema = z.enum([
@@ -167,12 +167,6 @@ const overallMetricSchema = z.enum([
   "pass_fail",
   "json_exact_match",
   "contains_match",
-  "task_completion",
-  "argument_correctness",
-  "tool_correctness",
-  "step_efficiency",
-  "plan_adherence",
-  "plan_quality",
 ]);
 const spanMetricSchema = z.enum([
   "faithfulness",
@@ -180,7 +174,6 @@ const spanMetricSchema = z.enum([
   "instruction_adherence",
   "tool_selection_accuracy",
   "argument_correctness",
-  "hallucination_rate",
   "reasoning_quality",
   "context_precision",
   "context_recall",
@@ -192,24 +185,27 @@ const spanMetricSchema = z.enum([
 ]);
 const traceMetricSchema = z.enum([
   "exact_match",
-  "execution_accuracy",
-  "valid_sql_rate",
   "soft_f1",
   "recovery_success",
   "cost_per_trace",
   "time_to_final_answer_ms",
   "failure_mode",
-  "failure_recovery",
   "tool_efficiency",
   "agentic_planning_quality",
+  "goal_completion",
+  "trajectory_quality",
+  "answer_correctness",
+  "final_answer_faithfulness",
+  "bird_execution_accuracy",
+  "bird_valid_efficiency_score",
+  "bird_soft_f1",
+  "bird_success_rate",
 ]);
 const sessionMetricSchema = z.enum([
   "task_completion_rate",
   "session_satisfaction_proxy",
   "cost_per_success",
   "session_success",
-  "production_reliability",
-  "long_session_stability",
   "consistency",
   "context_retention",
   "user_correction_recovery",
@@ -347,6 +343,8 @@ const startRunSchema = z.object({
   datasetId: z.string().min(1),
   agentVersion: z.string().min(1),
   agentUrl: z.string().min(1),
+  profileId: z.string().min(1).optional(),
+  metricPacks: z.array(z.string().min(1)).optional(),
   metrics: z
     .object({
       sql: z.array(sqlMetricSchema).optional().default([]),
@@ -391,12 +389,7 @@ const assessDatasetQualitySchema = z.object({
       overall: z
         .array(overallMetricSchema)
         .optional()
-        .default([
-          "task_completion",
-          "tool_correctness",
-          "step_efficiency",
-          "string_similarity",
-        ]),
+        .default(["string_similarity"]),
       span: z.array(spanMetricSchema).optional().default([]),
       trace: z.array(traceMetricSchema).optional().default([]),
       session: z.array(sessionMetricSchema).optional().default([]),
@@ -406,12 +399,7 @@ const assessDatasetQualitySchema = z.object({
       sql: [],
       chart: [],
       tool: [],
-      overall: [
-        "task_completion",
-        "tool_correctness",
-        "step_efficiency",
-        "string_similarity",
-      ],
+      overall: ["string_similarity"],
       span: [],
       trace: [],
       session: [],
@@ -420,17 +408,10 @@ const assessDatasetQualitySchema = z.object({
 
 const conversationMetricSchema = z.enum([
   "context_retention",
-  "conversation_coherence",
-  "task_completion",
-  "turn_consistency",
-  "no_contradictions",
-  "length_efficiency",
   "task_completion_rate",
   "session_satisfaction_proxy",
   "cost_per_success",
   "session_success",
-  "production_reliability",
-  "long_session_stability",
   "consistency",
   "user_correction_recovery",
 ]);
@@ -568,6 +549,30 @@ const executeConversationInlineSchema = z.object({
                 agentResponse: z.string().optional(),
                 generatedOutput: z.string().optional(),
                 durationMs: z.number().nonnegative().optional(),
+                messages: z
+                  .array(
+                    z.object({
+                      role: z.enum(["system", "user", "assistant", "tool"]),
+                      content: z.string(),
+                      name: z.string().optional(),
+                      toolCallId: z.string().optional(),
+                      turnIndex: z.number().int().nonnegative().optional(),
+                    }),
+                  )
+                  .optional(),
+                toolCalls: z
+                  .array(
+                    z.object({
+                      name: z.string().min(1),
+                      arguments: z.unknown().optional(),
+                      result: z.unknown().optional(),
+                      error: z.string().optional(),
+                    }),
+                  )
+                  .optional(),
+                stateBefore: z.record(z.string(), z.unknown()).optional(),
+                stateAfter: z.record(z.string(), z.unknown()).optional(),
+                goalProgress: z.number().min(0).max(1).optional(),
                 customMetrics: z
                   .array(
                     z.object({
@@ -593,6 +598,15 @@ const executeConversationInlineSchema = z.object({
           )
           .min(1),
         session: evalSessionEvidenceSchema.optional(),
+        stopReason: z
+          .enum([
+            "agent_error",
+            "goal_reached",
+            "loop_detected",
+            "max_turns",
+            "policy_stop",
+          ])
+          .optional(),
       }),
     )
     .min(1),
@@ -1386,7 +1400,6 @@ export function createEvaluationRoutes(
         "faithfulness",
         "relevance",
         "instruction_adherence",
-        "hallucination_rate",
         "reasoning_quality",
         "context_precision",
         "context_recall",
@@ -2031,12 +2044,19 @@ export function createEvaluationRoutes(
       } else {
         return c.json({ error: "projectId or datasetId is required." }, 400);
       }
-      let runs = await useCases.listConversationEvalRuns.execute(datasetId);
-      if (!datasetId && projectId) {
-        const datasets = await useCases.listConversationDatasets.execute(projectId);
-        const datasetIds = new Set(datasets.map((dataset) => dataset.id));
-        runs = runs.filter((run) => datasetIds.has(run.datasetId));
-      }
+      const datasetIds =
+        !datasetId && projectId
+          ? (await useCases.listConversationDatasets.execute(projectId)).map(
+              (dataset) => dataset.id,
+            )
+          : undefined;
+      const runs = await useCases.listConversationEvalRuns.execute(
+        datasetId
+          ? { datasetId }
+          : datasetIds !== undefined
+            ? { datasetIds }
+            : undefined,
+      );
       return c.json({ runs });
     } catch (err) {
       const mapped = toHttpError(err);
@@ -2088,8 +2108,10 @@ export function createEvaluationRoutes(
           agentVersion: body.agentVersion,
           perTurnMetrics: body.perTurnMetrics,
           conversationMetrics: [
-            ...body.conversationMetrics,
-            ...body.sessionMetrics,
+            ...new Set([
+              ...body.conversationMetrics,
+              ...body.sessionMetrics,
+            ]),
           ],
         });
         return c.json(run, 201);
@@ -2119,15 +2141,32 @@ export function createEvaluationRoutes(
           outputs: body.outputs.map((output) => ({
             exampleId: output.exampleId,
             session: output.session,
+            stopReason: output.stopReason,
             turns: output.turns.map((turn) => ({
               agentResponse: turn.agentResponse ?? turn.generatedOutput ?? "",
               durationMs: turn.durationMs,
+              messages: turn.messages,
+              toolCalls: turn.toolCalls,
+              stateBefore: turn.stateBefore,
+              stateAfter: turn.stateAfter,
+              goalProgress: turn.goalProgress,
               customMetrics: turn.customMetrics,
               trace: turn.trace,
             })),
           })),
         });
-        return c.json(result);
+        return c.json({
+          ...result,
+          results: result.results.map((caseResult) => ({
+            ...caseResult,
+            turns: caseResult.turns.map((turn) => ({
+              ...turn,
+              input: turn.userMessage,
+              generatedOutput: turn.agentResponse,
+              groundTruth: turn.goldenResponse,
+            })),
+          })),
+        });
       } catch (err) {
         if (err instanceof ConversationEvalRunNotFoundError) {
           return c.json({ error: err.message }, 404);
@@ -2562,19 +2601,34 @@ export function createEvaluationRoutes(
 
   // ── Evaluation Runs ───────────────────────────────────────────────────────
 
+  function seriesMatchesType(
+    series: Pick<TestRunSeries, "turnType" | "sourceType">,
+    type: "single-turn" | "multi-turn" | "benchmark",
+  ): boolean {
+    if (type === "benchmark") return series.sourceType === "benchmark";
+    return series.turnType === type && series.sourceType !== "benchmark";
+  }
+
   app.get("/test-runs", async (c) => {
     const projectId = c.req.query("projectId") ?? "default";
     requireProjectAccess(c, projectId);
     const warnings: string[] = [];
+    const typeParam = c.req.query("type");
+    const type =
+      typeParam === "single-turn" ||
+      typeParam === "multi-turn" ||
+      typeParam === "benchmark"
+        ? typeParam
+        : "all";
 
     try {
-      const [datasets, runs] = await Promise.all([
-        useCases.listDatasets.execute(projectId),
-        useCases.listEvaluationRuns.execute(),
-      ]);
+      const datasets = await useCases.listDatasets.execute(projectId);
       const projectDatasetIds = new Set<string>(
         datasets.map((dataset) => dataset.id),
       );
+      const runs = await useCases.listEvaluationRuns.execute({
+        datasetIds: [...projectDatasetIds],
+      });
 
       const [resultSummaryByRunId, benchmarkMetaByRunId] = await Promise.all([
         (async () => {
@@ -2760,12 +2814,17 @@ export function createEvaluationRoutes(
 
       if (hasConversationEvalUseCases(useCases)) {
         try {
-          const [conversationDatasets, conversationRuns, conversationSummaries] =
-            await Promise.all([
-              useCases.listConversationDatasets.execute(projectId),
-              useCases.listConversationEvalRuns.execute(),
-              useCases.listConversationEvalRunSummaries.execute({ projectId }),
-            ]);
+          const conversationDatasets =
+            await useCases.listConversationDatasets.execute(projectId);
+          const conversationDatasetIds = conversationDatasets.map(
+            (dataset) => dataset.id,
+          );
+          const [conversationRuns, conversationSummaries] = await Promise.all([
+            useCases.listConversationEvalRuns.execute({
+              datasetIds: conversationDatasetIds,
+            }),
+            useCases.listConversationEvalRunSummaries.execute({ projectId }),
+          ]);
           const conversationDatasetById = new Map(
             conversationDatasets.map((dataset) => [dataset.id, dataset]),
           );
@@ -2856,9 +2915,17 @@ export function createEvaluationRoutes(
             new Date(left.latest.createdAt).getTime(),
         );
 
+      // Summary is always derived from the full, unfiltered series so header
+      // badges stay correct regardless of which `type` was requested — only
+      // the returned `series` array (the potentially large payload) is
+      // narrowed, to keep tab-scoped refetches (e.g. live SSE updates while
+      // sitting on one tab) cheaper to transfer and parse.
+      const responseSeries =
+        type === "all" ? series : series.filter((item) => seriesMatchesType(item, type));
+
       return c.json({
         projectId,
-        series,
+        series: responseSeries,
         warnings,
         summary: {
           seriesCount: series.length,
@@ -2885,7 +2952,7 @@ export function createEvaluationRoutes(
     const projectId = c.req.query("projectId");
     if (datasetId) {
       await authorizeDataset(c, datasetId as DatasetId);
-      const runs = await useCases.listEvaluationRuns.execute(datasetId);
+      const runs = await useCases.listEvaluationRuns.execute({ datasetId });
       return c.json({ runs });
     }
     if (!projectId) {
@@ -2893,10 +2960,8 @@ export function createEvaluationRoutes(
     }
     requireProjectAccess(c, projectId);
     const datasets = await useCases.listDatasets.execute(projectId);
-    const datasetIds = new Set(datasets.map((dataset) => dataset.id));
-    const runs = (await useCases.listEvaluationRuns.execute()).filter((run) =>
-      datasetIds.has(run.datasetId),
-    );
+    const datasetIds = datasets.map((dataset) => dataset.id);
+    const runs = await useCases.listEvaluationRuns.execute({ datasetIds });
     return c.json({ runs });
   });
 
@@ -2910,7 +2975,9 @@ export function createEvaluationRoutes(
     try {
       if (!sql) {
         const localBenchmarkMeta = await listLocalBenchmarkMeta();
-        const runs = await useCases.listEvaluationRuns.execute();
+        const datasets = await useCases.listDatasets.execute(projectId);
+        const datasetIds = datasets.map((dataset) => dataset.id);
+        const runs = await useCases.listEvaluationRuns.execute({ datasetIds });
         const benchmarkRuns = await Promise.all(
           runs
             .filter((run) => {
@@ -3338,7 +3405,13 @@ export function createEvaluationRoutes(
         );
       }
 
-      const results = await useCases.listEvaluationResults.execute(runId);
+      // Display-only: cases here only read agentOutput/metrics/durationMs
+      // (see the mapping below), never metadata.artifacts.* or
+      // connectorResponse — safe to drop those, same as the benchmark
+      // detail endpoint below.
+      const results = await useCases.listEvaluationResults.execute(runId, {
+        includeRawArtifacts: false,
+      });
       const { dataset, examples } = await useCases.getDataset.execute(run.datasetId);
       const exampleById = new Map(examples.map((example) => [example.id, example]));
       const completeness = computeRunCompleteness(
@@ -3476,6 +3549,9 @@ export function createEvaluationRoutes(
           agentVersion: body.agentVersion,
           agentUrl: body.agentUrl,
           metrics: body.metrics,
+          ...(body.profileId ? { profileId: body.profileId } : {}),
+          ...(body.metricPacks ? { metricPacks: body.metricPacks } : {}),
+          benchmarkId: body.benchmarkMeta.benchmarkId,
           ...(body.sourceCommand ? { sourceCommand: body.sourceCommand } : {}),
         });
         await persistBenchmarkMeta({
@@ -3521,6 +3597,8 @@ export function createEvaluationRoutes(
       const report = await useCases.assessDatasetQuality.execute({
         datasetId: body.datasetId as DatasetId,
         metrics: body.metrics,
+        ...(body.profileId ? { profileId: body.profileId } : {}),
+        ...(body.metricPacks ? { metricPacks: body.metricPacks } : {}),
       });
       return c.json(report);
     } catch (err) {
@@ -3544,6 +3622,8 @@ export function createEvaluationRoutes(
         agentVersion: body.agentVersion,
         agentUrl: body.agentUrl,
         metrics: body.metrics,
+        ...(body.profileId ? { profileId: body.profileId } : {}),
+        ...(body.metricPacks ? { metricPacks: body.metricPacks } : {}),
         ...(body.sourceCommand ? { sourceCommand: body.sourceCommand } : {}),
       });
       return c.json(run, 201);

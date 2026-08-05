@@ -1,4 +1,5 @@
 import {
+  averageQualityScore,
   newEvaluationResultId,
   PASS_THRESHOLD,
 } from "../../domain/evaluation";
@@ -17,12 +18,8 @@ import type { EvaluationRepository } from "../../domain/ports/evaluation-reposit
 import { EvaluationRunNotFoundError } from "../evaluation-errors";
 import type { PostgresPromptRepository } from "../../infrastructure/persistence/postgres-prompt.repository";
 import type { JsonFilePromptRepository } from "../../infrastructure/persistence/json-file-prompt.repository";
-import type { LLMJudgeClient } from "./judge-interaction.use-case";
-import { scoreLlmJudgedMetrics } from "./score-llm-metrics";
-import { resolveRunConfig } from "../config-resolver";
-import { ExtractorRegistry } from "../../domain/registries/extractor.registry";
-import { executeResolvedMetrics } from "../metric-router";
 import type { EvaluationArtifacts } from "../../domain/eval-architecture";
+import { CaseMetricScorer } from "../case-metric-scorer";
 import {
   writeEvaluationRunCaseFile,
   writeEvaluationRunIndexFiles,
@@ -115,7 +112,7 @@ export class ExecuteEvaluationInlineUseCase {
     private readonly datasetRepo: DatasetRepository,
     private readonly evalRepo: EvaluationRepository,
     private readonly promptRepo?: PromptRepo,
-    private readonly llmJudgeClient?: LLMJudgeClient,
+    private readonly metricScorer = new CaseMetricScorer(),
   ) {}
 
   async execute(
@@ -140,48 +137,30 @@ export class ExecuteEvaluationInlineUseCase {
     let passedCount = 0;
     let totalScore = 0;
     const resultRows: InlineCaseResult[] = [];
-    const normalizedConfig = resolveRunConfig({
-      legacyMetrics: run.metrics,
-    });
-
     for (const output of outputs) {
       const golden = goldenMap.get(output.exampleId) ?? "";
       const generatedOutput = output.generatedOutput;
       const artifactSource = artifactSourceForOutput(output);
       const example = exampleMap.get(output.exampleId);
-      const artifacts: EvaluationArtifacts = {
-        rawResponse: artifactSource,
-      };
+      let artifacts: EvaluationArtifacts = { rawResponse: artifactSource };
 
-      for (const extractorId of normalizedConfig.extractors) {
-        const extractor = ExtractorRegistry.get(extractorId);
-        if (!extractor) continue;
-        Object.assign(artifacts, extractor.extract(artifactSource));
-      }
-
-      // Score built-in metrics server-side
       let builtInMetrics: MetricResult[] = [];
-      try {
-        builtInMetrics = await executeResolvedMetrics({
-          goldenOutput: golden,
-          agentOutput: generatedOutput,
-          legacyConfig: run.metrics,
-          artifacts,
-          example: example!,
-          trace: output.trace,
-          session: output.session,
-        });
-        builtInMetrics = await scoreLlmJudgedMetrics({
-          metrics: builtInMetrics,
-          judgeClient: this.llmJudgeClient,
-          example: exampleMap.get(output.exampleId),
-          goldenOutput: golden,
-          agentOutput: generatedOutput,
-          trace: output.trace,
-          session: output.session,
-        });
-      } catch {
-        /* swallow — continue with custom metrics only */
+      if (example) {
+        try {
+          const scored = await this.metricScorer.score({
+            example,
+            goldenOutput: golden,
+            agentOutput: generatedOutput,
+            metrics: run.metrics,
+            artifactSource,
+            trace: output.trace,
+            session: output.session,
+          });
+          artifacts = scored.artifacts;
+          builtInMetrics = scored.metrics;
+        } catch {
+          builtInMetrics = [];
+        }
       }
 
       // Merge client-side custom metric scores tagged with category: 'custom'
@@ -197,10 +176,7 @@ export class ExecuteEvaluationInlineUseCase {
 
       const allMetrics: MetricResult[] = [...builtInMetrics, ...customMetrics];
 
-      const score =
-        allMetrics.length > 0
-          ? allMetrics.reduce((s, m) => s + m.score, 0) / allMetrics.length
-          : 0;
+      const score = averageQualityScore(allMetrics);
       const passed = score >= PASS_THRESHOLD;
 
       totalScore += score;
