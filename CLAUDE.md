@@ -95,4 +95,4 @@ logger.info()
 - API-key auth (Bearer / `x-api-key` / `apiKey` query) via `DASHBOARD_API_KEY` (default `local-dev`); optional `PROJECT_API_KEYS` JSON for per-project isolation; optional `ADMIN_API_KEY`.
 - **PostgreSQL** — required for app config, auth, eval runs, and the job queue
 - **ClickHouse** — required for trace/span telemetry (`STORAGE_BACKEND=dual` recommended)
-- Encrypt LLM-judge credentials with `QWERY_EVAL_CREDENTIALS_KEY` (AES-256-GCM) before saving provider API keys.
+- Encrypt LLM-judge credentials with `EVALS_CREDENTIALS_KEY` (AES-256-GCM; legacy alias `QWERY_EVAL_CREDENTIALS_KEY`) before saving provider API keys.

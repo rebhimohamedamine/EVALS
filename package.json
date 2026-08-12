@@ -1,9 +1,9 @@
 {
-  "name": "qwery-eval",
+  "name": "evals",
   "version": "0.1.0",
   "private": true,
   "description": "Standalone AI agent evals service",
-  "homepage": "https://qwery.run",
+  "homepage": "https://guepard.run",
   "repository": {
     "type": "git",
     "url": "https://github.com/Guepard-Corp/evals"

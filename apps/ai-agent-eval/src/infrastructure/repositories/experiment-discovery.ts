@@ -53,14 +53,14 @@ function findDefaultQweryCorePath(): string | null {
     resolveCandidatePath(cwd, "..", "..", "qwery-core"),
     resolveCandidatePath(cwd, "..", "..", "..", "qwery-core"),
     resolveCandidatePath(cwd, "..", "..", "..", "..", "qwery-core"),
-    resolveCandidatePath("C:\\Users\\Ahmed\\test\\another-qwery\\qwery-core"),
-    resolveCandidatePath("C:\\Users\\Ahmed\\test\\qwery-core"),
   ];
   return candidates.find((candidate): candidate is string => Boolean(candidate));
 }
 
 function repoPathFromEnv(): string | null {
-  const explicit = process.env["QWERY_CORE_REPO_PATH"]?.trim();
+  const explicit =
+    process.env["QWERY_CORE_REPO_PATH"]?.trim() ||
+    process.env["EVALS_AGENT_REPO_PATH"]?.trim();
   if (explicit) return resolve(explicit);
   return findDefaultQweryCorePath();
 }

@@ -1,6 +1,6 @@
-# qwery-eval's Thank You Page
+# evals's Thank You Page
 
-qwery-eval would not be possible without the open-source tools and
+evals would not be possible without the open-source tools and
 communities that make up its stack. This page credits what actually powers
 `apps/ai-agent-eval`, `apps/ai-agent-eval-ui`, and `packages/tracing-sdk*`.
 
@@ -157,4 +157,4 @@ https://github.com
 ---
 
 Thank you to the maintainers and contributors of these projects for their
-work — qwery-eval is built on top of it. ❤️
+work — evals is built on top of it. ❤️

@@ -60,6 +60,13 @@ export { tracedLLM } from './wrappers/traced-llm';
 export { tracedTool } from './wrappers/traced-tool';
 export { tracedRetriever } from './wrappers/traced-retriever';
 
+// ─── Session context (for adapters) ───────────────────────────────────────────
+export {
+  runWithSession,
+  getCurrentSession,
+  requireCurrentSession,
+} from './context/session-context';
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 export type {
   TracingSdkConfig,

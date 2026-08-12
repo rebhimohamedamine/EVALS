@@ -5,8 +5,8 @@ import json
 import threading
 import unittest
 
-from qwery_eval.tracing import QweryTracingClient
-from qwery_eval.tracing.client import safe_json
+from evals.tracing import QweryTracingClient
+from evals.tracing.client import safe_json
 
 
 class RecordingHandler(BaseHTTPRequestHandler):

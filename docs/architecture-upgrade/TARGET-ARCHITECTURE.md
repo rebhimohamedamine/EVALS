@@ -1,6 +1,6 @@
 # Target architecture (post-upgrade)
 
-> End state after Phases 1–4 of the qwery-eval architecture upgrade.
+> End state after Phases 1–4 of the evals architecture upgrade.
 
 ## System diagram
 

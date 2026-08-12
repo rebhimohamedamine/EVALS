@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This AGENTS.md file provides guidance for AI agents working on the `ai-agent-eval-ui` package — the Next.js dashboard for the qwery-eval evaluation platform.
+This AGENTS.md file provides guidance for AI agents working on the `ai-agent-eval-ui` package — the Next.js dashboard for the evals evaluation platform.
 
 ### Core Technologies
 

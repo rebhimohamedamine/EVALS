@@ -1328,7 +1328,9 @@ function datasetOption(dataset: EvalDataset, kind: DatasetOption["kind"]) {
   const datasourceRoot = stringMetadata(dataset.sourceMetadata, "datasourceRoot");
   const stalePath =
     kind === "benchmark" && datasourceRoot
-      ? !datasourceRoot.includes("\\qwery-eval\\") &&
+      ? !datasourceRoot.includes("\\evals\\") &&
+        !datasourceRoot.includes("/evals/") &&
+        !datasourceRoot.includes("\\qwery-eval\\") &&
         !datasourceRoot.includes("/qwery-eval/")
       : false;
   const status = kind === "benchmark" && datasourceRoot
@@ -1533,7 +1535,7 @@ export function PipelineBuilder({
       const pipeline = await createEvalPipeline({
         projectId: "qwery-core",
         name,
-        description: "No-code visual pipeline created from the qwery-eval canvas.",
+        description: "No-code visual pipeline created from the evals canvas.",
         nodes: [triggerNode],
         edges: [],
       });
@@ -2301,7 +2303,7 @@ export function PipelineBuilder({
       projectId: projectId.trim() || "default",
       name: pipelineName.trim() || "Untitled pipeline",
       description:
-        "No-code visual pipeline created from the qwery-eval canvas.",
+        "No-code visual pipeline created from the evals canvas.",
       nodes: buildApiNodes(nodeList),
       edges,
       graph,

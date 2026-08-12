@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evals Instrumentation"
+  short_description: "Add Evals tracing to LLM applications"
+  default_prompt: "Use $evals-instrumentation to add Evals tracing to this application."

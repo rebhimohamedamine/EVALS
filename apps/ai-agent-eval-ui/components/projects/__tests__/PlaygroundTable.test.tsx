@@ -4,7 +4,7 @@ import { PlaygroundTable } from "../PlaygroundTable";
 import { OverviewPlayground } from "@/lib/mock-dashboard-data";
 
 const rows: OverviewPlayground[] = [
-  { id: "ov-pg-1", name: "RAG Experiment", createdBy: "Ahmed", lastUpdated: "6h ago" },
+  { id: "ov-pg-1", name: "RAG Experiment", createdBy: "Alex", lastUpdated: "6h ago" },
   {
     id: "ov-pg-2",
     name: "Customer Support Agent",
@@ -22,7 +22,7 @@ describe("PlaygroundTable", () => {
     expect(screen.getByText("Last updated")).toBeInTheDocument();
 
     expect(screen.getByText("RAG Experiment")).toBeInTheDocument();
-    expect(screen.getByText("Ahmed")).toBeInTheDocument();
+    expect(screen.getByText("Alex")).toBeInTheDocument();
     expect(screen.getByText("Customer Support Agent")).toBeInTheDocument();
     expect(screen.getByText("Platform Team")).toBeInTheDocument();
   });

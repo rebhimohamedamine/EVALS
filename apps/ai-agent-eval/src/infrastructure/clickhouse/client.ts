@@ -10,7 +10,7 @@ export function getClickHouseConfig(): ClickHouseConfig | null {
   if (!url) return null;
   return {
     url: url.replace(/\/+$/, ""),
-    database: process.env["CLICKHOUSE_DATABASE"]?.trim() || "qwery_eval",
+    database: process.env["CLICKHOUSE_DATABASE"]?.trim() || "evals",
     username: process.env["CLICKHOUSE_USER"]?.trim() || "default",
     password: process.env["CLICKHOUSE_PASSWORD"] ?? "",
   };

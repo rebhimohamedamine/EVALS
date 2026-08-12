@@ -5,7 +5,7 @@ import json
 import threading
 import unittest
 
-from qwery_eval.eval import EvalClient, EvalDataset, eval_suite
+from evals.eval import EvalClient, EvalDataset, eval_suite
 
 
 class EvalRecordingHandler(BaseHTTPRequestHandler):

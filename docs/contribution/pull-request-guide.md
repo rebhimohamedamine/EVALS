@@ -1,7 +1,7 @@
 # Pull request handbook
 
 This topic explains how to title and describe pull requests against
-qwery-eval.
+evals.
 
 ## Pull request title conventions
 
@@ -39,13 +39,12 @@ Give reviewers enough context to review without asking follow-up questions.
 Include:
 
 1. **Background** — why this change is needed (a bug report, a missing
-   metric, a security gap from [PROJECT_DOCUMENTATION.md §22](../../PROJECT_DOCUMENTATION.md#22-known-limitations), …).
+   metric, a security gap from [ROADMAP.md](../../ROADMAP.md), …).
 2. **What changed** — the problem and the approach taken, not a restatement
    of the diff.
 3. **Where to start reading** — the files reviewers should look at first,
    and any files they can skip (generated code, snapshot updates, …).
 
 For backend changes touching persistence, note whether both the Postgres and
-JSON-file adapters were updated (see
-[PROJECT_DOCUMENTATION.md §23.3](../../PROJECT_DOCUMENTATION.md#23-developer-guide))
+JSON-file adapters were updated (see [AGENTS.md](../../AGENTS.md))
 — reviewers will ask if one was missed.

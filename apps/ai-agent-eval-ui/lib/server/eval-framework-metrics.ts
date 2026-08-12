@@ -1,11 +1,32 @@
 import "server-only";
 
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 
 import { DashboardMetricItem } from "@/types/observability";
 
-const DEFAULT_EVAL_FRAMEWORK_ROOT = "C:\\Users\\Ahmed\\test\\qwery-eval";
+const EVAL_FRAMEWORK_MARKER = path.join(
+  "apps",
+  "ai-agent-eval",
+  "src",
+  "domain",
+  "evaluation.ts",
+);
+
+function findMonorepoRoot(startDir: string) {
+  let dir = startDir;
+  for (let i = 0; i < 8; i++) {
+    if (existsSync(path.join(dir, EVAL_FRAMEWORK_MARKER))) {
+      return dir;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      break;
+    }
+    dir = parent;
+  }
+  return null;
+}
 
 const METRIC_ARRAY_DEFINITIONS = [
   { constName: "SQL_METRICS", level: "SQL", defaultType: "Code", tags: ["sql"] },
@@ -126,8 +147,21 @@ const REQUIRED_INPUTS_BY_METRIC: Record<string, string[]> = {
 };
 
 function getEvalFrameworkRoot() {
-  const configured = process.env.QWERY_EVAL_FRAMEWORK_ROOT?.trim();
-  return configured && configured.length > 0 ? configured : DEFAULT_EVAL_FRAMEWORK_ROOT;
+  const configured =
+    process.env.EVALS_FRAMEWORK_ROOT?.trim() ||
+    process.env.QWERY_EVAL_FRAMEWORK_ROOT?.trim();
+  if (configured) {
+    return configured;
+  }
+
+  const discovered = findMonorepoRoot(process.cwd());
+  if (discovered) {
+    return discovered;
+  }
+
+  throw new Error(
+    "Could not locate the evals monorepo root (missing apps/ai-agent-eval/src/domain/evaluation.ts). Set EVALS_FRAMEWORK_ROOT.",
+  );
 }
 
 async function readEvalFrameworkFiles(): Promise<EvalFrameworkFiles> {

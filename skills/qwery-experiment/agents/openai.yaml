@@ -1,4 +1,0 @@
-interface:
-  display_name: "Qwery Experiment"
-  short_description: "Compare Qwery variants and experiments"
-  default_prompt: "Use $qwery-experiment to compare Qwery experiment variants."

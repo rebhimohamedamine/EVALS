@@ -1,10 +1,10 @@
 # ai-agent-eval
 
-Hono/Bun backend microservice for the **qwery-eval** platform — receives
+Hono/Bun backend microservice for the **evals** platform — receives
 traces (native + OTLP), stores them, runs offline/online evaluations, and
 serves the dashboard's data API and the MCP server.
 
-Part of the `qwery-eval` monorepo — see the root [`README.md`](../../README.md)
+Part of the `evals` monorepo — see the root [`README.md`](../../README.md)
 and [`AGENTS.md`](../../AGENTS.md) for the full platform architecture, and
 this package's [`ARCHITECTURE.md`](./ARCHITECTURE.md) for how tracing,
 dashboard, and evaluation actually work end to end.
@@ -72,8 +72,7 @@ truncates `interactions`/`interaction_evals`. Dev/test only, never production.
 
 Copy `.env` to `.env.local` and adjust (`.env` itself is git-ignored — see
 `.gitignore` — so it's safe to keep local secrets there). The full variable
-reference lives in the root [README §Environment variables](../../README.md#environment-variables)
-and [PROJECT_DOCUMENTATION.md §15](../../PROJECT_DOCUMENTATION.md#15-configuration-system);
+reference lives in the root [README](../../README.md) and [AGENTS.md](../../AGENTS.md);
 the essentials to get running locally:
 
 | Variable | Purpose |
@@ -83,7 +82,7 @@ the essentials to get running locally:
 | `CLICKHOUSE_URL` / `CLICKHOUSE_USER` / `CLICKHOUSE_PASSWORD` | ClickHouse telemetry store (optional) |
 | `STORAGE_BACKEND` | `postgres` \| `clickhouse` \| `dual` |
 | `DASHBOARD_API_KEY` | Primary API key (default `local-dev`) |
-| `QWERY_EVAL_CREDENTIALS_KEY` | Required before saving any LLM-judge provider credentials (AES-256-GCM) |
+| `EVALS_CREDENTIALS_KEY` (alias `QWERY_EVAL_CREDENTIALS_KEY`) | Required before saving any LLM-judge provider credentials (AES-256-GCM) |
 
 LLM-judge provider credentials can instead be supplied per-environment
 (`JUDGE_API_URL`/`JUDGE_API_KEY`, or `AZURE_API_KEY`/`AZURE_RESOURCE_NAME`/
@@ -112,9 +111,8 @@ src/
 Everything above is wired together once, in
 `src/infrastructure/container.ts` — the single dependency-injection point
 that selects Postgres vs. JSON repositories from env at startup. See
-[PROJECT_DOCUMENTATION.md §6](../../PROJECT_DOCUMENTATION.md#6-backend-architecture)
-for the full hexagonal-architecture write-up and
-["Add a new feature" / "Create a worker" / "Add a metric" walkthroughs](../../PROJECT_DOCUMENTATION.md#23-developer-guide).
+[ARCHITECTURE.md](./ARCHITECTURE.md) and [AGENTS.md](../../AGENTS.md)
+for layout and contribution conventions.
 
 ## Tests
 

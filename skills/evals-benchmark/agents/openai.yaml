@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evals Benchmark"
+  short_description: "Import and run Evals benchmarks"
+  default_prompt: "Use $evals-benchmark to import or run Evals benchmark datasets."

@@ -1192,7 +1192,7 @@ export default function ObservabilityLogsPage() {
   }
 
   function openDatasetMapping(dataset: EvalDataset) {
-    const storageKey = `qwery-dataset-mapping-${crypto.randomUUID()}`;
+    const storageKey = `evals-dataset-mapping-${crypto.randomUUID()}`;
     sessionStorage.setItem(
       storageKey,
       JSON.stringify({

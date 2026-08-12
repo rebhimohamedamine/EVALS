@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evals Trace"
+  short_description: "Inspect and debug Evals traces"
+  default_prompt: "Use $evals-trace to inspect and debug Evals traces."

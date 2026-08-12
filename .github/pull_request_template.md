@@ -1,5 +1,5 @@
 <!--
-Thank you for contributing to qwery-eval!
+Thank you for contributing to evals!
 
 Please follow the PR title conventions:
 🎉 New capability: [area]: [what]

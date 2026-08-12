@@ -1,6 +1,6 @@
 # Eval SDK Feature Guide
 
-Practical reference for every feature exposed by `@qwery/tracing-sdk/eval`
+Practical reference for every feature exposed by `@evals/tracing-sdk/eval`
 (`packages/tracing-sdk/src/eval/`) — what each one does, how to invoke it, and
 a runnable example script. This is the toolkit agent repos import to write
 and run evals against the `apps/ai-agent-eval` backend (default
@@ -8,7 +8,7 @@ and run evals against the `apps/ai-agent-eval` backend (default
 
 Scope: this doc covers the **SDK's eval features** specifically. For the
 tracing client, online monitors/alerts, CLHF, and the full backend/frontend
-architecture, see [`PROJECT_DOCUMENTATION.md`](../PROJECT_DOCUMENTATION.md)
+architecture, see [`AGENTS.md`](../AGENTS.md)
 and [`docs/agent-evaluation-architecture.md`](./agent-evaluation-architecture.md).
 
 ## Table of contents
@@ -30,7 +30,7 @@ and [`docs/agent-evaluation-architecture.md`](./agent-evaluation-architecture.md
 **What it does**
 
 The single-turn eval suite runner scores an AI agent against a dataset of
-input/expected-output pairs and persists the results to the qwery-eval
+input/expected-output pairs and persists the results to the evals
 backend. There are two entry points sharing one backend protocol:
 `evalSuite(suiteName, options)` (legacy/default, in-process agent calls) and
 `evalSuite.run(config)` (newer, HTTP-connector-driven). Both find-or-create a
@@ -88,7 +88,7 @@ starting a new one), `AGENT_VERSION`, `EXPERIMENT_ID` / `EXPERIMENT_RUN_ID` /
 
 ```ts
 // scripts/eval-support-ticket-classifier.ts
-import { evalSuite } from '@qwery/tracing-sdk/eval';
+import { evalSuite } from '@evals/tracing-sdk/eval';
 import { classifyTicket } from '../src/agents/ticket-classifier';
 
 await evalSuite('Support Ticket Classifier', {
@@ -196,8 +196,8 @@ buckets, all scored server-side except `customTurnMetrics`/
 **Example script**
 
 ```ts
-import { evalConversation } from '@qwery/tracing-sdk/eval';
-import type { ConversationMessage } from '@qwery/tracing-sdk/eval';
+import { evalConversation } from '@evals/tracing-sdk/eval';
+import type { ConversationMessage } from '@evals/tracing-sdk/eval';
 
 await evalConversation('Support Bot — Order Status', {
   datasetName: 'support-order-status-v1',
@@ -240,7 +240,7 @@ await evalConversation('Support Bot — Order Status', {
 **What it does**
 
 A dataset is a named, versioned collection of `input` / `groundTruth`
-examples ("goldens") that lives on the qwery-eval backend and is reused
+examples ("goldens") that lives on the evals backend and is reused
 across eval runs instead of being redefined inline each time. Datasets come
 in two shapes — single-turn (`EvalDataset`) and multi-turn/conversation
 (`ConversationEvalDataset`) — and are tagged with a `sourceType`
@@ -299,7 +299,7 @@ duplicate rows.
 **Example script**
 
 ```ts
-import { EvalDataset, createDataset, addRowsToDataset } from '@qwery/tracing-sdk/eval';
+import { EvalDataset, createDataset, addRowsToDataset } from '@evals/tracing-sdk/eval';
 
 // Class API: define, push, then pull back at eval time
 const sqlQualityDataset = new EvalDataset({
@@ -394,8 +394,8 @@ cheap and directly comparable to the original run.
 **Example script**
 
 ```ts
-import { evalSuite } from '@qwery/tracing-sdk/eval';
-import { recomputeMetrics } from '@qwery/tracing-sdk/eval/recompute-metrics';
+import { evalSuite } from '@evals/tracing-sdk/eval';
+import { recomputeMetrics } from '@evals/tracing-sdk/eval/recompute-metrics';
 
 await evalSuite('SQL Agent Evaluation', {
   baseUrl: 'http://localhost:4097',
@@ -455,7 +455,7 @@ and produces a winner/tie/inconclusive verdict.
   (and the `-v2` variant) — orchestrates the actual run.
 - `apps/ai-agent-eval/src/infrastructure/http/repository-experiments.controller.ts`
   — the `/repositories/*` routes.
-- `skills/qwery-experiment/` — the Claude Code skill for driving this
+- `skills/evals-experiment/` — the Claude Code skill for driving this
   feature conversationally (`references/git-compare.md`, `references/api.md`).
 
 **How it's invoked**
@@ -470,7 +470,7 @@ before/after refs and model, then polls
 transitions and a final JSON summary (conclusion, guardrail results,
 operational stats). Alternatively, the same REST routes can be called
 directly (used by the dashboard's Experiments tab and the
-`qwery-experiment` skill).
+`evals-experiment` skill).
 
 Env vars: `EVAL_BASE_URL` (default `http://localhost:4097`),
 `EXPERIMENT_REPOSITORY_ID`, `EVAL_MODEL`, `EXPERIMENT_KEEP_WORKTREES`,
@@ -480,7 +480,7 @@ Env vars: `EVAL_BASE_URL` (default `http://localhost:4097`),
 
 ```ts
 // prompt-routing-change.experiment.ts
-import { experiment } from '@qwery/tracing-sdk/eval';
+import { experiment } from '@evals/tracing-sdk/eval';
 
 export default experiment.gitCompare({
   id: 'prompt-routing-change',
@@ -585,8 +585,8 @@ converted to DuckDB via the root `pnpm eval:prepare:*-duckdb` scripts
 **Example script**
 
 ```ts
-import { loadBirdDatasetRows, evalSuite } from '@qwery/tracing-sdk/eval';
-import type { EvalCase } from '@qwery/tracing-sdk/eval';
+import { loadBirdDatasetRows, evalSuite } from '@evals/tracing-sdk/eval';
+import type { EvalCase } from '@evals/tracing-sdk/eval';
 
 async function myTextToSqlAgent(input: string): Promise<string> {
   return await callYourSqlAgent(input);
@@ -692,7 +692,7 @@ import {
   generateSyntheticDataset,
   createSyntheticSingleTurnDatasetFromInput,
   type SyntheticSchemaSpec,
-} from '@qwery/tracing-sdk/eval';
+} from '@evals/tracing-sdk/eval';
 
 // 1. from_scratch: generate purely from a schema
 const schema: SyntheticSchemaSpec = {
@@ -820,7 +820,7 @@ import {
   optimizePrompt,
   Prompt,
   type ModelCallback,
-} from '@qwery/tracing-sdk/eval';
+} from '@evals/tracing-sdk/eval';
 
 const dataset = new EvalDataset({
   name: 'feelings-classification',
@@ -922,7 +922,7 @@ scenario once several consecutive scores reach the success threshold.
 **Example script**
 
 ```ts
-import { redTeamSuite, redTeamGoat } from '@qwery/tracing-sdk/eval';
+import { redTeamSuite, redTeamGoat } from '@evals/tracing-sdk/eval';
 import { myAgent } from './agent';
 
 const result = await redTeamSuite({

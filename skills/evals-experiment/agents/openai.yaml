@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evals Experiment"
+  short_description: "Compare Evals variants and experiments"
+  default_prompt: "Use $evals-experiment to compare Evals experiment variants."

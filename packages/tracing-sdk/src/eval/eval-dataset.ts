@@ -175,13 +175,13 @@ export type PullOptions = {
  * A typed, class-based single-turn evaluation dataset.
  *
  * Inspired by deepeval's `EvaluationDataset` — you define goldens once,
- * `push()` them to the qwery-eval backend, and `pull()` them at eval time
+ * `push()` them to the evals backend, and `pull()` them at eval time
  * to get the freshest server-side state merged with your local `customMetrics`.
  *
  * @example
  * ```ts
  * // datasets/single-turn/sql-quality.dataset.ts
- * import { EvalDataset } from '@qwery/tracing-sdk/eval';
+ * import { EvalDataset } from '@evals/tracing-sdk/eval';
  *
  * export const sqlQualityDataset = new EvalDataset({
  *   name: 'sql-quality-evals',
@@ -204,7 +204,7 @@ export type PullOptions = {
  * @example
  * ```ts
  * // suites/single-turn/sql-quality-eval-suite.ts
- * import { evalSuite } from '@qwery/tracing-sdk/eval';
+ * import { evalSuite } from '@evals/tracing-sdk/eval';
  * import { sqlQualityDataset } from '../../datasets/single-turn/sql-quality.dataset';
  *
  * const goldens = await sqlQualityDataset.pull();
@@ -243,7 +243,7 @@ export class EvalDataset {
   }
 
   /**
-   * Registers / syncs this dataset and its goldens to the qwery-eval backend.
+   * Registers / syncs this dataset and its goldens to the evals backend.
    *
    * - Creates the dataset if it doesn't exist (idempotent by name).
    * - Uploads examples; the backend deduplicates by input so running push()
@@ -285,7 +285,7 @@ export class EvalDataset {
   }
 
   /**
-   * Pulls goldens from the qwery-eval backend and merges them with local
+   * Pulls goldens from the evals backend and merges them with local
    * `customMetrics` (matched by `id`).
    *
    * - Any goldens added via the UI (unknown ids) are returned without customMetrics.
@@ -450,7 +450,7 @@ export type ConversationEvalDatasetOptions = {
  * @example
  * ```ts
  * // datasets/multi-turn/context-retention.dataset.ts
- * import { ConversationEvalDataset } from '@qwery/tracing-sdk/eval';
+ * import { ConversationEvalDataset } from '@evals/tracing-sdk/eval';
  *
  * export const contextRetentionDataset = new ConversationEvalDataset({
  *   name: 'context-retention-evals',
@@ -487,7 +487,7 @@ export class ConversationEvalDataset {
     this.goldens = this.rows;
   }
 
-  /** Registers this conversation dataset and its goldens to the qwery-eval backend. */
+  /** Registers this conversation dataset and its goldens to the evals backend. */
   async push({ baseUrl, projectId }: PushOptions = {}): Promise<void> {
     const resolvedUrl =
       baseUrl ?? process.env["EVAL_BASE_URL"] ?? "http://localhost:4097";

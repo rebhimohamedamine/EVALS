@@ -171,7 +171,7 @@ export function buildMetricUsageSnippet(metric: DashboardMetricItem) {
   const metricId = metric.id;
 
   return [
-    `import { evalSuite } from "@qwery/tracing-sdk/eval";`,
+    `import { evalSuite } from "@evals/tracing-sdk/eval";`,
     "",
     `// Replace myAgent.run with whatever agent you want to score.`,
     `await evalSuite("${metric.name} eval", {`,

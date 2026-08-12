@@ -1,6 +1,6 @@
 # Integration of the Eval Framework into qwery-core
 
-This document explains how to integrate `qwery-eval` into any project that follows the qwery-core architecture — specifically a Hono/Bun server using `@qwery/agent-factory-sdk` for the AI agent.
+This document explains how to integrate `evals` into any project that follows the qwery-core architecture — specifically a Hono/Bun server using `@qwery/agent-factory-sdk` for the AI agent.
 
 The public repo at https://github.com/Guepard-Corp/qwery-core ships without any tracing. This guide covers everything needed to add it from scratch.
 
@@ -18,7 +18,7 @@ qwery-core (your agent)
          │  HTTP POST /traces (fire-and-forget)
          ▼
 
-qwery-eval (this repo)
+evals (this repo)
 ├── apps/ai-agent-eval          ← receives, stores, scores traces  (port 4097)
 └── apps/ai-agent-eval-ui       ← dashboard + evaluation UI        (port 3001)
 ```
@@ -29,19 +29,19 @@ The two repos are fully decoupled. If the eval backend is down, the agent contin
 
 ## Step 0 — Get the tracing-sdk into qwery-core
 
-The SDK lives in `qwery-eval/packages/tracing-sdk`. You have two options:
+The SDK lives in `evals/packages/tracing-sdk`. You have two options:
 
 ### Option A — Copy for local development
 
 ```bash
-cp -r ../qwery-eval/packages/tracing-sdk packages/tracing-sdk
+cp -r ../evals/packages/tracing-sdk packages/tracing-sdk
 ```
 
 It is automatically picked up by the existing workspace glob `packages/**` in `pnpm-workspace.yaml` — no workspace config change needed.
 
 ### Option B — Publish to npm (CI / production)
 
-In `qwery-eval`, set `"private": false` in `packages/tracing-sdk/package.json`, then:
+In `evals`, set `"private": false` in `packages/tracing-sdk/package.json`, then:
 
 ```bash
 cd packages/tracing-sdk
@@ -57,13 +57,13 @@ Then reference it by version instead of workspace in Step 1.
 In `apps/server/package.json`, add to `dependencies`:
 
 ```json
-"@qwery/tracing-sdk": "workspace:*"
+"@evals/tracing-sdk": "workspace:*"
 ```
 
 Or if published to npm:
 
 ```json
-"@qwery/tracing-sdk": "^0.1.0"
+"@evals/tracing-sdk": "^0.1.0"
 ```
 
 Then install:
@@ -79,7 +79,7 @@ pnpm install
 Create `apps/server/src/lib/tracing.ts`:
 
 ```typescript
-import { TracingSdk } from '@qwery/tracing-sdk';
+import { TracingSdk } from '@evals/tracing-sdk';
 
 let sdk: TracingSdk | undefined;
 
@@ -228,7 +228,7 @@ process.on('SIGTERM', async () => {
 
 ```bash
 # Terminal 1 — eval backend
-cd qwery-eval
+cd evals
 pnpm install
 pnpm dev:backend    # http://localhost:4097
 
@@ -248,8 +248,8 @@ Open `http://localhost:3001`. Every chat request to the server now appears as a 
 
 | File | Change |
 |---|---|
-| `packages/tracing-sdk/` | Copy from `qwery-eval/packages/tracing-sdk` |
-| `apps/server/package.json` | Add `"@qwery/tracing-sdk": "workspace:*"` |
+| `packages/tracing-sdk/` | Copy from `evals/packages/tracing-sdk` |
+| `apps/server/package.json` | Add `"@evals/tracing-sdk": "workspace:*"` |
 | `apps/server/src/lib/tracing.ts` | Create — SDK singleton |
 | `apps/server/src/routes/chat.ts` | Add import + `traceSession` wiring |
 | `apps/server/.env` | Add `TRACING_BASE_URL` + `TRACING_API_KEY` |

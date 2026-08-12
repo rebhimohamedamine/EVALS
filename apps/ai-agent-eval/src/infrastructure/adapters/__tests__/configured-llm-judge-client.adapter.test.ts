@@ -13,7 +13,7 @@ const judgeInput = {
     id: "interaction-1" as never,
     task_type: "trace_evaluation",
     env: "dev" as const,
-    app: "qwery-eval",
+    app: "evals",
     agent_name: "inline-eval",
     agent_version: "inline",
     model_name: "unknown",

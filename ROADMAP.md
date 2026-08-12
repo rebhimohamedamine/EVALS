@@ -1,10 +1,10 @@
-# qwery-eval Roadmap
+# evals Roadmap
 
-This roadmap tracks where **qwery-eval** (the observability + evaluation
-platform in this repo) is headed. It is a living document grounded in the
-gaps identified in [PROJECT_DOCUMENTATION.md §22](PROJECT_DOCUMENTATION.md#22-known-limitations)
-and [§16 Security](PROJECT_DOCUMENTATION.md#16-security) — not a marketing
-timeline. There are no target dates until an item is actively in progress.
+This roadmap tracks where **evals** (the observability + evaluation
+platform in this repo) is headed. It is a living document grounded in known
+product gaps (SSRF hardening, rate limiting, audit logging, stronger auth) —
+not a marketing timeline. There are no target dates until an item is actively
+in progress.
 
 ## Shipped
 

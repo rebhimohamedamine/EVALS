@@ -1,5 +1,17 @@
 import { timed } from '../core/trace-session';
 import type { TraceSession } from '../core/trace-session';
+import { getCurrentSession } from '../context/session-context';
+
+function resolveSession(session?: TraceSession | null): TraceSession {
+  if (session) return session;
+  const current = getCurrentSession();
+  if (!current) {
+    throw new Error(
+      'tracedRetriever requires a TraceSession (pass session or use runWithSession)',
+    );
+  }
+  return current;
+}
 
 /**
  * Wraps a retriever function with automatic tracing.
@@ -10,18 +22,19 @@ import type { TraceSession } from '../core/trace-session';
  */
 export function tracedRetriever<TInput extends unknown[], TOutput>(
   retrieverFn: (...args: TInput) => Promise<TOutput>,
-  session: TraceSession,
+  session?: TraceSession | null,
   options: {
     name: string;
     metadata?: Record<string, unknown>;
-  },
+  } = { name: 'retrieval' },
 ): (...args: TInput) => Promise<TOutput> {
   return async (...args: TInput): Promise<TOutput> => {
+    const active = resolveSession(session);
     const { result, latencyMs, startedAt, endedAt } = await timed(() =>
       retrieverFn(...args),
     ).catch((err: unknown) => {
       const error = err instanceof Error ? err : new Error(String(err));
-      session.addRetrievalStep({
+      active.addRetrievalStep({
         name: options.name,
         input: args,
         output: null,
@@ -34,7 +47,7 @@ export function tracedRetriever<TInput extends unknown[], TOutput>(
       throw err;
     });
 
-    session.addRetrievalStep({
+    active.addRetrievalStep({
       name: options.name,
       input: args,
       output: result,

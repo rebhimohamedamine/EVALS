@@ -113,7 +113,7 @@ pnpm dev:backend
 pnpm worker
 ```
 
-If port **4097** is already in use, stop the other qwery-eval instance or set `PORT=4098` in `.env`.
+If port **4097** is already in use, stop the other evals instance or set `PORT=4098` in `.env`.
 
 ## Migration runbook
 

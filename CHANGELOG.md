@@ -1,15 +1,15 @@
 # Changelog
 
-All notable changes to **qwery-eval** are documented in this file.
+All notable changes to **evals** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This project has not yet cut a tagged release — everything below is
 [Unreleased] against `0.1.0` (see `package.json`). Entries are grouped by
 area rather than by date, in roughly the order each area was introduced.
 
-> qwery-eval was split out of an internal `qwery-core` monorepo; the repo's
+> evals was split out of an internal `qwery-core` monorepo; the repo's
 > commit history therefore contains commits predating the eval platform
-> itself (`Initial commit` on 2025-11-12 onward). Real work on qwery-eval as
+> itself (`Initial commit` on 2025-11-12 onward). Real work on evals as
 > its own product started 2026-03-06 (`feat: AI agent evaluation system with
 > tracing SDK and dashboard UI`). This changelog only covers that history.
 
@@ -57,14 +57,12 @@ area rather than by date, in roughly the order each area was introduced.
 - Storybook and initial Vitest/Testing Library coverage for UI components.
 
 **SDKs & docs**
-- TypeScript tracing SDK (`packages/tracing-sdk`) with wrappers (`tracedLLM`, `tracedTool`, `tracedRetriever`) and the full `@qwery/tracing-sdk/eval` toolkit described above.
+- TypeScript tracing SDK (`packages/tracing-sdk`) with wrappers (`tracedLLM`, `tracedTool`, `tracedRetriever`) and the full `@evals/tracing-sdk/eval` toolkit described above.
 - Stdlib-only Python tracing + eval client (`packages/tracing-sdk-python`).
-- `PROJECT_DOCUMENTATION.md` full technical write-up and functionality coverage report.
 
 ### Known limitations
 
-Tracked in [ROADMAP.md](ROADMAP.md) and
-[PROJECT_DOCUMENTATION.md §22](PROJECT_DOCUMENTATION.md#22-known-limitations):
+Tracked in [ROADMAP.md](ROADMAP.md):
 no SSRF protection on outbound connector/webhook/agent URLs, no rate
 limiting or audit logging, API-key-only auth (no per-user RBAC), and no
 credential-encryption-key rotation.

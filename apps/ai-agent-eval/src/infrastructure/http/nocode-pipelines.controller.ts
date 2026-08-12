@@ -347,7 +347,7 @@ async function executePythonCodeNode(
 
   const scriptPath = join(
     tmpdir(),
-    `qwery-eval-code-node-${Date.now()}-${Math.random()
+    `evals-code-node-${Date.now()}-${Math.random()
       .toString(16)
       .slice(2)}.py`,
   );

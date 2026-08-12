@@ -199,7 +199,7 @@ export function createLLMJudgeIntegrationRoutes(
         id: "connection-test" as never,
         task_type: "connection_test",
         env: "dev",
-        app: "qwery-eval",
+        app: "evals",
         agent_name: "connection-test",
         agent_version: "1",
         model_name: row.config.model,

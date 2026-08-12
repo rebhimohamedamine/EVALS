@@ -18,10 +18,12 @@ type StoredIntegration = Omit<
 };
 
 function keyFromEnvironment(): Buffer {
-  const raw = process.env["QWERY_EVAL_CREDENTIALS_KEY"]?.trim();
+  const raw =
+    process.env["EVALS_CREDENTIALS_KEY"]?.trim() ||
+    process.env["QWERY_EVAL_CREDENTIALS_KEY"]?.trim();
   if (!raw) {
     throw new Error(
-      "QWERY_EVAL_CREDENTIALS_KEY is required to store LLM integration credentials.",
+      "EVALS_CREDENTIALS_KEY (or legacy QWERY_EVAL_CREDENTIALS_KEY) is required to store LLM integration credentials.",
     );
   }
   try {
@@ -51,7 +53,10 @@ export function encryptJudgeCredentials(
   ]);
   return JSON.stringify({
     v: 1,
-    kid: process.env["QWERY_EVAL_CREDENTIALS_KEY_ID"] ?? "primary",
+    kid:
+      process.env["EVALS_CREDENTIALS_KEY_ID"] ??
+      process.env["QWERY_EVAL_CREDENTIALS_KEY_ID"] ??
+      "primary",
     iv: iv.toString("base64"),
     tag: cipher.getAuthTag().toString("base64"),
     ciphertext: encrypted.toString("base64"),

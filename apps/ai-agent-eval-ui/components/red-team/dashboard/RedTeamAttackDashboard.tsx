@@ -155,7 +155,7 @@ export function RedTeamAttackDashboard({
           No red team runs yet
         </p>
         <p className="mt-2 text-sm text-[rgb(var(--rt-muted))]">
-          Start an eval against qwery-eval, then open this page to watch live
+          Start an eval against evals, then open this page to watch live
           turns:
         </p>
         <code className="mt-3 block rounded-md bg-[rgb(var(--rt-muted)/0.08)] px-3 py-2 text-xs text-[rgb(var(--rt-foreground))]">

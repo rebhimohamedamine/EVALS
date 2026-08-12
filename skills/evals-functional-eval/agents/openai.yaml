@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evals Functional Eval"
+  short_description: "Write Evals functional eval workflows"
+  default_prompt: "Use $evals-functional-eval to design Evals functional evals."

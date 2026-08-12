@@ -1,8 +1,8 @@
 # ai-agent-eval-ui
 
-Next.js 14 dashboard for the **qwery-eval** AI-agent evaluation platform. Browse traces, datasets, metrics, experiments, pipelines, red-team runs, and LLM-judge integrations.
+Next.js 14 dashboard for the **evals** AI-agent evaluation platform. Browse traces, datasets, metrics, experiments, pipelines, red-team runs, and LLM-judge integrations.
 
-Part of the `qwery-eval` monorepo — see the root [`README.md`](../../README.md) and [`AGENTS.md`](../../AGENTS.md) for the full platform architecture.
+Part of the `evals` monorepo — see the root [`README.md`](../../README.md) and [`AGENTS.md`](../../AGENTS.md) for the full platform architecture.
 
 ## Stack
 

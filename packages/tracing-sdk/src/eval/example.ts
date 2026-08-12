@@ -1,12 +1,12 @@
 /**
- * Example eval script showing how to use evalSuite from @qwery/tracing-sdk.
+ * Example eval script showing how to use evalSuite from @evals/tracing-sdk.
  *
- * Run this from any project that has @qwery/tracing-sdk installed:
+ * Run this from any project that has @evals/tracing-sdk installed:
  *
  *   npx tsx src/eval/example.ts
  *
  * The script will:
- * 1. Create (or reuse) a dataset named 'example-agent-v1' in the qwery-eval backend
+ * 1. Create (or reuse) a dataset named 'example-agent-v1' in the evals backend
  * 2. Upload the example cases as dataset examples
  * 3. Start an evaluation run
  * 4. Run the mock agent function for each case

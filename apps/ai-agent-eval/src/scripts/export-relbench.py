@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export RelBench database tables and task rows for qwery-eval."""
+"""Export RelBench database tables and task rows for evals."""
 
 from __future__ import annotations
 

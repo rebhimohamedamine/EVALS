@@ -13,7 +13,7 @@ function isReadOnly(): boolean {
 
 export function createMcpServer(deps: McpToolDeps): McpServer {
   const server = new McpServer(
-    { name: "qwery-eval", version: "0.1.0" },
+    { name: "evals", version: "0.1.0" },
     { capabilities: { tools: {} } },
   );
 

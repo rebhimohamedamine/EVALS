@@ -8,11 +8,11 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: password
-      POSTGRES_DB: qwery_eval
+      POSTGRES_DB: evals
     volumes:
-      - qwery-postgres-data:/var/lib/postgresql/data
+      - evals-postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d qwery_eval"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d evals"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -25,12 +25,12 @@ services:
       - "8124:8123"
       - "9001:9000"
     environment:
-      CLICKHOUSE_DB: qwery_eval
+      CLICKHOUSE_DB: evals
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: password
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     volumes:
-      - qwery-clickhouse-data:/var/lib/clickhouse
+      - evals-clickhouse-data:/var/lib/clickhouse
     healthcheck:
       # 127.0.0.1, not localhost — ClickHouse only binds IPv4 in this image,
       # and wget resolves "localhost" to the IPv6 loopback first, which then
@@ -51,7 +51,7 @@ services:
     expose:
       - "4097"
     # Secrets and feature settings (OLLAMA_API_KEY, HF_TOKEN,
-    # QWERY_EVAL_CREDENTIALS_KEY, JUDGE_*, ...) come from your existing
+    # EVALS_CREDENTIALS_KEY / QWERY_EVAL_CREDENTIALS_KEY, JUDGE_*, ...) come from your existing
     # local .env — only the values that must differ for Docker's internal
     # networking are overridden below (env_file values are overridden by
     # anything also set in `environment`).
@@ -59,9 +59,9 @@ services:
       - apps/ai-agent-eval/.env
     environment:
       PORT: 4097
-      DATABASE_URL: postgresql://postgres:password@postgres:5432/qwery_eval
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/evals
       CLICKHOUSE_URL: http://clickhouse:8123
-      CLICKHOUSE_DATABASE: qwery_eval
+      CLICKHOUSE_DATABASE: evals
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: password
       STORAGE_BACKEND: dual
@@ -82,9 +82,9 @@ services:
     env_file:
       - apps/ai-agent-eval/.env
     environment:
-      DATABASE_URL: postgresql://postgres:password@postgres:5432/qwery_eval
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/evals
       CLICKHOUSE_URL: http://clickhouse:8123
-      CLICKHOUSE_DATABASE: qwery_eval
+      CLICKHOUSE_DATABASE: evals
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: password
       STORAGE_BACKEND: dual
@@ -135,5 +135,5 @@ services:
       - frontend
 
 volumes:
-  qwery-postgres-data:
-  qwery-clickhouse-data:
+  evals-postgres-data:
+  evals-clickhouse-data:

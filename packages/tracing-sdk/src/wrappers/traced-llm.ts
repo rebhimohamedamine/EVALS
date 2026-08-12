@@ -1,6 +1,18 @@
 import { timed } from '../core/trace-session';
 import type { TraceSession } from '../core/trace-session';
+import { getCurrentSession } from '../context/session-context';
 import type { TokenUsage } from '../types';
+
+function resolveSession(session?: TraceSession | null): TraceSession {
+  if (session) return session;
+  const current = getCurrentSession();
+  if (!current) {
+    throw new Error(
+      'tracedLLM requires a TraceSession (pass session or use runWithSession)',
+    );
+  }
+  return current;
+}
 
 /**
  * Wraps any LLM client callable with automatic tracing.
@@ -14,7 +26,7 @@ import type { TokenUsage } from '../types';
  */
 export function tracedLLM<TInput, TOutput>(
   llmFn: (input: TInput) => Promise<TOutput>,
-  session: TraceSession,
+  session?: TraceSession | null,
   options: {
     name?: string;
     extractTokenUsage?: (output: TOutput) => TokenUsage | null;
@@ -23,11 +35,12 @@ export function tracedLLM<TInput, TOutput>(
   } = {},
 ): (input: TInput) => Promise<TOutput> {
   return async (input: TInput): Promise<TOutput> => {
+    const active = resolveSession(session);
     const { result, latencyMs, startedAt, endedAt } = await timed(() =>
       llmFn(input),
     ).catch((err: unknown) => {
       const error = err instanceof Error ? err : new Error(String(err));
-      session.addLlmStep({
+      active.addLlmStep({
         name: options.name ?? 'llm_call',
         input,
         output: null,
@@ -40,7 +53,7 @@ export function tracedLLM<TInput, TOutput>(
       throw err;
     });
 
-    session.addLlmStep({
+    active.addLlmStep({
       name: options.name ?? 'llm_call',
       input,
       output: options.extractOutput ? options.extractOutput(result) : result,

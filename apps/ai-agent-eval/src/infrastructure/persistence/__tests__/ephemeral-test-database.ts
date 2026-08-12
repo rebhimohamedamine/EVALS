@@ -31,7 +31,7 @@ export async function createEphemeralTestDatabase(): Promise<EphemeralTestDataba
     );
   }
 
-  const dbName = `qwery_eval_test_${randomSuffix()}`;
+  const dbName = `evals_test_${randomSuffix()}`;
   const adminUrl = new URL(baseUrl);
   adminUrl.pathname = "/postgres";
 

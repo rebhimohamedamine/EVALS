@@ -1,6 +1,6 @@
-CREATE DATABASE IF NOT EXISTS qwery_eval;
+CREATE DATABASE IF NOT EXISTS evals;
 
-CREATE TABLE IF NOT EXISTS qwery_eval.trace_summaries
+CREATE TABLE IF NOT EXISTS evals.trace_summaries
 (
     ProjectId String,
     TraceId String,
@@ -28,7 +28,7 @@ ENGINE = ReplacingMergeTree(UpdatedAt)
 PARTITION BY toYYYYMM(StartedAt)
 ORDER BY (ProjectId, StartedAt, TraceId);
 
-CREATE TABLE IF NOT EXISTS qwery_eval.spans
+CREATE TABLE IF NOT EXISTS evals.spans
 (
     ProjectId String,
     TraceId String,
@@ -56,9 +56,9 @@ ORDER BY (ProjectId, TraceId, SpanId);
 -- CREATE TABLE IF NOT EXISTS above is a no-op against an already-existing
 -- table, so this ALTER re-runs (harmlessly, IF NOT EXISTS) on every
 -- migration to self-heal any cluster created before ParentSpanId existed.
-ALTER TABLE qwery_eval.spans ADD COLUMN IF NOT EXISTS ParentSpanId Nullable(String);
+ALTER TABLE evals.spans ADD COLUMN IF NOT EXISTS ParentSpanId Nullable(String);
 
-CREATE TABLE IF NOT EXISTS qwery_eval.eval_results
+CREATE TABLE IF NOT EXISTS evals.eval_results
 (
     ProjectId String,
     RunId String,

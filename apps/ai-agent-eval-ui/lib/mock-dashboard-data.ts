@@ -480,7 +480,7 @@ export const overviewPlaygroundsById: Record<string, OverviewPlayground[]> = {
     {
       id: "ov-pg-1",
       name: "RAG Experiment",
-      createdBy: "Ahmed",
+      createdBy: "Alex",
       lastUpdated: "6h ago",
     },
     {
@@ -512,7 +512,7 @@ export const overviewResourcesById: Record<string, OverviewResources> = {
     prompts: ["Support Agent Prompt", "RAG Retrieval Prompt"],
     metrics: ["Accuracy", "Hallucination Score", "Answer Relevance"],
     team: [
-      { id: "tm-1", name: "Ahmed", role: "Owner" },
+      { id: "tm-1", name: "Alex", role: "Owner" },
       { id: "tm-2", name: "Nora", role: "Evaluator" },
       { id: "tm-3", name: "Omar", role: "Prompt Engineer" },
     ],

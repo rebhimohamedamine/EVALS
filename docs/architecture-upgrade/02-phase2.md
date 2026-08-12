@@ -14,7 +14,7 @@ Optional headers:
 
 | Header | Purpose |
 |--------|---------|
-| `x-qwery-project-id` | Default project when resource attributes omit `qwery.project_id` |
+| `x-evals-project-id` (alias `x-qwery-project-id`) | Default project when resource attributes omit `evals.project_id` |
 | `Content-Type: application/json` | OTLP/JSON `ExportTraceServiceRequest` |
 
 ### Response
@@ -27,15 +27,15 @@ Optional headers:
 
 Processing happens asynchronously via the `trace.ingest.otlp` queue job. Run `pnpm worker` to consume.
 
-Protobuf (`application/x-protobuf`) is not supported yet — use OTLP/JSON.
+Protobuf (`application/x-protobuf`) is supported via `@opentelemetry/otlp-transformer`.
 
 ### Project resolution order
 
-1. Resource attribute `qwery.project_id`
+1. Resource attribute `evals.project_id` (alias `qwery.project_id`)
 2. Resource attribute `project.id`
-3. Span attribute `qwery.project_id` / `agent.id`
+3. Span attribute `evals.project_id` / `agent.id`
 4. Resource attribute `service.name`
-5. `x-qwery-project-id` header
+5. `x-evals-project-id` header (alias `x-qwery-project-id`)
 6. Fallback: `default`
 
 ### curl example
@@ -128,7 +128,7 @@ pnpm dev:frontend
 
 ## SDK compatibility
 
-`@qwery/tracing-sdk` public API is unchanged. Existing `/traces` REST flow still works; cost enrichment and SSE events are added on complete/fail.
+`@evals/tracing-sdk` public API is unchanged. Existing `/traces` REST flow still works; cost enrichment and SSE events are added on complete/fail.
 
 ## Verification
 

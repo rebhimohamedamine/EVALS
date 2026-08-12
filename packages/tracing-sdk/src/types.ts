@@ -78,6 +78,7 @@ export type CreateTracePayload = {
   modelName: string;
   input: unknown;
   metadata?: Record<string, unknown>;
+  origin?: 'application' | 'evaluation' | 'simulation' | 'playground';
 };
 
 export type AddStepPayload = {

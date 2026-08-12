@@ -1,11 +1,11 @@
-# @qwery/tracing-sdk
+# @evals/tracing-sdk
 
-TypeScript SDK for [qwery-eval](../../README.md). Two things live in this
+TypeScript SDK for [evals](../../README.md). Two things live in this
 package:
 
 1. **A tracing client** your agent imports to send execution traces to the
    `ai-agent-eval` backend (`http://localhost:4097` by default).
-2. **An offline evaluation toolkit** (`@qwery/tracing-sdk/eval`) — datasets,
+2. **An offline evaluation toolkit** (`@evals/tracing-sdk/eval`) — datasets,
    metrics, red-team attackers, synthetic data generation, prompt optimizers,
    and SQL benchmark loaders — used to write and run eval suites against that
    same backend.
@@ -15,18 +15,23 @@ an eval suite, or write eval suites against an agent that isn't instrumented
 at all.
 
 ```bash
-pnpm add @qwery/tracing-sdk   # workspace package; see package.json "exports"
+pnpm add @evals/tracing-sdk   # workspace package; see package.json "exports"
 ```
 
 ```ts
-import { TracingSdk, tracedLLM, tracedTool } from '@qwery/tracing-sdk';
-import { evalSuite } from '@qwery/tracing-sdk/eval';
+import { TracingSdk, tracedLLM, tracedTool } from '@evals/tracing-sdk';
+import { wrapOpenAI } from '@evals/tracing-sdk/openai';
+import { EvalsCallbackHandler } from '@evals/tracing-sdk/langchain';
+import { evalSuite } from '@evals/tracing-sdk/eval';
 ```
+
+Framework adapters (OpenAI wrap, LangChain/LangGraph callbacks, OTEL-only
+stacks): [docs/framework-adapters.md](../../docs/framework-adapters.md).
 
 ## Tracing
 
 ```typescript
-import { TracingSdk } from '@qwery/tracing-sdk';
+import { TracingSdk } from '@evals/tracing-sdk';
 
 const sdk = new TracingSdk({
   baseUrl: 'http://localhost:4097',
@@ -73,14 +78,14 @@ needed" note for `@qwery/agent-factory-sdk`-based agents are documented in
 [apps/ai-agent-eval/ARCHITECTURE.md §1](../../apps/ai-agent-eval/ARCHITECTURE.md#1-tracing)
 and [integration-of-eval-framework.md](../../integration-of-eval-framework.md).
 
-## Eval toolkit (`@qwery/tracing-sdk/eval`)
+## Eval toolkit (`@evals/tracing-sdk/eval`)
 
 Import from the `/eval` subpath — it's a separate barrel so consumers that
 only need `evalSuite`/`EvalClient` aren't forced to pull in the rest of the
 tracing client:
 
 ```ts
-import { evalSuite } from '@qwery/tracing-sdk/eval';
+import { evalSuite } from '@evals/tracing-sdk/eval';
 ```
 
 ### Running an eval suite
@@ -111,7 +116,7 @@ backend (`baseUrl`, default `http://localhost:4097`), uploads/dedupes the
 `EVAL_PROJECT_ID`, `EVAL_DATASOURCE_ID`, `EVAL_CASE_CONCURRENCY`,
 `AGENT_VERSION` supply defaults so CI suites don't need to hardcode them.
 `evalSuite.run` (from `suite-runner.ts`) is a newer runner used by the
-`qwery-experiment` / repository-experiment flow.
+`evals-experiment` / repository-experiment flow.
 
 For multi-turn dialogues use `evalConversation` (same shape, with
 `ConversationEvalCase`/turns instead of a single input/output).
@@ -122,10 +127,10 @@ Two ways to work with datasets from code:
 
 ```typescript
 // Functional API
-import { createDataset, getDataset, addRowsToDataset } from '@qwery/tracing-sdk/eval';
+import { createDataset, getDataset, addRowsToDataset } from '@evals/tracing-sdk/eval';
 
 // Class API — define once, push/pull like a fixture
-import { EvalDataset } from '@qwery/tracing-sdk/eval';
+import { EvalDataset } from '@evals/tracing-sdk/eval';
 
 export const sqlQualityDataset = new EvalDataset({
   name: 'sql-quality',
@@ -147,7 +152,7 @@ metric set without re-executing the agent.
 ### Red team
 
 ```typescript
-import { redTeamSuite } from '@qwery/tracing-sdk/eval';
+import { redTeamSuite } from '@evals/tracing-sdk/eval';
 
 const result = await redTeamSuite({
   baseUrl: 'http://localhost:4097',
@@ -222,8 +227,8 @@ copy of the benchmark's database, produced by the root
 named `ExperimentDefinition` (dataset + metrics + primary metric direction +
 optional guardrails) that the backend's **repository experiments** feature
 (`/repositories/*`) can resolve by name and run against multiple git refs —
-see the `qwery-experiment` skill and
-[PROJECT_DOCUMENTATION.md §12](../../PROJECT_DOCUMENTATION.md#12-dataset-system).
+see the `evals-experiment` skill and
+[AGENTS.md](../../AGENTS.md).
 
 ## Package layout
 
@@ -248,9 +253,9 @@ src/
 ## Development
 
 ```bash
-pnpm --filter @qwery/tracing-sdk typecheck
-pnpm --filter @qwery/tracing-sdk test        # Vitest + istanbul coverage
-pnpm --filter @qwery/tracing-sdk lint
+pnpm --filter @evals/tracing-sdk typecheck
+pnpm --filter @evals/tracing-sdk test        # Vitest + istanbul coverage
+pnpm --filter @evals/tracing-sdk lint
 ```
 
 This package is `"private": true` and consumed as a pnpm workspace package

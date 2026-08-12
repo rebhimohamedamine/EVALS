@@ -431,11 +431,11 @@ async function resolveEvidence<T>(
 
 /**
  * Run a suite of evaluation cases against your agent, save results to the
- * qwery-eval backend, and print a summary table.
+ * evals backend, and print a summary table.
  *
  * @example
  * ```ts
- * import { evalSuite } from '@qwery/tracing-sdk/eval';
+ * import { evalSuite } from '@evals/tracing-sdk/eval';
  *
  * await evalSuite('My Agent', {
  *   datasetName: 'my-agent-v1',

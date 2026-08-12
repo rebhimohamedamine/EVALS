@@ -1,5 +1,17 @@
 import { timed } from '../core/trace-session';
 import type { TraceSession } from '../core/trace-session';
+import { getCurrentSession } from '../context/session-context';
+
+function resolveSession(session?: TraceSession | null): TraceSession {
+  if (session) return session;
+  const current = getCurrentSession();
+  if (!current) {
+    throw new Error(
+      'tracedTool requires a TraceSession (pass session or use runWithSession)',
+    );
+  }
+  return current;
+}
 
 /**
  * Wraps a tool function with automatic tracing.
@@ -10,18 +22,19 @@ import type { TraceSession } from '../core/trace-session';
  */
 export function tracedTool<TInput extends unknown[], TOutput>(
   toolFn: (...args: TInput) => Promise<TOutput>,
-  session: TraceSession,
+  session?: TraceSession | null,
   options: {
     name: string;
     metadata?: Record<string, unknown>;
-  },
+  } = { name: 'tool' },
 ): (...args: TInput) => Promise<TOutput> {
   return async (...args: TInput): Promise<TOutput> => {
+    const active = resolveSession(session);
     const { result, latencyMs, startedAt, endedAt } = await timed(() =>
       toolFn(...args),
     ).catch((err: unknown) => {
       const error = err instanceof Error ? err : new Error(String(err));
-      session.addToolStep({
+      active.addToolStep({
         name: options.name,
         input: args,
         output: null,
@@ -34,7 +47,7 @@ export function tracedTool<TInput extends unknown[], TOutput>(
       throw err;
     });
 
-    session.addToolStep({
+    active.addToolStep({
       name: options.name,
       input: args,
       output: result,

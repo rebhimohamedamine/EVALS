@@ -28,7 +28,7 @@ database, alongside a `datasources/manifest.json` index. Use
 `--force-databases` to redo the extraction/organization step.
 
 It prints a single JSON line on stdout describing the produced files so
-the qwery-eval backend can locate them.
+the evals backend can locate them.
 
 Usage:
     python download-beaver.py --dataset dw --sample 100 \\
@@ -137,7 +137,7 @@ def _filter_by_dataset(rows: list[dict[str, Any]], dataset: str) -> list[dict[st
 
 def _normalize_query_row(row: dict[str, Any], dataset: str) -> dict[str, Any]:
     # BEAVER's parquet stores array/object columns as JSON strings; the
-    # qwery-eval backend reads them as native structures, so decode them.
+    # evals backend reads them as native structures, so decode them.
     decoded = dict(row)
     for key in (
         "tables",
@@ -364,7 +364,7 @@ def main() -> None:
     if os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN"):
         pass
 
-    # The qwery-eval backend joins multiple datasets with commas into a single
+    # The evals backend joins multiple datasets with commas into a single
     # `--dataset` argument (e.g. "dw,neutron"). `nargs="*"` captures that as one
     # string, so split on commas to normalize.
     requested: list[str] = []

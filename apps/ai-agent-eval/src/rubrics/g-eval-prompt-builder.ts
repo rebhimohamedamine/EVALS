@@ -50,7 +50,7 @@ const evaluationStepsResponseSchema = z.object({
 // Runs once, at version-creation time, and the result is persisted as
 // evaluationSteps on the adaptive_metric_versions row — unlike deepeval's
 // GEval, which regenerates steps on every measure() call unless the caller
-// caches them, qwery-eval's versions are already persisted entities, so
+// caches them, evals's versions are already persisted entities, so
 // there's no reason to pay for this call more than once per version.
 export async function generateEvaluationSteps(params: {
   metricName: string;

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evals Evaluator"
+  short_description: "Configure Evals metrics and evaluators"
+  default_prompt: "Use $evals-evaluator to configure Evals evaluators and metrics."

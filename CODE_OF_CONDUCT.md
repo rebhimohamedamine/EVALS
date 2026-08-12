@@ -1,6 +1,6 @@
 # Code of Conduct
 
-If you're interacting in this codebase, its issues/pull requests, or any other qwery-eval project space, you must follow this Code of Conduct. Please review it before getting started.
+If you're interacting in this codebase, its issues/pull requests, or any other evals project space, you must follow this Code of Conduct. Please review it before getting started.
 
 ## Our Pledge
 
@@ -42,7 +42,7 @@ Project maintainers who don't follow or enforce the Code of Conduct in good fait
 
 ## Report Violations
 
-If you see a message, commit, comment, or other contribution that violates any of these rules, please contact a project maintainer at [conduct@qwery.run](mailto:conduct@qwery.run). We'll take appropriate moderation action immediately. qwery-eval has zero tolerance for intentional rule-breaking and hate speech.
+If you see a message, commit, comment, or other contribution that violates any of these rules, please contact a project maintainer at [conduct@qwery.run](mailto:conduct@qwery.run). We'll take appropriate moderation action immediately. evals has zero tolerance for intentional rule-breaking and hate speech.
 
 ## Attribution
 

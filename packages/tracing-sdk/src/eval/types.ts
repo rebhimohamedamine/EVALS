@@ -309,7 +309,7 @@ export type EvalCase = {
 
 export type EvalSuiteOptions = {
   /**
-   * Base URL of the qwery-eval backend.
+   * Base URL of the evals backend.
    * Defaults to 'http://localhost:4097'.
    */
   baseUrl?: string;

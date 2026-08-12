@@ -1,33 +1,12 @@
-"""Python client packages for qwery-eval."""
+"""Deprecated compatibility shim — use `import evals` instead."""
 
-from .eval import (
-    ConversationEvalDataset,
-    EvalClient,
-    EvalClientError,
-    EvalDataset,
-    eval_conversation,
-    eval_suite,
-    red_team_suite,
-)
-from .tracing import (
-    QweryTracingClient,
-    TraceSession,
-    TracingSdk,
-    TracingSdkConfig,
-    trace_config_from_env,
-)
+from evals import *  # noqa: F403
+from evals import __all__  # noqa: F401
 
-__all__ = [
-    "ConversationEvalDataset",
-    "EvalClient",
-    "EvalClientError",
-    "EvalDataset",
-    "QweryTracingClient",
-    "TraceSession",
-    "TracingSdk",
-    "TracingSdkConfig",
-    "eval_conversation",
-    "eval_suite",
-    "red_team_suite",
-    "trace_config_from_env",
-]
+import warnings
+
+warnings.warn(
+    "`qwery_eval` is deprecated; import `evals` instead.",
+    DeprecationWarning,
+    stacklevel=2,
+)

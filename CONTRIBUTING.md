@@ -1,4 +1,4 @@
-# Contributing to qwery-eval
+# Contributing to evals
 
 Thank you for your interest in contributing! Contributions are very welcome. We appreciate first-time contributors and are happy to help you get started.
 
@@ -18,7 +18,7 @@ Most issues open for contribution are tagged with [good first issue](https://git
 
 ## Standard contribution workflow
 
-1. Fork the qwery-eval repository.
+1. Fork the evals repository.
 2. Clone the repository locally.
 3. Create a branch for your feature/bug fix with the format `{YOUR_USERNAME}/{FEATURE-BUG}` (e.g. `jdoe/fix-sse-reconnect`).
 4. Make and commit changes.

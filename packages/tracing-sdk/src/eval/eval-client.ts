@@ -222,9 +222,10 @@ export function resolveEvalApiKey(explicit?: string): string {
   return (
     explicit?.trim() ||
     process.env["EVAL_API_KEY"]?.trim() ||
+    process.env["EVALS_API_KEY"]?.trim() ||
     process.env["DASHBOARD_API_KEY"]?.trim() ||
-    process.env["QWERY_TRACING_API_KEY"]?.trim() ||
     process.env["TRACING_API_KEY"]?.trim() ||
+    process.env["QWERY_TRACING_API_KEY"]?.trim() ||
     "local-dev"
   );
 }
@@ -261,7 +262,7 @@ export type RedTeamRunDto = {
 const DEFAULT_EVAL_CLIENT_TIMEOUT_MS = 600_000;
 
 /**
- * Thin HTTP wrapper over the qwery-eval REST API.
+ * Thin HTTP wrapper over the evals REST API.
  * Used internally by `evalSuite` — you can also use it directly if you need
  * lower-level access to datasets, runs, or results.
  */

@@ -589,7 +589,7 @@ function duckDbDatasourceFromPath(
 // minutes per case once schema exploration, retries, and SQL execution are
 // included — a low per-connector timeoutMs (default 30s, see
 // createEvalConnector) would otherwise abort a healthy run. Enforce the same
-// floor the qwery-eval pipeline runner uses so a stored connector's timeout
+// floor the evals pipeline runner uses so a stored connector's timeout
 // can only raise, never lower, the effective timeout for a benchmark run.
 const DEFAULT_EVAL_CONNECTOR_TIMEOUT_MS = 600_000;
 

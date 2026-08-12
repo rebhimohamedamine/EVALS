@@ -55,7 +55,7 @@ describe("metricBucketFor", () => {
 describe("buildMetricUsageSnippet", () => {
   it("builds an evalSuite call-site for any agent", () => {
     const snippet = buildMetricUsageSnippet(metric({}));
-    expect(snippet).toContain('from "@qwery/tracing-sdk/eval"');
+    expect(snippet).toContain('from "@evals/tracing-sdk/eval"');
     expect(snippet).toContain('metrics: { sql: ["execution_accuracy"] }');
     expect(snippet).toContain("agent: async (input) => myAgent.run(input)");
     expect(snippet).not.toContain("scoreExecutionAccuracy");

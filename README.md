@@ -1,29 +1,29 @@
-# qwery-eval
+# evals
 
 Observability and evaluation for AI agents — especially data and SQL agents.
 
-Started as the eval harness for [qwery-core](https://github.com/Guepard-Corp/qwery-core) (text-to-SQL agents). It now stands on its own: any agent can send traces, run datasets, and score production traffic.
+Works with any agent stack: send traces, run datasets, and score production traffic.
 
 Trace what your agent actually did, score it against datasets and live traffic, then iterate. One dashboard, one API, one SDK.
 
 <p align="center">
-  <a href="https://qwery.run">Website</a> ·
-  <a href="PROJECT_DOCUMENTATION.md">Docs</a> ·
+  <a href="https://guepard.run">Website</a> ·
+  <a href="AGENTS.md">Docs</a> ·
   <a href="https://github.com/Guepard-Corp/evals/issues">Issues</a>
 </p>
 
-## Why qwery-eval?
+## Why evals?
 
 Built for teams that need regression testing, production tracing, and LLM-as-judge scoring without assembling a pile of tools.
 
-- **Trace the full run** — LLM calls, tools, retrievals, and SQL. Native API or OpenTelemetry/OTLP.
+- **Trace the full run** — LLM calls, tools, retrievals, and SQL. Native API, first-party OpenAI/LangChain adapters, or OpenTelemetry/OTLP.
 - **Evaluate offline and online** — datasets, heuristic + LLM-judge metrics, live monitors, webhook alerts.
 - **Tune judges with humans** — reviewers agree/disagree with scores; the system retunes the judge to match (CLHF).
 - **Red-team and simulate** — adversarial multi-turn attacks and LLM user simulators, scored turn by turn.
 - **SQL-native** — execution accuracy, BIRD / WikiSQL / Spider / BEAVER imports, DuckDB scoring.
 
 ```
-Your agent  ──tracing-sdk──►  qwery-eval  ──►  dashboard
+Your agent  ──tracing-sdk──►  evals  ──►  dashboard
                               Postgres + ClickHouse
 ```
 
@@ -64,11 +64,11 @@ docker compose up -d --build
 ## Send traces
 
 ```bash
-pnpm add @qwery/tracing-sdk
+pnpm add @evals/tracing-sdk
 ```
 
 ```typescript
-import { TracingSdk } from "@qwery/tracing-sdk";
+import { TracingSdk } from "@evals/tracing-sdk";
 
 const sdk = new TracingSdk({
   baseUrl: "http://localhost:3000",
@@ -104,7 +104,9 @@ Python: [`packages/tracing-sdk-python`](packages/tracing-sdk-python/README.md). 
 
 ## Docs
 
-- [Project documentation](PROJECT_DOCUMENTATION.md) — architecture, data model, API, security
+- [Agent guide](AGENTS.md) — architecture, commands, conventions
+- [Backend architecture](apps/ai-agent-eval/ARCHITECTURE.md)
+- [Framework adapters](docs/framework-adapters.md) — OpenAI, LangChain, OTEL-only stacks
 - [TypeScript SDK](packages/tracing-sdk/README.md) · [Python SDK](packages/tracing-sdk-python/README.md)
 - [Integration guide](integration-of-eval-framework.md)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Roadmap](ROADMAP.md)

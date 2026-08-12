@@ -26,7 +26,7 @@ There is a dedicated SDK — `packages/tracing-sdk` — that the agent imports. 
 The agent creates one `TracingSdk` instance at startup, pointing at the tracing backend:
 
 ```typescript
-import { TracingSdk } from '@qwery/tracing-sdk';
+import { TracingSdk } from '@evals/tracing-sdk';
 
 const sdk = new TracingSdk({
   baseUrl: 'http://localhost:4097',
@@ -213,7 +213,7 @@ When a run executes, it sends each example's input to the configured `agentUrl` 
 
 The metric catalog is large and evolves frequently. The authoritative definitions live in `src/domain/evaluation.ts` (and are surfaced through the registries in `src/domain/registries/`). Metrics are organised by scope (`case`, `span`, `trace`, `session`) and by category — SQL, chart, tool, general, span-level (heuristic + LLM-judged), trace-level, and session-level.
 
-For the full, current list see `src/domain/evaluation.ts` and `src/domain/registries/metric.registry.ts`, or refer to the project-wide [`PROJECT_DOCUMENTATION.md`](../../PROJECT_DOCUMENTATION.md) §11.2. The examples below illustrate the historic SQL / chart / overall families and may not reflect every metric now available.
+For the full, current list see `src/domain/evaluation.ts` and `src/domain/registries/metric.registry.ts`. The examples below illustrate the historic SQL / chart / overall families and may not reflect every metric now available.
 
 #### SQL (`computeSqlMetrics`) — illustrative
 
@@ -247,7 +247,7 @@ For the full, current list see `src/domain/evaluation.ts` and `src/domain/regist
 
 ## 4. Frontend
 
-The frontend (`apps/ai-agent-eval-ui`) is a **Next.js 14 (App Router) + React 18.3 + TypeScript** dashboard running on dev port **3001** (`next dev -p 3001`). It is part of the `qwery-eval` monorepo — the backend API lives in this package (`apps/ai-agent-eval`, port 4097).
+The frontend (`apps/ai-agent-eval-ui`) is a **Next.js 14 (App Router) + React 18.3 + TypeScript** dashboard running on dev port **3001** (`next dev -p 3001`). It is part of the `evals` monorepo — the backend API lives in this package (`apps/ai-agent-eval`, port 4097).
 
 ### Routing & rendering
 

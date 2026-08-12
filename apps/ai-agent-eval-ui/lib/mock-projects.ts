@@ -9,7 +9,7 @@ export const projects: Project[] = [
     experiments: 7,
     lastModified: "2h ago",
     created: "Feb 20, 2026",
-    owner: "Ahmed",
+    owner: "Alex",
   },
   {
     id: "my-first-project",

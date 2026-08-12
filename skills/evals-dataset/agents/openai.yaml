@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evals Dataset"
+  short_description: "Create and manage Evals eval datasets"
+  default_prompt: "Use $evals-dataset to create or manage Evals eval datasets."

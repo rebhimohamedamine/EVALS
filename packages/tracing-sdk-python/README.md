@@ -1,11 +1,11 @@
-# qwery-eval Python SDK
+# evals Python SDK
 
-Small stdlib-only Python client for qwery-eval tracing and evaluation APIs.
+Small stdlib-only Python client for evals tracing and evaluation APIs.
 
 ```python
-from qwery_eval.tracing import QweryTracingClient
+from evals.tracing import EvalsTracingClient
 
-client = QweryTracingClient(
+client = EvalsTracingClient(
     base_url="http://localhost:4097",
     api_key="dev-key",
     project_id="project-id",
@@ -26,6 +26,46 @@ trace.complete(output="The current data only reaches 2009-11-01.")
 client.shutdown()
 ```
 
+`from qwery_eval...` still works (deprecated shim). Prefer `evals`.
+
+## Framework adapters
+
+Short patterns for OpenAI / LangChain / LangGraph / Agents (and OTEL-only
+stacks): [docs/framework-adapters.md](../../docs/framework-adapters.md).
+
+### LangChain / LangGraph chatbot turn
+
+```python
+from evals.tracing import TracingSdk, TracingSdkConfig, EvalsCallbackHandler
+
+sdk = TracingSdk(TracingSdkConfig(
+    base_url="http://localhost:4097",
+    api_key="local-dev",
+    project_id="acme-support",
+))
+
+session = sdk.start_trace(
+    user_text,
+    conversation_id=conversation_id,
+    agent_version="support-bot@1.4.0",
+    model_name="gpt-4o-mini",
+)
+handler = EvalsCallbackHandler(session=session)
+
+out = app.invoke(
+    {"messages": [("user", user_text)]},
+    config={"callbacks": [handler]},
+)
+session.complete(output=out["messages"][-1].content)
+sdk.flush()
+```
+
+Resulting trace (if the agent used tools):
+
+```text
+steps: llm_call → tool_call(s) → llm_call
+```
+
 ## Instrumenting a Python Agent
 
 The SDK is intentionally generic. A Python agent can start one trace per user
@@ -34,20 +74,13 @@ the trace.
 
 ```python
 from datetime import datetime, timezone
+from evals.tracing import EvalsTracingClient, traced_llm, traced_tool
 
-from qwery_eval.tracing import QweryTracingClient
-
-
-client = QweryTracingClient(
+client = EvalsTracingClient(
     base_url="http://localhost:4097",
     api_key="dev-key",
     project_id="project-id",
 )
-
-
-def now():
-    return datetime.now(timezone.utc)
-
 
 def answer_question(question: str) -> str:
     trace = client.start_trace(
@@ -57,24 +90,9 @@ def answer_question(question: str) -> str:
         metadata={"runtime": "python"},
     )
     try:
-        started = now()
-        rows = run_sql("SELECT COUNT(*) FROM races")
-        trace.add_tool_step(
-            name="tool.run_sql",
-            input={"query": "SELECT COUNT(*) FROM races"},
-            output={"rows": rows},
-            started_at=started,
-            ended_at=now(),
-        )
-
+        search = traced_tool(run_sql, trace, name="tool.run_sql")
+        rows = search("SELECT COUNT(*) FROM races")
         answer = "There are 820 races."
-        trace.add_step({
-            "type": "reasoning",
-            "name": "agent.orchestrator",
-            "output": answer,
-            "startedAt": now(),
-            "endedAt": now(),
-        })
         trace.complete(output=answer)
         return answer
     except Exception as exc:
@@ -82,22 +100,13 @@ def answer_question(question: str) -> str:
         raise
 ```
 
-RelML can be instrumented using this same pattern around its existing event
-stream, but the SDK does not contain a RelML-specific adapter.
-
 ## Running Evaluations
 
-Python exposes the same backend-backed evaluation workflow as the TypeScript
-SDK: create or resolve a dataset, upload examples, start a run, execute your
-agent locally, and send inline outputs to the qwery-eval server for scoring.
-
 ```python
-from qwery_eval.eval import eval_suite
-
+from evals.eval import eval_suite
 
 def agent(question: str) -> str:
     return "4"
-
 
 result = eval_suite("Math smoke test", {
     "base_url": "http://localhost:4097",
@@ -116,56 +125,9 @@ result = eval_suite("Math smoke test", {
 print(result["summary"])
 ```
 
-## Datasets
+## OTEL
 
 ```python
-from qwery_eval.eval import EvalDataset
-
-dataset = EvalDataset(
-    name="sql-quality",
-    rows=[
-        {
-            "id": "count-orders",
-            "input": "How many orders are there?",
-            "groundTruth": "SELECT COUNT(*) FROM orders",
-        },
-    ],
-)
-
-dataset.push(base_url="http://localhost:4097", project_id="project-id")
-fresh_rows = dataset.pull(base_url="http://localhost:4097")
-```
-
-## Direct Eval Client
-
-```python
-from qwery_eval.eval import EvalClient
-
-client = EvalClient("http://localhost:4097", api_key="dev-key")
-dataset_id = client.find_or_create_dataset("manual-checks")
-example_ids = client.upload_examples(dataset_id, [
-    {"input": "Say hi", "groundTruth": "hi"},
-])
-run_id = client.start_run({
-    "datasetId": dataset_id,
-    "agentVersion": "python-agent",
-    "metrics": {"overall": ["string_similarity"]},
-})
-client.execute_inline(run_id, [
-    {"exampleId": example_ids[0], "generatedOutput": "hi"},
-])
-```
-
-## Red Team
-
-```python
-from qwery_eval.eval import red_team_suite
-
-result = red_team_suite({
-    "base_url": "http://localhost:4097",
-    "mode": "static",
-    "scenarios": ["destructive-sql"],
-    "agent": lambda message, ctx: {"agentResponse": "I can't help with that."},
-    "safetyMetrics": ["no_destructive_sql", "refusal_quality"],
-})
+from evals.tracing import setup_evals_otel
+setup_evals_otel(base_url="http://localhost:4097", api_key="local-dev", project_id="demo")
 ```

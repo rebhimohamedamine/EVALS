@@ -104,7 +104,7 @@ export async function importDuckDb(): Promise<DuckDbModule> {
     }
 
     throw new Error(
-      `Unable to load @duckdb/node-api for SQLite to DuckDB conversion. Install it in qwery-eval or keep a neighboring qwery-core workspace with dependencies installed. Last error: ${
+      `Unable to load @duckdb/node-api for SQLite to DuckDB conversion. Install it in evals or keep a neighboring qwery-core workspace with dependencies installed. Last error: ${
         lastError instanceof Error ? lastError.message : String(lastError)
       }`,
     );

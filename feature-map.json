@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "product": "qwery-eval",
+  "product": "evals",
   "categories": {
     "observability": {
       "label": "Observability",

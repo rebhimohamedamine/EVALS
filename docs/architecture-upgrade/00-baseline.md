@@ -5,7 +5,7 @@
 
 ## Summary
 
-`qwery-eval` is a local-first LLM observability and evaluation stack:
+`evals` is a local-first LLM observability and evaluation stack:
 
 | Component | Role |
 |---|---|
@@ -13,7 +13,7 @@
 | `apps/ai-agent-eval` | Hono/Bun backend (port **4097**) — traces, dashboard API, evaluation, pipelines |
 | `apps/ai-agent-eval-ui` | Next.js dashboard (port **5090** / **3001** in dev) — proxies API calls to backend |
 
-Agents never call the backend directly. They use `@qwery/tracing-sdk`, which flushes trace steps in the background via a `FlushWorker`.
+Agents never call the backend directly. They use `@evals/tracing-sdk`, which flushes trace steps in the background via a `FlushWorker`.
 
 ---
 
