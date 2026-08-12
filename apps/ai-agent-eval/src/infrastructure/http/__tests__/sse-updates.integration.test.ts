@@ -1,6 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
 import { join, dirname } from "node:path";
-import { tmpdir } from "node:os";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -10,7 +8,11 @@ import {
   subscribeDashboardEvents,
 } from "../../events/dashboard-event-bus";
 import { JOB_HANDLERS } from "../../queue/job-handlers";
-import { getJsonFileQueueStore } from "../../queue/queue.client";
+import { completePgBossJob, fetchNextPgBossJob, stopPgBoss } from "../../queue/pg-boss-queue";
+import {
+  createEphemeralTestDatabase,
+  type EphemeralTestDatabase,
+} from "../../persistence/__tests__/ephemeral-test-database";
 
 const fixtureDir = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -18,28 +20,28 @@ const fixtureDir = join(
 );
 
 describe("dashboard SSE integration", () => {
-  let tempDir: string;
+  let testDb: EphemeralTestDatabase;
   let app: Hono;
   const originalEnv = { ...process.env };
 
   beforeAll(async () => {
-    tempDir = await mkdtemp(join(tmpdir(), "qwery-eval-phase2-sse-"));
+    testDb = await createEphemeralTestDatabase();
     process.env = {
       ...originalEnv,
       DASHBOARD_API_KEY: "local-dev",
-      DATA_DIR: tempDir,
+      DATABASE_URL: testDb.databaseUrl,
       DASHBOARD_CACHE_TTL_MS: "0",
       SSE_HEARTBEAT_MS: "60000",
     };
-    delete process.env.DATABASE_URL;
     vi.resetModules();
     const { createApp } = await import("../../../server");
     app = createApp();
-  }, 30_000);
+  }, 60_000);
 
   afterAll(async () => {
+    await stopPgBoss();
+    await testDb.drop();
     process.env = originalEnv;
-    await rm(tempDir, { recursive: true, force: true });
   });
 
   it("returns an SSE stream for authenticated clients", async () => {
@@ -150,10 +152,9 @@ describe("dashboard SSE integration", () => {
     });
     expect(ingestResponse.status).toBe(202);
 
-    const queue = getJsonFileQueueStore();
-    const job = await queue.claimNext();
-    expect(job?.name).toBe("trace.ingest.otlp");
+    const job = await fetchNextPgBossJob("trace.ingest.otlp");
+    expect(job).not.toBeNull();
     await JOB_HANDLERS["trace.ingest.otlp"](job!.payload as never);
-    await queue.complete(job!.id);
-  });
+    await completePgBossJob("trace.ingest.otlp", job!.id);
+  }, 20_000);
 });

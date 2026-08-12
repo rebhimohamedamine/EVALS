@@ -6,11 +6,13 @@ import {
   type EvalTraceEvidence,
   type MetricCategory,
   type MetricDetailValue,
-  type MetricName,
   type MetricResult,
 } from "../../domain/evaluation";
 import { newInteractionId, type InteractionEnv } from "../../domain/interaction";
-import type { EvaluationMethod } from "../../domain/adaptive-metric";
+import type {
+  AdaptiveMetricFewShotExample,
+  EvaluationMethod,
+} from "../../domain/adaptive-metric";
 import { getRubric } from "../../rubrics";
 import { buildJudgePrompt } from "../../rubrics/llm-judge-prompt-builder";
 import { buildGEvalPrompt } from "../../rubrics/g-eval-prompt-builder";
@@ -48,6 +50,7 @@ type ScoreLlmMetricsParams = {
     rubricVersion?: string;
     evaluationMethod?: EvaluationMethod;
     evaluationStepsByMetric?: Record<string, string[]>;
+    fewShotExamples?: readonly AdaptiveMetricFewShotExample[];
   };
 };
 
@@ -352,6 +355,7 @@ export async function scoreLlmJudgedMetrics(
               metricNames: metricNameList,
               criteriaByMetric: params.promptOverrides.criteriaByMetric,
               systemPrompt: params.promptOverrides.systemPrompt,
+              fewShotExamples: params.promptOverrides.fewShotExamples,
             });
       groups = [
         {
@@ -378,12 +382,16 @@ export async function scoreLlmJudgedMetrics(
 
       groups = [];
       if (rubricNames.length > 0) {
+        const fewShotExamples = rubricNames.flatMap(
+          (name) => overrides.fewShotExamplesByMetric[name] ?? [],
+        );
         const built = buildJudgePrompt({
           level: category,
           payload,
           metricNames: rubricNames,
           criteriaByMetric: overrides.criteriaByMetric,
           systemPrompt: overrides.systemPrompt,
+          fewShotExamples,
         });
         groups.push({
           metricNames: rubricNames,

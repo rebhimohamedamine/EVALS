@@ -121,8 +121,13 @@ export function createTracingRoutes(useCases: TracingUseCases) {
     try {
       const body = c.req.valid("json");
       const apiKey = c.get("apiKey");
+      // Real scope from the DB-backed key (set by sessionOrIdentityMiddleware
+      // via AuthService.resolveIdentity), so a freshly generated org-scoped
+      // key gets its own org on a brand-new project instead of falling back
+      // to inferOrgIdForApiKey's legacy-key chain.
+      const apiKeyOrgId = c.get("identity")?.apiKeyOrgId ?? null;
       assertProjectAccess({ apiKey, projectId: body.projectId });
-      const trace = await useCases.createTrace.execute({ ...body, apiKey });
+      const trace = await useCases.createTrace.execute({ ...body, apiKey, apiKeyOrgId });
       return c.json(trace, 201);
     } catch (e) {
       return handleError(e);

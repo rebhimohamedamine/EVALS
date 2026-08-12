@@ -22,7 +22,7 @@ export const llmMetricRetuneResponseSchema = z.object({
       z.object({
         input: z.string(),
         output: z.string(),
-        score: z.number().min(0).max(1),
+        score: z.coerce.number().min(0).max(1),
         reason: z.string(),
         verdict: z.enum(["agree", "disagree"]).optional(),
       }),

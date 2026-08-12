@@ -27,6 +27,10 @@ export class InMemoryTraceRepository implements TraceRepository {
     if (filter?.projectId) {
       results = results.filter((t) => t.projectId === filter.projectId);
     }
+    if (filter?.projectIds) {
+      const allowed = new Set(filter.projectIds);
+      results = results.filter((t) => allowed.has(t.projectId));
+    }
     if (filter?.conversationId) {
       results = results.filter((t) => t.conversationId === filter.conversationId);
     }

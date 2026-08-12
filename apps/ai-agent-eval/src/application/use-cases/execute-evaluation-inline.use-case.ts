@@ -17,15 +17,10 @@ import type { DatasetRepository } from "../../domain/ports/dataset-repository.po
 import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
 import { EvaluationRunNotFoundError } from "../evaluation-errors";
 import type { PostgresPromptRepository } from "../../infrastructure/persistence/postgres-prompt.repository";
-import type { JsonFilePromptRepository } from "../../infrastructure/persistence/json-file-prompt.repository";
 import type { EvaluationArtifacts } from "../../domain/eval-architecture";
 import { CaseMetricScorer } from "../case-metric-scorer";
-import {
-  writeEvaluationRunCaseFile,
-  writeEvaluationRunIndexFiles,
-} from "../../infrastructure/persistence/evaluation-run-file-store";
 
-type PromptRepo = PostgresPromptRepository | JsonFilePromptRepository;
+type PromptRepo = PostgresPromptRepository;
 
 function artifactSourceForOutput(output: InlineOutput): string {
   const connectorResponse = output.metadata?.["connectorResponse"];
@@ -204,13 +199,6 @@ export class ExecuteEvaluationInlineUseCase {
         createdAt: new Date(),
       };
       await this.evalRepo.saveResult(evalResult);
-      if (example) {
-        await writeEvaluationRunCaseFile({
-          run,
-          example,
-          result: evalResult,
-        });
-      }
 
       resultRows.push({
         exampleId: output.exampleId,
@@ -237,13 +225,6 @@ export class ExecuteEvaluationInlineUseCase {
       hasScoredAllExamples ? "completed" : "running",
       hasScoredAllExamples ? { completedAt: new Date() } : {},
     );
-
-    const updatedRun = await this.evalRepo.findRunById(runId);
-    await writeEvaluationRunIndexFiles({
-      run: updatedRun ?? run,
-      examples,
-      results: savedResults,
-    });
 
     // Write prompt attribution rows if provided
     if (command.prompts && command.prompts.length > 0 && this.promptRepo) {

@@ -1,27 +1,28 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Hono } from "hono";
+import { stopPgBoss } from "../../queue/pg-boss-queue";
+import {
+  createEphemeralTestDatabase,
+  type EphemeralTestDatabase,
+} from "../../persistence/__tests__/ephemeral-test-database";
 
 describe("trace ingest integration", () => {
-  let tempDir: string;
+  let testDb: EphemeralTestDatabase;
   let app: Hono;
   const originalEnv = { ...process.env };
 
   beforeAll(async () => {
-    tempDir = await mkdtemp(join(tmpdir(), "qwery-eval-phase1-"));
+    testDb = await createEphemeralTestDatabase();
     process.env = {
       ...originalEnv,
       DASHBOARD_API_KEY: "local-dev",
-      DATA_DIR: tempDir,
+      DATABASE_URL: testDb.databaseUrl,
     };
-    delete process.env.DATABASE_URL;
     delete process.env.PROJECT_API_KEYS;
     vi.resetModules();
     const { createApp } = await import("../../../server");
     app = createApp();
-  }, 30_000);
+  }, 90_000);
 
   beforeEach(() => {
     delete process.env.PROJECT_API_KEYS;
@@ -32,9 +33,10 @@ describe("trace ingest integration", () => {
   });
 
   afterAll(async () => {
+    await stopPgBoss();
+    await testDb.drop();
     process.env = originalEnv;
-    await rm(tempDir, { recursive: true, force: true });
-  });
+  }, 30_000);
 
   it("rejects unauthenticated dashboard reads", async () => {
     const response = await app.request("/dashboard/api/traces");

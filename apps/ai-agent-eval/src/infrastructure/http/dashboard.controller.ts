@@ -10,8 +10,11 @@ import {
 } from "../persistence/db-retry";
 import {
   assertOptionalProjectAccess,
+  getDashboardApiKey,
   ProjectAccessDeniedError,
 } from "../persistence/project-scope";
+import { AuthService, ForbiddenError } from "../../application/auth.service";
+import type { AuthenticatedIdentity } from "../../domain/user";
 import type { AuthVariables } from "./auth.middleware";
 import { subscribeDashboardEvents } from "../events/dashboard-event-bus";
 import { readTraceCostUsd } from "../../application/enrichment/cost-enrichment";
@@ -734,9 +737,22 @@ function setCache<T>(cache: Map<string, CacheEntry<T>>, key: string, value: T): 
   });
 }
 
+// Thrown when a project-creating request can't figure out which
+// organization to create the project under (e.g. an org-less user with no
+// explicit orgId, or a brand-new API key with no prior projects to infer
+// one from) — a 400, distinct from ForbiddenError's 403, since there's no
+// org to be forbidden from yet.
+class OrganizationResolutionError extends Error {}
+
 function dashboardErrorResponse(c: any, err: unknown) {
   if (err instanceof ProjectAccessDeniedError) {
     return c.json({ error: "Forbidden" }, 403);
+  }
+  if (err instanceof ForbiddenError) {
+    return c.json({ error: err.message }, 403);
+  }
+  if (err instanceof OrganizationResolutionError) {
+    return c.json({ error: err.message }, 400);
   }
   if (err instanceof DatabaseConnectivityError || isTransientDbError(err)) {
     return c.json(
@@ -768,11 +784,69 @@ async function ensureEvalProjectsTable(sql: postgres.Sql): Promise<void> {
     )
   `;
   await sql`ALTER TABLE eval_projects ADD COLUMN IF NOT EXISTS bookmarked BOOLEAN NOT NULL DEFAULT FALSE`;
+  // Defensive only — the real migration (20260810_organizations.sql) adds
+  // this as NOT NULL with a FK once backfilled. This lazy fallback only
+  // fires if eval_projects didn't exist yet at all (schema.sql not applied
+  // first), so it can't assume organizations exists to backfill against.
+  await sql`ALTER TABLE eval_projects ADD COLUMN IF NOT EXISTS org_id UUID`;
   await sql`
     CREATE INDEX IF NOT EXISTS idx_eval_projects_api_key_updated_at
     ON eval_projects (api_key, updated_at DESC)
   `;
   ensuredProjectTables.add(sql);
+}
+
+async function resolveOrgIdForNewProject(params: {
+  sql: postgres.Sql;
+  authService: AuthService;
+  identity: AuthenticatedIdentity;
+  apiKey: string;
+  requestedOrgId?: string;
+}): Promise<string> {
+  const { sql, authService, identity, apiKey, requestedOrgId } = params;
+
+  if (requestedOrgId) {
+    await authService.requireOrgRole(identity, requestedOrgId, "admin");
+    return requestedOrgId;
+  }
+
+  if (identity.apiKeyOrgId) {
+    return identity.apiKeyOrgId;
+  }
+
+  if (identity.userId) {
+    const orgs = await authService.listMyOrganizations(identity);
+    const adminOrgs = orgs.filter((org) => org.role === "admin");
+    if (adminOrgs.length === 1) return adminOrgs[0]!.id;
+    if (adminOrgs.length === 0) {
+      throw new OrganizationResolutionError(
+        "You don't have admin rights on any organization yet — create one first.",
+      );
+    }
+    throw new OrganizationResolutionError(
+      "orgId is required — you belong to multiple organizations.",
+    );
+  }
+
+  if (identity.isSiteAdmin) {
+    // Operator API key with no explicit orgId: infer it from this key's own
+    // prior projects, so legacy keys (e.g. the default "local-dev") keep
+    // working with zero payload changes after the org backfill.
+    const rows = await sql<{ org_id: string | null }[]>`
+      SELECT org_id FROM eval_projects
+      WHERE api_key = ${apiKey} AND org_id IS NOT NULL
+      ORDER BY created_at ASC LIMIT 1
+    `;
+    const orgId = rows[0]?.org_id;
+    if (!orgId) {
+      throw new OrganizationResolutionError(
+        "orgId is required for the first project created with this API key.",
+      );
+    }
+    return orgId;
+  }
+
+  throw new ForbiddenError("This API key cannot create new projects.");
 }
 
 function mergeProjectsFromClickHouseStats(
@@ -900,7 +974,8 @@ function getMemoryProjects(apiKey: string): Map<string, MemoryProject> {
 
 export function createDashboardRoutes(
   useCases: DashboardUseCases,
-  sql?: postgres.Sql,
+  sql: postgres.Sql | undefined,
+  authService: AuthService,
 ) {
   const app = new Hono<{ Variables: AuthVariables }>();
 
@@ -932,7 +1007,7 @@ export function createDashboardRoutes(
 
   app.get("/api/events", async (c) => {
     const projectId = (c.req.query("projectId") ?? "").trim() || undefined;
-    const apiKey = c.get("apiKey");
+    const apiKey = c.get("apiKey") ?? getDashboardApiKey();
     try {
       assertOptionalProjectAccess({ apiKey, projectId });
     } catch (error) {
@@ -979,19 +1054,41 @@ export function createDashboardRoutes(
   // firing a second concurrent query (which the cloud DB sometimes rejects).
   const inFlightList = new Map<string, Promise<{ traces: DashboardTraceListItem[] }>>();
 
-  // ─── List traces (dashboard API — no auth, read-only) ─────────────────────
+  // ─── List traces ────────────────────────────────────────────────────────
   app.get('/api/traces', async (c) => {
     const limit = Math.min(Number(c.req.query('limit') ?? '50'), 10_000);
     const lookback = c.req.query('lookback') ?? '14d';
     const projectId = (c.req.query('projectId') ?? '').trim() || undefined;
     const lookbackMs = parseLookback(lookback);
-    const apiKey = c.get('apiKey');
+    // A pure session-cookie caller has no apiKey set — falls back to the
+    // configured dashboard key, same as the other /api/* routes in this
+    // file. Without this, postgres.js throws UNDEFINED_VALUE, which is an
+    // *uncaught* rejection deep in withDbRetry/the trace repository and
+    // crashes the whole process, not just this one request.
+    const apiKey = c.get('apiKey') ?? getDashboardApiKey();
+    const identity = c.get('identity') as AuthenticatedIdentity;
     try {
+      // assertOptionalProjectAccess is the legacy PROJECT_API_KEYS mapping —
+      // a no-op unless that env var is set, so it can't be relied on to
+      // reject a caller from a project they don't belong to. The real
+      // check is the caller's own identity.
       assertOptionalProjectAccess({ apiKey, projectId });
+      if (projectId) {
+        await authService.requireProjectRole(identity, projectId, 'viewer');
+      }
     } catch (e) {
       return dashboardErrorResponse(c, e);
     }
-    const listCacheKey = `${apiKey}::${lookback}::${limit}::${projectId ?? 'all-projects'}`;
+    // No explicit projectId means "list everything I can see" — resolve
+    // that from the caller's identity rather than returning every project
+    // sharing this api_key. null means unrestricted (site admin / legacy
+    // unrestricted key).
+    const accessibleProjectIds = projectId
+      ? null
+      : await authService.listAccessibleProjectIds(identity);
+    const listCacheKey = `${apiKey}::${lookback}::${limit}::${projectId ?? 'all-projects'}::${
+      accessibleProjectIds ? [...accessibleProjectIds].sort().join(',') : 'unrestricted'
+    }`;
 
     const cached = getFromCache(listCache, listCacheKey);
     if (cached) {
@@ -1006,8 +1103,13 @@ export function createDashboardRoutes(
           apiKey,
           filter:
             lookbackMs == null
-              ? { limit, projectId, since: new Date(0) }
-              : { limit, since: new Date(Date.now() - lookbackMs), projectId },
+              ? { limit, projectId, projectIds: accessibleProjectIds ?? undefined, since: new Date(0) }
+              : {
+                  limit,
+                  since: new Date(Date.now() - lookbackMs),
+                  projectId,
+                  projectIds: accessibleProjectIds ?? undefined,
+                },
         });
         const items = traces.map(toListItem);
         const payload = { traces: items };
@@ -1033,8 +1135,24 @@ export function createDashboardRoutes(
     const limit = Math.min(Number(c.req.query('limit') ?? '2000'), 5000);
     const lookback = c.req.query('lookback') ?? 'all';
     const lookbackMs = parseLookback(lookback);
-    const apiKey = c.get('apiKey');
-    const cacheKey = `${apiKey}::projects::${lookback}::${limit}`;
+    // Same session-cookie-only fallback as the write routes below — a pure
+    // cookie caller (no Authorization/x-api-key header) has apiKey
+    // undefined here, which postgres.js rejects outright as a query
+    // parameter ("UNDEFINED_VALUE: Undefined values are not allowed").
+    const apiKey = c.get('apiKey') ?? getDashboardApiKey();
+    const orgId = c.req.query('orgId')?.trim() || undefined;
+    // api_key alone is not a tenant boundary — many unrelated orgs' projects
+    // share the legacy DASHBOARD_API_KEY ("local-dev"), which is what every
+    // session-cookie (browser) caller resolves to above. The caller's real
+    // identity (session or scoped API key) is what actually determines which
+    // projects they may see. null means unrestricted (site admin, or a
+    // fully unrestricted legacy key) — falls through to the old "everything
+    // under this api_key" behavior, unchanged for that case.
+    const identity = c.get('identity') as AuthenticatedIdentity;
+    const accessibleProjectIds = await authService.listAccessibleProjectIds(identity);
+    const cacheKey = `${apiKey}::projects::${lookback}::${limit}::${orgId ?? 'all'}::${
+      accessibleProjectIds ? [...accessibleProjectIds].sort().join(',') : 'unrestricted'
+    }`;
     const cached = getFromCache(projectCache, cacheKey);
     if (cached) {
       return c.json(cached);
@@ -1047,7 +1165,8 @@ export function createDashboardRoutes(
         const storedProjects = await sql<DashboardProjectRow[]>`
           SELECT id, name, bookmarked, created_at, updated_at
           FROM eval_projects
-          WHERE api_key = ${apiKey}
+          WHERE ${accessibleProjectIds ? sql`id = ANY(${accessibleProjectIds})` : sql`api_key = ${apiKey}`}
+          ${orgId ? sql`AND org_id = ${orgId}` : sql``}
           ORDER BY updated_at DESC
           LIMIT ${limit}
         `;
@@ -1057,8 +1176,16 @@ export function createDashboardRoutes(
             client: clickhouse,
             apiKey,
           });
+          const merged = mergeProjectsFromClickHouseStats(storedProjects, chStats);
+          // listProjectStatsFromClickHouse is keyed by apiKey only (no org
+          // or per-caller awareness), and the merge above emits an entry for
+          // every ClickHouse project even ones absent from storedProjects —
+          // so without this, another tenant's projects with trace data
+          // under the same api_key would leak into a scoped request.
           const payload = {
-            projects: mergeProjectsFromClickHouseStats(storedProjects, chStats),
+            projects: accessibleProjectIds || orgId
+              ? merged.filter((p) => storedProjects.some((sp) => sp.id === p.projectId))
+              : merged,
           };
           setCache(projectCache, cacheKey, payload);
           return c.json(payload);
@@ -1122,7 +1249,7 @@ export function createDashboardRoutes(
       if (!projectId) {
         return c.json({ error: 'projectId is required' }, 400);
       }
-      const apiKey = c.get('apiKey');
+      const apiKey = c.get('apiKey') ?? getDashboardApiKey();
 
       if (!sql) {
         const deleted = getMemoryProjects(apiKey).delete(projectId);
@@ -1131,6 +1258,15 @@ export function createDashboardRoutes(
       }
 
       await ensureEvalProjectsTable(sql);
+
+      const [existing] = await sql<{ org_id: string | null }[]>`
+        SELECT org_id FROM eval_projects WHERE api_key = ${apiKey} AND id = ${projectId}
+      `;
+      if (existing?.org_id) {
+        const identity = c.get('identity') as AuthenticatedIdentity;
+        await authService.requireOrgRole(identity, existing.org_id, 'admin');
+      }
+
       const deletedRows = await sql`
         DELETE FROM eval_projects
         WHERE api_key = ${apiKey}
@@ -1151,6 +1287,7 @@ export function createDashboardRoutes(
         name?: unknown;
         description?: unknown;
         bookmarked?: unknown;
+        orgId?: unknown;
       };
       const projectIdInput = typeof body.projectId === 'string' ? body.projectId : '';
       const nameInput = typeof body.name === 'string' ? body.name : '';
@@ -1163,12 +1300,17 @@ export function createDashboardRoutes(
       }
 
       const now = new Date();
-      const apiKey = c.get('apiKey');
+      // A pure session-cookie caller (no Authorization/x-api-key header) has
+      // no apiKey of their own — resolved below once we know whether this
+      // project already exists.
+      const explicitApiKey = c.get('apiKey');
       const name = nameInput.trim() || formatProjectName(projectId);
       const description = descriptionInput.trim();
+      const requestedOrgId = typeof body.orgId === 'string' ? body.orgId : undefined;
 
       if (!sql) {
-        const memoryProjects = getMemoryProjects(apiKey);
+        const memoryApiKey = explicitApiKey ?? getDashboardApiKey() ?? '';
+        const memoryProjects = getMemoryProjects(memoryApiKey);
         const existing = memoryProjects.get(projectId);
         const saved: MemoryProject = {
           id: projectId,
@@ -1190,14 +1332,44 @@ export function createDashboardRoutes(
 
       await ensureEvalProjectsTable(sql);
 
+      const identity = c.get('identity') as AuthenticatedIdentity;
+      const orgId = await resolveOrgIdForNewProject({
+        sql,
+        authService,
+        identity,
+        apiKey: explicitApiKey ?? '',
+        requestedOrgId,
+      });
+
+      // Reuse this project's own existing key (scoped to the same org, so a
+      // same-named project in a different org never inherits someone else's
+      // key) if one already exists — repeated create/update calls from the
+      // same session should keep updating the same row, not spawn a new
+      // key/identity every time. Only a genuinely brand-new project mints a
+      // fresh one, instead of relying on a shared operator secret.
+      const [existingKeyRow] = await sql<{ api_key: string }[]>`
+        SELECT api_key FROM eval_projects WHERE id = ${projectId} AND org_id = ${orgId}
+        ORDER BY updated_at DESC LIMIT 1
+      `;
+      let apiKey = explicitApiKey ?? existingKeyRow?.api_key;
+      let mintedApiKey: string | undefined;
+      if (!apiKey) {
+        const minted = await authService.createApiKey(
+          { name: `${name} (auto-generated)`, orgId },
+          identity,
+        );
+        apiKey = minted.secret;
+        mintedApiKey = minted.secret;
+      }
+
       const [saved] = await sql<{
         id: string;
         name: string;
         bookmarked: boolean;
         updated_at: Date;
       }[]>`
-        INSERT INTO eval_projects (api_key, id, name, description, bookmarked, created_at, updated_at)
-        VALUES (${apiKey}, ${projectId}, ${name}, ${description}, ${bookmarkedInput}, ${now}, ${now})
+        INSERT INTO eval_projects (api_key, id, name, description, bookmarked, org_id, created_at, updated_at)
+        VALUES (${apiKey}, ${projectId}, ${name}, ${description}, ${bookmarkedInput}, ${orgId}, ${now}, ${now})
         ON CONFLICT (api_key, id)
         DO UPDATE
           SET name = EXCLUDED.name,
@@ -1212,6 +1384,9 @@ export function createDashboardRoutes(
         name: saved?.name ?? name,
         bookmarked: saved?.bookmarked ?? bookmarkedInput,
         updatedAt: (saved?.updated_at ?? now).toISOString(),
+        // Only present the one time a key was just minted for this project —
+        // same "shown once at creation" rule as POST /auth/api-keys.
+        ...(mintedApiKey ? { apiKey: mintedApiKey } : {}),
       });
     } catch (e) {
       return dashboardErrorResponse(c, e);
@@ -1232,11 +1407,12 @@ export function createDashboardRoutes(
         return c.json({ error: 'bookmarked must be a boolean' }, 400);
       }
 
-      const apiKey = c.get('apiKey');
+      const explicitApiKey = c.get('apiKey');
       const now = new Date();
 
       if (!sql) {
-        const memoryProjects = getMemoryProjects(apiKey);
+        const memoryApiKey = explicitApiKey ?? getDashboardApiKey() ?? '';
+        const memoryProjects = getMemoryProjects(memoryApiKey);
         const existing = memoryProjects.get(projectId);
         const saved: MemoryProject = {
           id: projectId,
@@ -1257,20 +1433,57 @@ export function createDashboardRoutes(
       }
 
       await ensureEvalProjectsTable(sql);
-      const [saved] = await sql<{
-        id: string;
-        name: string;
-        bookmarked: boolean;
-        updated_at: Date;
-      }[]>`
-        INSERT INTO eval_projects (api_key, id, name, description, bookmarked, created_at, updated_at)
-        VALUES (${apiKey}, ${projectId}, ${formatProjectName(projectId)}, '', ${body.bookmarked}, ${now}, ${now})
-        ON CONFLICT (api_key, id)
-        DO UPDATE
-          SET bookmarked = EXCLUDED.bookmarked,
-              updated_at = EXCLUDED.updated_at
-        RETURNING id, name, bookmarked, updated_at
+
+      const identity = c.get('identity') as AuthenticatedIdentity;
+      // Look up by projectId alone (not a specific api_key) so this finds the
+      // project regardless of which key it was originally created under.
+      const [existingRow] = await sql<{ api_key: string; org_id: string | null }[]>`
+        SELECT api_key, org_id FROM eval_projects WHERE id = ${projectId}
+        ORDER BY updated_at DESC LIMIT 1
       `;
+
+      let saved: { id: string; name: string; bookmarked: boolean; updated_at: Date } | undefined;
+      let mintedApiKey: string | undefined;
+      if (existingRow?.org_id) {
+        // Project already exists — this is just a bookmark toggle, not a
+        // create, so keep its existing api_key/org_id untouched (only an
+        // org-admin may act on it).
+        await authService.requireOrgRole(identity, existingRow.org_id, 'admin');
+        [saved] = await sql<{ id: string; name: string; bookmarked: boolean; updated_at: Date }[]>`
+          UPDATE eval_projects
+          SET bookmarked = ${body.bookmarked}, updated_at = ${now}
+          WHERE api_key = ${existingRow.api_key} AND id = ${projectId}
+          RETURNING id, name, bookmarked, updated_at
+        `;
+      } else {
+        // No project at this id yet — bookmarking one that doesn't exist
+        // creates it, same as POST /api/projects, so it needs the same org
+        // resolution and the same real-key-instead-of-shared-secret rule.
+        const orgId = await resolveOrgIdForNewProject({
+          sql,
+          authService,
+          identity,
+          apiKey: explicitApiKey ?? '',
+        });
+        let apiKey = explicitApiKey;
+        if (!apiKey) {
+          const minted = await authService.createApiKey(
+            { name: `${formatProjectName(projectId)} (auto-generated)`, orgId },
+            identity,
+          );
+          apiKey = minted.secret;
+          mintedApiKey = minted.secret;
+        }
+        [saved] = await sql<{ id: string; name: string; bookmarked: boolean; updated_at: Date }[]>`
+          INSERT INTO eval_projects (api_key, id, name, description, bookmarked, org_id, created_at, updated_at)
+          VALUES (${apiKey}, ${projectId}, ${formatProjectName(projectId)}, '', ${body.bookmarked}, ${orgId}, ${now}, ${now})
+          ON CONFLICT (api_key, id)
+          DO UPDATE
+            SET bookmarked = EXCLUDED.bookmarked,
+                updated_at = EXCLUDED.updated_at
+          RETURNING id, name, bookmarked, updated_at
+        `;
+      }
 
       projectCache.clear();
       return c.json({
@@ -1278,6 +1491,7 @@ export function createDashboardRoutes(
         name: saved?.name ?? formatProjectName(projectId),
         bookmarked: saved?.bookmarked ?? body.bookmarked,
         updatedAt: (saved?.updated_at ?? now).toISOString(),
+        ...(mintedApiKey ? { apiKey: mintedApiKey } : {}),
       });
     } catch (e) {
       return dashboardErrorResponse(c, e);
@@ -1295,10 +1509,15 @@ export function createDashboardRoutes(
     const offset = Math.max(Number(c.req.query('offset') ?? '0'), 0);
     const lookback = c.req.query('lookback') ?? '14d';
     const lookbackMs = parseLookback(lookback);
-    const apiKey = c.get('apiKey');
+    const apiKey = c.get('apiKey') ?? getDashboardApiKey();
+    const identity = c.get('identity') as AuthenticatedIdentity;
 
     try {
+      // assertOptionalProjectAccess is the legacy PROJECT_API_KEYS mapping —
+      // a no-op unless that env var is set. The real check is the caller's
+      // own identity actually having access to this specific project.
       assertOptionalProjectAccess({ apiKey, projectId });
+      await authService.requireProjectRole(identity, projectId, 'viewer');
     } catch (e) {
       return dashboardErrorResponse(c, e);
     }
@@ -1365,22 +1584,28 @@ export function createDashboardRoutes(
     });
   });
 
-  // ─── Get trace detail (dashboard API — no auth, read-only) ────────────────
+  // ─── Get trace detail ──────────────────────────────────────────────────────
   app.get('/api/traces/:traceId', async (c) => {
-    const apiKey = c.get('apiKey');
+    const apiKey = c.get('apiKey') ?? getDashboardApiKey();
     const traceId = c.req.param('traceId') as TraceId;
-    const detailCacheKey = `${apiKey}::${traceId}`;
-
-    const cached = getFromCache(detailCache, detailCacheKey);
-    if (cached) {
-      return c.json(cached);
-    }
+    const identity = c.get('identity') as AuthenticatedIdentity;
 
     try {
-      const trace = await useCases.getTrace.execute({
-        traceId,
-        apiKey,
-      });
+      // Ownership by api_key alone isn't a real tenant boundary for a
+      // session-cookie caller (it resolves to the shared dashboard key,
+      // same as every other browser caller) — the trace must also belong
+      // to a project the caller's own identity has access to. Fetched
+      // fresh on every request, cache hit or not, so a cached lookup can
+      // never skip this check for a different caller.
+      const trace = await useCases.getTrace.execute({ traceId, apiKey });
+      await authService.requireProjectRole(identity, trace.projectId, 'viewer');
+
+      const detailCacheKey = `${trace.projectId}::${traceId}`;
+      const cached = getFromCache(detailCache, detailCacheKey);
+      if (cached) {
+        return c.json(cached);
+      }
+
       const payload = toSpanDetail(trace);
       setCache(detailCache, detailCacheKey, payload);
       return c.json(payload);

@@ -5,10 +5,19 @@ import type {
   TraceRepository,
 } from "../../domain/ports/trace-repository.port";
 import { AnnotationService } from "../annotation.service";
-import { JsonFileAnnotationStore } from "../../infrastructure/persistence/annotation.store";
+import { AnnotationStore } from "../../infrastructure/persistence/annotation.store";
+import {
+  DEFAULT_ANNOTATION_CONFIG,
+  type AnnotationConfig,
+} from "../annotation.model";
 
-class MemoryAnnotationStore extends JsonFileAnnotationStore {
+class MemoryAnnotationStore extends AnnotationStore {
   private annotations: any[] = [];
+  private config: AnnotationConfig = DEFAULT_ANNOTATION_CONFIG;
+
+  constructor() {
+    super(undefined as never);
+  }
 
   override async create(annotation: any) {
     this.annotations.push(annotation);
@@ -31,6 +40,15 @@ class MemoryAnnotationStore extends JsonFileAnnotationStore {
       if (filter.trace_id && annotation.trace_id !== filter.trace_id) return false;
       return true;
     });
+  }
+
+  override async loadConfig() {
+    return this.config;
+  }
+
+  override async saveConfig(config: AnnotationConfig) {
+    this.config = config;
+    return config;
   }
 }
 

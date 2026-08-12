@@ -5,6 +5,7 @@ import type {
 } from "../../domain/ports/trace-repository.port";
 import type { Trace, TraceId, TraceStep, TokenUsage } from "../../domain/trace";
 import { expandProjectIdsForQuery } from "./project-id-aliases";
+import { inferOrgIdForApiKey } from "./project-org";
 import { withDbRetry } from "./db-retry";
 
 // ─── Row shapes ───────────────────────────────────────────────────────────────
@@ -238,9 +239,29 @@ export class PostgresTraceRepository implements TraceRepository {
           ended_at                = EXCLUDED.ended_at
       `;
 
+      // org_id is NOT NULL, but ON CONFLICT ... DO UPDATE never touches it —
+      // only resolve one when this project doesn't already have a row (the
+      // common case, one lookup per project rather than per trace).
+      const [existingProject] = await this.sql<{ org_id: string }[]>`
+        SELECT org_id FROM eval_projects WHERE api_key = ${trace.apiKey} AND id = ${trace.projectId} LIMIT 1
+      `;
+      // Existing project's org always wins (never move a project between
+      // orgs). Otherwise trust the org this exact key was actually issued
+      // for over the legacy string-key inference chain — that chain exists
+      // for pre-DB legacy keys, not for a properly scoped generated key.
+      const orgId =
+        existingProject?.org_id ??
+        trace.apiKeyOrgId ??
+        (await inferOrgIdForApiKey(this.sql, trace.apiKey));
+      if (!orgId) {
+        throw new Error(
+          `Could not resolve an organization for api key while saving trace ${trace.id}`,
+        );
+      }
+
       await this.sql`
-        INSERT INTO eval_projects (api_key, id, name, created_at, updated_at)
-        VALUES (${trace.apiKey}, ${trace.projectId}, ${projectName}, ${trace.startedAt}, ${trace.startedAt})
+        INSERT INTO eval_projects (api_key, id, name, org_id, created_at, updated_at)
+        VALUES (${trace.apiKey}, ${trace.projectId}, ${projectName}, ${orgId}, ${trace.startedAt}, ${trace.startedAt})
         ON CONFLICT (api_key, id)
         DO UPDATE SET
           name = EXCLUDED.name,
@@ -320,6 +341,7 @@ export class PostgresTraceRepository implements TraceRepository {
         LEFT JOIN trace_steps s ON s.trace_id = t.id
         WHERE t.api_key = ${apiKey}
           ${filter?.projectId ? this.sql`AND t.project_id IN ${this.sql(expandProjectIdsForQuery(filter.projectId))}` : this.sql``}
+          ${filter?.projectIds ? this.sql`AND t.project_id = ANY(${filter.projectIds})` : this.sql``}
           ${filter?.conversationId ? this.sql`AND t.conversation_id = ${filter.conversationId}` : this.sql``}
           ${filter?.status ? this.sql`AND t.status = ${filter.status}` : this.sql``}
           ${filter?.since ? this.sql`AND t.started_at >= ${filter.since}` : this.sql``}

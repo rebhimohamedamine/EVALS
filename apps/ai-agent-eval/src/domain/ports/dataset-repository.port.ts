@@ -8,7 +8,11 @@ import type {
 export interface DatasetRepository {
   saveDataset(dataset: Dataset): Promise<void>;
   findDatasetById(id: DatasetId): Promise<Dataset | null>;
-  listDatasets(projectId?: string): Promise<Dataset[]>;
+  // accessibleProjectIds restricts the "no explicit projectId" case to the
+  // caller's own accessible projects (see AuthService.listAccessibleProjectIds)
+  // instead of every project's datasets. undefined = no restriction
+  // requested (internal/system callers); null = identity is unrestricted.
+  listDatasets(projectId?: string, accessibleProjectIds?: string[] | null): Promise<Dataset[]>;
   listExampleCounts(): Promise<Map<DatasetId, number>>;
   appendExamples?(examples: DatasetExample[]): Promise<void>;
   saveExamples(examples: DatasetExample[]): Promise<void>;

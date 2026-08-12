@@ -28,7 +28,7 @@ export function createMetricFeedbackRoutes(service: MetricFeedbackService) {
     zValidator("json", createMetricFeedbackSchema),
     async (c) => {
       const body = c.req.valid("json");
-      requireProjectAccess(c, body.projectId);
+      await requireProjectAccess(c, body.projectId);
       const feedback = await service.submit({
         ...body,
         reviewerId: reviewerFromRequest(c),
@@ -40,14 +40,14 @@ export function createMetricFeedbackRoutes(service: MetricFeedbackService) {
   app.get("/", zValidator("query", listMetricFeedbackFilterSchema), async (c) => {
     const filter = c.req.valid("query");
     if (!filter.projectId) return c.json({ error: "projectId is required." }, 400);
-    requireProjectAccess(c, filter.projectId);
+    await requireProjectAccess(c, filter.projectId);
     const feedback = await service.list(filter);
     return c.json({ feedback });
   });
 
   app.get("/summary", zValidator("query", summaryQuerySchema), async (c) => {
     const { projectId, metricName } = c.req.valid("query");
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
     const summary = await service.summary(projectId, metricName);
     return c.json({ summary });
   });

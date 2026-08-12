@@ -82,13 +82,13 @@ export function createAdaptiveMetricRoutes(
   async function authorizeMetricId(c: any, metricId: string) {
     const metric = await service.getMetric(metricId);
     if (!metric) return null;
-    requireProjectAccess(c, metric.projectId);
+    await requireProjectAccess(c, metric.projectId);
     return metric;
   }
 
   app.get("/", zValidator("query", projectQuerySchema), async (c) => {
     const { projectId } = c.req.valid("query");
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
     const metrics = await service.list(projectId);
     return c.json({ metrics });
   });
@@ -100,7 +100,7 @@ export function createAdaptiveMetricRoutes(
     async (c) => {
       const { metricName } = c.req.valid("param");
       const { projectId, async: runAsync } = c.req.valid("query");
-      requireProjectAccess(c, projectId);
+      await requireProjectAccess(c, projectId);
       const createdBy = actorFromRequest(c);
 
       if (runAsync) {
@@ -142,7 +142,7 @@ export function createAdaptiveMetricRoutes(
     async (c) => {
       const { metricName } = c.req.valid("param");
       const { projectId, async: runAsync } = c.req.valid("query");
-      requireProjectAccess(c, projectId);
+      await requireProjectAccess(c, projectId);
       const createdBy = actorFromRequest(c);
       const apiKey = c.get("apiKey");
 
@@ -183,7 +183,7 @@ export function createAdaptiveMetricRoutes(
     async (c) => {
       const { metricName } = c.req.valid("param");
       const { projectId } = c.req.valid("query");
-      requireProjectAccess(c, projectId);
+      await requireProjectAccess(c, projectId);
       const runs = await recalculationStore.list({ projectId, metricName });
       return c.json({ runs });
     },
@@ -196,7 +196,7 @@ export function createAdaptiveMetricRoutes(
     async (c) => {
       const { metricName } = c.req.valid("param");
       const { projectId } = c.req.valid("query");
-      requireProjectAccess(c, projectId);
+      await requireProjectAccess(c, projectId);
       const payload = await exportAdaptiveMetric.execute(projectId, metricName);
       return c.json({ export: payload });
     },
@@ -208,7 +208,7 @@ export function createAdaptiveMetricRoutes(
     zValidator("json", importAdaptiveMetricSchema),
     async (c) => {
       const { projectId } = c.req.valid("query");
-      requireProjectAccess(c, projectId);
+      await requireProjectAccess(c, projectId);
       const body = c.req.valid("json");
       const result = await importAdaptiveMetric.execute({
         projectId,
@@ -226,7 +226,7 @@ export function createAdaptiveMetricRoutes(
     async (c) => {
       const { metricName } = c.req.valid("param");
       const { projectId } = c.req.valid("query");
-      requireProjectAccess(c, projectId);
+      await requireProjectAccess(c, projectId);
       const metric = await service.getOrCreate(
         projectId,
         metricName,
@@ -274,7 +274,7 @@ export function createAdaptiveMetricRoutes(
       const { projectId, recalculate, async: runAsync } = c.req.valid("query");
       const metric = await authorizeMetricId(c, metricId);
       if (!metric) return c.json({ error: "Metric not found." }, 404);
-      if (projectId) requireProjectAccess(c, projectId);
+      if (projectId) await requireProjectAccess(c, projectId);
       const createdBy = actorFromRequest(c);
       const version = await service.activateVersion(metricId, versionId);
 

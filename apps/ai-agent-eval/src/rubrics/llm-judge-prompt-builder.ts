@@ -1,3 +1,4 @@
+import type { AdaptiveMetricFewShotExample } from "../domain/adaptive-metric";
 import {
   criteriaForMetrics,
   LLM_JUDGE_SYSTEM_PROMPT,
@@ -5,6 +6,31 @@ import {
 } from "./llm-judge-seeds";
 
 export type JudgePromptPayload = Record<string, unknown>;
+
+export function formatFewShotExamples(
+  examples: readonly AdaptiveMetricFewShotExample[],
+  maxExamples = 8,
+): string {
+  if (examples.length === 0) return "";
+  const lines = examples.slice(0, maxExamples).map((example, index) => {
+    const parts = [
+      `Example ${index + 1}:`,
+      `Input: ${example.input}`,
+      `Output: ${example.output}`,
+      `Score: ${example.score}`,
+      `Reason: ${example.reason}`,
+    ];
+    if (example.verdict) parts.push(`Reviewer verdict: ${example.verdict}`);
+    return parts.join("\n");
+  });
+  return [
+    "",
+    "## Few-shot calibration examples",
+    "Use these human-calibrated examples to align your scoring.",
+    ...lines,
+    "",
+  ].join("\n");
+}
 
 const TRACE_INPUT_LIMIT = 500;
 const TRACE_ARGUMENT_LIMIT = 500;
@@ -231,6 +257,7 @@ export function buildJudgePrompt(params: {
   metricNames: readonly string[];
   criteriaByMetric?: Record<string, string>;
   systemPrompt?: string;
+  fewShotExamples?: readonly AdaptiveMetricFewShotExample[];
 }): { system: string; user: string } {
   const enrichedPayload = {
     ...params.payload,
@@ -238,9 +265,10 @@ export function buildJudgePrompt(params: {
   };
   const userBase = buildUserBase(params.level, enrichedPayload);
   const criteria = criteriaForMetrics(params.metricNames, params.criteriaByMetric);
+  const fewShots = formatFewShotExamples(params.fewShotExamples ?? []);
 
   return {
     system: params.systemPrompt ?? LLM_JUDGE_SYSTEM_PROMPT,
-    user: `${userBase}${criteria}`,
+    user: `${userBase}${criteria}${fewShots}`,
   };
 }

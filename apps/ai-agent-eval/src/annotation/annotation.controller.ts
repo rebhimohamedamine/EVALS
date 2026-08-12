@@ -14,7 +14,9 @@ import {
   AnnotationValidationError,
   TraceLinkError,
   createAnnotationActor,
+  type AnnotationActor,
 } from "./annotation.service";
+import type { AuthService } from "../application/auth.service";
 
 const querySchema = z.object({
   trace_id: z.string().optional(),
@@ -29,11 +31,24 @@ const querySchema = z.object({
     .transform((value) => value === "true"),
 });
 
-function actorFromRequest(c: any) {
+// Derives the actor from the caller's *authenticated* identity (the API key
+// bearerAuthMiddleware already validated), never from client-supplied
+// headers — x-user-id/x-user-role used to let any caller holding a valid key
+// self-declare "admin" and impersonate any userId. isSiteAdmin (which today
+// covers DASHBOARD_API_KEY/ADMIN_API_KEY and any DB-backed unrestricted key)
+// maps to the "admin" annotation role; everything else is "annotator", same
+// default createAnnotationActor already used for a missing/invalid role.
+async function actorFromRequest(c: any, authService: AuthService): Promise<AnnotationActor> {
+  const apiKey = c.get("apiKey") as string | undefined;
+  // /annotations/* now runs behind sessionOrIdentityMiddleware, which
+  // already resolved and set identity — reuse it instead of a second
+  // resolveIdentity DB round-trip. The JIT resolve stays as a fallback for
+  // any caller that reaches this without going through that middleware.
+  const identity = c.get("identity") ?? (apiKey ? await authService.resolveIdentity({ apiKey }) : null);
   return createAnnotationActor({
-    userId: c.req.header("x-user-id"),
-    role: c.req.header("x-user-role"),
-    apiKey: c.req.header("x-dashboard-api-key"),
+    userId: identity?.userId ?? undefined,
+    role: identity?.isSiteAdmin ? "admin" : undefined,
+    apiKey,
   });
 }
 
@@ -56,7 +71,7 @@ function toHttpError(c: any, err: unknown) {
   );
 }
 
-export function createAnnotationRoutes(service: AnnotationService) {
+export function createAnnotationRoutes(service: AnnotationService, authService: AuthService) {
   const app = new Hono();
 
   app.get("/config", async (c) => c.json(await service.getConfig()));
@@ -65,7 +80,7 @@ export function createAnnotationRoutes(service: AnnotationService) {
     "/config",
     zValidator("json", annotationConfigSchema),
     async (c) => {
-      const actor = actorFromRequest(c);
+      const actor = await actorFromRequest(c, authService);
       if (actor.role !== "admin") {
         return c.json({ error: "Only admins can update annotation config" }, 403);
       }
@@ -87,7 +102,7 @@ export function createAnnotationRoutes(service: AnnotationService) {
     const body = (await c.req.json().catch(() => ({}))) as {
       annotations?: unknown[];
     };
-    const actor = actorFromRequest(c);
+    const actor = await actorFromRequest(c, authService);
     const imported = [];
     for (const item of body.annotations ?? []) {
       const parsed = createAnnotationSchema.parse(item);
@@ -100,7 +115,7 @@ export function createAnnotationRoutes(service: AnnotationService) {
     try {
       const annotation = await service.createAnnotation(
         c.req.valid("json"),
-        actorFromRequest(c),
+        await actorFromRequest(c, authService),
       );
       return c.json(annotation, 201);
     } catch (err) {
@@ -134,7 +149,7 @@ export function createAnnotationRoutes(service: AnnotationService) {
           await service.updateAnnotation(
             c.req.param("id"),
             c.req.valid("json"),
-            actorFromRequest(c),
+            await actorFromRequest(c, authService),
           ),
         );
       } catch (err) {
@@ -146,7 +161,7 @@ export function createAnnotationRoutes(service: AnnotationService) {
   app.delete("/:id", async (c) => {
     try {
       return c.json(
-        await service.deleteAnnotation(c.req.param("id"), actorFromRequest(c)),
+        await service.deleteAnnotation(c.req.param("id"), await actorFromRequest(c, authService)),
       );
     } catch (err) {
       return toHttpError(c, err);
@@ -156,7 +171,7 @@ export function createAnnotationRoutes(service: AnnotationService) {
   return app;
 }
 
-export function createTraceAnnotationRoutes(service: AnnotationService) {
+export function createTraceAnnotationRoutes(service: AnnotationService, authService: AuthService) {
   const app = new Hono();
 
   app.get("/:traceId/annotations", async (c) => {
@@ -177,7 +192,7 @@ export function createTraceAnnotationRoutes(service: AnnotationService) {
             ...c.req.valid("json"),
             trace_id: c.req.param("traceId"),
           },
-          actorFromRequest(c),
+          await actorFromRequest(c, authService),
         );
         return c.json(annotation, 201);
       } catch (err) {

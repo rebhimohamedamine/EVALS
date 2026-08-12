@@ -22,16 +22,6 @@ import {
   type MonitorEvalJobPayload,
   type OtlpIngestJobPayload,
 } from "./queue.types";
-import {
-  getLocalInteraction,
-  saveLocalInteractionEvals,
-  selectLocalInteractionsForEval,
-} from "../persistence/json-file-interaction.store";
-import type { LocalInteractionRow } from "../persistence/json-file-interaction.store";
-import { getRubric } from "../../rubrics";
-import type { MetricResult } from "../../domain/evaluation";
-import type { LLMJudgeClient } from "../../application/use-cases/judge-interaction.use-case";
-import type { Logger } from "pino";
 import type { EvaluationRunId } from "../../domain/evaluation";
 
 type LegacyApiKeyPayload = {
@@ -50,12 +40,8 @@ export async function handleJudgeInteractionJob(
 ): Promise<void> {
   const logger = await getLogger();
   const databaseUrl = process.env["DATABASE_URL"];
+  if (!databaseUrl) throw new Error("DATABASE_URL is required.");
   const batchSize = payload.limit ?? Number(process.env["JUDGE_BATCH_SIZE"] ?? "10");
-
-  if (!databaseUrl) {
-    await judgeLocalBatch({ batchSize, logger });
-    return;
-  }
 
   const sql = postgres(databaseUrl);
   const selector = new SelectInteractionsForEvalUseCase(sql);
@@ -169,99 +155,6 @@ export async function handleMonitorEvalJob(
     },
     monitor,
   );
-}
-
-async function judgeLocalBatch(params: {
-  batchSize: number;
-  logger: Logger;
-}): Promise<void> {
-  const judgeClient = createLLMJudgeClient();
-  const interactions = await selectLocalInteractionsForEval({
-    limit: params.batchSize,
-  });
-  for (const interaction of interactions) {
-    try {
-      await judgeLocalInteraction(interaction, judgeClient);
-    } catch (err) {
-      params.logger.warn(
-        { interactionId: interaction.id, err },
-        "[queue-worker] Failed to judge local interaction",
-      );
-      throw err;
-    }
-  }
-}
-
-async function judgeLocalInteraction(
-  interaction: LocalInteractionRow,
-  judgeClient: LLMJudgeClient,
-): Promise<void> {
-  const row = await getLocalInteraction(String(interaction.id));
-  if (!row) throw new Error("Interaction not found");
-
-  const rubric = getRubric(row.task_type);
-  if (!rubric) return;
-
-  const prompt = rubric.buildPrompt({
-    id: row.id,
-    timestamp: new Date(row.created_at),
-    tenantId: row.tenant_id,
-    app: row.app,
-    env: row.env,
-    agentName: row.agent_name,
-    agentVersion: row.agent_version,
-    modelName: row.model_name,
-    modelVersion: row.model_version,
-    sessionId: row.session_id,
-    turnIndex: row.turn_index,
-    taskType: row.task_type,
-    payload: row.payload,
-  });
-
-  const response = await judgeClient.judge({
-    rubric,
-    interaction: {
-      id: row.id,
-      task_type: row.task_type,
-      env: row.env,
-      app: row.app,
-      agent_name: row.agent_name,
-      agent_version: row.agent_version,
-      model_name: row.model_name,
-      model_version: row.model_version,
-      payload: row.payload,
-      created_at: new Date(row.created_at),
-    },
-    prompt,
-  });
-
-  await saveLocalInteractionEvals(
-    response.metrics.map((metric) => ({
-      interaction_id: row.id,
-      metric_name: metric.metricName,
-      rubric_id: rubric.id,
-      rubric_version: rubric.version,
-      judge_model: response.model,
-      score: metric.score,
-      label: metric.label ?? null,
-      reason: metric.reason ?? null,
-      details: {
-        ...(metric.details ?? {}),
-        ...(response.overallConfidence === null
-          ? {}
-          : { overall_confidence: response.overallConfidence }),
-      },
-    })),
-  );
-
-  const metrics: MetricResult[] = response.metrics.map((metric) => ({
-    metric: metric.metricName as never,
-    category: "overall",
-    score: metric.score,
-    passed: metric.score >= 0.5,
-    detail: metric.reason ?? undefined,
-  }));
-  void metrics;
 }
 
 export async function handleMetricRetuneJob(

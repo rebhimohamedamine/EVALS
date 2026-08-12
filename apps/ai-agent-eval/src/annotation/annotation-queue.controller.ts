@@ -18,13 +18,13 @@ export function createAnnotationQueueRoutes(service: AnnotationQueueService) {
   app.get("/", async (c) => {
     const projectId = c.req.query("projectId");
     if (!projectId) return c.json({ error: "projectId is required." }, 400);
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
     return c.json({ queues: await service.listQueues(projectId) });
   });
 
   app.post("/", zValidator("json", createAnnotationQueueSchema), async (c) => {
     const input = c.req.valid("json");
-    requireProjectAccess(c, input.projectId);
+    await requireProjectAccess(c, input.projectId);
     const queue = await service.createQueue(input);
     return c.json({ queue }, 201);
   });
@@ -32,7 +32,7 @@ export function createAnnotationQueueRoutes(service: AnnotationQueueService) {
   app.get("/:id", async (c) => {
     try {
       const queue = await service.getQueue(c.req.param("id"));
-      requireProjectAccess(c, queue.projectId);
+      await requireProjectAccess(c, queue.projectId);
       return c.json({ queue });
     } catch (error) {
       if (error instanceof AnnotationQueueNotFoundError) {
@@ -48,7 +48,7 @@ export function createAnnotationQueueRoutes(service: AnnotationQueueService) {
     async (c) => {
       try {
         const existing = await service.getQueue(c.req.param("id"));
-        requireProjectAccess(c, existing.projectId);
+        await requireProjectAccess(c, existing.projectId);
         const queue = await service.assignTraces(
           c.req.param("id"),
           c.req.valid("json"),
@@ -69,7 +69,7 @@ export function createAnnotationQueueRoutes(service: AnnotationQueueService) {
     async (c) => {
       try {
         const existing = await service.getQueue(c.req.param("id"));
-        requireProjectAccess(c, existing.projectId);
+        await requireProjectAccess(c, existing.projectId);
         const queue = await service.reviewTrace(
           c.req.param("id"),
           c.req.valid("json"),
@@ -87,7 +87,7 @@ export function createAnnotationQueueRoutes(service: AnnotationQueueService) {
   app.delete("/:id", async (c) => {
     try {
       const existing = await service.getQueue(c.req.param("id"));
-      requireProjectAccess(c, existing.projectId);
+      await requireProjectAccess(c, existing.projectId);
     } catch (error) {
       if (error instanceof AnnotationQueueNotFoundError) {
         return c.json({ error: error.message }, 404);

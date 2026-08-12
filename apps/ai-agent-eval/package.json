@@ -19,16 +19,13 @@
     "db:migrate": "bun run src/infrastructure/persistence/migrate.ts",
     "db:migrate:clickhouse": "bun run src/infrastructure/clickhouse/migrate.ts",
     "migrate:traces-to-clickhouse": "bun run src/scripts/migrate-traces-to-clickhouse.ts",
-    "db:export-local": "bun run src/scripts/export-postgres-to-local.ts",
-    "db:import-local": "bun run src/scripts/import-local-to-postgres.ts",
-    "db:import-json-stores": "bun run src/scripts/import-json-stores-to-postgres.ts",
-    "db:import-traces-backup": "bun run src/scripts/import-traces-backup.ts",
     "db:reset-online-evals": "bun run src/scripts/reset-online-evals.ts",
     "db:backfill-execution-rows": "bun run src/scripts/backfill-execution-result-rows.ts",
     "evals:backfill-fine-grained-sql-metrics": "bun run src/scripts/backfill-fine-grained-sql-metrics.ts",
     "evals:generate-jtest": "bun run src/scripts/generate-jtest-from-ground-truth.ts",
     "evals:run-jtest": "vitest run src/application/use-cases/__tests__/generated/jtest-ground-truth.generated.test.ts",
     "clhf:smoke": "bun run src/scripts/clhf-smoke.ts",
+    "clhf:accuracy": "bun run src/scripts/clhf-accuracy-harness.ts",
     "mcp:inspect": "npx @modelcontextprotocol/inspector"
   },
   "dependencies": {

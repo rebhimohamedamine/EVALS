@@ -5,8 +5,7 @@
  * PromptVersion record.  Defaults to the latest version when no qualifier given.
  */
 
-import type { PostgresPromptRepository, PromptVersionRecord } from '../../infrastructure/persistence/postgres-prompt.repository';
-import type { JsonFilePromptRepository } from '../../infrastructure/persistence/json-file-prompt.repository';
+import type { PromptVersionRecord } from '../../infrastructure/persistence/postgres-prompt.repository';
 import type { PromptRepository } from './push-prompt.use-case';
 
 export interface PullPromptQuery {

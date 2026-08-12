@@ -50,7 +50,10 @@ function loadSqlFiles(dir: string): SqlFile[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .filter((name) => name.toLowerCase().endsWith(".sql"))
-    .sort((a, b) => a.localeCompare(b))
+    // Plain codepoint sort, NOT localeCompare — locale-aware collation can
+    // order punctuation differently (e.g. "_widgets.sql" before ".sql"),
+    // which silently reorders migrations relative to filename order.
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .map((name) => ({
       name,
       content: readFileSync(join(dir, name), "utf-8"),

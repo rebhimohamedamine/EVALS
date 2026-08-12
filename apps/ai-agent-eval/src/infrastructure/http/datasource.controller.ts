@@ -11,7 +11,7 @@ import type { DatasetSummary, ListDatasetsUseCase } from "../../application/use-
 import type { UploadExamplesUseCase } from "../../application/use-cases/upload-examples.use-case";
 import type { Dataset, DatasetId } from "../../domain/evaluation";
 import { duckdbSiblingPathFromSqlite } from "../duckdb/sqlite-to-duckdb";
-import { getDataFilePath } from "../persistence/json-file-store";
+import { getBenchmarkDataDir } from "../persistence/benchmark-data-dir";
 
 const HF_ROWS_URL = "https://datasets-server.huggingface.co/rows";
 const HF_SPLITS_URL = "https://datasets-server.huggingface.co/splits";
@@ -39,7 +39,7 @@ const DEFAULT_RELBENCH_TASK = "driver-position";
 const DEFAULT_RELBENCH_SPLIT = "test";
 const PAGE_SIZE = 100;
 const DEFAULT_BIRD_DATASOURCE_ROOT = resolve(
-  dirname(getDataFilePath("benchmark.json")),
+  getBenchmarkDataDir(),
   "bird",
   "datasources",
   "bird-mini-dev",
@@ -947,7 +947,7 @@ async function loadBirdRows(command: ImportBirdCommand): Promise<{
 }
 
 function defaultWikiSqlRoot(): string {
-  return resolve(dirname(getDataFilePath("benchmark.json")), "wikisql");
+  return resolve(getBenchmarkDataDir(), "wikisql");
 }
 
 function resolveWikiSqlDataDir(command: ImportWikiSqlCommand): string {
@@ -1220,7 +1220,7 @@ async function loadWikiSqlRows(params: {
 }
 
 function defaultSpiderRoot(): string {
-  return resolve(dirname(getDataFilePath("benchmark.json")), "spider");
+  return resolve(getBenchmarkDataDir(), "spider");
 }
 
 function spiderSplitFile(split: SpiderSplit): string {
@@ -1495,7 +1495,7 @@ async function loadSpiderRows(params: {
 }
 
 function defaultSpider2LiteRoot(): string {
-  return resolve(dirname(getDataFilePath("benchmark.json")), "spider2-lite");
+  return resolve(getBenchmarkDataDir(), "spider2-lite");
 }
 
 function resolveSpider2LiteDataDir(command: ImportSpider2LiteCommand): string {
@@ -1682,7 +1682,7 @@ async function loadSpider2LiteRows(params: {
 }
 
 function defaultRelBenchRoot(): string {
-  return resolve(dirname(getDataFilePath("benchmark.json")), "relbench");
+  return resolve(getBenchmarkDataDir(), "relbench");
 }
 
 function resolveRelBenchDataDir(command: ImportRelBenchCommand): string {
@@ -1874,7 +1874,7 @@ async function loadRelBenchRows(params: {
 }
 
 function defaultBeaverRoot(): string {
-  return resolve(dirname(getDataFilePath("benchmark.json")), "beaver");
+  return resolve(getBenchmarkDataDir(), "beaver");
 }
 
 function resolveBeaverDataDir(command: ImportBeaverCommand): string {
@@ -2270,7 +2270,7 @@ async function writeBenchmarkTaskFiles(
   artifact: BenchmarkJsonArtifact,
   options: { append?: boolean } = {},
 ): Promise<string[]> {
-  const benchmarkRoot = dirname(getDataFilePath("benchmark.json"));
+  const benchmarkRoot = getBenchmarkDataDir();
   const paths: string[] = [];
 
   for (const [task, examples] of rowsByTask(artifact.examples)) {

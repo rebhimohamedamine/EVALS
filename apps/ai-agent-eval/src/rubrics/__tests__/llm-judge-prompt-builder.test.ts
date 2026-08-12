@@ -37,6 +37,30 @@ describe("buildJudgePrompt", () => {
     expect(prompt.user).toContain("Custom faithfulness rubric.");
   });
 
+  it("appends few-shot calibration examples", () => {
+    const prompt = buildJudgePrompt({
+      level: "span",
+      payload: {
+        user_message: "Hi",
+        assistant_message: "Hello",
+      },
+      metricNames: ["instruction_adherence"],
+      fewShotExamples: [
+        {
+          input: "Say hi",
+          output: "Hello!",
+          score: 0.95,
+          reason: "Direct and on-instruction.",
+          verdict: "disagree",
+        },
+      ],
+    });
+
+    expect(prompt.user).toContain("Few-shot calibration examples");
+    expect(prompt.user).toContain("Say hi");
+    expect(prompt.user).toContain("Score: 0.95");
+  });
+
   it("compacts duplicated trace telemetry before judging", () => {
     const assistantMessage = "This is the final answer.";
     const verboseTelemetry = JSON.stringify({

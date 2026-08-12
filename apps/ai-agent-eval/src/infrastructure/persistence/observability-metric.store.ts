@@ -1,7 +1,4 @@
 import type postgres from "postgres";
-import { readCollection, updateCollection } from "./json-file-store";
-
-const RESULTS_FILE = "observability-metric-results.json";
 
 export type ObservabilityLevel = "span" | "trace" | "session";
 
@@ -36,7 +33,7 @@ function mergeMetrics(
 }
 
 export class ObservabilityMetricStore {
-  constructor(private readonly sql?: postgres.Sql) {}
+  constructor(private readonly sql: postgres.Sql) {}
 
   async saveResults(params: {
     projectId: string;
@@ -44,34 +41,6 @@ export class ObservabilityMetricStore {
     results: ReadonlyArray<{ id: string; metrics: ObservabilityMetricPayload[] }>;
   }): Promise<void> {
     if (params.results.length === 0) return;
-
-    if (!this.sql) {
-      const now = new Date().toISOString();
-      await updateCollection<SavedObservabilityMetricResult>(
-        RESULTS_FILE,
-        (rows) => {
-          const byKey = new Map(
-            rows.map((row) => [
-              `${row.projectId}\u0000${row.level}\u0000${row.entityId}`,
-              row,
-            ]),
-          );
-          for (const result of params.results) {
-            const key = `${params.projectId}\u0000${params.level}\u0000${result.id}`;
-            const current = byKey.get(key);
-            byKey.set(key, {
-              projectId: params.projectId,
-              level: params.level,
-              entityId: result.id,
-              metrics: mergeMetrics(current?.metrics ?? [], result.metrics),
-              updatedAt: now,
-            });
-          }
-          return Array.from(byKey.values());
-        },
-      );
-      return;
-    }
 
     for (const result of params.results) {
       const existing = await this.sql<
@@ -106,12 +75,6 @@ export class ObservabilityMetricStore {
     projectId: string,
     level: ObservabilityLevel,
   ): Promise<SavedObservabilityMetricResult[]> {
-    if (!this.sql) {
-      return (await readCollection<SavedObservabilityMetricResult>(RESULTS_FILE))
-        .filter((row) => row.projectId === projectId && row.level === level)
-        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-    }
-
     const rows = await this.sql<
       Array<{
         project_id: string;

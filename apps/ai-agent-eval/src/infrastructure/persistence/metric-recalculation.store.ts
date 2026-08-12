@@ -5,11 +5,8 @@ import type {
   MetricRecalculationStatus,
   MetricScoreComparison,
 } from "../../domain/metric-recalculation";
-import { readCollection, updateCollection } from "./json-file-store";
 import { toJsonValue, sqlNull } from "./postgres-helpers";
 import type postgres from "postgres";
-
-const RUNS_FILE = "metric-recalculation-runs.json";
 
 type RunRow = {
   id: string;
@@ -52,7 +49,7 @@ function rowToRun(row: RunRow): MetricRecalculationRun {
 }
 
 export class MetricRecalculationStore {
-  constructor(private readonly sql?: postgres.Sql) {}
+  constructor(private readonly sql: postgres.Sql) {}
 
   async create(params: {
     projectId: string;
@@ -82,11 +79,6 @@ export class MetricRecalculationStore {
       completedAt: null,
     };
 
-    if (!this.sql) {
-      await updateCollection<MetricRecalculationRun>(RUNS_FILE, (rows) => [...rows, run]);
-      return run;
-    }
-
     await this.sql`
       INSERT INTO metric_recalculation_runs (
         id, project_id, metric_id, metric_name, version_id, previous_version_id,
@@ -115,13 +107,6 @@ export class MetricRecalculationStore {
   }
 
   async update(run: MetricRecalculationRun): Promise<MetricRecalculationRun> {
-    if (!this.sql) {
-      await updateCollection<MetricRecalculationRun>(RUNS_FILE, (rows) =>
-        rows.map((row) => (row.id === run.id ? run : row)),
-      );
-      return run;
-    }
-
     await this.sql`
       UPDATE metric_recalculation_runs
       SET
@@ -137,12 +122,6 @@ export class MetricRecalculationStore {
   }
 
   async get(id: string): Promise<MetricRecalculationRun | null> {
-    if (!this.sql) {
-      return (await readCollection<MetricRecalculationRun>(RUNS_FILE)).find(
-        (row) => row.id === id,
-      ) ?? null;
-    }
-
     const [row] = await this.sql<RunRow[]>`
       SELECT * FROM metric_recalculation_runs WHERE id = ${id} LIMIT 1
     `;
@@ -155,16 +134,6 @@ export class MetricRecalculationStore {
     limit?: number;
   }): Promise<MetricRecalculationRun[]> {
     const limit = params.limit ?? 20;
-    if (!this.sql) {
-      return (await readCollection<MetricRecalculationRun>(RUNS_FILE))
-        .filter(
-          (row) =>
-            row.projectId === params.projectId &&
-            (!params.metricName || row.metricName === params.metricName),
-        )
-        .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-        .slice(0, limit);
-    }
 
     const rows = params.metricName
       ? await this.sql<RunRow[]>`

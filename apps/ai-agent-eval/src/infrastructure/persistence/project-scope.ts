@@ -36,15 +36,20 @@ function parseProjectApiKeys(): Record<string, ProjectId> {
 }
 
 export function listConfiguredApiKeys(): string[] {
+  const dashboardKey = getDashboardApiKey();
   return [
-    getDashboardApiKey(),
+    ...(dashboardKey ? [dashboardKey] : []),
     ...(getAdminApiKey() ? [getAdminApiKey()!] : []),
     ...Object.keys(parseProjectApiKeys()),
   ];
 }
 
-export function getDashboardApiKey(): string {
-  return process.env["DASHBOARD_API_KEY"] ?? "local-dev";
+// No more hardcoded "local-dev" fallback: an operator must explicitly set
+// DASHBOARD_API_KEY (to a real secret) for this legacy identity to exist at
+// all. Mirrors getAdminApiKey's shape below on purpose — same contract.
+export function getDashboardApiKey(): string | undefined {
+  const value = process.env["DASHBOARD_API_KEY"]?.trim();
+  return value && value.length > 0 ? value : undefined;
 }
 
 export function getAdminApiKey(): string | undefined {
@@ -53,15 +58,19 @@ export function getAdminApiKey(): string | undefined {
 }
 
 export function isValidApiKey(apiKey: string): boolean {
-  if (apiKey === getDashboardApiKey()) return true;
-  if (getAdminApiKey() && apiKey === getAdminApiKey()) return true;
+  const dashboardKey = getDashboardApiKey();
+  if (dashboardKey && apiKey === dashboardKey) return true;
+  const adminKey = getAdminApiKey();
+  if (adminKey && apiKey === adminKey) return true;
   return Object.prototype.hasOwnProperty.call(parseProjectApiKeys(), apiKey);
 }
 
 export function resolveProjectFromApiKey(apiKey: string): ProjectId {
   const mapped = parseProjectApiKeys()[apiKey];
   if (mapped) return mapped;
-  if (apiKey === getDashboardApiKey() || apiKey === getAdminApiKey()) {
+  const dashboardKey = getDashboardApiKey();
+  const adminKey = getAdminApiKey();
+  if ((dashboardKey && apiKey === dashboardKey) || (adminKey && apiKey === adminKey)) {
     return DEFAULT_PROJECT_ID;
   }
   throw new InvalidApiKeyError();

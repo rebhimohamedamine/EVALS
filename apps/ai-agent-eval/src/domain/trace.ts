@@ -83,6 +83,13 @@ export type Trace = {
   readonly endedAt: Date | null;
   // SaaS multi-tenant isolation
   readonly apiKey: string;
+  // The org this api key actually resolved to at auth time (via the DB-backed
+  // api_keys table), when the key carries real scope. Null/undefined for
+  // legacy string-keys and unscoped/session callers — those fall back to
+  // inferOrgIdForApiKey's legacy chain in postgres-trace.repository.ts.
+  // Optional (not just nullable) so existing hand-built Trace fixtures in
+  // tests don't all need updating.
+  readonly apiKeyOrgId?: string | null;
 };
 
 // ─── Domain Factories ─────────────────────────────────────────────────────────
@@ -95,6 +102,7 @@ export type CreateTraceParams = {
   input: unknown;
   metadata?: Record<string, unknown>;
   apiKey: string;
+  apiKeyOrgId?: string | null;
 };
 
 export function createTrace(params: CreateTraceParams): Trace {
@@ -124,6 +132,7 @@ export function createTrace(params: CreateTraceParams): Trace {
     startedAt: new Date(),
     endedAt: null,
     apiKey: params.apiKey,
+    apiKeyOrgId: params.apiKeyOrgId ?? null,
   };
 }
 

@@ -176,7 +176,7 @@ export class PostgresDatasetRepository implements DatasetRepository {
     });
   }
 
-  async listDatasets(projectId?: string): Promise<Dataset[]> {
+  async listDatasets(projectId?: string, accessibleProjectIds?: string[] | null): Promise<Dataset[]> {
     return withDbRetry("listing datasets", async () => {
       let rows: DatasetRow[];
       if (projectId) {
@@ -188,6 +188,16 @@ export class PostgresDatasetRepository implements DatasetRepository {
           `;
         } else {
           rows = [];
+        }
+      } else if (accessibleProjectIds) {
+        if (accessibleProjectIds.length === 0 || !(await this.hasProjectIdColumn())) {
+          rows = [];
+        } else {
+          rows = await this.sql<DatasetRow[]>`
+            SELECT * FROM eval_datasets
+            WHERE project_id = ANY(${accessibleProjectIds})
+            ORDER BY created_at DESC
+          `;
         }
       } else {
         rows = await this.sql<DatasetRow[]>`

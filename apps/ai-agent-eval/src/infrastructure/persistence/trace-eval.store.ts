@@ -1,7 +1,3 @@
-import { readFile, writeFile, mkdir } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { getDataDir } from "./json-file-store";
 import { toJsonValue } from "./postgres-helpers";
 import type postgres from "postgres";
 
@@ -35,19 +31,6 @@ type TraceEvalRow = {
   saved_at: Date;
 };
 
-function traceEvalDir(): string {
-  return join(getDataDir(), "traces", "trace-evals");
-}
-
-function legacyTraceEvalDir(): string {
-  return join(getDataDir(), "trace-evals");
-}
-
-function evalFilePath(traceId: string): string {
-  const safe = traceId.replace(/[^a-zA-Z0-9_-]/g, "_");
-  return join(traceEvalDir(), `${safe}.json`);
-}
-
 function rowToSaved(row: TraceEvalRow): SavedTraceEval {
   return {
     traceId: row.trace_id,
@@ -63,20 +46,10 @@ function rowToSaved(row: TraceEvalRow): SavedTraceEval {
 }
 
 export class TraceEvalStore {
-  constructor(private readonly sql?: postgres.Sql) {}
+  constructor(private readonly sql: postgres.Sql) {}
 
   async save(result: SavedTraceEval): Promise<void> {
     const savedAt = new Date().toISOString();
-    const payload = { ...result, savedAt };
-
-    if (!this.sql) {
-      const dir = traceEvalDir();
-      if (!existsSync(dir)) {
-        await mkdir(dir, { recursive: true });
-      }
-      await writeFile(evalFilePath(result.traceId), JSON.stringify(payload, null, 2), "utf8");
-      return;
-    }
 
     await this.sql`
       INSERT INTO trace_evals (
@@ -106,39 +79,9 @@ export class TraceEvalStore {
   }
 
   async load(traceId: string): Promise<SavedTraceEval | null> {
-    if (!this.sql) {
-      const path = evalFilePath(traceId);
-      const legacyPath = join(
-        legacyTraceEvalDir(),
-        `${traceId.replace(/[^a-zA-Z0-9_-]/g, "_")}.json`,
-      );
-      const readablePath = existsSync(path) ? path : legacyPath;
-      if (!existsSync(readablePath)) return null;
-      try {
-        const raw = await readFile(readablePath, "utf8");
-        return JSON.parse(raw) as SavedTraceEval;
-      } catch {
-        return null;
-      }
-    }
-
     const [row] = await this.sql<TraceEvalRow[]>`
       SELECT * FROM trace_evals WHERE trace_id = ${traceId} LIMIT 1
     `;
     return row ? rowToSaved(row) : null;
   }
-}
-
-export async function saveTraceEval(
-  result: SavedTraceEval,
-  sql?: postgres.Sql,
-): Promise<void> {
-  return new TraceEvalStore(sql).save(result);
-}
-
-export async function loadTraceEval(
-  traceId: string,
-  sql?: postgres.Sql,
-): Promise<SavedTraceEval | null> {
-  return new TraceEvalStore(sql).load(traceId);
 }

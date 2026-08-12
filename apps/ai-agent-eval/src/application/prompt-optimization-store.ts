@@ -82,12 +82,27 @@ export class PromptOptimizationStore {
     return this.clone(report);
   }
 
-  async list(projectId?: string): Promise<PromptOptimizationReportSummary[]> {
+  // accessibleProjectIds restricts the "no explicit projectId" case to the
+  // caller's own accessible projects (see AuthService.listAccessibleProjectIds)
+  // instead of every project's reports. undefined = no restriction requested
+  // (internal/system callers); null = identity is unrestricted.
+  async list(
+    projectId?: string,
+    accessibleProjectIds?: string[] | null,
+  ): Promise<PromptOptimizationReportSummary[]> {
     if (!this.sql) {
       return [...this.reports.values()]
-        .filter((report) => !projectId || report.projectId === projectId)
+        .filter((report) => {
+          if (projectId) return report.projectId === projectId;
+          if (accessibleProjectIds) return accessibleProjectIds.includes(report.projectId);
+          return true;
+        })
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
         .map(toSummary);
+    }
+
+    if (accessibleProjectIds?.length === 0 && !projectId) {
+      return [];
     }
 
     const rows = await this.sql<PromptOptimizationReportSummary[]>`
@@ -96,7 +111,7 @@ export class PromptOptimizationStore {
         golden_count AS "goldenCount", baseline_score AS "baselineScore",
         best_score AS "bestScore", created_at AS "createdAt"
       FROM prompt_optimization_reports
-      ${projectId ? this.sql`WHERE project_id = ${projectId}` : this.sql``}
+      ${projectId ? this.sql`WHERE project_id = ${projectId}` : accessibleProjectIds ? this.sql`WHERE project_id = ANY(${accessibleProjectIds})` : this.sql``}
       ORDER BY created_at DESC
     `;
     return rows.map((row) => ({ ...row, createdAt: new Date(row.createdAt).toISOString() }));

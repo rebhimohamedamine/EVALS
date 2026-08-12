@@ -52,7 +52,11 @@ import { NoCodePipelineRepository } from "../persistence/nocode-pipeline.reposit
 import { executePipelineFileReader } from "../../application/pipeline-file-reader";
 import { resolveBenchmarkMetricsConfig } from "../../application/benchmark-metric-config";
 import type { AuthVariables } from "./auth.middleware";
-import { requireOptionalProjectAccess, requireProjectAccess } from "./project-auth";
+import {
+  listAccessibleProjectIdsForRequest,
+  requireOptionalProjectAccess,
+  requireProjectAccess,
+} from "./project-auth";
 import type { CaseMetricScorer } from "../../application/case-metric-scorer";
 
 type NoCodePipelineUseCases = {
@@ -1416,12 +1420,12 @@ export function createNoCodePipelineRoutes(
   async function getAuthorizedPipeline(c: any, pipelineId: EvalPipelineId) {
     const pipeline = await repository.findPipelineById(pipelineId);
     if (!pipeline) return null;
-    requireProjectAccess(c, pipeline.projectId);
+    await requireProjectAccess(c, pipeline.projectId);
     return pipeline;
   }
 
   async function authorizeConnector(c: any, connector: EvalConnector) {
-    requireProjectAccess(c, connector.projectId);
+    await requireProjectAccess(c, connector.projectId);
   }
 
   async function getAuthorizedPipelineRun(c: any, runId: string) {
@@ -1434,8 +1438,14 @@ export function createNoCodePipelineRoutes(
 
   app.get("/connectors", async (c) => {
     const projectId = c.req.query("projectId");
-    requireOptionalProjectAccess(c, projectId);
-    const connectors = await repository.listConnectors(projectId);
+    await requireOptionalProjectAccess(c, projectId);
+    // Without an explicit projectId, requireOptionalProjectAccess above is a
+    // no-op — nothing gates a plain "list everything" call, so it must be
+    // scoped to the caller's own projects instead of every project's rows.
+    const accessibleProjectIds = projectId
+      ? undefined
+      : await listAccessibleProjectIdsForRequest(c);
+    const connectors = await repository.listConnectors(projectId, accessibleProjectIds);
     return c.json({ connectors });
   });
 
@@ -1444,7 +1454,7 @@ export function createNoCodePipelineRoutes(
     zValidator("json", createConnectorSchema),
     async (c) => {
       const body = c.req.valid("json");
-      requireProjectAccess(c, body.projectId ?? "default");
+      await requireProjectAccess(c, body.projectId ?? "default");
       const connector = createEvalConnector(body);
       await repository.saveConnector(connector);
       return c.json(connector, 201);
@@ -1471,7 +1481,7 @@ export function createNoCodePipelineRoutes(
       await authorizeConnector(c, connector);
 
       const body = c.req.valid("json");
-      if (body.projectId) requireProjectAccess(c, body.projectId);
+      if (body.projectId) await requireProjectAccess(c, body.projectId);
       const updated: EvalConnector = {
         ...connector,
         projectId: body.projectId ?? connector.projectId,
@@ -1527,8 +1537,13 @@ export function createNoCodePipelineRoutes(
 
   app.get("/pipelines", async (c) => {
     const projectId = c.req.query("projectId");
-    requireOptionalProjectAccess(c, projectId);
-    const pipelines = await repository.listPipelines(projectId);
+    await requireOptionalProjectAccess(c, projectId);
+    // Same scoping as GET /connectors above — no explicit projectId means
+    // requireOptionalProjectAccess never gated this request at all.
+    const accessibleProjectIds = projectId
+      ? undefined
+      : await listAccessibleProjectIdsForRequest(c);
+    const pipelines = await repository.listPipelines(projectId, accessibleProjectIds);
     return c.json({ pipelines });
   });
 
@@ -1553,7 +1568,7 @@ export function createNoCodePipelineRoutes(
     zValidator("json", createPipelineSchema),
     async (c) => {
       const body = c.req.valid("json");
-      requireProjectAccess(c, body.projectId ?? "default");
+      await requireProjectAccess(c, body.projectId ?? "default");
       const pipeline = createEvalPipeline(body);
       await repository.savePipeline(pipeline);
       return c.json(pipeline, 201);
@@ -1581,7 +1596,7 @@ export function createNoCodePipelineRoutes(
       if (!pipeline) return c.json({ error: "Pipeline not found" }, 404);
 
       const body = c.req.valid("json");
-      if (body.projectId) requireProjectAccess(c, body.projectId);
+      if (body.projectId) await requireProjectAccess(c, body.projectId);
       const updated: EvalPipeline = {
         ...pipeline,
         projectId: body.projectId ?? pipeline.projectId,
@@ -1639,7 +1654,7 @@ export function createNoCodePipelineRoutes(
             const { dataset, examples: loadedExamples } = await useCases.getDataset.execute(
               datasetId as DatasetId,
             );
-            requireProjectAccess(c, dataset.projectId);
+            await requireProjectAccess(c, dataset.projectId);
             const examples = uniqueDatasetExamples(loadedExamples);
             const example = examples[0];
             if (!example) {
@@ -1906,7 +1921,7 @@ export function createNoCodePipelineRoutes(
       let benchmarkId: string | undefined;
       if (datasetId) {
         const { dataset } = await useCases.getDataset.execute(datasetId as DatasetId);
-        requireProjectAccess(c, dataset.projectId);
+        await requireProjectAccess(c, dataset.projectId);
         benchmarkId = stringConfigValue(dataset.sourceMetadata, "benchmarkId");
       }
       const firstConnectorNode = orderedNodes.find((node) => node.type === "connector");

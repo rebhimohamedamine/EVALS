@@ -1,9 +1,6 @@
 import type { AlertRule } from "../../domain/alert-rule";
-import { readCollection, updateCollection } from "./json-file-store";
 import { toJsonValue } from "./postgres-helpers";
 import type postgres from "postgres";
-
-const ALERT_RULES_FILE = "alert-rules.json";
 
 type AlertRuleRow = {
   id: string;
@@ -40,19 +37,9 @@ function rowToRule(row: AlertRuleRow): AlertRule {
 }
 
 export class AlertRuleStore {
-  constructor(private readonly sql?: postgres.Sql) {}
+  constructor(private readonly sql: postgres.Sql) {}
 
   async list(projectId: string, streamId?: string): Promise<AlertRule[]> {
-    if (!this.sql) {
-      return (await readCollection<AlertRule>(ALERT_RULES_FILE))
-        .filter(
-          (rule) =>
-            rule.projectId === projectId &&
-            (!streamId || rule.streamId === streamId),
-        )
-        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-    }
-
     const rows = streamId
       ? await this.sql<AlertRuleRow[]>`
           SELECT *
@@ -71,14 +58,6 @@ export class AlertRuleStore {
   }
 
   async create(rule: AlertRule): Promise<AlertRule> {
-    if (!this.sql) {
-      await updateCollection<AlertRule>(ALERT_RULES_FILE, (rules) => [
-        ...rules,
-        rule,
-      ]);
-      return rule;
-    }
-
     await this.sql`
       INSERT INTO alert_rules (
         id, project_id, stream_id, name, severity, window_minutes, enabled,
@@ -118,22 +97,6 @@ export class AlertRuleStore {
       >
     >,
   ): Promise<AlertRule | null> {
-    if (!this.sql) {
-      let updated: AlertRule | null = null;
-      await updateCollection<AlertRule>(ALERT_RULES_FILE, (rules) =>
-        rules.map((rule) => {
-          if (rule.id !== id) return rule;
-          updated = {
-            ...rule,
-            ...update,
-            updatedAt: new Date().toISOString(),
-          };
-          return updated;
-        }),
-      );
-      return updated;
-    }
-
     const existing = await this.findById(id);
     if (!existing) return null;
 
@@ -161,11 +124,6 @@ export class AlertRuleStore {
   }
 
   async findById(id: string): Promise<AlertRule | null> {
-    if (!this.sql) {
-      const rules = await readCollection<AlertRule>(ALERT_RULES_FILE);
-      return rules.find((rule) => rule.id === id) ?? null;
-    }
-
     const [row] = await this.sql<AlertRuleRow[]>`
       SELECT * FROM alert_rules WHERE id = ${id} LIMIT 1
     `;
@@ -173,18 +131,6 @@ export class AlertRuleStore {
   }
 
   async delete(id: string): Promise<boolean> {
-    if (!this.sql) {
-      let deleted = false;
-      await updateCollection<AlertRule>(ALERT_RULES_FILE, (rules) =>
-        rules.filter((rule) => {
-          if (rule.id !== id) return true;
-          deleted = true;
-          return false;
-        }),
-      );
-      return deleted;
-    }
-
     const result = await this.sql`
       DELETE FROM alert_rules WHERE id = ${id}
     `;

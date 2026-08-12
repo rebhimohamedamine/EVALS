@@ -6,62 +6,12 @@ import type {
   EvalPipelineNodeExecution,
   EvalPipelineRunRecord,
 } from "../../domain/nocode-pipeline";
-import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { getDataDir, readCollection, writeCollection } from "./json-file-store";
 import { toJsonValue } from "./postgres-helpers";
 import {
   expandProjectIdsForQuery,
   matchesProjectFilter,
 } from "./project-id-aliases";
 import type postgres from "postgres";
-
-const CONNECTORS_FILE = "eval-connectors.json";
-const PIPELINES_FILE = "eval-pipelines.json";
-const PIPELINE_RUNS_FILE = "eval-pipeline-runs.json";
-
-function pipelineFilePath(id: string): string {
-  return join(getDataDir(), "pipelines", "pipelines", `${safeFileName(id)}.json`);
-}
-
-function pipelineRunFilePath(id: string): string {
-  return join(getDataDir(), "pipelines", "executions", `${safeFileName(id)}.json`);
-}
-
-function pipelineRunSummaryFilePath(id: string): string {
-  return join(
-    getDataDir(),
-    "pipelines",
-    "execution-summaries",
-    `${safeFileName(id)}.json`,
-  );
-}
-
-function safeFileName(value: string): string {
-  return value.replace(/[^a-zA-Z0-9._-]/g, "_");
-}
-
-async function readJsonFiles<T>(dir: string): Promise<T[]> {
-  if (!existsSync(dir)) return [];
-  const entries = await readdir(dir, { withFileTypes: true });
-  const rows: T[] = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-    try {
-      const raw = await readFile(join(dir, entry.name), "utf8");
-      rows.push(JSON.parse(raw) as T);
-    } catch {
-      // Ignore corrupt individual files.
-    }
-  }
-  return rows;
-}
-
-async function writeJsonFile<T>(filePath: string, value: T): Promise<void> {
-  await mkdir(dirname(filePath), { recursive: true });
-  await writeFile(filePath, JSON.stringify(value, null, 2), "utf8");
-}
 
 function toDate(value: unknown): Date {
   return value instanceof Date ? value : new Date(String(value));
@@ -111,20 +61,19 @@ function matchesOptionalProjectFilter(
   );
 }
 
-function pipelineRunSummary(row: EvalPipelineRunRecord): EvalPipelineRunRecord {
-  return {
-    pipelineId: row.pipelineId,
-    runId: row.runId,
-    connectorId: row.connectorId,
-    datasetId: row.datasetId,
-    projectId: row.projectId,
-    status: row.status,
-    total: row.total,
-    passed: row.passed,
-    failed: row.failed,
-    avgScore: row.avgScore,
-    createdAt: toDate(row.createdAt),
-  };
+// Gate for AuthService.listAccessibleProjectIds' result: undefined means the
+// caller didn't pass a restriction at all (internal/system callers, e.g.
+// findConnectorByName below — never end-user-facing listing); null means the
+// caller's identity is unrestricted (site admin, unrestricted API key).
+// Only a concrete array actually restricts anything. Every candidate id is
+// checked with the same alias-aware matching as matchesOptionalProjectFilter
+// so this can't be stricter (or looser) than the single-projectId filter.
+function matchesAccessibleProjects(
+  rowProjectId: string,
+  accessibleProjectIds?: string[] | null,
+): boolean {
+  if (accessibleProjectIds == null) return true;
+  return accessibleProjectIds.some((id) => matchesOptionalProjectFilter(rowProjectId, id));
 }
 
 function reviveNodeExecutions(
@@ -137,18 +86,9 @@ function reviveNodeExecutions(
 }
 
 export class NoCodePipelineRepository {
-  constructor(private readonly sql?: postgres.Sql) {}
+  constructor(private readonly sql: postgres.Sql) {}
 
   async saveConnector(connector: EvalConnector): Promise<void> {
-    if (!this.sql) {
-      const connectors = await this.listConnectors();
-      const index = connectors.findIndex((item) => item.id === connector.id);
-      if (index >= 0) connectors[index] = connector;
-      else connectors.push(connector);
-      await writeCollection(CONNECTORS_FILE, connectors);
-      return;
-    }
-
     await this.sql`
       INSERT INTO eval_connectors (id, project_id, name, type, config, created_at, updated_at)
       VALUES (
@@ -169,17 +109,10 @@ export class NoCodePipelineRepository {
     `;
   }
 
-  async listConnectors(projectId?: string): Promise<EvalConnector[]> {
-    if (!this.sql) {
-      const connectors = await readCollection<EvalConnector>(CONNECTORS_FILE);
-      return connectors
-        .map(reviveConnector)
-        .filter((connector) =>
-          matchesOptionalProjectFilter(connector.projectId, projectId),
-        )
-        .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
-    }
-
+  async listConnectors(
+    projectId?: string,
+    accessibleProjectIds?: string[] | null,
+  ): Promise<EvalConnector[]> {
     const rows = await this.sql<
       {
         id: string;
@@ -206,16 +139,12 @@ export class NoCodePipelineRepository {
         updatedAt: row.updated_at,
       }),
     ).filter((connector) =>
-      matchesOptionalProjectFilter(connector.projectId, projectId),
+      matchesOptionalProjectFilter(connector.projectId, projectId) &&
+      matchesAccessibleProjects(connector.projectId, accessibleProjectIds),
     );
   }
 
   async findConnectorById(id: EvalConnectorId): Promise<EvalConnector | null> {
-    if (!this.sql) {
-      const connectors = await this.listConnectors();
-      return connectors.find((connector) => connector.id === id) ?? null;
-    }
-
     const [row] = await this.sql<
       {
         id: string;
@@ -247,11 +176,6 @@ export class NoCodePipelineRepository {
   }
 
   async savePipeline(pipeline: EvalPipeline): Promise<void> {
-    if (!this.sql) {
-      await writeJsonFile(pipelineFilePath(pipeline.id), pipeline);
-      return;
-    }
-
     await this.sql`
       INSERT INTO eval_pipelines (
         id, project_id, name, description, nodes, edges, created_at, updated_at
@@ -275,28 +199,10 @@ export class NoCodePipelineRepository {
     `;
   }
 
-  async listPipelines(projectId?: string): Promise<EvalPipeline[]> {
-    if (!this.sql) {
-      const individualPipelines = await readJsonFiles<EvalPipeline>(
-        join(getDataDir(), "pipelines", "pipelines"),
-      );
-      const legacyPipelines = await readCollection<EvalPipeline>(PIPELINES_FILE);
-      const pipelines = Array.from(
-        new Map(
-          [...legacyPipelines, ...individualPipelines].map((pipeline) => [
-            pipeline.id,
-            pipeline,
-          ]),
-        ).values(),
-      );
-      return pipelines
-        .map(revivePipeline)
-        .filter((pipeline) =>
-          matchesOptionalProjectFilter(pipeline.projectId, projectId),
-        )
-        .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
-    }
-
+  async listPipelines(
+    projectId?: string,
+    accessibleProjectIds?: string[] | null,
+  ): Promise<EvalPipeline[]> {
     const rows = await this.sql<
       {
         id: string;
@@ -325,26 +231,12 @@ export class NoCodePipelineRepository {
         updatedAt: row.updated_at,
       }),
     ).filter((pipeline) =>
-      matchesOptionalProjectFilter(pipeline.projectId, projectId),
+      matchesOptionalProjectFilter(pipeline.projectId, projectId) &&
+      matchesAccessibleProjects(pipeline.projectId, accessibleProjectIds),
     );
   }
 
   async findPipelineById(id: EvalPipelineId): Promise<EvalPipeline | null> {
-    if (!this.sql) {
-      const filePath = pipelineFilePath(id);
-      if (existsSync(filePath)) {
-        try {
-          return revivePipeline(
-            JSON.parse(await readFile(filePath, "utf8")) as EvalPipeline,
-          );
-        } catch {
-          return null;
-        }
-      }
-      const pipelines = await readCollection<EvalPipeline>(PIPELINES_FILE);
-      return pipelines.map(revivePipeline).find((pipeline) => pipeline.id === id) ?? null;
-    }
-
     const [row] = await this.sql<
       {
         id: string;
@@ -373,14 +265,6 @@ export class NoCodePipelineRepository {
   }
 
   async savePipelineRun(record: EvalPipelineRunRecord): Promise<void> {
-    if (!this.sql) {
-      await Promise.all([
-        writeJsonFile(pipelineRunFilePath(record.runId), record),
-        writeJsonFile(pipelineRunSummaryFilePath(record.runId), pipelineRunSummary(record)),
-      ]);
-      return;
-    }
-
     await this.sql`
       INSERT INTO eval_pipeline_runs (
         run_id, pipeline_id, connector_id, dataset_id, project_id, status,
@@ -417,22 +301,6 @@ export class NoCodePipelineRepository {
   }
 
   async findPipelineRunById(runId: string): Promise<EvalPipelineRunRecord | null> {
-    if (!this.sql) {
-      const filePath = pipelineRunFilePath(runId);
-      if (existsSync(filePath)) {
-        try {
-          return revivePipelineRun(
-            JSON.parse(await readFile(filePath, "utf8")) as EvalPipelineRunRecord,
-          );
-        } catch {
-          return null;
-        }
-      }
-      const legacyRuns = await readCollection<EvalPipelineRunRecord>(PIPELINE_RUNS_FILE);
-      const row = legacyRuns.find((run) => run.runId === runId);
-      return row ? revivePipelineRun(row) : null;
-    }
-
     const [row] = await this.sql<
       {
         run_id: string;
@@ -473,49 +341,6 @@ export class NoCodePipelineRepository {
   async listPipelineRuns(
     pipelineId?: EvalPipelineId,
   ): Promise<EvalPipelineRunRecord[]> {
-    if (!this.sql) {
-      const executionsDir = join(getDataDir(), "pipelines", "executions");
-      const individualRuns: EvalPipelineRunRecord[] = [];
-      if (existsSync(executionsDir)) {
-        const entries = await readdir(executionsDir, { withFileTypes: true });
-        for (const entry of entries) {
-          if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-          const runId = entry.name.slice(0, -".json".length);
-          const summaryPath = pipelineRunSummaryFilePath(runId);
-          try {
-            let summary: EvalPipelineRunRecord;
-            if (existsSync(summaryPath)) {
-              summary = JSON.parse(
-                await readFile(summaryPath, "utf8"),
-              ) as EvalPipelineRunRecord;
-            } else {
-              const fullRun = JSON.parse(
-                await readFile(join(executionsDir, entry.name), "utf8"),
-              ) as EvalPipelineRunRecord;
-              summary = pipelineRunSummary(fullRun);
-              await writeJsonFile(summaryPath, summary);
-            }
-            individualRuns.push(summary);
-          } catch {
-            // Ignore corrupt execution files.
-          }
-        }
-      }
-      const legacyRuns = await readCollection<EvalPipelineRunRecord>(PIPELINE_RUNS_FILE);
-      const rows = Array.from(
-        new Map(
-          [...legacyRuns.map(pipelineRunSummary), ...individualRuns].map((run) => [
-            run.runId,
-            run,
-          ]),
-        ).values(),
-      );
-      return rows
-        .map(revivePipelineRun)
-        .filter((row) => !pipelineId || row.pipelineId === pipelineId)
-        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-    }
-
     const rows = pipelineId
       ? await this.sql<
           {
@@ -576,6 +401,3 @@ export class NoCodePipelineRepository {
     );
   }
 }
-
-/** @deprecated Use NoCodePipelineRepository */
-export const JsonFileNoCodePipelineRepository = NoCodePipelineRepository;

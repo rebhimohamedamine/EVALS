@@ -176,7 +176,10 @@ export class PostgresConversationDatasetRepository
     });
   }
 
-  async listDatasets(projectId?: string): Promise<ConversationDataset[]> {
+  async listDatasets(
+    projectId?: string,
+    accessibleProjectIds?: string[] | null,
+  ): Promise<ConversationDataset[]> {
     return withDbRetry("listing conversation datasets", async () => {
       let rows: DatasetRow[];
       if (projectId) {
@@ -188,6 +191,16 @@ export class PostgresConversationDatasetRepository
           `;
         } else {
           rows = [];
+        }
+      } else if (accessibleProjectIds) {
+        if (accessibleProjectIds.length === 0 || !(await this.hasProjectIdColumn())) {
+          rows = [];
+        } else {
+          rows = await this.sql<DatasetRow[]>`
+            SELECT * FROM conversation_datasets
+            WHERE project_id = ANY(${accessibleProjectIds})
+            ORDER BY created_at DESC
+          `;
         }
       } else {
         rows = await this.sql<DatasetRow[]>`

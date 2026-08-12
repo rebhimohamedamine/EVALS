@@ -1,4 +1,5 @@
 import PgBoss from "pg-boss";
+import { getLogger } from "../../lib/logger";
 import { JOB_NAMES, type JobName, type JobPayloadByName } from "./queue.types";
 import {
   normalizeLegacyPayloadForRetry,
@@ -81,6 +82,13 @@ async function getBoss(): Promise<PgBoss> {
       // pg-boss max is strictly < 24 hours (24 fails attorney assert)
       expireInHours: 23,
     });
+    // pg-boss extends EventEmitter and emits "error" for connection-level
+    // issues (e.g. a pooled connection dropped by the server). Without a
+    // listener, Node treats an unhandled "error" event as fatal and crashes
+    // the process.
+    bossInstance.on("error", (err) => {
+      void getLogger().then((logger) => logger.error({ err }, "pg-boss error"));
+    });
   }
 
   if (!bossStarted) {
@@ -131,6 +139,31 @@ export async function startPgBossWorker(params: {
       }
     }
   });
+}
+
+// Test-only convenience: synchronously pull and complete the next pending
+// job for a queue, instead of subscribing via startPgBossWorker's polling
+// work() loop. Used by integration tests that need deterministic
+// "process exactly the job I just enqueued" behavior.
+export async function fetchNextPgBossJob<N extends JobName>(
+  name: N,
+): Promise<{ id: string; payload: JobPayloadByName[N] } | null> {
+  const boss = await getBoss();
+  await ensureQueue(boss, name);
+  const jobs = await boss.fetch<JobPayloadByName[N]>(name);
+  const job = jobs[0];
+  if (!job) return null;
+  return { id: job.id, payload: job.data as JobPayloadByName[N] };
+}
+
+export async function completePgBossJob(name: JobName, id: string): Promise<void> {
+  const boss = await getBoss();
+  await boss.complete(name, id);
+}
+
+export async function failPgBossJob(name: JobName, id: string): Promise<void> {
+  const boss = await getBoss();
+  await boss.fail(name, id);
 }
 
 export async function stopPgBoss(): Promise<void> {

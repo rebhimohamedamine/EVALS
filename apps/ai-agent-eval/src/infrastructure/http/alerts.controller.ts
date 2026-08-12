@@ -117,7 +117,7 @@ function metricOption(
 
 export function createAlertRoutes(
   metricStore: ObservabilityMetricStore,
-  ruleStore = new AlertRuleStore(),
+  ruleStore: AlertRuleStore,
   historyStore?: AlertHistoryStore,
 ) {
   const app = new Hono<{ Variables: AuthVariables }>();
@@ -127,7 +127,7 @@ export function createAlertRoutes(
     if (!projectId) {
       return c.json({ error: "projectId is required." }, 400);
     }
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
 
     const levels: AlertMetricLevel[] = ["span", "trace", "session"];
     const saved = await Promise.all(
@@ -164,7 +164,7 @@ export function createAlertRoutes(
     if (!projectId) {
       return c.json({ error: "projectId is required." }, 400);
     }
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
     return c.json({ rules: await ruleStore.list(projectId, streamId) });
   });
 
@@ -173,7 +173,7 @@ export function createAlertRoutes(
     zValidator("json", createRuleSchema),
     async (c) => {
       const input = c.req.valid("json");
-      requireProjectAccess(c, input.projectId);
+      await requireProjectAccess(c, input.projectId);
       const now = new Date().toISOString();
       const rule: AlertRule = {
         ...input,
@@ -196,7 +196,7 @@ export function createAlertRoutes(
       const input = c.req.valid("json");
       const existing = await ruleStore.findById(c.req.param("id"));
       if (!existing) return c.json({ error: "Alert rule not found." }, 404);
-      requireProjectAccess(c, existing.projectId);
+      await requireProjectAccess(c, existing.projectId);
       const rule = await ruleStore.update(existing.id, {
         ...input,
         conditions: input.conditions?.map((condition) => ({
@@ -211,7 +211,7 @@ export function createAlertRoutes(
   app.delete("/rules/:id", async (c) => {
     const existing = await ruleStore.findById(c.req.param("id"));
     if (!existing) return c.json({ error: "Alert rule not found." }, 404);
-    requireProjectAccess(c, existing.projectId);
+    await requireProjectAccess(c, existing.projectId);
     const deleted = await ruleStore.delete(existing.id);
     if (!deleted) return c.json({ error: "Alert rule not found." }, 404);
     return c.json({ deleted: true });
@@ -223,7 +223,7 @@ export function createAlertRoutes(
     }
     const projectId = c.req.query("projectId");
     if (!projectId) return c.json({ error: "projectId is required." }, 400);
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
     const limit = Number(c.req.query("limit") ?? "50");
     return c.json({
       history: await historyStore.list(

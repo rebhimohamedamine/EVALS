@@ -18,7 +18,7 @@ export function createMetricCalibrationRoutes(service: MetricCalibrationService)
 
   app.get("/dashboard", zValidator("query", projectQuerySchema), async (c) => {
     const { projectId } = c.req.valid("query");
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
     return c.json(await service.dashboard(projectId));
   });
 
@@ -29,7 +29,7 @@ export function createMetricCalibrationRoutes(service: MetricCalibrationService)
     async (c) => {
       const { metricName } = c.req.valid("param");
       const { projectId } = c.req.valid("query");
-      requireProjectAccess(c, projectId);
+      await requireProjectAccess(c, projectId);
       const detail = await service.detail(projectId, metricName);
       if (!detail) {
         return c.json({ error: `Metric "${metricName}" is not LLM-judge calibratable.` }, 404);

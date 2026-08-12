@@ -8,8 +8,11 @@ export type ConversationDatasetSummary = ConversationDataset & {
 export class ListConversationDatasetsUseCase {
   constructor(private readonly repository: ConversationDatasetRepository) {}
 
-  async execute(projectId?: string): Promise<ConversationDatasetSummary[]> {
-    const datasets = await this.repository.listDatasets(projectId);
+  async execute(
+    projectId?: string,
+    accessibleProjectIds?: string[] | null,
+  ): Promise<ConversationDatasetSummary[]> {
+    const datasets = await this.repository.listDatasets(projectId, accessibleProjectIds);
     const exampleCounts = await this.repository.listExampleCounts().catch((error) => {
       if (error instanceof Error && error.name === "DatabaseConnectivityError") {
         return new Map();

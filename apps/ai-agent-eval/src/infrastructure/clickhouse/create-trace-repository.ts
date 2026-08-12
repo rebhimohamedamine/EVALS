@@ -1,5 +1,4 @@
 import type { TraceRepository } from "../../domain/ports/trace-repository.port";
-import { JsonFileTraceRepository } from "../persistence/json-file-trace.repository";
 import { PostgresTraceRepository } from "../persistence/postgres-trace.repository";
 import { ClickHouseTraceRepository } from "./clickhouse-trace.repository";
 import {
@@ -14,12 +13,10 @@ import {
 import type postgres from "postgres";
 
 export function createTraceRepository(params: {
-  sql: postgres.Sql | undefined;
+  sql: postgres.Sql;
   storageBackend?: StorageBackendMode;
 }): TraceRepository {
-  const fallback = params.sql
-    ? new PostgresTraceRepository(params.sql)
-    : new JsonFileTraceRepository();
+  const fallback = new PostgresTraceRepository(params.sql);
 
   const clickhouseClient = getClickHouseClient();
   if (!clickhouseClient) {

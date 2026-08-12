@@ -2,17 +2,19 @@ import postgres from "postgres";
 import { createTraceRepository } from "./clickhouse/create-trace-repository";
 import { resolveStorageBackend } from "./clickhouse/storage-backend";
 import { PostgresDatasetRepository } from "./persistence/postgres-dataset.repository";
-import { JsonFileDatasetRepository } from "./persistence/json-file-dataset.repository";
 import { PostgresEvaluationRepository } from "./persistence/postgres-evaluation.repository";
-import { JsonFileEvaluationRepository } from "./persistence/json-file-evaluation.repository";
 import { PostgresConversationDatasetRepository } from "./persistence/postgres-conversation-dataset.repository";
-import { JsonFileConversationDatasetRepository } from "./persistence/json-file-conversation-dataset.repository";
 import { PostgresConversationEvalRepository } from "./persistence/postgres-conversation-eval.repository";
-import { JsonFileConversationEvalRepository } from "./persistence/json-file-conversation-eval.repository";
 import { PostgresPromptRepository } from "./persistence/postgres-prompt.repository";
-import { JsonFilePromptRepository } from "./persistence/json-file-prompt.repository";
-import { getDataDir } from "./persistence/json-file-store";
 import { AnnotationStore } from "./persistence/annotation.store";
+import { UserStore } from "./persistence/user.store";
+import { SessionStore } from "./persistence/session.store";
+import { ApiKeyStore } from "./persistence/api-key.store";
+import { ProjectMemberStore } from "./persistence/project-member.store";
+import { OrganizationStore } from "./persistence/organization.store";
+import { OrganizationMemberStore } from "./persistence/organization-member.store";
+import { EvalProjectOrgStore } from "./persistence/eval-project-org.store";
+import { AuthService } from "../application/auth.service";
 import { PromptOptimizationStore } from "../application/prompt-optimization-store";
 import { ConnectorAgentExecutorAdapter } from "./adapters/connector-agent-executor.adapter";
 import {
@@ -92,6 +94,7 @@ import {
 } from "../application/use-cases/export-import-adaptive-metric.use-case";
 import { MetricRecalculationStore } from "./persistence/metric-recalculation.store";
 import { configureRepositoryExperimentRunStore } from "./persistence/postgres-repository-experiment-run.store";
+import { MonitorEvalResultStore } from "./persistence/monitor-eval-result.store";
 import { RedTeamRunStore } from "../application/red-team-run-store";
 import { TestBankStore } from "../application/red-team-test-bank-store";
 import { EvaluateTraceMonitorUseCase } from "../application/use-cases/evaluate-trace-monitor.use-case";
@@ -108,10 +111,15 @@ import { BirdDatasourceResolver } from "./sql/bird-datasource-resolver.adapter";
 let container: ReturnType<typeof buildContainer> | undefined;
 
 function buildContainer() {
-  const forceJsonStore =
-    process.env["EVAL_FORCE_JSON_STORE"] === "1" ||
-    (process.env["QWERY_EVAL_STORAGE"] ?? "").trim().toLowerCase() === "json";
-  const databaseUrl = forceJsonStore ? undefined : process.env["DATABASE_URL"];
+  const databaseUrl = process.env["DATABASE_URL"]?.trim();
+  if (!databaseUrl) {
+    throw new Error(
+      "DATABASE_URL is required — the JSON-file storage fallback was removed; " +
+        "the app runs against Postgres (config) and ClickHouse (trace telemetry).",
+    );
+  }
+
+  const storageBackend = resolveStorageBackend();
   const dbPoolMax = Number(process.env["DB_POOL_MAX"] ?? 3);
   const dbIdleTimeoutSeconds = Number(
     process.env["DB_IDLE_TIMEOUT_SECONDS"] ?? 300,
@@ -128,54 +136,55 @@ function buildContainer() {
   const dbPrepareStatements =
     (process.env["DB_PREPARE_STATEMENTS"] ?? "false").toLowerCase() === "true";
 
-  const sql = databaseUrl
-    ? postgres(databaseUrl, {
-        // Keep the pool small — Guepard free tier has limited concurrent connections.
-        max: dbPoolMax,
-        // Fail fast on connection attempts rather than queuing for a broken socket.
-        connect_timeout: dbConnectTimeoutSeconds,
-        // Keep idle sockets around long enough to reduce reconnect churn.
-        idle_timeout: dbIdleTimeoutSeconds,
-        // Keep connections alive to reduce abrupt closes through proxies/NAT.
-        keep_alive: dbKeepAliveSeconds,
-        // Recycle connections periodically to avoid stale sockets.
-        max_lifetime: dbMaxLifetimeSeconds,
-        // Disable prepared statements by default to avoid PgBouncer transaction-pool issues.
-        prepare: dbPrepareStatements,
-        // Exponential reconnect backoff for transient network failures.
-        backoff: (attempt) => Math.min(2000, 100 * 2 ** attempt),
-      })
-    : undefined;
+  const sql = postgres(databaseUrl, {
+    // Keep the pool small — Guepard free tier has limited concurrent connections.
+    max: dbPoolMax,
+    // Fail fast on connection attempts rather than queuing for a broken socket.
+    connect_timeout: dbConnectTimeoutSeconds,
+    // Keep idle sockets around long enough to reduce reconnect churn.
+    idle_timeout: dbIdleTimeoutSeconds,
+    // Keep connections alive to reduce abrupt closes through proxies/NAT.
+    keep_alive: dbKeepAliveSeconds,
+    // Recycle connections periodically to avoid stale sockets.
+    max_lifetime: dbMaxLifetimeSeconds,
+    // Disable prepared statements by default to avoid PgBouncer transaction-pool issues.
+    prepare: dbPrepareStatements,
+    // Exponential reconnect backoff for transient network failures.
+    backoff: (attempt) => Math.min(2000, 100 * 2 ** attempt),
+  });
 
   const traceRepository = createTraceRepository({
     sql,
-    storageBackend: resolveStorageBackend(),
+    storageBackend,
   });
 
-  const datasetRepository = sql
-    ? new PostgresDatasetRepository(sql)
-    : new JsonFileDatasetRepository();
-
-  const evaluationRepository = sql
-    ? new PostgresEvaluationRepository(sql)
-    : new JsonFileEvaluationRepository();
-
-  const conversationDatasetRepository = sql
-    ? new PostgresConversationDatasetRepository(sql)
-    : new JsonFileConversationDatasetRepository();
-
-  const conversationEvaluationRepository = sql
-    ? new PostgresConversationEvalRepository(sql)
-    : new JsonFileConversationEvalRepository();
-
-  const promptRepository = sql
-    ? new PostgresPromptRepository(sql)
-    : new JsonFilePromptRepository();
+  const datasetRepository = new PostgresDatasetRepository(sql);
+  const evaluationRepository = new PostgresEvaluationRepository(sql);
+  const conversationDatasetRepository = new PostgresConversationDatasetRepository(sql);
+  const conversationEvaluationRepository = new PostgresConversationEvalRepository(sql);
+  const promptRepository = new PostgresPromptRepository(sql);
 
   const annotationStore = new AnnotationStore(sql);
   const annotationService = new AnnotationService(
     annotationStore,
     traceRepository,
+  );
+
+  const userStore = new UserStore(sql);
+  const sessionStore = new SessionStore(sql);
+  const apiKeyStore = new ApiKeyStore(sql);
+  const projectMemberStore = new ProjectMemberStore(sql);
+  const organizationStore = new OrganizationStore(sql);
+  const organizationMemberStore = new OrganizationMemberStore(sql);
+  const evalProjectOrgStore = new EvalProjectOrgStore(sql);
+  const authService = new AuthService(
+    userStore,
+    sessionStore,
+    apiKeyStore,
+    projectMemberStore,
+    organizationStore,
+    organizationMemberStore,
+    evalProjectOrgStore,
   );
 
   const connectorRepository = new NoCodePipelineRepository(sql);
@@ -240,14 +249,14 @@ function buildContainer() {
     llmJudgeClient,
     testBankStore,
   );
-  if (sql) {
-    configureRepositoryExperimentRunStore(sql);
-  }
+  configureRepositoryExperimentRunStore(sql);
   const clickHouseClient = getClickHouseClient();
+  const monitorEvalResultStore = new MonitorEvalResultStore(sql);
   const evaluateTraceMonitor = new EvaluateTraceMonitorUseCase(
     traceRepository,
     new EvaluateTracesDirectlyUseCase(traceRepository),
     clickHouseClient,
+    monitorEvalResultStore,
   );
   const simulationRunner = new SimulationRunner(
     new CreateTraceUseCase(traceRepository),
@@ -256,14 +265,6 @@ function buildContainer() {
     agentExecutor,
     llmJudgeClient,
   );
-
-  if (!databaseUrl) {
-    console.warn(
-      forceJsonStore
-        ? `[ai-agent-eval] JSON file store forced by env — using ${getDataDir()}`
-        : `[ai-agent-eval] DATABASE_URL not set — using JSON file store at: ${getDataDir()}`,
-    );
-  }
 
   return {
     sql,
@@ -369,10 +370,19 @@ function buildContainer() {
     },
     annotationService,
     annotationQueueService,
+    authService,
+    userStore,
+    sessionStore,
+    apiKeyStore,
+    projectMemberStore,
+    organizationStore,
+    organizationMemberStore,
+    evalProjectOrgStore,
     promptRepository,
     llmJudgeIntegrationStore,
     observabilityMetricStore,
     monitorStore,
+    monitorEvalResultStore,
     dashboardRecordStore,
     alertRuleStore,
     alertHistoryStore,

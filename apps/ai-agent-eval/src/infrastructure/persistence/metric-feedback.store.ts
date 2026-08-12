@@ -5,11 +5,8 @@ import type {
   MetricFeedbackSummary,
 } from "../../domain/metric-feedback";
 import { RETUNE_MIN_FEEDBACK } from "../../domain/metric-retune";
-import { readCollection, writeCollection } from "./json-file-store";
 import { sqlNull } from "./postgres-helpers";
 import type postgres from "postgres";
-
-const FEEDBACK_FILE = "metric-feedback.json";
 
 type MetricFeedbackRow = {
   id: string;
@@ -55,34 +52,8 @@ function rowToFeedback(row: MetricFeedbackRow): MetricFeedback {
   };
 }
 
-function matchesFilter(
-  feedback: MetricFeedback,
-  filter: ListMetricFeedbackFilter,
-): boolean {
-  if (feedback.projectId !== filter.projectId) return false;
-  if (filter.metricName && feedback.metricName !== filter.metricName) return false;
-  if (filter.verdict && feedback.verdict !== filter.verdict) return false;
-  if (filter.sourceType && feedback.sourceType !== filter.sourceType) return false;
-  return true;
-}
-
-function summarize(
-  metricName: string,
-  rows: MetricFeedback[],
-): MetricFeedbackSummary {
-  const agree = rows.filter((row) => row.verdict === "agree").length;
-  const disagree = rows.filter((row) => row.verdict === "disagree").length;
-  return {
-    metricName,
-    total: rows.length,
-    agree,
-    disagree,
-    readyForRetune: rows.length >= RETUNE_MIN_FEEDBACK && agree > 0 && disagree > 0,
-  };
-}
-
 export class MetricFeedbackStore {
-  constructor(private readonly sql?: postgres.Sql) {}
+  constructor(private readonly sql: postgres.Sql) {}
 
   async create(
     id: string,
@@ -101,13 +72,6 @@ export class MetricFeedbackStore {
       suggestedScore: input.suggestedScore ?? null,
       createdAt,
     };
-
-    if (!this.sql) {
-      const all = await readCollection<MetricFeedback>(FEEDBACK_FILE);
-      all.push(feedback);
-      await writeCollection(FEEDBACK_FILE, all);
-      return feedback;
-    }
 
     await this.sql`
       INSERT INTO metric_feedback (
@@ -142,13 +106,6 @@ export class MetricFeedbackStore {
 
   async list(filter: ListMetricFeedbackFilter): Promise<MetricFeedback[]> {
     const limit = filter.limit ?? 100;
-
-    if (!this.sql) {
-      return (await readCollection<MetricFeedback>(FEEDBACK_FILE))
-        .filter((row) => matchesFilter(row, filter))
-        .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-        .slice(0, limit);
-    }
 
     const rows = filter.metricName
       ? filter.verdict
@@ -188,13 +145,6 @@ export class MetricFeedbackStore {
     projectId: string,
     metricName: string,
   ): Promise<MetricFeedbackSummary> {
-    if (!this.sql) {
-      const rows = (await readCollection<MetricFeedback>(FEEDBACK_FILE)).filter(
-        (row) => row.projectId === projectId && row.metricName === metricName,
-      );
-      return summarize(metricName, rows);
-    }
-
     const [counts] = await this.sql<
       Array<{ total: string; agree: string; disagree: string }>
     >`

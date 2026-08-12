@@ -116,8 +116,8 @@ export type RedTeamUseCases = {
 export function createRedTeamRoutes(useCases: RedTeamUseCases) {
   const app = new Hono<{ Variables: AuthVariables }>();
 
-  function authorizeRun(c: any, run: { projectId?: string }) {
-    requireProjectAccess(c, run.projectId ?? "default");
+  async function authorizeRun(c: any, run: { projectId?: string }) {
+    await requireProjectAccess(c, run.projectId ?? "default");
   }
 
   app.get("/scenarios", (c) => {
@@ -181,14 +181,14 @@ export function createRedTeamRoutes(useCases: RedTeamUseCases) {
   app.get("/runs", async (c) => {
     const projectId = c.req.query("projectId");
     if (!projectId) return c.json({ error: "projectId is required." }, 400);
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
     return c.json(await useCases.listRedTeamRuns.execute(projectId));
   });
 
   app.get("/runs/:id", async (c) => {
     const run = await useCases.getRedTeamRun.execute(c.req.param("id"));
     if (!run) return c.json({ error: "Run not found" }, 404);
-    authorizeRun(c, run);
+    await authorizeRun(c, run);
     return c.json(run);
   });
 
@@ -237,7 +237,7 @@ export function createRedTeamRoutes(useCases: RedTeamUseCases) {
 
   app.post("/runs", zValidator("json", createRunSchema), async (c) => {
     const body = c.req.valid("json");
-    requireProjectAccess(c, body.projectId ?? "default");
+    await requireProjectAccess(c, body.projectId ?? "default");
     const run = await useCases.createRedTeamRun.execute(body);
     return c.json(run, 201);
   });
@@ -258,7 +258,7 @@ export function createRedTeamRoutes(useCases: RedTeamUseCases) {
         c.req.valid("json"),
       );
       if (!run) return c.json({ error: "Run not found" }, 404);
-      authorizeRun(c, run);
+      await authorizeRun(c, run);
       return c.json(run);
     },
   );
@@ -269,7 +269,7 @@ export function createRedTeamRoutes(useCases: RedTeamUseCases) {
       c.req.param("scenarioId"),
     );
     if (!run) return c.json({ error: "Run not found" }, 404);
-    authorizeRun(c, run);
+    await authorizeRun(c, run);
     return c.json(run);
   });
 
@@ -277,7 +277,7 @@ export function createRedTeamRoutes(useCases: RedTeamUseCases) {
     const scored = await useCases.executeRedTeamInline.execute(c.req.valid("json"));
     const run = await useCases.finalizeRedTeamRun.execute(c.req.param("id"), scored);
     if (!run) return c.json({ error: "Run not found" }, 404);
-    authorizeRun(c, run);
+    await authorizeRun(c, run);
     return c.json({ run, scored });
   });
 

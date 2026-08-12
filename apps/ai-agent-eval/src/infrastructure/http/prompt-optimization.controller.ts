@@ -3,7 +3,11 @@ import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import process from "node:process";
 import type { AuthVariables } from "./auth.middleware";
-import { requireOptionalProjectAccess, requireProjectAccess } from "./project-auth";
+import {
+  listAccessibleProjectIdsForRequest,
+  requireOptionalProjectAccess,
+  requireProjectAccess,
+} from "./project-auth";
 import { createPromptOptimizationReportSchema } from "../../domain/prompt-optimization";
 import type { PromptOptimizationStore } from "../../application/prompt-optimization-store";
 import type { GetDatasetUseCase } from "../../application/use-cases/get-dataset.use-case";
@@ -35,14 +39,14 @@ export function createPromptOptimizationRoutes(deps: {
 
   app.post("/", zValidator("json", createPromptOptimizationReportSchema), async (c) => {
     const body = c.req.valid("json");
-    requireProjectAccess(c, body.projectId ?? "default");
+    await requireProjectAccess(c, body.projectId ?? "default");
     const report = await deps.store.create(body);
     return c.json({ report }, 201);
   });
 
   app.post("/run", zValidator("json", runPromptOptimizationSchema), async (c) => {
     const body = c.req.valid("json");
-    requireProjectAccess(c, body.projectId);
+    await requireProjectAccess(c, body.projectId);
 
     const { dataset, examples } = await deps.getDataset.execute(body.datasetId as DatasetId);
     if (dataset.projectId && dataset.projectId !== body.projectId) {
@@ -117,15 +121,21 @@ export function createPromptOptimizationRoutes(deps: {
 
   app.get("/", async (c) => {
     const projectId = c.req.query("projectId");
-    requireOptionalProjectAccess(c, projectId);
-    const reports = await deps.store.list(projectId);
+    await requireOptionalProjectAccess(c, projectId);
+    // Without an explicit projectId, requireOptionalProjectAccess above is a
+    // no-op — scope to the caller's own projects instead of every project's
+    // reports.
+    const accessibleProjectIds = projectId
+      ? undefined
+      : await listAccessibleProjectIdsForRequest(c);
+    const reports = await deps.store.list(projectId, accessibleProjectIds);
     return c.json({ reports });
   });
 
   app.get("/:id", async (c) => {
     const report = await deps.store.get(c.req.param("id"));
     if (!report) return c.json({ error: "Prompt optimization report not found" }, 404);
-    requireProjectAccess(c, report.projectId);
+    await requireProjectAccess(c, report.projectId);
     return c.json({ report });
   });
 

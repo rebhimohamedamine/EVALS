@@ -3,11 +3,8 @@ import type {
   DashboardRecordId,
   DashboardWidget,
 } from "../../domain/dashboard-record";
-import { readCollection, updateCollection } from "./json-file-store";
 import { toJsonValue } from "./postgres-helpers";
 import type postgres from "postgres";
-
-const DASHBOARD_RECORDS_FILE = "dashboard-records.json";
 
 type DashboardRecordRow = {
   id: string;
@@ -54,16 +51,9 @@ function normalizeRecord(dashboard: DashboardRecord): DashboardRecord {
 }
 
 export class DashboardRecordStore {
-  constructor(private readonly sql?: postgres.Sql) {}
+  constructor(private readonly sql: postgres.Sql) {}
 
   async list(projectId: string): Promise<DashboardRecord[]> {
-    if (!this.sql) {
-      return (await readCollection<DashboardRecord>(DASHBOARD_RECORDS_FILE))
-        .filter((dashboard) => dashboard.projectId === projectId)
-        .map(normalizeRecord)
-        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-    }
-
     const rows = await this.sql<DashboardRecordRow[]>`
       SELECT *
       FROM dashboard_records
@@ -75,12 +65,6 @@ export class DashboardRecordStore {
   }
 
   async findById(id: string): Promise<DashboardRecord | null> {
-    if (!this.sql) {
-      const dashboards = await readCollection<DashboardRecord>(DASHBOARD_RECORDS_FILE);
-      const found = dashboards.find((dashboard) => dashboard.id === id);
-      return found ? normalizeRecord(found) : null;
-    }
-
     const [row] = await this.sql<DashboardRecordRow[]>`
       SELECT *
       FROM dashboard_records
@@ -92,14 +76,6 @@ export class DashboardRecordStore {
 
   async create(dashboard: DashboardRecord): Promise<DashboardRecord> {
     const record = normalizeRecord(dashboard);
-
-    if (!this.sql) {
-      await updateCollection<DashboardRecord>(DASHBOARD_RECORDS_FILE, (dashboards) => [
-        ...dashboards,
-        record,
-      ]);
-      return record;
-    }
 
     await this.sql`
       INSERT INTO dashboard_records (
@@ -138,13 +114,6 @@ export class DashboardRecordStore {
       widgets: patch.widgets ?? existing.widgets,
       updatedAt: new Date().toISOString(),
     };
-
-    if (!this.sql) {
-      await updateCollection<DashboardRecord>(DASHBOARD_RECORDS_FILE, (dashboards) =>
-        dashboards.map((dashboard) => (dashboard.id === id ? updated : dashboard)),
-      );
-      return updated;
-    }
 
     await this.sql`
       UPDATE dashboard_records

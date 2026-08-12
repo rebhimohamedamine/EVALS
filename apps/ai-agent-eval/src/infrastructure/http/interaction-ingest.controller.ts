@@ -3,7 +3,6 @@ import type postgres from "postgres";
 import { z } from "zod";
 import { zValidator } from "@hono/zod-validator";
 import { newInteractionId } from "../../domain/interaction";
-import { saveLocalInteractionEvents } from "../persistence/json-file-interaction.store";
 import { enqueueJob } from "../queue/queue.client";
 import { JOB_NAMES } from "../queue/queue.types";
 
@@ -32,27 +31,8 @@ const ingestBodySchema = z.object({
   events: z.array(interactionEventSchema).min(1),
 });
 
-export function createInteractionIngestRoutes(sql: postgres.Sql | undefined) {
+export function createInteractionIngestRoutes(sql: postgres.Sql) {
   const app = new Hono();
-
-  if (!sql) {
-    app.post(
-      "/ingest-interactions",
-      zValidator("json", ingestBodySchema),
-      async (c) => {
-        const body = c.req.valid("json");
-        const stored = await saveLocalInteractionEvents(body.events);
-        if (stored > 0) {
-          await enqueueJob({
-            name: JOB_NAMES.JUDGE_INTERACTION,
-            payload: { mode: "batch" },
-          });
-        }
-        return c.json({ stored, total: body.events.length, storage: "local-json" });
-      },
-    );
-    return app;
-  }
 
   app.post(
     "/ingest-interactions",

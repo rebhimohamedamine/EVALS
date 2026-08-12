@@ -45,7 +45,7 @@ export function createDashboardRecordRoutes(deps: { dashboardRecordStore: Dashbo
   app.get("/", async (c) => {
     const projectId = c.req.query("projectId");
     if (!projectId) return c.json({ error: "projectId is required." }, 400);
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
     return c.json({
       dashboards: await deps.dashboardRecordStore.list(projectId),
     });
@@ -54,13 +54,13 @@ export function createDashboardRecordRoutes(deps: { dashboardRecordStore: Dashbo
   app.get("/:id", async (c) => {
     const dashboard = await deps.dashboardRecordStore.findById(c.req.param("id"));
     if (!dashboard) return c.json({ error: "Dashboard not found." }, 404);
-    requireProjectAccess(c, dashboard.projectId);
+    await requireProjectAccess(c, dashboard.projectId);
     return c.json({ dashboard });
   });
 
   app.post("/", zValidator("json", createDashboardRecordSchema), async (c) => {
     const input = c.req.valid("json");
-    requireProjectAccess(c, input.projectId);
+    await requireProjectAccess(c, input.projectId);
     const now = new Date().toISOString();
     const dashboard: DashboardRecord = {
       id: crypto.randomUUID() as DashboardRecordId,
@@ -77,7 +77,7 @@ export function createDashboardRecordRoutes(deps: { dashboardRecordStore: Dashbo
   app.patch("/:id", zValidator("json", updateDashboardRecordSchema), async (c) => {
     const existing = await deps.dashboardRecordStore.findById(c.req.param("id"));
     if (!existing) return c.json({ error: "Dashboard not found." }, 404);
-    requireProjectAccess(c, existing.projectId);
+    await requireProjectAccess(c, existing.projectId);
 
     const input = c.req.valid("json");
     const dashboard = await deps.dashboardRecordStore.update(existing.id, input);

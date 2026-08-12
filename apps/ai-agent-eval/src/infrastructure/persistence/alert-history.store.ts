@@ -1,9 +1,6 @@
 import type { AlertHistoryEntry } from "../../domain/alert-rule";
-import { readCollection, updateCollection } from "./json-file-store";
 import { toJsonValue } from "./postgres-helpers";
 import type postgres from "postgres";
-
-const ALERT_HISTORY_FILE = "alert-history.json";
 
 type AlertHistoryRow = {
   id: string;
@@ -34,16 +31,9 @@ function rowToEntry(row: AlertHistoryRow): AlertHistoryEntry {
 }
 
 export class AlertHistoryStore {
-  constructor(private readonly sql?: postgres.Sql) {}
+  constructor(private readonly sql: postgres.Sql) {}
 
   async list(projectId: string, limit = 50): Promise<AlertHistoryEntry[]> {
-    if (!this.sql) {
-      return (await readCollection<AlertHistoryEntry>(ALERT_HISTORY_FILE))
-        .filter((entry) => entry.projectId === projectId)
-        .sort((left, right) => right.firedAt.localeCompare(left.firedAt))
-        .slice(0, limit);
-    }
-
     const rows = await this.sql<AlertHistoryRow[]>`
       SELECT *
       FROM alert_history
@@ -55,14 +45,6 @@ export class AlertHistoryStore {
   }
 
   async append(entry: AlertHistoryEntry): Promise<AlertHistoryEntry> {
-    if (!this.sql) {
-      await updateCollection<AlertHistoryEntry>(ALERT_HISTORY_FILE, (rows) => [
-        entry,
-        ...rows,
-      ]);
-      return entry;
-    }
-
     await this.sql`
       INSERT INTO alert_history (
         id, rule_id, project_id, stream_id, trigger_type, message,

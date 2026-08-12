@@ -3,12 +3,11 @@ import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import type { Monitor, MonitorId } from "../../domain/monitor";
 import type { MonitorStore } from "../persistence/monitor.store";
-import {
-  EvaluateTraceMonitorUseCase,
-  listMonitorEvalResults,
-} from "../../application/use-cases/evaluate-trace-monitor.use-case";
+import type { MonitorEvalResultStore } from "../persistence/monitor-eval-result.store";
+import { EvaluateTraceMonitorUseCase } from "../../application/use-cases/evaluate-trace-monitor.use-case";
 import type { AuthVariables } from "./auth.middleware";
 import { requireProjectAccess } from "./project-auth";
+import { getDashboardApiKey } from "../persistence/project-scope";
 
 const createMonitorSchema = z.object({
   projectId: z.string().min(1),
@@ -26,6 +25,7 @@ const updateMonitorSchema = createMonitorSchema
 
 export function createMonitorRoutes(deps: {
   monitorStore: MonitorStore;
+  monitorEvalResultStore: MonitorEvalResultStore;
   evaluateTraceMonitor: EvaluateTraceMonitorUseCase;
 }) {
   const app = new Hono<{ Variables: AuthVariables }>();
@@ -34,7 +34,7 @@ export function createMonitorRoutes(deps: {
     const projectId = c.req.query("projectId");
     const streamId = c.req.query("streamId");
     if (!projectId) return c.json({ error: "projectId is required." }, 400);
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
     return c.json({
       monitors: await deps.monitorStore.list(projectId, streamId),
     });
@@ -43,10 +43,10 @@ export function createMonitorRoutes(deps: {
   app.get("/:id/results", async (c) => {
     const monitor = await deps.monitorStore.findById(c.req.param("id"));
     if (!monitor) return c.json({ error: "Monitor not found." }, 404);
-    requireProjectAccess(c, monitor.projectId);
+    await requireProjectAccess(c, monitor.projectId);
     const limit = Number(c.req.query("limit") ?? "100");
     return c.json({
-      results: await listMonitorEvalResults({
+      results: await deps.monitorEvalResultStore.list({
         monitorId: monitor.id,
         limit: Number.isFinite(limit) ? limit : 100,
       }),
@@ -56,13 +56,13 @@ export function createMonitorRoutes(deps: {
   app.get("/:id", async (c) => {
     const monitor = await deps.monitorStore.findById(c.req.param("id"));
     if (!monitor) return c.json({ error: "Monitor not found." }, 404);
-    requireProjectAccess(c, monitor.projectId);
+    await requireProjectAccess(c, monitor.projectId);
     return c.json({ monitor });
   });
 
   app.post("/", zValidator("json", createMonitorSchema), async (c) => {
     const input = c.req.valid("json");
-    requireProjectAccess(c, input.projectId);
+    await requireProjectAccess(c, input.projectId);
     const now = new Date().toISOString();
     const monitor: Monitor = {
       id: crypto.randomUUID() as MonitorId,
@@ -82,7 +82,7 @@ export function createMonitorRoutes(deps: {
   app.patch("/:id", zValidator("json", updateMonitorSchema), async (c) => {
     const existing = await deps.monitorStore.findById(c.req.param("id"));
     if (!existing) return c.json({ error: "Monitor not found." }, 404);
-    requireProjectAccess(c, existing.projectId);
+    await requireProjectAccess(c, existing.projectId);
     const monitor = await deps.monitorStore.update(existing.id, c.req.valid("json"));
     if (!monitor) return c.json({ error: "Monitor not found." }, 404);
     return c.json({ monitor });
@@ -91,7 +91,7 @@ export function createMonitorRoutes(deps: {
   app.delete("/:id", async (c) => {
     const existing = await deps.monitorStore.findById(c.req.param("id"));
     if (!existing) return c.json({ error: "Monitor not found." }, 404);
-    requireProjectAccess(c, existing.projectId);
+    await requireProjectAccess(c, existing.projectId);
     const deleted = await deps.monitorStore.delete(existing.id);
     if (!deleted) return c.json({ error: "Monitor not found." }, 404);
     return c.json({ deleted: true });
@@ -100,10 +100,10 @@ export function createMonitorRoutes(deps: {
   app.post("/:id/evaluate", async (c) => {
     const monitor = await deps.monitorStore.findById(c.req.param("id"));
     if (!monitor) return c.json({ error: "Monitor not found." }, 404);
-    requireProjectAccess(c, monitor.projectId);
+    await requireProjectAccess(c, monitor.projectId);
     const body = await c.req.json<{ traceId?: string; apiKey?: string }>();
     if (!body.traceId) return c.json({ error: "traceId is required." }, 400);
-    const apiKey = body.apiKey ?? process.env["DASHBOARD_API_KEY"] ?? "local-dev";
+    const apiKey = body.apiKey ?? getDashboardApiKey() ?? "";
     const result = await deps.evaluateTraceMonitor.execute(
       {
         monitorId: monitor.id,

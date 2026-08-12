@@ -14,12 +14,8 @@ import {
   type LlmJudgeMetricLevel,
 } from "../../rubrics/llm-judge-seeds";
 import type { AdaptiveMetricPromptPort } from "../../domain/ports/adaptive-metric-prompt.port";
-import { readCollection, updateCollection } from "./json-file-store";
 import { toJsonValue, sqlNull } from "./postgres-helpers";
 import type postgres from "postgres";
-
-const METRICS_FILE = "adaptive-metrics.json";
-const VERSIONS_FILE = "adaptive-metric-versions.json";
 
 type MetricRow = {
   id: string;
@@ -94,10 +90,10 @@ function seedVersionInput(metricName: string, createdBy: string): CreateAdaptive
 export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
   private initialized = false;
 
-  constructor(private readonly sql?: postgres.Sql) {}
+  constructor(private readonly sql: postgres.Sql) {}
 
   private async initialize(): Promise<void> {
-    if (this.initialized || !this.sql) return;
+    if (this.initialized) return;
 
     await this.sql`
       CREATE TABLE IF NOT EXISTS adaptive_metrics (
@@ -213,6 +209,7 @@ export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
     const versionIdsByMetric: Record<string, string> = {};
     const evaluationMethodByMetric: Record<string, AdaptiveMetricVersion["evaluationMethod"]> = {};
     const evaluationStepsByMetric: Record<string, string[] | undefined> = {};
+    const fewShotExamplesByMetric: AdaptivePromptOverrides["fewShotExamplesByMetric"] = {};
     let systemPrompt: string | undefined;
 
     for (const metricName of metricNames) {
@@ -223,6 +220,7 @@ export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
       versionIdsByMetric[metricName] = active.id;
       evaluationMethodByMetric[metricName] = active.evaluationMethod;
       evaluationStepsByMetric[metricName] = active.evaluationSteps;
+      fewShotExamplesByMetric[metricName] = active.fewShotExamples ?? [];
       systemPrompt ??= active.systemPrompt;
     }
 
@@ -232,17 +230,12 @@ export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
       versionIdsByMetric,
       evaluationMethodByMetric,
       evaluationStepsByMetric,
+      fewShotExamplesByMetric,
     };
   }
 
   async listVersions(metricId: string): Promise<AdaptiveMetricVersion[]> {
     await this.initialize();
-    if (!this.sql) {
-      return (await readCollection<AdaptiveMetricVersion>(VERSIONS_FILE))
-        .filter((version) => version.metricId === metricId)
-        .sort((left, right) => right.version - left.version);
-    }
-
     const rows = await this.sql<VersionRow[]>`
       SELECT *
       FROM adaptive_metric_versions
@@ -254,14 +247,6 @@ export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
 
   async getMetric(metricId: string): Promise<AdaptiveMetric | null> {
     await this.initialize();
-    if (!this.sql) {
-      return (
-        (await readCollection<AdaptiveMetric>(METRICS_FILE)).find(
-          (metric) => metric.id === metricId,
-        ) ?? null
-      );
-    }
-
     const [row] = await this.sql<MetricRow[]>`
       SELECT * FROM adaptive_metrics WHERE id = ${metricId} LIMIT 1
     `;
@@ -292,18 +277,6 @@ export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
       createdAt: new Date().toISOString(),
       activatedAt: status === "active" ? new Date().toISOString() : null,
     };
-
-    if (!this.sql) {
-      const rows = await readCollection<AdaptiveMetricVersion>(VERSIONS_FILE);
-      const updated = rows.map((row) =>
-        row.metricId === metricId && row.status === "active" && status === "active"
-          ? { ...row, status: "archived" as const }
-          : row,
-      );
-      updated.push(version);
-      await updateCollection<AdaptiveMetricVersion>(VERSIONS_FILE, () => updated);
-      return version;
-    }
 
     if (status === "active") {
       await this.sql`
@@ -355,28 +328,6 @@ export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
       throw new Error(`Adaptive metric version not found: ${versionId}`);
     }
 
-    if (!this.sql) {
-      await updateCollection<AdaptiveMetricVersion>(VERSIONS_FILE, (rows) =>
-        rows.map((row) => {
-          if (row.metricId !== metricId) return row;
-          if (row.id === versionId) {
-            return {
-              ...row,
-              status: "active" as const,
-              activatedAt: new Date().toISOString(),
-            };
-          }
-          if (row.status === "active") {
-            return { ...row, status: "archived" as const };
-          }
-          return row;
-        }),
-      );
-      const activated = (await this.listVersions(metricId)).find((row) => row.id === versionId);
-      if (!activated) throw new Error("Failed to activate adaptive metric version");
-      return activated;
-    }
-
     await this.sql`
       UPDATE adaptive_metric_versions
       SET status = 'archived'
@@ -393,13 +344,6 @@ export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
   }
 
   private async getVersion(versionId: string): Promise<AdaptiveMetricVersion | null> {
-    if (!this.sql) {
-      return (
-        (await readCollection<AdaptiveMetricVersion>(VERSIONS_FILE)).find(
-          (row) => row.id === versionId,
-        ) ?? null
-      );
-    }
     const [row] = await this.sql<VersionRow[]>`
       SELECT * FROM adaptive_metric_versions WHERE id = ${versionId} LIMIT 1
     `;
@@ -407,12 +351,6 @@ export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
   }
 
   private async listMetrics(projectId: string): Promise<AdaptiveMetric[]> {
-    if (!this.sql) {
-      return (await readCollection<AdaptiveMetric>(METRICS_FILE))
-        .filter((metric) => metric.projectId === projectId)
-        .sort((left, right) => left.name.localeCompare(right.name));
-    }
-
     const rows = await this.sql<MetricRow[]>`
       SELECT * FROM adaptive_metrics
       WHERE project_id = ${projectId}
@@ -425,14 +363,6 @@ export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
     projectId: string,
     name: string,
   ): Promise<AdaptiveMetric | null> {
-    if (!this.sql) {
-      return (
-        (await readCollection<AdaptiveMetric>(METRICS_FILE)).find(
-          (metric) => metric.projectId === projectId && metric.name === name,
-        ) ?? null
-      );
-    }
-
     const [row] = await this.sql<MetricRow[]>`
       SELECT * FROM adaptive_metrics
       WHERE project_id = ${projectId} AND name = ${name}
@@ -442,14 +372,6 @@ export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
   }
 
   private async getActiveVersion(metricId: string): Promise<AdaptiveMetricVersion | null> {
-    if (!this.sql) {
-      return (
-        (await readCollection<AdaptiveMetricVersion>(VERSIONS_FILE)).find(
-          (version) => version.metricId === metricId && version.status === "active",
-        ) ?? null
-      );
-    }
-
     const [row] = await this.sql<VersionRow[]>`
       SELECT *
       FROM adaptive_metric_versions
@@ -475,11 +397,6 @@ export class AdaptiveMetricStore implements AdaptiveMetricPromptPort {
       createdAt: now,
       updatedAt: now,
     };
-
-    if (!this.sql) {
-      await updateCollection<AdaptiveMetric>(METRICS_FILE, (rows) => [...rows, metric]);
-      return metric;
-    }
 
     await this.sql`
       INSERT INTO adaptive_metrics (

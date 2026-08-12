@@ -64,30 +64,21 @@ import {
   type ObservabilityLevel,
 } from "../persistence/observability-metric.store";
 import {
-  readCollection,
-  writeCollection,
-} from "../persistence/json-file-store";
-import {
   DatabaseConnectivityError,
   isTransientDbError,
 } from "../persistence/db-retry";
 import { getRubric } from "../../rubrics";
 import type { InteractionEnv, InteractionId } from "../../domain/interaction";
-import {
-  deleteLocalInteractionEvalGroups,
-  getLocalInteraction,
-  getLocalInteractionEvals,
-  listLocalInteractionEvals,
-  listLocalInteractions,
-} from "../persistence/json-file-interaction.store";
-import type {
-  LocalInteractionEvalRow,
-  LocalInteractionRow,
-} from "../persistence/json-file-interaction.store";
 import { enqueueJob } from "../queue/queue.client";
 import { JOB_NAMES } from "../queue/queue.types";
 import type { AuthVariables } from "./auth.middleware";
-import { requireOptionalProjectAccess, requireProjectAccess } from "./project-auth";
+import {
+  listAccessibleProjectIdsForRequest,
+  requireOptionalProjectAccess,
+  requireProjectAccess,
+} from "./project-auth";
+import { getAdminApiKey, getDashboardApiKey } from "../persistence/project-scope";
+import { resolveProjectApiKey } from "../persistence/project-org";
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -640,60 +631,12 @@ const rerunCasesSchema = z.object({
   exampleIds: z.array(z.string().min(1)).min(1),
 });
 
-const localBenchmarkMetaByRunId = new Map<string, BenchmarkMetaPayload>();
-const LOCAL_BENCHMARK_META_FILE = "benchmark-meta.json";
-
-type LocalBenchmarkMetaRow = {
-  runId: string;
-  benchmarkMeta: BenchmarkMetaPayload;
-};
-
-async function loadLocalBenchmarkMeta(runId: string) {
-  const cached = localBenchmarkMetaByRunId.get(runId);
-  if (cached) return cached;
-  const rows = await readCollection<LocalBenchmarkMetaRow>(
-    LOCAL_BENCHMARK_META_FILE,
-  );
-  for (const row of rows) {
-    localBenchmarkMetaByRunId.set(row.runId, row.benchmarkMeta);
-  }
-  return localBenchmarkMetaByRunId.get(runId) ?? null;
-}
-
-async function listLocalBenchmarkMeta() {
-  const rows = await readCollection<LocalBenchmarkMetaRow>(
-    LOCAL_BENCHMARK_META_FILE,
-  );
-  for (const row of rows) {
-    localBenchmarkMetaByRunId.set(row.runId, row.benchmarkMeta);
-  }
-  return new Map(localBenchmarkMetaByRunId);
-}
-
-async function saveLocalBenchmarkMeta(
-  runId: string,
-  benchmarkMeta: BenchmarkMetaPayload,
-) {
-  localBenchmarkMetaByRunId.set(runId, benchmarkMeta);
-  const rows = Array.from(localBenchmarkMetaByRunId.entries()).map(
-    ([id, meta]) => ({
-      runId: id,
-      benchmarkMeta: meta,
-    }),
-  );
-  await writeCollection(LOCAL_BENCHMARK_META_FILE, rows);
-}
-
 async function persistBenchmarkMeta(params: {
   runId: string;
   benchmarkMeta: BenchmarkMetaPayload;
-  sql: postgres.Sql | undefined;
+  sql: postgres.Sql;
 }) {
   const { runId, benchmarkMeta, sql } = params;
-  if (!sql) {
-    await saveLocalBenchmarkMeta(runId, benchmarkMeta);
-    return;
-  }
 
   const normalizedMeta = JSON.parse(JSON.stringify(benchmarkMeta)) as Record<
     string,
@@ -1040,163 +983,6 @@ function parseNumber(value: string | undefined): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-function localOverallConfidence(
-  rows: LocalInteractionEvalRow[],
-): number | null {
-  let overallConfidence: number | null = null;
-  for (const row of rows) {
-    const conf =
-      typeof row.details?.["overall_confidence"] === "number"
-        ? row.details["overall_confidence"]
-        : null;
-    if (conf !== null) {
-      overallConfidence =
-        overallConfidence === null ? conf : Math.max(overallConfidence, conf);
-    }
-  }
-  return overallConfidence;
-}
-
-function localMetricThresholdMatches(
-  rows: LocalInteractionEvalRow[],
-  threshold: number | undefined,
-  op: "lt" | "lte" | "gt" | "gte" | "eq" | undefined,
-): boolean {
-  if (threshold === undefined || op === undefined) return true;
-  return rows.some((row) =>
-    op === "lt"
-      ? row.score < threshold
-      : op === "lte"
-        ? row.score <= threshold
-        : op === "gt"
-          ? row.score > threshold
-          : op === "gte"
-            ? row.score >= threshold
-            : row.score === threshold,
-  );
-}
-
-async function listLocalJudgeRows(qp: Record<string, string>) {
-  const interactions = await listLocalInteractions();
-  const evals = await listLocalInteractionEvals();
-  const interactionById = new Map(
-    interactions.map((row) => [String(row.id), row]),
-  );
-  const evalsByInteraction = new Map<string, LocalInteractionEvalRow[]>();
-
-  for (const row of evals) {
-    const key = String(row.interaction_id);
-    const list = evalsByInteraction.get(key) ?? [];
-    list.push(row);
-    evalsByInteraction.set(key, list);
-  }
-
-  const metricThreshold = parseNumber(qp["metric_threshold"]);
-  const metricOp = qp["metric_op"] as
-    | "lt"
-    | "lte"
-    | "gt"
-    | "gte"
-    | "eq"
-    | undefined;
-  const from = qp["from"] ? new Date(qp["from"]).getTime() : null;
-  const to = qp["to"] ? new Date(qp["to"]).getTime() : null;
-
-  const rows = Array.from(evalsByInteraction.entries())
-    .map(([interactionId, interactionEvals]) => {
-      const interaction = interactionById.get(interactionId);
-      if (!interaction) return null;
-      return { interaction, interactionEvals };
-    })
-    .filter(
-      (
-        item,
-      ): item is {
-        interaction: LocalInteractionRow;
-        interactionEvals: LocalInteractionEvalRow[];
-      } => item !== null,
-    )
-    .filter(({ interaction, interactionEvals }) => {
-      const latestEvalMs = Math.max(
-        ...interactionEvals.map((row) => new Date(row.created_at).getTime()),
-      );
-      return (
-        (!qp["task_type"] || interaction.task_type === qp["task_type"]) &&
-        (!qp["env"] || interaction.env === qp["env"]) &&
-        (!qp["app"] || interaction.app === qp["app"]) &&
-        (!qp["agent"] || interaction.agent_name === qp["agent"]) &&
-        (!qp["model"] || interaction.model_name === qp["model"]) &&
-        (!qp["judge_model"] ||
-          interactionEvals.some(
-            (row) => row.judge_model === qp["judge_model"],
-          )) &&
-        (!qp["metric_name"] ||
-          interactionEvals.some((row) =>
-            String(row.metric_name)
-              .toLowerCase()
-              .includes(qp["metric_name"]!.toLowerCase()),
-          )) &&
-        localMetricThresholdMatches(
-          interactionEvals,
-          metricThreshold,
-          metricOp,
-        ) &&
-        (from === null || latestEvalMs >= from) &&
-        (to === null || latestEvalMs <= to)
-      );
-    })
-    .map(({ interaction, interactionEvals }) => {
-      const overallScore =
-        interactionEvals.reduce((sum, row) => sum + row.score, 0) /
-        Math.max(1, interactionEvals.length);
-      const createdAt = interactionEvals
-        .map((row) => row.created_at)
-        .sort()
-        .at(-1)!;
-      return {
-        id: String(interactionEvals[0]?.id ?? ""),
-        interactionId: String(interaction.id),
-        createdAt,
-        taskType: interaction.task_type,
-        env: interaction.env,
-        app: interaction.app,
-        agentName: interaction.agent_name,
-        agentVersion: interaction.agent_version,
-        modelName: interaction.model_name,
-        modelVersion: interaction.model_version,
-        judgeModel:
-          interactionEvals.find((row) => row.judge_model)?.judge_model ?? "",
-        overallScore,
-        overallConfidence: localOverallConfidence(interactionEvals),
-      };
-    });
-
-  const sortBy =
-    (qp["sort_by"] as
-      | "created_at"
-      | "overall_score"
-      | "overall_confidence"
-      | undefined) ?? "created_at";
-  const sortDir = (qp["sort_dir"] as "asc" | "desc" | undefined) ?? "desc";
-  rows.sort((a, b) => {
-    const left =
-      sortBy === "overall_score"
-        ? a.overallScore
-        : sortBy === "overall_confidence"
-          ? (a.overallConfidence ?? -1)
-          : new Date(a.createdAt).getTime();
-    const right =
-      sortBy === "overall_score"
-        ? b.overallScore
-        : sortBy === "overall_confidence"
-          ? (b.overallConfidence ?? -1)
-          : new Date(b.createdAt).getTime();
-    return sortDir === "asc" ? left - right : right - left;
-  });
-
-  return rows.slice(0, 500);
-}
-
 function hasConversationEvalUseCases(
   useCases: EvalUseCases,
 ): useCases is EvalUseCases & {
@@ -1285,7 +1071,7 @@ function toHttpError(
 
 export function createEvaluationRoutes(
   useCases: EvalUseCases,
-  sql: postgres.Sql | undefined,
+  sql: postgres.Sql,
   observabilityMetricStore: ObservabilityMetricStore,
   traceEvalStore?: TraceEvalStore,
 ) {
@@ -1294,7 +1080,7 @@ export function createEvaluationRoutes(
 
   async function getAuthorizedDataset(c: any, datasetId: DatasetId) {
     const result = await useCases.getDataset.execute(datasetId);
-    requireProjectAccess(c, result.dataset.projectId);
+    await requireProjectAccess(c, result.dataset.projectId);
     return result;
   }
 
@@ -1306,7 +1092,7 @@ export function createEvaluationRoutes(
   // authorization was dominating run-detail latency for large datasets.
   async function authorizeDataset(c: any, datasetId: DatasetId) {
     const dataset = await useCases.getDataset.executeDatasetOnly(datasetId);
-    requireProjectAccess(c, dataset.projectId);
+    await requireProjectAccess(c, dataset.projectId);
   }
 
   async function getAuthorizedEvaluationRun(c: any, runId: EvaluationRunId) {
@@ -1323,7 +1109,7 @@ export function createEvaluationRoutes(
       throw new ConversationDatasetNotFoundError(datasetId);
     }
     const result = await useCases.getConversationDataset.execute(datasetId);
-    requireProjectAccess(c, result.dataset.projectId);
+    await requireProjectAccess(c, result.dataset.projectId);
     return result;
   }
 
@@ -1355,7 +1141,7 @@ export function createEvaluationRoutes(
     zValidator("json", evaluateTracesDirectlySchema),
     async (c) => {
       const body = c.req.valid("json");
-      const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
+      const apiKey = getDashboardApiKey() ?? "";
       try {
         const result = await useCases.evaluateTracesDirectly.execute({
           apiKey,
@@ -1395,7 +1181,7 @@ export function createEvaluationRoutes(
     zValidator("json", computeObservabilityMetricsSchema),
     async (c) => {
       const body = c.req.valid("json");
-      requireProjectAccess(c, body.projectId);
+      await requireProjectAccess(c, body.projectId);
       const llmMetrics = new Set([
         "faithfulness",
         "relevance",
@@ -1475,7 +1261,7 @@ export function createEvaluationRoutes(
     if (!projectId || !level || !["span", "trace", "session"].includes(level)) {
       return c.json({ error: "projectId and a valid level are required." }, 400);
     }
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
     return c.json({
       results: await observabilityMetricStore.listResults(projectId, level),
     });
@@ -1493,11 +1279,6 @@ export function createEvaluationRoutes(
   const llmJudge = new Hono();
 
   llmJudge.get("/interactions", async (c) => {
-    if (!sql) {
-      const rows = await listLocalJudgeRows(c.req.query());
-      return c.json({ rows });
-    }
-
     const qp = c.req.query();
     const sortBy =
       (qp["sort_by"] as
@@ -1632,70 +1413,6 @@ export function createEvaluationRoutes(
   });
 
   llmJudge.get("/interactions/:interactionId", async (c) => {
-    if (!sql) {
-      const interactionId = c.req.param("interactionId");
-      const interaction = await getLocalInteraction(interactionId);
-      const rows = await getLocalInteractionEvals(interactionId);
-
-      if (!interaction || !rows.length) {
-        return c.json({ detail: null }, 404);
-      }
-
-      const rubric = getRubric(interaction.task_type);
-      let systemPrompt = "";
-      let userPrompt = "";
-
-      if (rubric) {
-        const prompt = rubric.buildPrompt({
-          id: interaction.id,
-          timestamp: new Date(interaction.created_at),
-          tenantId: interaction.tenant_id,
-          app: interaction.app,
-          env: interaction.env,
-          agentName: interaction.agent_name,
-          agentVersion: interaction.agent_version,
-          modelName: interaction.model_name,
-          modelVersion: interaction.model_version,
-          sessionId: interaction.session_id,
-          turnIndex: interaction.turn_index,
-          taskType: interaction.task_type,
-          payload: interaction.payload,
-        });
-        systemPrompt = prompt.system;
-        userPrompt = prompt.user;
-      }
-
-      const metrics = rows.map((row) => ({
-        metricName: row.metric_name,
-        score: row.score,
-        label: row.label,
-        reason: row.reason,
-        details: row.details ?? {},
-      }));
-
-      return c.json({
-        detail: {
-          interactionId: String(interaction.id),
-          createdAt: rows[0]!.created_at,
-          taskType: interaction.task_type,
-          env: interaction.env,
-          app: interaction.app,
-          agentName: interaction.agent_name,
-          agentVersion: interaction.agent_version,
-          modelName: interaction.model_name,
-          modelVersion: interaction.model_version,
-          rubricId: rubric?.id ?? rows[0]!.rubric_id,
-          rubricVersion: rubric?.version ?? rows[0]!.rubric_version,
-          judgeModel: rows[0]!.judge_model ?? "",
-          systemPrompt,
-          userPrompt,
-          metrics,
-          overallConfidence: localOverallConfidence(rows),
-          rawResponse: null,
-        },
-      });
-    }
-
     const interactionId = c.req.param("interactionId");
     try {
       const rows = await sql<
@@ -1834,11 +1551,6 @@ export function createEvaluationRoutes(
       }),
     ),
     async (c) => {
-      if (!sql) {
-        const body = c.req.valid("json");
-        const deleted = await deleteLocalInteractionEvalGroups(body.ids);
-        return c.json({ deleted });
-      }
       const body = c.req.valid("json");
       const ids = body.ids;
       try {
@@ -1870,29 +1582,21 @@ export function createEvaluationRoutes(
   const conversations = new Hono();
 
   conversations.delete("/datasets", async (c) => {
-    const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
+    // Gated on ADMIN_API_KEY, not the (retired) dashboard key — this is a
+    // destructive bulk-delete, so it stays behind the explicit break-glass
+    // admin secret rather than the ordinary project-membership check.
+    const apiKey = getAdminApiKey();
     const providedKey = c.req.header("x-dashboard-api-key") ?? "";
-    if (providedKey !== apiKey) {
+    // Fail closed when unconfigured — two empty strings must never compare
+    // equal here, or a server with no ADMIN_API_KEY set would accept this
+    // destructive bulk-delete from anyone who omits the header too.
+    if (!apiKey || providedKey !== apiKey) {
       return c.json({ error: "Unauthorized" }, 401);
     }
 
     const projectId = c.req.query("projectId");
     if (!projectId) return c.json({ error: "projectId is required." }, 400);
-    requireProjectAccess(c, projectId);
-
-    if (!sql) {
-      await writeCollection("conversation-datasets.json", []);
-      await writeCollection("conversation-examples.json", []);
-      await writeCollection("conversation-eval-runs.json", []);
-      await writeCollection("conversation-eval-results.json", []);
-      return c.json({
-        deleted: {
-          datasets: "all",
-          projectId: projectId ?? null,
-          mode: "json-file",
-        },
-      });
-    }
+    await requireProjectAccess(c, projectId);
 
     try {
       const result = await sql<
@@ -1940,7 +1644,7 @@ export function createEvaluationRoutes(
         return c.json(conversationEvalUnavailable(), 501);
       }
       const body = c.req.valid("json");
-      requireProjectAccess(c, body.projectId ?? "default");
+      await requireProjectAccess(c, body.projectId ?? "default");
       try {
         const dataset = await useCases.createConversationDataset.execute({
           projectId: body.projectId,
@@ -1963,9 +1667,12 @@ export function createEvaluationRoutes(
     }
     try {
       const projectId = c.req.query("projectId");
-      requireOptionalProjectAccess(c, projectId);
+      await requireOptionalProjectAccess(c, projectId);
+      const accessibleProjectIds = projectId
+        ? undefined
+        : await listAccessibleProjectIdsForRequest(c);
       const datasets =
-        await useCases.listConversationDatasets.execute(projectId);
+        await useCases.listConversationDatasets.execute(projectId, accessibleProjectIds);
       return c.json({ datasets });
     } catch (err) {
       const mapped = toHttpError(err, formatUnknownError(err));
@@ -2040,7 +1747,7 @@ export function createEvaluationRoutes(
       if (datasetId) {
         await authorizeConversationDataset(c, datasetId as ConversationDatasetId);
       } else if (projectId) {
-        requireProjectAccess(c, projectId);
+        await requireProjectAccess(c, projectId);
       } else {
         return c.json({ error: "projectId or datasetId is required." }, 400);
       }
@@ -2075,7 +1782,7 @@ export function createEvaluationRoutes(
       if (datasetId) {
         await authorizeConversationDataset(c, datasetId as ConversationDatasetId);
       } else if (projectId) {
-        requireProjectAccess(c, projectId);
+        await requireProjectAccess(c, projectId);
       } else {
         return c.json({ error: "projectId or datasetId is required." }, 400);
       }
@@ -2374,8 +2081,16 @@ export function createEvaluationRoutes(
     zValidator("json", createDatasetFromTracesSchema),
     async (c) => {
       const body = c.req.valid("json");
-      const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
-      requireProjectAccess(c, body.projectId ?? "default");
+      const targetProjectId = body.projectId ?? "default";
+      await requireProjectAccess(c, targetProjectId);
+      // requireProjectAccess already confirmed this caller can act on
+      // targetProjectId — tag the new dataset with that project's own real
+      // key instead of a shared operator secret.
+      const apiKey =
+        c.get("apiKey") ??
+        (await resolveProjectApiKey(sql, targetProjectId)) ??
+        getDashboardApiKey() ??
+        "";
       try {
         const result = await useCases.createDatasetFromTraces.execute({
           projectId: body.projectId,
@@ -2401,7 +2116,7 @@ export function createEvaluationRoutes(
 
   app.post("/datasets", zValidator("json", createDatasetSchema), async (c) => {
     const body = c.req.valid("json");
-    requireProjectAccess(c, body.projectId ?? "default");
+    await requireProjectAccess(c, body.projectId ?? "default");
     try {
       const dataset = await useCases.createDataset.execute({
         projectId: body.projectId,
@@ -2425,8 +2140,14 @@ export function createEvaluationRoutes(
 
   app.get("/datasets", async (c) => {
     const projectId = c.req.query("projectId");
-    requireOptionalProjectAccess(c, projectId);
-    const datasets = await useCases.listDatasets.execute(projectId);
+    await requireOptionalProjectAccess(c, projectId);
+    // Without an explicit projectId, requireOptionalProjectAccess above is a
+    // no-op — scope to the caller's own projects instead of every project's
+    // datasets.
+    const accessibleProjectIds = projectId
+      ? undefined
+      : await listAccessibleProjectIdsForRequest(c);
+    const datasets = await useCases.listDatasets.execute(projectId, { accessibleProjectIds });
     return c.json({ datasets });
   });
 
@@ -2474,30 +2195,21 @@ export function createEvaluationRoutes(
   );
 
   app.delete("/datasets", async (c) => {
-    const apiKey = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
+    // Gated on ADMIN_API_KEY, not the (retired) dashboard key — this is a
+    // destructive bulk-delete, so it stays behind the explicit break-glass
+    // admin secret rather than the ordinary project-membership check.
+    const apiKey = getAdminApiKey();
     const providedKey = c.req.header("x-dashboard-api-key") ?? "";
-    if (providedKey !== apiKey) {
+    // Fail closed when unconfigured — two empty strings must never compare
+    // equal here, or a server with no ADMIN_API_KEY set would accept this
+    // destructive bulk-delete from anyone who omits the header too.
+    if (!apiKey || providedKey !== apiKey) {
       return c.json({ error: "Unauthorized" }, 401);
     }
 
     const projectId = c.req.query("projectId");
     if (!projectId) return c.json({ error: "projectId is required." }, 400);
-    requireProjectAccess(c, projectId);
-
-    // Local dev (JSON file store): clear dataset+example+run+result files.
-    if (!sql) {
-      await writeCollection("datasets.json", []);
-      await writeCollection("examples.json", []);
-      await writeCollection("evaluation-runs.json", []);
-      await writeCollection("evaluation-results.json", []);
-      return c.json({
-        deleted: {
-          datasets: "all",
-          projectId: projectId ?? null,
-          mode: "json-file",
-        },
-      });
-    }
+    await requireProjectAccess(c, projectId);
 
     try {
       // Order matters because of FK constraints:
@@ -2611,7 +2323,7 @@ export function createEvaluationRoutes(
 
   app.get("/test-runs", async (c) => {
     const projectId = c.req.query("projectId") ?? "default";
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
     const warnings: string[] = [];
     const typeParam = c.req.query("type");
     const type =
@@ -2632,12 +2344,6 @@ export function createEvaluationRoutes(
 
       const [resultSummaryByRunId, benchmarkMetaByRunId] = await Promise.all([
         (async () => {
-          if (!sql) {
-            const rows = await readCollection<TestRunResultRow>(
-              "evaluation-results.json",
-            );
-            return summarizeTestRunResults(rows);
-          }
           // Deliberately NOT selecting er.metadata here: it's an unbounded
           // JSONB blob (avg ~38KB, some rows up to 19MB, across this one
           // project's benchmark results) and this query spans every run in
@@ -2675,18 +2381,6 @@ export function createEvaluationRoutes(
           );
         })(),
         (async () => {
-          if (!sql) {
-            const allBenchmarkMeta = await listLocalBenchmarkMeta();
-            const datasetIdByRunId = new Map<string, string>(
-              runs.map((run) => [run.id, run.datasetId]),
-            );
-            return new Map(
-              [...allBenchmarkMeta].filter(([runId]) => {
-                const datasetId = datasetIdByRunId.get(runId);
-                return datasetId ? projectDatasetIds.has(datasetId) : false;
-              }),
-            );
-          }
           const rows = await sql<
             { id: string; benchmark_meta: BenchmarkMetaPayload | null }[]
           >`
@@ -2958,7 +2652,7 @@ export function createEvaluationRoutes(
     if (!projectId) {
       return c.json({ error: "projectId is required." }, 400);
     }
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
     const datasets = await useCases.listDatasets.execute(projectId);
     const datasetIds = datasets.map((dataset) => dataset.id);
     const runs = await useCases.listEvaluationRuns.execute({ datasetIds });
@@ -2970,50 +2664,9 @@ export function createEvaluationRoutes(
     const benchmarkId = c.req.query("benchmarkId");
     const datasetName = c.req.query("datasetName");
     if (!projectId) return c.json({ error: "projectId is required." }, 400);
-    requireProjectAccess(c, projectId);
+    await requireProjectAccess(c, projectId);
 
     try {
-      if (!sql) {
-        const localBenchmarkMeta = await listLocalBenchmarkMeta();
-        const datasets = await useCases.listDatasets.execute(projectId);
-        const datasetIds = datasets.map((dataset) => dataset.id);
-        const runs = await useCases.listEvaluationRuns.execute({ datasetIds });
-        const benchmarkRuns = await Promise.all(
-          runs
-            .filter((run) => {
-              const meta = localBenchmarkMeta.get(run.id);
-              if (!meta) return false;
-              if (benchmarkId && meta.benchmarkId !== benchmarkId) return false;
-              return true;
-            })
-            .map(async (run) => {
-              const { dataset } = await useCases.getDataset.execute(
-                run.datasetId,
-              );
-              const meta = localBenchmarkMeta.get(run.id) ?? null;
-              return {
-                id: run.id,
-                datasetId: run.datasetId,
-                datasetName: dataset.name,
-                projectId: dataset.projectId ?? "default",
-                agentVersion: run.agentVersion,
-                status: run.status,
-                createdAt: run.createdAt.toISOString(),
-                startedAt: run.startedAt?.toISOString() ?? null,
-                completedAt: run.completedAt?.toISOString() ?? null,
-                benchmarkMeta: meta,
-              };
-            }),
-        );
-
-        return c.json({
-          runs: benchmarkRuns
-            .filter((run) => run.projectId === projectId)
-            .filter((run) => !datasetName || run.datasetName === datasetName)
-            .sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1)),
-        });
-      }
-
       const rows = await sql<
         {
           id: string;
@@ -3096,16 +2749,15 @@ export function createEvaluationRoutes(
       ]);
       const exampleById = new Map(examples.map((example) => [example.id, example]));
       const completeness = computeRunCompleteness(datasetExampleIds, resultExampleIds);
-      const benchmarkMeta = sql
-        ? (
-            await sql<{ benchmark_meta: BenchmarkMetaPayload | null }[]>`
-              SELECT benchmark_meta
-              FROM eval_runs
-              WHERE id = ${runId}
-              LIMIT 1
-            `
-          )[0]?.benchmark_meta ?? null
-        : await loadLocalBenchmarkMeta(runId);
+      const benchmarkMeta =
+        (
+          await sql<{ benchmark_meta: BenchmarkMetaPayload | null }[]>`
+            SELECT benchmark_meta
+            FROM eval_runs
+            WHERE id = ${runId}
+            LIMIT 1
+          `
+        )[0]?.benchmark_meta ?? null;
 
       if (!benchmarkMeta) {
         return c.json({ error: "Benchmark run not found" }, 404);
@@ -3385,16 +3037,15 @@ export function createEvaluationRoutes(
       const run = await getAuthorizedEvaluationRun(c, runId);
 
       // Benchmark runs have their own richer, SQL-aware detail endpoint.
-      const benchmarkMeta = sql
-        ? (
-            await sql<{ benchmark_meta: BenchmarkMetaPayload | null }[]>`
-              SELECT benchmark_meta
-              FROM eval_runs
-              WHERE id = ${runId}
-              LIMIT 1
-            `
-          )[0]?.benchmark_meta ?? null
-        : await loadLocalBenchmarkMeta(runId);
+      const benchmarkMeta =
+        (
+          await sql<{ benchmark_meta: BenchmarkMetaPayload | null }[]>`
+            SELECT benchmark_meta
+            FROM eval_runs
+            WHERE id = ${runId}
+            LIMIT 1
+          `
+        )[0]?.benchmark_meta ?? null;
       if (benchmarkMeta) {
         return c.json(
           {
@@ -3578,7 +3229,7 @@ export function createEvaluationRoutes(
     if (datasetId) {
       await authorizeDataset(c, datasetId as DatasetId);
     } else if (projectId) {
-      requireProjectAccess(c, projectId);
+      await requireProjectAccess(c, projectId);
     } else {
       return c.json({ error: "projectId or datasetId is required." }, 400);
     }
@@ -3873,15 +3524,6 @@ export function createEvaluationRoutes(
       const body = c.req.valid("json");
       try {
         await getAuthorizedEvaluationRun(c, runId);
-        if (!sql) {
-          await persistBenchmarkMeta({
-            runId,
-            benchmarkMeta: body.benchmark_meta,
-            sql,
-          });
-          return c.json({ ok: true });
-        }
-
         const rows = await sql<{ id: string }[]>`
           SELECT id
           FROM eval_runs
@@ -3911,12 +3553,6 @@ export function createEvaluationRoutes(
       const runId = c.req.param("runId") as EvaluationRunId;
       try {
         await getAuthorizedEvaluationRun(c, runId);
-        if (!sql) {
-          return c.json({
-          benchmarkMeta: await loadLocalBenchmarkMeta(runId),
-        });
-      }
-
       const rows = await sql<
         { benchmark_meta: Record<string, unknown> | null }[]
       >`

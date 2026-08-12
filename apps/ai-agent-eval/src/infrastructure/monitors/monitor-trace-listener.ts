@@ -9,17 +9,13 @@ import { evaluateAlertRulesForEvent } from "../../application/alerts/alert-evalu
 
 let registered = false;
 let monitorStoreRef: MonitorStore | null = null;
-let defaultApiKeyRef = "local-dev";
 
 export function registerMonitorTraceListener(params: {
   monitorStore: MonitorStore;
   ruleStore: AlertRuleStore;
   historyStore: AlertHistoryStore;
-  defaultApiKey?: string;
 }): void {
   monitorStoreRef = params.monitorStore;
-  defaultApiKeyRef =
-    params.defaultApiKey ?? process.env["DASHBOARD_API_KEY"] ?? "local-dev";
 
   if (registered) return;
   registered = true;

@@ -1,20 +1,17 @@
 import postgres from "postgres";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { getClickHouseClient } from "../infrastructure/clickhouse/client";
 import {
   normalizeTraceForClickHouse,
   traceStepsToSpanRows,
   traceToSummaryRow,
 } from "../infrastructure/clickhouse/trace-mapper";
-import { getDataDir } from "../infrastructure/persistence/json-file-store";
 import type { Trace, TraceStep } from "../domain/trace";
 
 const BATCH_SIZE = 100;
 
 async function loadTracesFromPostgres(): Promise<Trace[]> {
   const databaseUrl = process.env["DATABASE_URL"]?.trim();
-  if (!databaseUrl) return [];
+  if (!databaseUrl) throw new Error("DATABASE_URL is required.");
 
   const sql = postgres(databaseUrl, { max: 1 });
   try {
@@ -132,50 +129,6 @@ function reviveTrace(raw: Trace): Trace {
   });
 }
 
-function loadTracesFromJson(): Trace[] {
-  const tracesDir = join(getDataDir(), "traces");
-  const itemsDir = join(tracesDir, "items");
-  const traces = new Map<string, Trace>();
-
-  const legacyPath = join(tracesDir, "traces.json");
-  if (existsSync(legacyPath)) {
-    try {
-      const legacy = JSON.parse(readFileSync(legacyPath, "utf8")) as Trace[];
-      for (const trace of legacy) {
-        traces.set(trace.id, reviveTrace(trace));
-      }
-    } catch {
-      // Ignore invalid legacy bundle.
-    }
-  }
-
-  if (!existsSync(itemsDir)) {
-    return Array.from(traces.values());
-  }
-
-  for (const name of readdirSync(itemsDir)) {
-    if (!name.endsWith(".json")) continue;
-    try {
-      const raw = JSON.parse(readFileSync(join(itemsDir, name), "utf8")) as Trace;
-      traces.set(raw.id, reviveTrace(raw));
-    } catch {
-      // Skip unreadable trace files.
-    }
-  }
-
-  return Array.from(traces.values());
-}
-
-function mergeTraces(...groups: Trace[][]): Trace[] {
-  const byId = new Map<string, Trace>();
-  for (const group of groups) {
-    for (const trace of group) {
-      byId.set(trace.id, trace);
-    }
-  }
-  return Array.from(byId.values());
-}
-
 async function loadExistingTraceIds(client: ReturnType<typeof getClickHouseClient>) {
   if (!client) return new Set<string>();
   const rows = await client.query<{ TraceId: string }>({
@@ -191,9 +144,7 @@ async function main() {
     process.exit(1);
   }
 
-  const postgresTraces = await loadTracesFromPostgres();
-  const jsonTraces = loadTracesFromJson();
-  const traces = mergeTraces(postgresTraces, jsonTraces);
+  const traces = await loadTracesFromPostgres();
 
   if (traces.length === 0) {
     console.log("[migrate-traces-to-clickhouse] No traces found to migrate.");

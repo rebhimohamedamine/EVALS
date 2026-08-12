@@ -1,13 +1,19 @@
-import { mkdtemp, rm } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Hono } from "hono";
 import { JOB_HANDLERS } from "../../queue/job-handlers";
-import { getJsonFileQueueStore } from "../../queue/queue.client";
 import { JOB_NAMES } from "../../queue/queue.types";
+import {
+  completePgBossJob,
+  fetchNextPgBossJob,
+  stopPgBoss,
+} from "../../queue/pg-boss-queue";
+import {
+  createEphemeralTestDatabase,
+  type EphemeralTestDatabase,
+} from "../../persistence/__tests__/ephemeral-test-database";
 
 const fixtureDir = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -15,37 +21,36 @@ const fixtureDir = join(
 );
 
 describe("OTLP ingest integration", () => {
-  let tempDir: string;
+  let testDb: EphemeralTestDatabase;
   let app: Hono;
   const originalEnv = { ...process.env };
 
   beforeAll(async () => {
-    tempDir = await mkdtemp(join(tmpdir(), "qwery-eval-phase2-otlp-"));
+    testDb = await createEphemeralTestDatabase();
     process.env = {
       ...originalEnv,
       DASHBOARD_API_KEY: "local-dev",
-      DATA_DIR: tempDir,
+      DATABASE_URL: testDb.databaseUrl,
       DASHBOARD_CACHE_TTL_MS: "0",
     };
-    delete process.env.DATABASE_URL;
     vi.resetModules();
     const { createApp } = await import("../../../server");
     app = createApp();
-  }, 30_000);
+  }, 60_000);
 
   afterAll(async () => {
+    await stopPgBoss();
+    await testDb.drop();
     process.env = originalEnv;
-    await rm(tempDir, { recursive: true, force: true });
   });
 
   async function processNextQueueJob() {
-    const queue = getJsonFileQueueStore();
-    const job = await queue.claimNext();
+    const job = await fetchNextPgBossJob(JOB_NAMES.TRACE_INGEST_OTLP);
     if (!job) throw new Error("Expected queued job");
-    const handler = JOB_HANDLERS[job.name as keyof typeof JOB_HANDLERS];
+    const handler = JOB_HANDLERS[JOB_NAMES.TRACE_INGEST_OTLP];
     await handler(job.payload as never);
-    await queue.complete(job.id);
-    return job;
+    await completePgBossJob(JOB_NAMES.TRACE_INGEST_OTLP, job.id);
+    return { name: JOB_NAMES.TRACE_INGEST_OTLP, payload: job.payload };
   }
 
   it("accepts OTLP JSON, queues ingest, and exposes trace on dashboard with cost", async () => {
@@ -90,7 +95,7 @@ describe("OTLP ingest integration", () => {
     );
     expect(imported?.tokens.total).toBe(150);
     expect(imported?.cost.usd).toBeGreaterThan(0);
-  });
+  }, 20_000);
 
   it("accepts x-api-key header for OTLP ingest", async () => {
     const body = readFileSync(join(fixtureDir, "sample-otlp-traces.json"), "utf8");

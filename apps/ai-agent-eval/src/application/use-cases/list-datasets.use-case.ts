@@ -10,9 +10,12 @@ export class ListDatasetsUseCase {
 
   async execute(
     projectId?: string,
-    options: { includeExampleCounts?: boolean } = {},
+    options: {
+      includeExampleCounts?: boolean;
+      accessibleProjectIds?: string[] | null;
+    } = {},
   ): Promise<DatasetSummary[]> {
-    const datasets = await this.repository.listDatasets(projectId);
+    const datasets = await this.repository.listDatasets(projectId, options.accessibleProjectIds);
     if (options.includeExampleCounts === false) {
       return datasets.map((dataset) => ({
         ...dataset,

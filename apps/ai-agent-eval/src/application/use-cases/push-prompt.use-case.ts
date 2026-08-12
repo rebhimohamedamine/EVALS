@@ -10,9 +10,8 @@
 import { createHash } from 'crypto';
 import { randomUUID } from 'crypto';
 import type { PostgresPromptRepository } from '../../infrastructure/persistence/postgres-prompt.repository';
-import type { JsonFilePromptRepository } from '../../infrastructure/persistence/json-file-prompt.repository';
 
-export type PromptRepository = PostgresPromptRepository | JsonFilePromptRepository;
+export type PromptRepository = PostgresPromptRepository;
 
 export interface PushPromptCommand {
   promptId: string;

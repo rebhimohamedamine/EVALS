@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import type { AuthVariables } from "../../http/auth.middleware";
@@ -9,6 +6,11 @@ import type { McpUseCases } from "../tools/deps";
 import { EvaluationRunNotFoundError } from "../../../application/evaluation-errors";
 import type { DatasetId, EvaluationRunId } from "../../../domain/evaluation";
 import type { Trace } from "../../../domain/trace";
+import { stopPgBoss } from "../../queue/pg-boss-queue";
+import {
+  createEphemeralTestDatabase,
+  type EphemeralTestDatabase,
+} from "../../persistence/__tests__/ephemeral-test-database";
 
 const MCP_ACCEPT = "application/json, text/event-stream";
 const MCP_PROTOCOL_VERSION = "2024-11-05";
@@ -639,25 +641,22 @@ describe("MCP controller", () => {
   });
 
   describe("run_evaluation confirm — real enqueue", () => {
-    let tempDir: string;
-    const originalDataDir = process.env["DATA_DIR"];
+    let testDb: EphemeralTestDatabase;
     const originalDatabaseUrl = process.env["DATABASE_URL"];
 
     beforeAll(async () => {
-      tempDir = await mkdtemp(join(tmpdir(), "qwery-eval-mcp-phase3-"));
-      process.env["DATA_DIR"] = tempDir;
-      delete process.env["DATABASE_URL"];
-    });
+      testDb = await createEphemeralTestDatabase();
+      process.env["DATABASE_URL"] = testDb.databaseUrl;
+    }, 60_000);
 
     afterAll(async () => {
-      if (originalDataDir === undefined) delete process.env["DATA_DIR"];
-      else process.env["DATA_DIR"] = originalDataDir;
+      await stopPgBoss();
+      await testDb.drop();
       if (originalDatabaseUrl === undefined) delete process.env["DATABASE_URL"];
       else process.env["DATABASE_URL"] = originalDatabaseUrl;
-      await rm(tempDir, { recursive: true, force: true });
-    });
+    }, 30_000);
 
-    it("creates the run and enqueues a real (JSON-file-backed) execute job", async () => {
+    it("creates the run and enqueues a real job", async () => {
       const useCases = unusedUseCases();
       useCases.getDataset = {
         execute: async () => ({
@@ -717,6 +716,6 @@ describe("MCP controller", () => {
       expect(data.status).toBe("queued");
       expect(typeof data.jobId).toBe("string");
       expect(data.jobId?.length).toBeGreaterThan(0);
-    });
+    }, 20_000);
   });
 });

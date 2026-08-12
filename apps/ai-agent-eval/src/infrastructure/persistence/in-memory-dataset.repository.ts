@@ -18,12 +18,16 @@ export class InMemoryDatasetRepository implements DatasetRepository {
     return this.datasets.get(id) ?? null;
   }
 
-  async listDatasets(projectId?: string): Promise<Dataset[]> {
+  async listDatasets(projectId?: string, accessibleProjectIds?: string[] | null): Promise<Dataset[]> {
     const all = Array.from(this.datasets.values()).sort((a, b) =>
       a.createdAt > b.createdAt ? -1 : 1,
     );
-    if (!projectId) return all;
-    return all.filter((d) => d.projectId === projectId);
+    if (projectId) return all.filter((d) => d.projectId === projectId);
+    if (accessibleProjectIds) {
+      const allowed = new Set(accessibleProjectIds);
+      return all.filter((d) => allowed.has(d.projectId));
+    }
+    return all;
   }
 
   async listExampleCounts(): Promise<Map<DatasetId, number>> {

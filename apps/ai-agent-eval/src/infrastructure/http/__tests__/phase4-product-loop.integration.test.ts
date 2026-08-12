@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   afterAll,
   beforeAll,
@@ -11,11 +8,36 @@ import {
 } from "vitest";
 import type { Hono } from "hono";
 import { JOB_HANDLERS } from "../../queue/job-handlers";
-import { getJsonFileQueueStore } from "../../queue/queue.client";
 import { JOB_NAMES } from "../../queue/queue.types";
+import {
+  completePgBossJob,
+  fetchNextPgBossJob,
+  stopPgBoss,
+} from "../../queue/pg-boss-queue";
+import {
+  createEphemeralTestDatabase,
+  type EphemeralTestDatabase,
+} from "../../persistence/__tests__/ephemeral-test-database";
+
+async function claimNextJob() {
+  for (const name of Object.values(JOB_NAMES)) {
+    const job = await fetchNextPgBossJob(name);
+    if (job) return { name, id: job.id, payload: job.payload };
+  }
+  return null;
+}
+
+async function drainAllQueuedJobs() {
+  while (true) {
+    const job = await claimNextJob();
+    if (!job) break;
+    await JOB_HANDLERS[job.name as keyof typeof JOB_HANDLERS](job.payload as never);
+    await completePgBossJob(job.name, job.id);
+  }
+}
 
 describe("Phase 4 product loop integration", () => {
-  let tempDir: string;
+  let testDb: EphemeralTestDatabase;
   let app: Hono;
   const originalEnv = { ...process.env };
   const headers = {
@@ -24,21 +46,21 @@ describe("Phase 4 product loop integration", () => {
   };
 
   beforeAll(async () => {
-    tempDir = await mkdtemp(join(tmpdir(), "qwery-eval-phase4-"));
+    testDb = await createEphemeralTestDatabase();
     process.env = {
       ...originalEnv,
       DASHBOARD_API_KEY: "local-dev",
-      DATA_DIR: tempDir,
+      DATABASE_URL: testDb.databaseUrl,
     };
-    delete process.env.DATABASE_URL;
     vi.resetModules();
     const { createApp } = await import("../../../server");
     app = createApp();
-  }, 30_000);
+  }, 60_000);
 
   afterAll(async () => {
+    await stopPgBoss();
+    await testDb.drop();
     process.env = originalEnv;
-    await rm(tempDir, { recursive: true, force: true });
   });
 
   it("creates a monitor and evaluates a completed trace via queue", async () => {
@@ -77,13 +99,12 @@ describe("Phase 4 product loop integration", () => {
       body: JSON.stringify({ output: "done" }),
     });
 
-    const queue = getJsonFileQueueStore();
-    const job = await queue.claimNext();
-    expect(job?.name).toBe(JOB_NAMES.MONITOR_EVAL);
+    const job = await fetchNextPgBossJob(JOB_NAMES.MONITOR_EVAL);
+    expect(job).not.toBeNull();
     expect(job?.payload).toMatchObject({ apiKeyId: expect.any(String) });
     expect("apiKey" in (job!.payload as Record<string, unknown>)).toBe(false);
     await JOB_HANDLERS[JOB_NAMES.MONITOR_EVAL](job!.payload as never);
-    await queue.complete(job!.id);
+    await completePgBossJob(JOB_NAMES.MONITOR_EVAL, job!.id);
 
     const resultsResponse = await app.request(
       `/evaluation/monitors/${monitor.id}/results`,
@@ -96,7 +117,7 @@ describe("Phase 4 product loop integration", () => {
     expect(resultsPayload.results.some((row) => row.traceId === created.id)).toBe(
       true,
     );
-  });
+  }, 20_000);
 
   it("runs a multi-turn simulation and returns a traced verdict", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -222,13 +243,7 @@ describe("Phase 4 product loop integration", () => {
       body: JSON.stringify({ output: "x" }),
     });
 
-    const queue = getJsonFileQueueStore();
-    while (true) {
-      const job = await queue.claimNext();
-      if (!job) break;
-      await JOB_HANDLERS[job.name as keyof typeof JOB_HANDLERS](job.payload as never);
-      await queue.complete(job.id);
-    }
+    await drainAllQueuedJobs();
 
     fetchMock.mockRestore();
 

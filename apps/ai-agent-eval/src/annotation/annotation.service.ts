@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from "uuid";
 import type { TraceRepository } from "../domain/ports/trace-repository.port";
 import type { TraceId } from "../domain/trace";
 import type { AnnotationStore } from "../infrastructure/persistence/annotation.store";
+import { getDashboardApiKey } from "../infrastructure/persistence/project-scope";
 import {
   annotationRoleSchema,
   createAnnotationSchema,
@@ -244,9 +245,6 @@ export function createAnnotationActor(headers: {
   return {
     userId: headers.userId?.trim() || "local-user",
     role,
-    apiKey:
-      headers.apiKey?.trim() ||
-      process.env["DASHBOARD_API_KEY"] ||
-      "local-dev",
+    apiKey: headers.apiKey?.trim() || getDashboardApiKey() || "",
   };
 }

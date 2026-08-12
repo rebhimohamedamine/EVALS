@@ -1,8 +1,5 @@
 import type { Monitor, MonitorId } from "../../domain/monitor";
-import { readCollection, updateCollection } from "./json-file-store";
 import type postgres from "postgres";
-
-const MONITORS_FILE = "monitors.json";
 
 function rowToMonitor(row: {
   id: string;
@@ -31,19 +28,9 @@ function rowToMonitor(row: {
 }
 
 export class MonitorStore {
-  constructor(private readonly sql?: postgres.Sql) {}
+  constructor(private readonly sql: postgres.Sql) {}
 
   async list(projectId: string, streamId?: string): Promise<Monitor[]> {
-    if (!this.sql) {
-      return (await readCollection<Monitor>(MONITORS_FILE))
-        .filter(
-          (monitor) =>
-            monitor.projectId === projectId &&
-            (!streamId || monitor.streamId === streamId),
-        )
-        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-    }
-
     const rows = streamId
       ? await this.sql<
           {
@@ -89,11 +76,6 @@ export class MonitorStore {
   }
 
   async findById(id: string): Promise<Monitor | null> {
-    if (!this.sql) {
-      const monitors = await readCollection<Monitor>(MONITORS_FILE);
-      return monitors.find((monitor) => monitor.id === id) ?? null;
-    }
-
     const [row] = await this.sql<
       {
         id: string;
@@ -122,14 +104,6 @@ export class MonitorStore {
   }
 
   async create(monitor: Monitor): Promise<Monitor> {
-    if (!this.sql) {
-      await updateCollection<Monitor>(MONITORS_FILE, (monitors) => [
-        ...monitors,
-        monitor,
-      ]);
-      return monitor;
-    }
-
     await this.sql`
       INSERT INTO monitors (
         id,
@@ -172,22 +146,6 @@ export class MonitorStore {
       >
     >,
   ): Promise<Monitor | null> {
-    if (!this.sql) {
-      let updated: Monitor | null = null;
-      await updateCollection<Monitor>(MONITORS_FILE, (monitors) =>
-        monitors.map((monitor) => {
-          if (monitor.id !== id) return monitor;
-          updated = {
-            ...monitor,
-            ...update,
-            updatedAt: new Date().toISOString(),
-          };
-          return updated;
-        }),
-      );
-      return updated;
-    }
-
     const existing = await this.findById(id);
     if (!existing) return null;
 
@@ -213,18 +171,6 @@ export class MonitorStore {
   }
 
   async delete(id: string): Promise<boolean> {
-    if (!this.sql) {
-      let deleted = false;
-      await updateCollection<Monitor>(MONITORS_FILE, (monitors) =>
-        monitors.filter((monitor) => {
-          if (monitor.id !== id) return true;
-          deleted = true;
-          return false;
-        }),
-      );
-      return deleted;
-    }
-
     const result = await this.sql`
       DELETE FROM monitors
       WHERE id = ${id}

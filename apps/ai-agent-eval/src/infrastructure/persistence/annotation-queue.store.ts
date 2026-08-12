@@ -2,10 +2,7 @@ import type {
   AnnotationQueue,
   AnnotationQueueItem,
 } from "../../annotation/annotation-queue.model";
-import { readCollection, updateCollection } from "./json-file-store";
 import type postgres from "postgres";
-
-const QUEUES_FILE = "annotation-queues.json";
 
 type QueueRow = {
   id: string;
@@ -86,15 +83,9 @@ function rowToQueue(row: QueueRow, items: AnnotationQueueItem[]): AnnotationQueu
 }
 
 export class AnnotationQueueStore {
-  constructor(private readonly sql?: postgres.Sql) {}
+  constructor(private readonly sql: postgres.Sql) {}
 
   async list(projectId: string): Promise<AnnotationQueue[]> {
-    if (!this.sql) {
-      return (await readCollection<AnnotationQueue>(QUEUES_FILE))
-        .filter((queue) => queue.projectId === projectId)
-        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-    }
-
     const rows = await this.sql<QueueRow[]>`
       SELECT *
       FROM annotation_queues
@@ -110,11 +101,6 @@ export class AnnotationQueueStore {
   }
 
   async findById(id: string): Promise<AnnotationQueue | null> {
-    if (!this.sql) {
-      const queues = await readCollection<AnnotationQueue>(QUEUES_FILE);
-      return queues.find((queue) => queue.id === id) ?? null;
-    }
-
     const [row] = await this.sql<QueueRow[]>`
       SELECT * FROM annotation_queues WHERE id = ${id} LIMIT 1
     `;
@@ -124,14 +110,6 @@ export class AnnotationQueueStore {
   }
 
   async create(queue: AnnotationQueue): Promise<AnnotationQueue> {
-    if (!this.sql) {
-      await updateCollection<AnnotationQueue>(QUEUES_FILE, (queues) => [
-        ...queues,
-        queue,
-      ]);
-      return queue;
-    }
-
     await this.sql`
       INSERT INTO annotation_queues (id, project_id, name, description, created_at, updated_at)
       VALUES (
@@ -150,13 +128,6 @@ export class AnnotationQueueStore {
   }
 
   async update(queue: AnnotationQueue): Promise<AnnotationQueue> {
-    if (!this.sql) {
-      await updateCollection<AnnotationQueue>(QUEUES_FILE, (queues) =>
-        queues.map((row) => (row.id === queue.id ? queue : row)),
-      );
-      return queue;
-    }
-
     await this.sql`
       UPDATE annotation_queues
       SET
@@ -170,24 +141,9 @@ export class AnnotationQueueStore {
   }
 
   async delete(id: string): Promise<boolean> {
-    if (!this.sql) {
-      let deleted = false;
-      await updateCollection<AnnotationQueue>(QUEUES_FILE, (queues) =>
-        queues.filter((queue) => {
-          if (queue.id !== id) return true;
-          deleted = true;
-          return false;
-        }),
-      );
-      return deleted;
-    }
-
     const result = await this.sql`
       DELETE FROM annotation_queues WHERE id = ${id}
     `;
     return result.count > 0;
   }
 }
-
-/** @deprecated Use AnnotationQueueStore */
-export const JsonFileAnnotationQueueStore = AnnotationQueueStore;

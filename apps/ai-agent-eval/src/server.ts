@@ -23,17 +23,22 @@ import {
   createTraceAnnotationRoutes,
 } from "./annotation/annotation.controller";
 import { createAdaptiveMetricRoutes } from "./infrastructure/http/adaptive-metrics.controller";
+import { createAuthRoutes } from "./infrastructure/http/auth.controller";
+import { createOrganizationRoutes } from "./infrastructure/http/organization.controller";
 import { createMetricCalibrationRoutes } from "./infrastructure/http/metric-calibration.controller";
 import { createMetricFeedbackRoutes } from "./infrastructure/http/metric-feedback.controller";
 import { getContainer } from "./infrastructure/container";
 import { createOtlpRoutes } from "./infrastructure/otel/otlp.controller";
 import { createMcpRoutes } from "./infrastructure/mcp/mcp.controller";
-import { bearerAuthMiddleware } from "./infrastructure/http/auth.middleware";
+import { sessionOrIdentityMiddleware } from "./infrastructure/http/auth.middleware";
+import { setAuthServiceForProjectAuth } from "./infrastructure/http/project-auth";
 import { ProjectAccessDeniedError } from "./infrastructure/persistence/project-scope";
 import {
   DatabaseConnectivityError,
   isTransientDbError,
 } from "./infrastructure/persistence/db-retry";
+import { getClickHouseClient } from "./infrastructure/clickhouse/client";
+import { resolveStorageBackend } from "./infrastructure/clickhouse/storage-backend";
 
 function formatHealthError(err: unknown): string {
   if (err instanceof Error) {
@@ -64,11 +69,28 @@ function formatHealthError(err: unknown): string {
   return "Unknown error";
 }
 
+// Session cookies require a credentialed CORS response, which in turn
+// forbids the wildcard "*" origin — the browser won't attach
+// Access-Control-Allow-Credentials cookies to a wildcard-origin response.
+// Defaults to the documented UI dev port; DASHBOARD_UI_ORIGIN accepts a
+// comma-separated list for e.g. a second worktree or a different dev port.
+function allowedUiOrigins(): string[] {
+  const configured = process.env["DASHBOARD_UI_ORIGIN"]?.trim();
+  if (!configured) return ["http://localhost:3001"];
+  return configured.split(",").map((origin) => origin.trim()).filter(Boolean);
+}
+
 export function createApp() {
   const app = new Hono();
 
   app.use("*", logger());
-  app.use("*", cors());
+  app.use(
+    "*",
+    cors({
+      origin: allowedUiOrigins(),
+      credentials: true,
+    }),
+  );
   app.onError((err, c) => {
     if (err instanceof ProjectAccessDeniedError) {
       return c.json({ error: "Forbidden" }, 403);
@@ -100,6 +122,7 @@ export function createApp() {
     llmJudgeIntegrationStore,
     observabilityMetricStore,
     monitorStore,
+    monitorEvalResultStore,
     dashboardRecordStore,
     alertRuleStore,
     alertHistoryStore,
@@ -117,7 +140,10 @@ export function createApp() {
     exportAdaptiveMetric,
     importAdaptiveMetric,
     connectorRepository,
+    authService,
   } = getContainer();
+
+  setAuthServiceForProjectAuth(authService);
 
   registerMonitorTraceListener({
     monitorStore,
@@ -126,17 +152,35 @@ export function createApp() {
   });
 
   app.get("/health/db", async (c) => {
+    const storageMode = resolveStorageBackend();
+
     if (!sql) {
       return c.json({
         status: "degraded",
         service: "ai-agent-eval",
-        storageMode: "json-file",
+        storageMode,
         database: {
           configured: false,
           reachable: false,
           message: "DATABASE_URL is not set",
         },
+        clickhouse: {
+          configured: false,
+          reachable: false,
+        },
       });
+    }
+
+    const clickhouseClient = getClickHouseClient();
+    let clickhouseReachable = false;
+    let clickhouseError: string | undefined;
+    if (clickhouseClient) {
+      try {
+        await clickhouseClient.query({ query: "SELECT 1" });
+        clickhouseReachable = true;
+      } catch (err) {
+        clickhouseError = formatHealthError(err);
+      }
     }
 
     try {
@@ -170,36 +214,53 @@ export function createApp() {
           ) AS conversation_dataset_project_scope
       `;
 
-      return c.json({
-        status: "ok",
-        service: "ai-agent-eval",
-        storageMode: "postgres",
-        database: {
-          configured: true,
-          reachable: true,
-          tables: {
-            evalDatasets: Boolean(tables?.eval_datasets),
-            conversationDatasets: Boolean(tables?.conversation_datasets),
-            evalProjects: Boolean(tables?.eval_projects),
+      const clickhouseRequired = storageMode !== "postgres";
+      const clickhouseOk = !clickhouseRequired || clickhouseReachable;
+      const status = clickhouseOk ? "ok" : "degraded";
+
+      return c.json(
+        {
+          status,
+          service: "ai-agent-eval",
+          storageMode,
+          database: {
+            configured: true,
+            reachable: true,
+            tables: {
+              evalDatasets: Boolean(tables?.eval_datasets),
+              conversationDatasets: Boolean(tables?.conversation_datasets),
+              evalProjects: Boolean(tables?.eval_projects),
+            },
+            features: {
+              evalDatasetProjectScope: Boolean(tables?.eval_dataset_project_scope),
+              conversationDatasetProjectScope: Boolean(
+                tables?.conversation_dataset_project_scope,
+              ),
+            },
           },
-          features: {
-            evalDatasetProjectScope: Boolean(tables?.eval_dataset_project_scope),
-            conversationDatasetProjectScope: Boolean(
-              tables?.conversation_dataset_project_scope,
-            ),
+          clickhouse: {
+            configured: Boolean(clickhouseClient),
+            reachable: clickhouseReachable,
+            ...(clickhouseError ? { error: clickhouseError } : {}),
           },
         },
-      });
+        clickhouseOk ? 200 : 503,
+      );
     } catch (err) {
       return c.json(
         {
           status: "error",
           service: "ai-agent-eval",
-          storageMode: "postgres",
+          storageMode,
           database: {
             configured: true,
             reachable: false,
             error: formatHealthError(err),
+          },
+          clickhouse: {
+            configured: Boolean(clickhouseClient),
+            reachable: clickhouseReachable,
+            ...(clickhouseError ? { error: clickhouseError } : {}),
           },
         },
         503,
@@ -207,7 +268,11 @@ export function createApp() {
     }
   });
 
-  const auth = bearerAuthMiddleware();
+  // Accepts a session cookie OR an API key (legacy env-var key, or DB-issued
+  // via /auth/api-keys) — resolveIdentity's legacy-key fallback makes this a
+  // strict superset of the old bearerAuthMiddleware, so every route below
+  // keeps working for existing keys while also gaining real per-user identity.
+  const auth = sessionOrIdentityMiddleware(authService);
 
   // OTLP HTTP ingest (Bearer or x-api-key)
   app.use("/v1/*", auth);
@@ -215,20 +280,26 @@ export function createApp() {
 
   // Dashboard — legacy HTML is public; API routes require Bearer auth
   app.use("/dashboard/api/*", auth);
-  const dashboard = createDashboardRoutes(useCases, sql);
+  const dashboard = createDashboardRoutes(useCases, sql, authService);
   app.route("/dashboard", dashboard);
 
   // Redirect root to dashboard
   app.get("/", (c) => c.redirect("/dashboard"));
 
+  // Auth — users, sessions, API keys, project membership. Bootstrap/login/
+  // logout/needs-bootstrap are intentionally public; every other route here
+  // gates on sessionOrIdentityMiddleware internally (see auth.controller.ts).
+  app.route("/auth", createAuthRoutes(authService));
+  app.route("/auth", createOrganizationRoutes(authService));
+
   // Write API at /traces (requires Bearer auth)
   app.use("/traces/*", auth);
-  app.route("/traces", createTraceAnnotationRoutes(annotationService));
+  app.route("/traces", createTraceAnnotationRoutes(annotationService, authService));
   app.route("/traces", createTracingRoutes(useCases));
 
   // Annotation API
   app.use("/annotations/*", auth);
-  app.route("/annotations", createAnnotationRoutes(annotationService));
+  app.route("/annotations", createAnnotationRoutes(annotationService, authService));
   app.route("/annotations/queues", createAnnotationQueueRoutes(annotationQueueService));
 
   // Metric feedback (CLHF phase 1)
@@ -266,6 +337,7 @@ export function createApp() {
     "/evaluation/monitors",
     createMonitorRoutes({
       monitorStore,
+      monitorEvalResultStore,
       evaluateTraceMonitor,
     }),
   );

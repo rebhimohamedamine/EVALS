@@ -190,6 +190,7 @@ export type AdaptivePromptOverrides = {
   versionIdsByMetric: Record<string, string>;
   evaluationMethodByMetric: Record<string, EvaluationMethod>;
   evaluationStepsByMetric: Record<string, string[] | undefined>;
+  fewShotExamplesByMetric: Record<string, AdaptiveMetricFewShotExample[]>;
 };
 
 export type AdaptiveMetricLevel = LlmJudgeMetricLevel;

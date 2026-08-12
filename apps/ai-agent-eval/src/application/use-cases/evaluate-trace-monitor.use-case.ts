@@ -14,9 +14,7 @@ import { createLLMJudgeClient } from "../../infrastructure/adapters/llm-judge-cl
 import type { ClickHouseClient } from "../../infrastructure/clickhouse/client";
 import { writeEvalResultsToClickHouse } from "../../infrastructure/clickhouse/clickhouse-eval-results.writer";
 import { publishDashboardEvent } from "../../infrastructure/events/dashboard-event-bus";
-import { readCollection, updateCollection } from "../../infrastructure/persistence/json-file-store";
-
-const MONITOR_RESULTS_FILE = "monitor-eval-results.json";
+import type { MonitorEvalResultStore } from "../../infrastructure/persistence/monitor-eval-result.store";
 
 export type EvaluateTraceMonitorCommand = {
   monitorId: MonitorId;
@@ -29,6 +27,7 @@ export class EvaluateTraceMonitorUseCase {
     private readonly traceRepository: TraceRepository,
     private readonly evaluateTracesDirectly: EvaluateTracesDirectlyUseCase,
     private readonly clickHouseClient: ClickHouseClient | null,
+    private readonly monitorEvalResultStore: MonitorEvalResultStore,
   ) {}
 
   async execute(
@@ -174,15 +173,7 @@ export class EvaluateTraceMonitorUseCase {
       createdAt: evalResult.createdAt.toISOString(),
     };
 
-    await updateCollection<MonitorEvalResult>(MONITOR_RESULTS_FILE, (rows) => [
-      monitorResult,
-      ...rows.filter(
-        (row) =>
-          !(
-            row.monitorId === monitor.id && row.traceId === command.traceId
-          ),
-      ),
-    ]);
+    await this.monitorEvalResultStore.save(monitorResult);
 
     publishDashboardEvent({
       type: "monitor.eval.completed",
@@ -202,15 +193,4 @@ export class EvaluateTraceMonitorUseCase {
 
     return monitorResult;
   }
-}
-
-export async function listMonitorEvalResults(params: {
-  monitorId: string;
-  limit?: number;
-}): Promise<MonitorEvalResult[]> {
-  const rows = await readCollection<MonitorEvalResult>(MONITOR_RESULTS_FILE);
-  return rows
-    .filter((row) => row.monitorId === params.monitorId)
-    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-    .slice(0, params.limit ?? 100);
 }

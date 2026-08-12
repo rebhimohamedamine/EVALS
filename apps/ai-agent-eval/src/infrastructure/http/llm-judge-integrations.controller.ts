@@ -16,6 +16,11 @@ import { LLMJudgeIntegrationStore } from "../persistence/llm-judge-integration.s
 import { ObservabilityMetricStore } from "../persistence/observability-metric.store";
 import { enqueueJob } from "../queue/queue.client";
 import { JOB_NAMES } from "../queue/queue.types";
+import {
+  listAccessibleProjectIdsForRequest,
+  requireOptionalProjectAccess,
+  requireProjectAccess,
+} from "./project-auth";
 
 const providerSchema = z.enum([
   "openai",
@@ -122,22 +127,44 @@ export function createLLMJudgeIntegrationRoutes(
   const app = new Hono();
 
   app.get("/integrations", async (c) => {
+    const projectId = c.req.query("projectId");
+    await requireOptionalProjectAccess(c, projectId);
+    // Without an explicit projectId, requireOptionalProjectAccess above is a
+    // no-op — scope to the caller's own projects instead of every
+    // project's integrations.
+    const accessibleProjectIds = projectId
+      ? undefined
+      : await listAccessibleProjectIdsForRequest(c);
     return c.json({
-      integrations: await store.list(c.req.query("projectId")),
+      integrations: await store.list(projectId, accessibleProjectIds),
     });
   });
 
   app.post("/integrations", zValidator("json", integrationSchema), async (c) => {
-    return c.json(await store.save(c.req.valid("json")), 201);
+    const body = c.req.valid("json");
+    await requireProjectAccess(c, body.projectId);
+    return c.json(await store.save(body), 201);
   });
 
   app.patch(
     "/integrations/:id",
     zValidator("json", integrationSchema),
-    async (c) => c.json(await store.save({ ...c.req.valid("json"), id: c.req.param("id") })),
+    async (c) => {
+      const existing = await store.getStored(c.req.param("id"));
+      if (!existing) return c.json({ error: "Integration not found." }, 404);
+      await requireProjectAccess(c, existing.projectId);
+      const body = c.req.valid("json");
+      if (body.projectId !== existing.projectId) {
+        await requireProjectAccess(c, body.projectId);
+      }
+      return c.json(await store.save({ ...body, id: c.req.param("id") }));
+    },
   );
 
   app.delete("/integrations/:id", async (c) => {
+    const existing = await store.getStored(c.req.param("id"));
+    if (!existing) return c.json({ error: "Integration not found." }, 404);
+    await requireProjectAccess(c, existing.projectId);
     await store.remove(c.req.param("id"));
     return c.json({ deleted: true });
   });
@@ -145,6 +172,7 @@ export function createLLMJudgeIntegrationRoutes(
   app.post("/integrations/:id/default", async (c) => {
     const row = await store.getStored(c.req.param("id"));
     if (!row) return c.json({ error: "Integration not found." }, 404);
+    await requireProjectAccess(c, row.projectId);
     await store.setDefault(row.projectId, row.id);
     return c.json({ updated: true });
   });
@@ -152,6 +180,7 @@ export function createLLMJudgeIntegrationRoutes(
   app.post("/integrations/:id/test", async (c) => {
     const row = await store.getStored(c.req.param("id"));
     if (!row) return c.json({ error: "Integration not found." }, 404);
+    await requireProjectAccess(c, row.projectId);
     const client = createConfiguredLLMJudgeClient({
       provider: row.provider,
       config: row.config,
@@ -190,6 +219,7 @@ export function createLLMJudgeIntegrationRoutes(
   app.get("/integrations/:id/models", async (c) => {
     const row = await store.getStored(c.req.param("id"));
     if (!row) return c.json({ error: "Integration not found." }, 404);
+    await requireProjectAccess(c, row.projectId);
     const models = await listConfiguredJudgeModels({
       provider: row.provider,
       config: row.config,
@@ -200,6 +230,7 @@ export function createLLMJudgeIntegrationRoutes(
 
   app.post("/metric-runs/estimate", zValidator("json", evaluationInputSchema), async (c) => {
     const input = c.req.valid("json");
+    await requireProjectAccess(c, input.projectId);
     if (!input.metrics.some((metric) => LLM_METRICS.has(metric))) {
       return c.json({ error: "The selection does not contain an LLM-judged metric." }, 400);
     }
@@ -224,6 +255,7 @@ export function createLLMJudgeIntegrationRoutes(
   app.post("/metric-runs", zValidator("json", createRunSchema), async (c) => {
     const body = c.req.valid("json");
     const { estimateId, ...input } = body;
+    await requireProjectAccess(c, input.projectId);
     const estimate = estimates.get(estimateId);
     if (
       !estimate ||
@@ -275,12 +307,15 @@ export function createLLMJudgeIntegrationRoutes(
 
   app.get("/metric-runs/:id", async (c) => {
     const run = await store.getRun(c.req.param("id"));
-    return run ? c.json(run) : c.json({ error: "Evaluation run not found." }, 404);
+    if (!run) return c.json({ error: "Evaluation run not found." }, 404);
+    await requireProjectAccess(c, run.projectId);
+    return c.json(run);
   });
 
   app.post("/metric-runs/:id/cancel", async (c) => {
     const run = await store.getRun(c.req.param("id"));
     if (!run) return c.json({ error: "Evaluation run not found." }, 404);
+    await requireProjectAccess(c, run.projectId);
     run.status = "cancelled";
     run.updatedAt = new Date().toISOString();
     await store.saveRun(run);
