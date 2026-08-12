@@ -9,7 +9,7 @@ This AGENTS.md file provides comprehensive guidance for AI agents working with t
 - **Tailwind CSS 3.4** and shadcn-style UI primitives (Radix UI + class-variance-authority)
 - **pnpm** 10 + **Turborepo** 2 monorepo
 - **Vitest** 4 (+ istanbul coverage) for tests, **ESLint** 9 + **Prettier** 3
-- **pino** logging (use `getLogger()`), **pg-boss** queue, **postgres** / **ClickHouse** / JSON-file storage
+- **pino** logging (use `getLogger()`), **pg-boss** queue, **postgres** (required) + optional **ClickHouse** for traces
 - **Zod** 4 validation throughout
 
 ## Monorepo Structure
@@ -93,5 +93,6 @@ logger.info()
 ## Auth & Storage Notes
 
 - API-key auth (Bearer / `x-api-key` / `apiKey` query) via `DASHBOARD_API_KEY` (default `local-dev`); optional `PROJECT_API_KEYS` JSON for per-project isolation; optional `ADMIN_API_KEY`.
-- Storage backends resolved from env: JSON files (no `DATABASE_URL`), Postgres (default), or ClickHouse / `dual` (write both, read ClickHouse-first) via `STORAGE_BACKEND`.
+- **PostgreSQL** — required for app config, auth, eval runs, and the job queue
+- **ClickHouse** — required for trace/span telemetry (`STORAGE_BACKEND=dual` recommended)
 - Encrypt LLM-judge credentials with `QWERY_EVAL_CREDENTIALS_KEY` (AES-256-GCM) before saving provider API keys.

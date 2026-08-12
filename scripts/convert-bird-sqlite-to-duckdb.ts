@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { resolve } from "node:path";
 import {
   buildDuckDbFromSQLite,
   duckdbSiblingPathFromSqlite,
 } from "../apps/ai-agent-eval/src/infrastructure/duckdb/sqlite-to-duckdb";
-import { getDataFilePath } from "../apps/ai-agent-eval/src/infrastructure/persistence/json-file-store";
+import { getBenchmarkDataDir } from "../apps/ai-agent-eval/src/infrastructure/persistence/benchmark-data-dir";
 
 type ConversionTarget = {
   databaseId: string;
@@ -30,7 +30,7 @@ function defaultBirdDatasourceRoot(): string {
   if (existsSync(appDataRoot)) return appDataRoot;
 
   return resolve(
-    dirname(getDataFilePath("benchmark.json")),
+    getBenchmarkDataDir(),
     "bird",
     "datasources",
     "bird-mini-dev",

@@ -32,7 +32,7 @@ Most issues open for contribution are tagged with [good first issue](https://git
 
 ## Development setup
 
-See the root [`README.md`](./README.md) for prerequisites, environment configuration, and the `pnpm dev:backend` / `pnpm dev:ui` / `pnpm worker` / `pnpm test` / `pnpm lint` / `pnpm typecheck` commands.
+See the **Local development** section in [`README.md`](./README.md) and [`AGENTS.md`](./AGENTS.md) for commands (`pnpm dev:backend`, `pnpm dev:ui`, `pnpm worker`, `pnpm check`).
 
 ## A good starting point for contributing to open source projects
 

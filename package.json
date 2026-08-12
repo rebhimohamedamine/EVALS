@@ -34,6 +34,7 @@
     "migrate:traces-to-clickhouse": "pnpm --filter ai-agent-eval migrate:traces-to-clickhouse",
     "worker": "pnpm --filter ai-agent-eval worker",
     "clhf:smoke": "pnpm --filter ai-agent-eval clhf:smoke",
+    "clhf:accuracy": "pnpm --filter ai-agent-eval clhf:accuracy",
     "eval:prepare:bird-duckdb": "bun run scripts/convert-benchmark-sqlite-to-duckdb.ts --benchmark bird",
     "eval:prepare:wikisql-duckdb": "bun run scripts/convert-benchmark-sqlite-to-duckdb.ts --benchmark wikisql",
     "eval:prepare:spider-duckdb": "bun run scripts/convert-benchmark-sqlite-to-duckdb.ts --benchmark spider",
