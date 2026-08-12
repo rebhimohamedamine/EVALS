@@ -11,6 +11,11 @@ services:
       POSTGRES_DB: qwery_eval
     volumes:
       - qwery-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d qwery_eval"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   clickhouse:
     image: clickhouse/clickhouse-server:24.8-alpine
@@ -26,34 +31,97 @@ services:
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     volumes:
       - qwery-clickhouse-data:/var/lib/clickhouse
+    healthcheck:
+      # 127.0.0.1, not localhost — ClickHouse only binds IPv4 in this image,
+      # and wget resolves "localhost" to the IPv6 loopback first, which then
+      # fails to connect and reports the container unhealthy even though the
+      # server itself is up and fine.
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
-  web:
+  # Hono/Bun API. Everything the browser needs from it is reached through
+  # nginx below; other containers reach it directly at backend:4097.
+  backend:
     build:
       context: .
-      dockerfile: apps/web/Dockerfile
+      dockerfile: apps/ai-agent-eval/Dockerfile
+    restart: unless-stopped
+    expose:
+      - "4097"
+    # Secrets and feature settings (OLLAMA_API_KEY, HF_TOKEN,
+    # QWERY_EVAL_CREDENTIALS_KEY, JUDGE_*, ...) come from your existing
+    # local .env — only the values that must differ for Docker's internal
+    # networking are overridden below (env_file values are overridden by
+    # anything also set in `environment`).
+    env_file:
+      - apps/ai-agent-eval/.env
+    environment:
+      PORT: 4097
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/qwery_eval
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DATABASE: qwery_eval
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: password
+      STORAGE_BACKEND: dual
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+
+  # Same image as backend — pg-boss job queue worker (LLM judge runs, etc.),
+  # run as its own long-lived process rather than in-process with the API.
+  worker:
+    build:
+      context: .
+      dockerfile: apps/ai-agent-eval/Dockerfile
+    restart: unless-stopped
+    command: ["bun", "run", "src/workers/queue.worker.ts"]
+    env_file:
+      - apps/ai-agent-eval/.env
+    environment:
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/qwery_eval
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DATABASE: qwery_eval
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: password
+      STORAGE_BACKEND: dual
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: .
+      dockerfile: apps/ai-agent-eval-ui/Dockerfile
+      args:
+        # Browser-facing origin, baked into the client bundle at build time
+        # — must match nginx's published port below. Setting this via
+        # `environment:` instead would have no effect; NEXT_PUBLIC_* values
+        # are only ever read at build time.
+        NEXT_PUBLIC_EVALS_API_BASE_URL: ${NEXT_PUBLIC_EVALS_API_BASE_URL:-http://localhost:3000}
+        NEXT_PUBLIC_DASHBOARD_API_KEY: ${NEXT_PUBLIC_DASHBOARD_API_KEY:-}
+    # Standalone output with outputFileTracingRoot lands server.js under
+    # apps/ai-agent-eval-ui/, not /app/server.js. Older images baked in the
+    # wrong CMD — keep this explicit so compose works without a full rebuild.
+    command: ["node", "apps/ai-agent-eval-ui/server.js"]
     restart: unless-stopped
     expose:
       - "3001"
+    env_file:
+      - apps/ai-agent-eval-ui/.env.local
     environment:
-      - SERVER_API_URL=http://nginx:80/api
-
-  server:
-    build:
-      context: .
-      dockerfile: apps/server/Dockerfile
-    restart: unless-stopped
-    expose:
-      - "4096"
-    volumes:
-      - server-storage:/app/data
-    environment:
-      - PORT=4096
-      - HOSTNAME=0.0.0.0
-      - QWERY_MCP_SERVER_URL=http://localhost:4096/mcp
-      - AZURE_API_KEY=
-      - AZURE_RESOURCE_NAME=
-      - AZURE_OPENAI_DEPLOYMENT=
-      - ANTHROPIC_API_KEY=
+      # Server-side rendering runs inside this container and reaches the
+      # backend directly over the compose network — bypassing nginx is both
+      # correct (localhost inside this container is NOT the nginx
+      # container) and more efficient than an extra proxy hop.
+      INTERNAL_EVALS_API_BASE_URL: http://backend:4097
+    depends_on:
+      - backend
 
   nginx:
     image: nginx:alpine
@@ -63,10 +131,9 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
-      - web
-      - server
+      - backend
+      - frontend
 
 volumes:
   qwery-postgres-data:
   qwery-clickhouse-data:
-  server-storage:

@@ -21,7 +21,13 @@ node_modules/
 **/__tests__/
 **/vitest.config.ts
 **/vitest.setup.ts
-**/coverage/
+# Anchored to each package's own root — a bare **/coverage/ also matched
+# apps/ai-agent-eval-ui/components/red-team/coverage/, a real source
+# directory (a red-team coverage *heatmap component*, not a test coverage
+# report), silently dropping it from the Docker build context.
+apps/*/coverage/
+packages/*/coverage/
+tooling/*/coverage/
 
 # Ignore system and cache files
 **/.DS_Store
