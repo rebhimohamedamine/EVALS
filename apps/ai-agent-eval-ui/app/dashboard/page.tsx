@@ -10,12 +10,15 @@ import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
 import { ProjectsTable } from "@/components/ProjectsTable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { listMyOrganizations, type Organization } from "@/lib/api/auth";
 import {
   createDashboardProject,
   fetchHomeProjects,
   updateDashboardProjectBookmark,
 } from "@/lib/api/dashboard";
 import { Project } from "@/types/project";
+
+const ACTIVE_ORG_STORAGE_KEY = "evals-active-org-id";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -33,6 +36,36 @@ export default function DashboardPage() {
   const [bookmarkingProjectIds, setBookmarkingProjectIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [organizations, setOrganizations] = useState<Organization[]>([]);
+  const [activeOrgId, setActiveOrgIdState] = useState<string | null>(null);
+
+  useEffect(() => {
+    let subscribed = true;
+
+    async function loadOrganizations() {
+      try {
+        const orgs = await listMyOrganizations();
+        if (!subscribed) return;
+        setOrganizations(orgs);
+
+        const stored = window.localStorage.getItem(ACTIVE_ORG_STORAGE_KEY);
+        const initial = orgs.find((org) => org.id === stored)?.id ?? orgs[0]?.id ?? null;
+        setActiveOrgIdState(initial);
+      } catch {
+        if (subscribed) setOrganizations([]);
+      }
+    }
+
+    void loadOrganizations();
+    return () => {
+      subscribed = false;
+    };
+  }, []);
+
+  function setActiveOrgId(orgId: string) {
+    setActiveOrgIdState(orgId);
+    window.localStorage.setItem(ACTIVE_ORG_STORAGE_KEY, orgId);
+  }
 
   const loadProjects = useCallback(
     async (subscribed: () => boolean) => {
@@ -44,7 +77,7 @@ export default function DashboardPage() {
       setError(null);
 
       try {
-        const data = await fetchHomeProjects();
+        const data = await fetchHomeProjects({ orgId: activeOrgId ?? undefined });
         if (!subscribed()) {
           finishOperation(operationId);
           return;
@@ -67,7 +100,7 @@ export default function DashboardPage() {
         }
       }
     },
-    [failOperation, finishOperation, startOperation],
+    [activeOrgId, failOperation, finishOperation, startOperation],
   );
 
   useEffect(() => {
@@ -110,7 +143,7 @@ export default function DashboardPage() {
     setActionError(null);
 
     try {
-      const saved = await createDashboardProject({ name });
+      const saved = await createDashboardProject({ name, orgId: activeOrgId ?? undefined });
       const project: Project = {
         id: saved.projectId,
         name: saved.name,
@@ -186,6 +219,9 @@ export default function DashboardPage() {
           setActionError(null);
           setShowNewProject(true);
         }}
+        organizations={organizations}
+        activeOrgId={activeOrgId}
+        onOrgChange={setActiveOrgId}
       />
 
       <section className="px-4 py-6 sm:px-6 lg:px-8">

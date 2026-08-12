@@ -7,6 +7,7 @@ import {
   isBenchmarkDataset,
 } from "@/lib/api/evaluation";
 import type { EvalBenchmarkDefinition } from "@/lib/api/evaluation";
+import { forwardedCookieHeader } from "@/lib/server/forwarded-session";
 import type { EvalConnector, EvalPipeline } from "@/types/nocode-pipeline";
 import type { EvalDataset } from "@/types/evaluation";
 
@@ -25,10 +26,11 @@ export default async function PipelinesPage({ searchParams }: PipelinesPageProps
   let pipelines: EvalPipeline[] = [];
 
   try {
+    const forwardedCookie = forwardedCookieHeader();
     const [connectorRows, datasetRows, pipelineRows, benchmarkRows] = await Promise.all([
-      fetchEvalConnectors(projectId),
-      fetchEvalDatasets(),
-      fetchEvalPipelines(projectId),
+      fetchEvalConnectors(projectId, forwardedCookie),
+      fetchEvalDatasets(undefined, forwardedCookie),
+      fetchEvalPipelines(projectId, forwardedCookie),
       fetchEvalBenchmarks(),
     ]);
 

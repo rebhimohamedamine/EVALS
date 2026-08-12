@@ -1,6 +1,7 @@
 import { LLMJudgeIntegrations } from "@/components/integrations/LLMJudgeIntegrations";
 import { fetchLLMJudgeIntegrations } from "@/lib/api/evaluation";
 import type { LLMJudgeIntegration } from "@/lib/api/evaluation";
+import { forwardedCookieHeader } from "@/lib/server/forwarded-session";
 
 export default async function ProjectIntegrationsPage({
   params,
@@ -9,7 +10,7 @@ export default async function ProjectIntegrationsPage({
 }) {
   let integrations: LLMJudgeIntegration[] = [];
   try {
-    integrations = await fetchLLMJudgeIntegrations(params.id);
+    integrations = await fetchLLMJudgeIntegrations(params.id, forwardedCookieHeader());
   } catch {
     integrations = [];
   }

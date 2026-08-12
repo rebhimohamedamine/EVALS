@@ -17,6 +17,7 @@ import {
   isBenchmarkDataset,
   isBirdBenchmarkDataset,
 } from "@/lib/api/evaluation";
+import { forwardedCookieHeader } from "@/lib/server/forwarded-session";
 
 type DatasetDetailPageProps = {
   params: {
@@ -80,6 +81,7 @@ export default async function DatasetDetailPage({
   if (kind === "single-turn") {
     const { dataset, examples } = await fetchEvalDatasetWithExamples(
       params.datasetId,
+      forwardedCookieHeader(),
     );
 
     return (
@@ -121,6 +123,7 @@ export default async function DatasetDetailPage({
   if (kind === "multi-turn") {
     const { dataset, examples } = await fetchConversationDatasetWithExamples(
       params.datasetId,
+      forwardedCookieHeader(),
     );
 
     return (
@@ -169,7 +172,9 @@ export default async function DatasetDetailPage({
     );
   }
 
-  const benchmarkDatasets = (await fetchEvalDatasets()).filter(isBenchmarkDataset);
+  const benchmarkDatasets = (await fetchEvalDatasets(undefined, forwardedCookieHeader())).filter(
+    isBenchmarkDataset,
+  );
   const normalizedBenchmarkId = normalizeBenchmarkId(params.datasetId);
   const matchingBenchmarkDatasets = benchmarkDatasets.filter((dataset) => {
     const inferred = inferBenchmarkId(dataset) ?? (isBirdBenchmarkDataset(dataset) ? "bird" : null);
@@ -188,7 +193,10 @@ export default async function DatasetDetailPage({
   >["examples"] = [];
 
   if (latestBenchmarkDataset) {
-    const detail = await fetchEvalDatasetWithExamples(latestBenchmarkDataset.id);
+    const detail = await fetchEvalDatasetWithExamples(
+      latestBenchmarkDataset.id,
+      forwardedCookieHeader(),
+    );
     examples = detail.examples;
   }
 

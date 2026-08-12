@@ -106,7 +106,8 @@ describe("dashboard", () => {
       const [url, init] = mockFetch.mock.calls[0];
       expect(url).toBe("http://localhost:4097/dashboard/api/projects?limit=2000&lookback=all");
       expect(init.cache).toBe("no-store");
-      expect(init.headers).toEqual({ Authorization: "Bearer local-dev" });
+      expect(init.credentials).toBe("include");
+      expect(init.headers).toEqual({});
       expect(result).toEqual(projects);
     });
 
@@ -141,9 +142,9 @@ describe("dashboard", () => {
       const [url, init] = mockFetch.mock.calls[0];
       expect(url).toBe("http://localhost:4097/dashboard/api/projects");
       expect(init.method).toBe("POST");
+      expect(init.credentials).toBe("include");
       expect(init.headers).toEqual({
         "Content-Type": "application/json",
-        Authorization: "Bearer local-dev",
       });
       expect(JSON.parse(init.body as string)).toEqual({ name: "Proj 1" });
       expect(result).toEqual(saved);

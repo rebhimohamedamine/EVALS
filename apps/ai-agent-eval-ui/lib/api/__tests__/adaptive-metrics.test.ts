@@ -59,7 +59,6 @@ describe("adaptive-metrics", () => {
       expect(init.method).toBe("POST");
       expect(init.cache).toBe("no-store");
       expect(init.headers).toEqual({
-        Authorization: "Bearer local-dev",
         "x-user-id": "local-user",
         "x-user-role": "annotator",
       });
@@ -127,7 +126,6 @@ describe("adaptive-metrics", () => {
       );
       expect(init.method).toBe("POST");
       expect(init.headers).toEqual({
-        Authorization: "Bearer local-dev",
         "x-user-id": "local-user",
         "x-user-role": "admin",
       });
@@ -170,7 +168,6 @@ describe("adaptive-metrics", () => {
         "http://localhost:4097/metrics/adaptive/by-name/accuracy/export?projectId=proj-1",
       );
       expect(init.headers).toEqual({
-        Authorization: "Bearer local-dev",
         "x-user-id": "local-user",
         "x-user-role": "admin",
       });
@@ -192,7 +189,6 @@ describe("adaptive-metrics", () => {
       expect(url).toBe("http://localhost:4097/metrics/adaptive/import?projectId=proj-1");
       expect(init.method).toBe("POST");
       expect(init.headers).toEqual({
-        Authorization: "Bearer local-dev",
         "content-type": "application/json",
         "x-user-id": "local-user",
         "x-user-role": "admin",

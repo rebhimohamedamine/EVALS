@@ -5,6 +5,7 @@ import {
   isBenchmarkDataset,
   isBirdBenchmarkDataset,
 } from "@/lib/api/evaluation";
+import { forwardedCookieHeader } from "@/lib/server/forwarded-session";
 import { DatasetManagerRow } from "@/components/datasets/DatasetsManagementTable";
 
 function formatProjectName(projectId: string) {
@@ -56,7 +57,9 @@ function inferBenchmarkId(dataset: { name: string; sourceMetadata?: Record<strin
 }
 
 export async function buildSingleTurnDatasetRows() {
-  const datasets = (await fetchEvalDatasets()).filter((dataset) => !isBenchmarkDataset(dataset));
+  const datasets = (await fetchEvalDatasets(undefined, forwardedCookieHeader())).filter(
+    (dataset) => !isBenchmarkDataset(dataset),
+  );
   const sorted = sortByUpdatedAt(datasets);
   return sorted.map<DatasetManagerRow>((dataset) => ({
     id: dataset.id,
@@ -71,7 +74,7 @@ export async function buildSingleTurnDatasetRows() {
 }
 
 export async function buildMultiTurnDatasetRows() {
-  const datasets = await fetchConversationDatasets();
+  const datasets = await fetchConversationDatasets(undefined, forwardedCookieHeader());
   const sorted = sortByUpdatedAt(datasets);
   return sorted.map<DatasetManagerRow>((dataset) => ({
     id: dataset.id,
@@ -88,7 +91,7 @@ export async function buildMultiTurnDatasetRows() {
 export async function buildBenchmarkDatasetRows() {
   const [benchmarks, datasets] = await Promise.all([
     fetchEvalBenchmarks(),
-    fetchEvalDatasets(),
+    fetchEvalDatasets(undefined, forwardedCookieHeader()),
   ]);
   const benchmarkDatasets = datasets.filter(isBenchmarkDataset);
   const latestById = new Map<string, (typeof benchmarkDatasets)[number]>();

@@ -600,8 +600,9 @@ export function buildExperimentsDashboardData(params: {
         retryCount,
         failureCategoryDistribution: failureCategoryDistribution.sort((left, right) => right.count - left.count),
         annotationCoverage,
-        reviewerStatus:
-          failed === 0 ? "Reviewed" : runStatus === "running" ? "In review" : "Needs review",
+        reviewerStatus: (
+          failed === 0 ? "Reviewed" : runStatus === "running" ? "In review" : "Needs review"
+        ) as EvaluationRun["reviewerStatus"],
         cases: group.cases.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)),
       };
     })

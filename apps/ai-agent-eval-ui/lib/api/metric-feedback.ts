@@ -1,6 +1,4 @@
-import { withAuthHeaders } from "@/lib/api/auth-headers";
-
-const DEFAULT_API_BASE_URL = "http://localhost:4097";
+import { getApiBaseUrl, withAuthHeaders } from "@/lib/api/auth-headers";
 
 export type MetricFeedbackVerdict = "agree" | "disagree";
 
@@ -59,13 +57,6 @@ export type SubmitMetricFeedbackInput = {
   suggestedScore?: number | null;
 };
 
-function getApiBaseUrl() {
-  const configured = process.env.NEXT_PUBLIC_EVALS_API_BASE_URL?.trim();
-  return (configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL).replace(
-    /\/+$/,
-    "",
-  );
-}
 
 function buildApiUrl(path: string, query?: Record<string, string | undefined>) {
   const url = new URL(path, `${getApiBaseUrl()}/`);
@@ -84,6 +75,7 @@ async function fetchMetricFeedbackJson<T>(
   const response = await fetch(buildApiUrl(path), {
     cache: "no-store",
     ...init,
+    credentials: "include",
     headers: withAuthHeaders({
       "content-type": "application/json",
       "x-user-id": "local-user",
@@ -94,7 +86,9 @@ async function fetchMetricFeedbackJson<T>(
 
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Metric feedback API failed (${response.status}): ${message}`);
+    throw new Error(
+      `Metric feedback API failed (${response.status}): ${message}`,
+    );
   }
 
   return (await response.json()) as T;
@@ -117,7 +111,9 @@ export async function fetchMetricFeedbackSummary(params: {
   projectId: string;
   metricName: string;
 }): Promise<MetricFeedbackSummary> {
-  const payload = await fetchMetricFeedbackJson<{ summary: MetricFeedbackSummary }>(
+  const payload = await fetchMetricFeedbackJson<{
+    summary: MetricFeedbackSummary;
+  }>(
     buildApiUrl("/metrics/feedback/summary", {
       projectId: params.projectId,
       metricName: params.metricName,

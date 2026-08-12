@@ -1,5 +1,6 @@
 import { TestRunsOverview } from "@/components/test-runs/TestRunsOverview";
 import { fetchProjectTestRuns } from "@/lib/api/evaluation";
+import { forwardedCookieHeader } from "@/lib/server/forwarded-session";
 import type { TestRunsResponse } from "@/types/evaluation-run-series";
 
 type OverviewPageProps = {
@@ -25,7 +26,7 @@ function emptyTestRuns(projectId: string): TestRunsResponse {
 export default async function OverviewPage({ params }: OverviewPageProps) {
   let data = emptyTestRuns(params.id);
   try {
-    data = await fetchProjectTestRuns(params.id);
+    data = await fetchProjectTestRuns(params.id, undefined, forwardedCookieHeader());
   } catch {
     data = emptyTestRuns(params.id);
   }

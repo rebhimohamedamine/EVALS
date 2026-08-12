@@ -68,7 +68,7 @@ function getMetadataText(metadata: Record<string, unknown>, keys: string[]) {
 }
 
 function extractEvidence(input: string) {
-  const match = input.match(/^\[Evidence:\s*([^\]]+)\]\s*\n*\s*(.*)$/s);
+  const match = input.match(/^\[Evidence:\s*([^\]]+)\]\s*\n*\s*([\s\S]*)$/);
   if (!match) {
     return {
       evidence: null,

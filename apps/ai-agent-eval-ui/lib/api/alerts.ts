@@ -1,6 +1,8 @@
-import { withAuthHeaders } from "@/lib/api/auth-headers";
-
-const DEFAULT_API_BASE_URL = "http://localhost:4097";
+import {
+  getApiBaseUrl,
+  withAuthHeaders,
+  withForwardedSessionHeaders,
+} from "@/lib/api/auth-headers";
 
 export type AlertMetricLevel = "span" | "trace" | "session";
 export type AlertAggregation =
@@ -53,16 +55,6 @@ export type SaveAlertRuleInput = Pick<
   | "conditions"
 >;
 
-function getApiBaseUrl() {
-  const configured = process.env.NEXT_PUBLIC_EVALS_API_BASE_URL?.trim();
-  const rawBase =
-    configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL;
-  const trimmed = rawBase.replace(/\/+$/, "");
-  return trimmed.endsWith("/dashboard")
-    ? trimmed.slice(0, -"/dashboard".length)
-    : trimmed;
-}
-
 function buildAlertsUrl(
   path: string,
   query?: Record<string, string | undefined>,
@@ -78,27 +70,38 @@ async function request<T>(
   path: string,
   options?: RequestInit,
   query?: Record<string, string | undefined>,
+  // See lib/api/evaluation.ts's fetchEvaluationJson for why this exists.
+  extraHeaders?: HeadersInit,
 ) {
+  const mergedHeaders = options?.body
+    ? { "Content-Type": "application/json", ...options.headers }
+    : options?.headers;
   const response = await fetch(buildAlertsUrl(path, query), {
     cache: "no-store",
     ...options,
-    headers: withAuthHeaders(
-      options?.body
-        ? { "Content-Type": "application/json", ...options.headers }
-        : options?.headers,
-    ),
+    credentials: "include",
+    headers: extraHeaders
+      ? withForwardedSessionHeaders({ ...mergedHeaders, ...extraHeaders })
+      : withAuthHeaders(mergedHeaders),
   });
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Alert API request failed (${response.status}): ${message}`);
+    throw new Error(
+      `Alert API request failed (${response.status}): ${message}`,
+    );
   }
   return (await response.json()) as T;
 }
 
-export async function fetchAlertMetrics(projectId: string) {
-  const response = await request<{ metrics: AlertMetricOption[] }>("/metrics", undefined, {
-    projectId,
-  });
+export async function fetchAlertMetrics(projectId: string, extraHeaders?: HeadersInit) {
+  const response = await request<{ metrics: AlertMetricOption[] }>(
+    "/metrics",
+    undefined,
+    {
+      projectId,
+    },
+    extraHeaders,
+  );
   return response.metrics;
 }
 

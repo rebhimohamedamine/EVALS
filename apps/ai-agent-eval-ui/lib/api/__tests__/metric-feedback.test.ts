@@ -65,10 +65,10 @@ describe("metric-feedback", () => {
       expect(parsed.pathname).toBe("/metrics/feedback");
       expect(options).toMatchObject({
         cache: "no-store",
+        credentials: "include",
         method: "POST",
         body: JSON.stringify(input),
         headers: {
-          Authorization: "Bearer my-key",
           "content-type": "application/json",
           "x-user-id": "local-user",
           "x-user-role": "annotator",

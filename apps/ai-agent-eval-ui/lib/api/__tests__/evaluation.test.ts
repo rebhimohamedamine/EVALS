@@ -160,7 +160,7 @@ describe("evaluation", () => {
       expect(parsed.searchParams.get("projectId")).toBe("proj-1");
       expect(options).toMatchObject({
         cache: "no-store",
-        headers: { Authorization: "Bearer my-key" },
+        credentials: "include",
       });
     });
 

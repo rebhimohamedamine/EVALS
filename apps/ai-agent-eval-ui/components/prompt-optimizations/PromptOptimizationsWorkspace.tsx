@@ -173,7 +173,7 @@ export function PromptOptimizationsWorkspace({
                 <div className="border-b border-gray-200 px-4 py-3">
                   <p className="text-[13px] font-medium text-gray-900">Accepted iterations</p>
                   <p className="text-[12px] text-gray-500">
-                    Mutations that beat the best score at the time — rejected/tied attempts aren't
+                    Mutations that beat the best score at the time — rejected/tied attempts aren&apos;t
                     persisted individually.
                   </p>
                 </div>

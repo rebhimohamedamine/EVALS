@@ -48,7 +48,10 @@ export function DashboardWidgetCanvas({
   });
 
   return (
-    <div ref={containerRef} className="dashboard-widget-canvas min-h-[320px] w-full">
+    <div
+      ref={containerRef as React.RefObject<HTMLDivElement>}
+      className="dashboard-widget-canvas min-h-[320px] w-full"
+    >
       {mounted ? (
         <GridLayout
           width={width}

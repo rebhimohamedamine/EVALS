@@ -55,8 +55,8 @@ describe("metric-calibration", () => {
       expect(parsed.searchParams.get("projectId")).toBe("proj-1");
       expect(options).toMatchObject({
         cache: "no-store",
+        credentials: "include",
         headers: {
-          Authorization: "Bearer my-key",
           "x-user-id": "local-user",
           "x-user-role": "admin",
         },

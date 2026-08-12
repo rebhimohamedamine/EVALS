@@ -1,6 +1,7 @@
 import { ProjectDashboardsOverview } from "@/components/dashboards/ProjectDashboardsOverview";
 import { getProjectNameFromId } from "@/lib/api/dashboard";
 import { listDashboardRecords } from "@/lib/api/dashboard-records";
+import { forwardedCookieHeader } from "@/lib/server/forwarded-session";
 
 type ProjectDashboardPageProps = {
   params: {
@@ -15,7 +16,7 @@ export default async function ProjectDashboardPage({ params }: ProjectDashboardP
   let loadError: string | null = null;
 
   try {
-    dashboards = await listDashboardRecords(params.id);
+    dashboards = await listDashboardRecords(params.id, forwardedCookieHeader());
   } catch (error) {
     loadError = error instanceof Error ? error.message : "Failed to load dashboards.";
   }

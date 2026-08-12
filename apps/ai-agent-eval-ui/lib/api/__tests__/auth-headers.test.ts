@@ -65,30 +65,53 @@ describe("auth-headers", () => {
   });
 
   describe("withAuthHeaders", () => {
-    it("returns a bearer Authorization header using the resolved api key", () => {
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "");
-      vi.stubEnv("NEXT_PUBLIC_EVALS_API_KEY", "");
-      expect(withAuthHeaders()).toEqual({
-        Authorization: "Bearer local-dev",
-      });
+    // vitest's default environment for this package is jsdom, so `window`
+    // is defined here — this IS the browser path.
+    it("in a browser context, never attaches an Authorization header", () => {
+      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "should-never-appear");
+      expect(withAuthHeaders()).toEqual({});
     });
 
-    it("merges provided headers alongside the Authorization header", () => {
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "my-key");
-      expect(
-        withAuthHeaders({ "content-type": "application/json" }),
-      ).toEqual({
-        Authorization: "Bearer my-key",
+    it("in a browser context, passes other headers through untouched", () => {
+      expect(withAuthHeaders({ "content-type": "application/json" })).toEqual({
         "content-type": "application/json",
       });
     });
 
-    it("allows provided headers to override the Authorization value", () => {
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "my-key");
-      expect(
-        withAuthHeaders({ Authorization: "Bearer custom-override" }),
-      ).toEqual({
-        Authorization: "Bearer custom-override",
+    describe("when running server-side (no window)", () => {
+      const originalWindow = globalThis.window;
+
+      afterEach(() => {
+        globalThis.window = originalWindow;
+      });
+
+      it("attaches a Bearer Authorization header from EVALS_SERVER_API_KEY", () => {
+        // @ts-expect-error simulating a server (non-browser) execution context
+        delete globalThis.window;
+        vi.stubEnv("EVALS_SERVER_API_KEY", "server-secret");
+
+        expect(withAuthHeaders()).toEqual({ Authorization: "Bearer server-secret" });
+      });
+
+      it("defaults to local-dev when EVALS_SERVER_API_KEY isn't configured", () => {
+        // @ts-expect-error simulating a server (non-browser) execution context
+        delete globalThis.window;
+        vi.stubEnv("EVALS_SERVER_API_KEY", "");
+
+        expect(withAuthHeaders()).toEqual({ Authorization: "Bearer local-dev" });
+      });
+
+      it("merges provided headers alongside the Authorization header", () => {
+        // @ts-expect-error simulating a server (non-browser) execution context
+        delete globalThis.window;
+        vi.stubEnv("EVALS_SERVER_API_KEY", "server-secret");
+
+        expect(
+          withAuthHeaders({ "content-type": "application/json" }),
+        ).toEqual({
+          Authorization: "Bearer server-secret",
+          "content-type": "application/json",
+        });
       });
     });
   });

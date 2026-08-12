@@ -1,22 +1,36 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono, Space_Grotesk } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const inter = Inter({
+// Self-hosted (next/font/local) instead of next/font/google: the latter
+// fetches font files from fonts.googleapis.com/fonts.gstatic.com at BUILD
+// time, and that fetch is unreliably reachable from inside a Docker build
+// (DNS resolution to those hosts is flaky there even though the host
+// machine itself reaches them fine) — an intermittent, hard-to-reproduce
+// build failure with zero benefit over just vendoring the same files.
+// These are the exact latin-subset woff2 files Google Fonts already serves
+// for Inter (variable, weights 100-900), Space Grotesk 600/700, and
+// JetBrains Mono 400/500 — only the fetch mechanism changed.
+const inter = localFont({
+  src: "./fonts/inter-variable.woff2",
   variable: "--font-inter",
-  subsets: ["latin"],
+  weight: "100 900",
 });
 
-const spaceGrotesk = Space_Grotesk({
+const spaceGrotesk = localFont({
+  src: [
+    { path: "./fonts/space-grotesk.woff2", weight: "600" },
+    { path: "./fonts/space-grotesk.woff2", weight: "700" },
+  ],
   variable: "--font-heading",
-  subsets: ["latin"],
-  weight: ["600", "700"],
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const jetbrainsMono = localFont({
+  src: [
+    { path: "./fonts/jetbrains-mono.woff2", weight: "400" },
+    { path: "./fonts/jetbrains-mono.woff2", weight: "500" },
+  ],
   variable: "--font-mono",
-  subsets: ["latin"],
-  weight: ["400", "500"],
 });
 
 export const metadata: Metadata = {

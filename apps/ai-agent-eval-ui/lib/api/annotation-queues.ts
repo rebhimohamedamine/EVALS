@@ -1,6 +1,4 @@
-import { withAuthHeaders } from "@/lib/api/auth-headers";
-
-const DEFAULT_API_BASE_URL = "http://localhost:4097";
+import { getApiBaseUrl, withAuthHeaders } from "@/lib/api/auth-headers";
 
 export type AnnotationQueueItem = {
   traceId: string;
@@ -21,10 +19,6 @@ export type AnnotationQueue = {
   updatedAt: string;
 };
 
-function getApiBaseUrl() {
-  const configured = process.env.NEXT_PUBLIC_EVALS_API_BASE_URL?.trim();
-  return (configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL).replace(/\/+$/, "");
-}
 
 function buildApiUrl(path: string, query?: Record<string, string | undefined>) {
   const url = new URL(path, `${getApiBaseUrl()}/`);
@@ -36,11 +30,14 @@ function buildApiUrl(path: string, query?: Record<string, string | undefined>) {
   return url.toString();
 }
 
-export async function fetchAnnotationQueues(projectId: string): Promise<AnnotationQueue[]> {
+export async function fetchAnnotationQueues(
+  projectId: string,
+): Promise<AnnotationQueue[]> {
   const response = await fetch(
     buildApiUrl("/annotations/queues", { projectId }),
     {
       cache: "no-store",
+      credentials: "include",
       headers: withAuthHeaders(),
     },
   );
@@ -58,6 +55,7 @@ export async function createAnnotationQueue(params: {
 }): Promise<AnnotationQueue> {
   const response = await fetch(buildApiUrl("/annotations/queues"), {
     method: "POST",
+    credentials: "include",
     headers: withAuthHeaders({ "content-type": "application/json" }),
     body: JSON.stringify(params),
   });

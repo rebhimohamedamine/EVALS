@@ -45,8 +45,8 @@ describe("annotations", () => {
       const [url, init] = mockFetch.mock.calls[0];
       expect(url).toBe("http://localhost:4097/annotations/config");
       expect(init.cache).toBe("no-store");
+      expect(init.credentials).toBe("include");
       expect(init.headers).toEqual({
-        Authorization: "Bearer local-dev",
         "content-type": "application/json",
         "x-user-id": "local-user",
         "x-user-role": "annotator",

@@ -62,7 +62,8 @@ describe("alerts", () => {
 
       const [, init] = mockFetch.mock.calls[0];
       expect(init.cache).toBe("no-store");
-      expect(init.headers).toEqual({ Authorization: "Bearer local-dev" });
+      expect(init.credentials).toBe("include");
+      expect(init.headers).toEqual({});
     });
 
     it("omits empty query values from the request URL", async () => {
@@ -111,8 +112,8 @@ describe("alerts", () => {
       const [url, init] = mockFetch.mock.calls[0];
       expect(url).toBe("http://localhost:4097/alerts/rules");
       expect(init.method).toBe("POST");
+      expect(init.credentials).toBe("include");
       expect(init.headers).toEqual({
-        Authorization: "Bearer local-dev",
         "Content-Type": "application/json",
       });
       expect(JSON.parse(init.body as string)).toEqual(input);

@@ -180,9 +180,9 @@ describe("repository-experiments", () => {
       );
       expect(options).toMatchObject({
         method: "POST",
+        credentials: "include",
         body: JSON.stringify(input),
         headers: {
-          Authorization: "Bearer my-key",
           "Content-Type": "application/json",
         },
       });

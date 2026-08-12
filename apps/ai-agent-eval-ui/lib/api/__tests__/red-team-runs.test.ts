@@ -63,7 +63,7 @@ describe("red-team-runs", () => {
       expect(parsed.searchParams.get("projectId")).toBe("proj-1");
       expect(options).toMatchObject({
         cache: "no-store",
-        headers: { Authorization: "Bearer my-key" },
+        credentials: "include",
       });
     });
 
@@ -127,9 +127,9 @@ describe("red-team-runs", () => {
       expect(url).toBe("http://localhost:4097/evaluation/red-team/runs");
       expect(options).toMatchObject({
         method: "POST",
+        credentials: "include",
         body: JSON.stringify(input),
         headers: {
-          Authorization: "Bearer my-key",
           "Content-Type": "application/json",
         },
       });

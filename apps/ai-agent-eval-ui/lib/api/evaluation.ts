@@ -1,4 +1,8 @@
-import { withAuthHeaders } from "@/lib/api/auth-headers";
+import {
+  getApiBaseUrl,
+  withAuthHeaders,
+  withForwardedSessionHeaders,
+} from "@/lib/api/auth-headers";
 import {
   ConversationDataset,
   ConversationExample,
@@ -28,20 +32,7 @@ import type {
 } from "@/types/evaluation-run-series";
 import type { VersionComparisonResult } from "@/types/version-comparison";
 
-const DEFAULT_API_BASE_URL = "http://localhost:4097";
-
 type UnknownRecord = Record<string, unknown>;
-
-function getApiBaseUrl() {
-  const configured = process.env.NEXT_PUBLIC_EVALS_API_BASE_URL?.trim();
-  const rawBase =
-    configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL;
-  const trimmed = rawBase.replace(/\/+$/, "");
-
-  return trimmed.endsWith("/dashboard")
-    ? trimmed.slice(0, -"/dashboard".length)
-    : trimmed;
-}
 
 function buildEvaluationApiUrl(
   path: string,
@@ -69,10 +60,21 @@ function buildDatasourceApiUrl(path: string) {
 async function fetchEvaluationJson<T>(
   path: string,
   query?: Record<string, string | number | undefined>,
+  // Server Components have no browser cookie jar (see auth-headers.ts) —
+  // callers that must resolve the real signed-in caller's identity (not the
+  // shared server API key) pass their own forwarded session cookie header
+  // here, computed via lib/server/forwarded-session.ts at the page level.
+  // Kept out of auth-headers.ts itself since this module is also bundled
+  // for the browser, which can never import next/headers. Its presence is
+  // also the signal to skip the shared-key fallback entirely (see below).
+  extraHeaders?: HeadersInit,
 ) {
   const response = await fetch(buildEvaluationApiUrl(path, query), {
     cache: "no-store",
-    headers: withAuthHeaders(),
+    credentials: "include",
+    headers: extraHeaders
+      ? withForwardedSessionHeaders(extraHeaders)
+      : withAuthHeaders(),
   });
 
   if (!response.ok) {
@@ -94,6 +96,7 @@ async function sendEvaluationJson<T>(
 ) {
   const response = await fetch(buildEvaluationApiUrl(path), {
     method: options.method,
+    credentials: "include",
     headers: withAuthHeaders({
       "Content-Type": "application/json",
     }),
@@ -194,10 +197,13 @@ export type LLMMetricEvaluationRun = {
   }>;
 };
 
-export async function fetchLLMJudgeIntegrations(projectId?: string) {
-  const data = await fetchEvaluationJson<{ integrations: LLMJudgeIntegration[] }>(
+export async function fetchLLMJudgeIntegrations(projectId?: string, extraHeaders?: HeadersInit) {
+  const data = await fetchEvaluationJson<{
+    integrations: LLMJudgeIntegration[];
+  }>(
     "/llm-judge/integrations",
     projectId ? { projectId } : undefined,
+    extraHeaders,
   );
   return data.integrations;
 }
@@ -281,6 +287,7 @@ export async function fetchLLMMetricRun(id: string) {
 async function fetchDatasourceJson<T>(path: string) {
   const response = await fetch(buildDatasourceApiUrl(path), {
     cache: "no-store",
+    credentials: "include",
     headers: withAuthHeaders(),
   });
 
@@ -303,6 +310,7 @@ async function sendDatasourceJson<T>(
 ) {
   const response = await fetch(buildDatasourceApiUrl(path), {
     method: options.method,
+    credentials: "include",
     headers: withAuthHeaders({
       "Content-Type": "application/json",
     }),
@@ -453,20 +461,20 @@ export async function fetchEvalBenchmarks() {
 export async function importEvalBenchmark(
   benchmarkId: string,
   input: {
-  projectId?: string;
-  datasetName?: string;
-  dataset?: string;
-  split?: string;
-  task?: string;
-  tasks?: string[];
-  tableIds?: string[];
-  databaseIds?: string[];
-  difficulty?: string | string[];
-  limit?: number;
-  dataDir?: string;
-  cacheDir?: string;
-  download?: boolean;
-  appendBenchmarkFile?: boolean;
+    projectId?: string;
+    datasetName?: string;
+    dataset?: string;
+    split?: string;
+    task?: string;
+    tasks?: string[];
+    tableIds?: string[];
+    databaseIds?: string[];
+    difficulty?: string | string[];
+    limit?: number;
+    dataDir?: string;
+    cacheDir?: string;
+    download?: boolean;
+    appendBenchmarkFile?: boolean;
   },
 ) {
   return sendDatasourceJson<{
@@ -479,12 +487,13 @@ export async function importEvalBenchmark(
   });
 }
 
-export async function fetchEvalDatasets(projectId?: string) {
+export async function fetchEvalDatasets(projectId?: string, extraHeaders?: HeadersInit) {
   const data = await fetchEvaluationJson<{ datasets: EvalDataset[] }>(
     "/datasets",
     {
       projectId,
     },
+    extraHeaders,
   );
 
   return data.datasets;
@@ -497,11 +506,16 @@ export type TestRunsQuery = {
 export async function fetchProjectTestRuns(
   projectId: string,
   query?: TestRunsQuery,
+  extraHeaders?: HeadersInit,
 ) {
-  return fetchEvaluationJson<TestRunsResponse>("/test-runs", {
-    projectId,
-    type: query?.type,
-  });
+  return fetchEvaluationJson<TestRunsResponse>(
+    "/test-runs",
+    {
+      projectId,
+      type: query?.type,
+    },
+    extraHeaders,
+  );
 }
 
 export type BenchmarkRunCasesQuery = {
@@ -548,7 +562,10 @@ export async function compareVersions(
   return fetchEvaluationJson<VersionComparisonResult>("/runs/compare", params);
 }
 
-export async function rerunEvaluationCases(runId: string, exampleIds: string[]) {
+export async function rerunEvaluationCases(
+  runId: string,
+  exampleIds: string[],
+) {
   return sendEvaluationJson<{ jobId: string; status: string; runId: string }>(
     `/runs/${encodeURIComponent(runId)}/rerun-cases`,
     {
@@ -620,7 +637,9 @@ export async function createDatasetFromTraces(input: {
 export async function evaluateTraces(input: {
   items: Array<{ traceId: string; goldenOutput?: string }>;
   metrics?: {
-    overall: Array<"correctness" | "reasoning" | "efficiency" | "safety" | "tool_usage">;
+    overall: Array<
+      "correctness" | "reasoning" | "efficiency" | "safety" | "tool_usage"
+    >;
   };
 }) {
   return sendEvaluationJson<{
@@ -629,7 +648,12 @@ export async function evaluateTraces(input: {
       score: number;
       passed: boolean;
       metrics: Array<{
-        metric: "correctness" | "reasoning" | "efficiency" | "safety" | "tool_usage";
+        metric:
+          | "correctness"
+          | "reasoning"
+          | "efficiency"
+          | "safety"
+          | "tool_usage";
         score: number;
         passed: boolean;
         detail?: string;
@@ -654,30 +678,31 @@ export type ObservabilityMetricResult = {
   details?: Record<string, unknown>;
 };
 
-export async function computeObservabilityMetrics(input:
-  | {
-      projectId: string;
-      level: "span";
-      metrics: string[];
-      items: Array<{ id: string; spans: Array<Record<string, unknown>> }>;
-    }
-  | {
-      projectId: string;
-      level: "trace";
-      metrics: string[];
-      items: Array<{
-        id: string;
-        goldenOutput?: string;
-        agentOutput?: string;
-        trace?: Record<string, unknown>;
-      }>;
-    }
-  | {
-      projectId: string;
-      level: "session";
-      metrics: string[];
-      items: Array<{ id: string; session: Record<string, unknown> }>;
-    }
+export async function computeObservabilityMetrics(
+  input:
+    | {
+        projectId: string;
+        level: "span";
+        metrics: string[];
+        items: Array<{ id: string; spans: Array<Record<string, unknown>> }>;
+      }
+    | {
+        projectId: string;
+        level: "trace";
+        metrics: string[];
+        items: Array<{
+          id: string;
+          goldenOutput?: string;
+          agentOutput?: string;
+          trace?: Record<string, unknown>;
+        }>;
+      }
+    | {
+        projectId: string;
+        level: "session";
+        metrics: string[];
+        items: Array<{ id: string; session: Record<string, unknown> }>;
+      },
 ) {
   return sendEvaluationJson<{
     results: Array<{ id: string; metrics: ObservabilityMetricResult[] }>;
@@ -690,6 +715,7 @@ export async function computeObservabilityMetrics(input:
 export async function fetchObservabilityMetricResults(
   projectId: string,
   level: "span" | "trace" | "session",
+  extraHeaders?: HeadersInit,
 ) {
   const data = await fetchEvaluationJson<{
     results: Array<{
@@ -699,15 +725,15 @@ export async function fetchObservabilityMetricResults(
       metrics: ObservabilityMetricResult[];
       updatedAt: string;
     }>;
-  }>("/observability-metrics", { projectId, level });
+  }>("/observability-metrics", { projectId, level }, extraHeaders);
   return data.results;
 }
 
-export async function fetchEvalDatasetWithExamples(id: string) {
+export async function fetchEvalDatasetWithExamples(id: string, extraHeaders?: HeadersInit) {
   const data = await fetchEvaluationJson<{
     dataset: EvalDataset;
     examples: unknown[];
-  }>(`/datasets/${encodeURIComponent(id)}`);
+  }>(`/datasets/${encodeURIComponent(id)}`, undefined, extraHeaders);
 
   return {
     dataset: data.dataset,
@@ -717,22 +743,23 @@ export async function fetchEvalDatasetWithExamples(id: string) {
   };
 }
 
-export async function fetchConversationDatasets(projectId?: string) {
+export async function fetchConversationDatasets(projectId?: string, extraHeaders?: HeadersInit) {
   const data = await fetchEvaluationJson<{ datasets: ConversationDataset[] }>(
     "/conversations/datasets",
     {
       projectId,
     },
+    extraHeaders,
   );
 
   return data.datasets;
 }
 
-export async function fetchConversationDatasetWithExamples(id: string) {
+export async function fetchConversationDatasetWithExamples(id: string, extraHeaders?: HeadersInit) {
   const data = await fetchEvaluationJson<{
     dataset: ConversationDataset;
     examples: unknown[];
-  }>(`/conversations/datasets/${encodeURIComponent(id)}`);
+  }>(`/conversations/datasets/${encodeURIComponent(id)}`, undefined, extraHeaders);
 
   return {
     dataset: data.dataset,
@@ -742,12 +769,13 @@ export async function fetchConversationDatasetWithExamples(id: string) {
   };
 }
 
-export async function fetchEvalConnectors(projectId?: string) {
+export async function fetchEvalConnectors(projectId?: string, extraHeaders?: HeadersInit) {
   const data = await fetchEvaluationJson<{ connectors: EvalConnector[] }>(
     "/connectors",
     {
       projectId,
     },
+    extraHeaders,
   );
 
   return data.connectors;
@@ -786,12 +814,13 @@ export async function testEvalConnector(
   );
 }
 
-export async function fetchEvalPipelines(projectId?: string) {
+export async function fetchEvalPipelines(projectId?: string, extraHeaders?: HeadersInit) {
   const data = await fetchEvaluationJson<{ pipelines: EvalPipeline[] }>(
     "/pipelines",
     {
       projectId,
     },
+    extraHeaders,
   );
 
   return data.pipelines;
@@ -808,10 +837,13 @@ export async function updateEvalPipeline(
   id: string,
   input: UpdateEvalPipelineInput,
 ) {
-  return sendEvaluationJson<EvalPipeline>(`/pipelines/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    body: input,
-  });
+  return sendEvaluationJson<EvalPipeline>(
+    `/pipelines/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      body: input,
+    },
+  );
 }
 
 export async function fetchEvalPipeline(id: string) {
@@ -846,6 +878,7 @@ export async function runEvalPipeline(
     buildEvaluationApiUrl(`/pipelines/${encodeURIComponent(pipelineId)}/run`),
     {
       method: "POST",
+      credentials: "include",
       headers: withAuthHeaders({
         "Content-Type": "application/json",
       }),
@@ -896,6 +929,7 @@ export async function runEvalPipelineStream(
     }),
     {
       method: "POST",
+      credentials: "include",
       headers: withAuthHeaders({
         "Content-Type": "application/json",
       }),

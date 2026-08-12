@@ -1,6 +1,8 @@
-import { withAuthHeaders } from "@/lib/api/auth-headers";
-
-const DEFAULT_API_BASE_URL = "http://localhost:4097";
+import {
+  getApiBaseUrl,
+  withAuthHeaders,
+  withForwardedSessionHeaders,
+} from "@/lib/api/auth-headers";
 
 export type AdaptiveMetricVersion = {
   id: string;
@@ -25,7 +27,13 @@ export type AdaptiveMetricVersion = {
 };
 
 export type AdaptiveMetricOutputType = "boolean" | "categorical" | "count";
-export type AdaptiveMetricThresholdOperator = "=" | ">" | "<" | ">=" | "<=" | "!=";
+export type AdaptiveMetricThresholdOperator =
+  | "="
+  | ">"
+  | "<"
+  | ">="
+  | "<="
+  | "!=";
 
 export type AdaptiveMetricThreshold = {
   id: string;
@@ -62,13 +70,6 @@ export type RetuneAdaptiveMetricResult = {
   mode?: "llm" | "heuristic";
 };
 
-function getApiBaseUrl() {
-  const configured = process.env.NEXT_PUBLIC_EVALS_API_BASE_URL?.trim();
-  return (configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL).replace(
-    /\/+$/,
-    "",
-  );
-}
 
 function buildApiUrl(path: string, query?: Record<string, string | undefined>) {
   const url = new URL(path, `${getApiBaseUrl()}/`);
@@ -91,14 +92,25 @@ export type AdaptiveMetricSummary = {
   activeVersion?: AdaptiveMetricVersion | null;
 };
 
-export async function listAdaptiveMetrics(projectId: string): Promise<AdaptiveMetricSummary[]> {
-  const response = await fetch(buildApiUrl("/metrics/adaptive", { projectId }), {
-    cache: "no-store",
-    headers: withAuthHeaders(),
-  });
+export async function listAdaptiveMetrics(
+  projectId: string,
+  extraHeaders?: HeadersInit,
+): Promise<AdaptiveMetricSummary[]> {
+  const response = await fetch(
+    buildApiUrl("/metrics/adaptive", { projectId }),
+    {
+      cache: "no-store",
+      credentials: "include",
+      headers: extraHeaders
+        ? withForwardedSessionHeaders(extraHeaders)
+        : withAuthHeaders(),
+    },
+  );
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Adaptive metric API failed (${response.status}): ${message}`);
+    throw new Error(
+      `Adaptive metric API failed (${response.status}): ${message}`,
+    );
   }
   const data = (await response.json()) as { metrics: AdaptiveMetricSummary[] };
   return data.metrics;
@@ -158,6 +170,7 @@ export async function recalculateAdaptiveMetric(params: {
     {
       method: "POST",
       cache: "no-store",
+      credentials: "include",
       headers: withAuthHeaders({
         "x-user-id": "local-user",
         "x-user-role": "annotator",
@@ -167,7 +180,9 @@ export async function recalculateAdaptiveMetric(params: {
 
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Adaptive metric API failed (${response.status}): ${message}`);
+    throw new Error(
+      `Adaptive metric API failed (${response.status}): ${message}`,
+    );
   }
 
   return (await response.json()) as RecalculateAdaptiveMetricResult;
@@ -184,6 +199,7 @@ export async function fetchMetricRecalculations(params: {
     ),
     {
       cache: "no-store",
+      credentials: "include",
       headers: withAuthHeaders({
         "x-user-id": "local-user",
         "x-user-role": "annotator",
@@ -193,7 +209,9 @@ export async function fetchMetricRecalculations(params: {
 
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Adaptive metric API failed (${response.status}): ${message}`);
+    throw new Error(
+      `Adaptive metric API failed (${response.status}): ${message}`,
+    );
   }
 
   const payload = (await response.json()) as { runs: MetricRecalculationRun[] };
@@ -222,6 +240,7 @@ export async function activateAdaptiveMetricVersion(params: {
     {
       method: "POST",
       cache: "no-store",
+      credentials: "include",
       headers: withAuthHeaders({
         "x-user-id": "local-user",
         "x-user-role": "admin",
@@ -231,7 +250,9 @@ export async function activateAdaptiveMetricVersion(params: {
 
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Adaptive metric API failed (${response.status}): ${message}`);
+    throw new Error(
+      `Adaptive metric API failed (${response.status}): ${message}`,
+    );
   }
 
   return (await response.json()) as {
@@ -256,6 +277,7 @@ export async function retuneAdaptiveMetric(params: {
     {
       method: "POST",
       cache: "no-store",
+      credentials: "include",
       headers: withAuthHeaders({
         "x-user-id": "local-user",
         "x-user-role": "annotator",
@@ -265,7 +287,9 @@ export async function retuneAdaptiveMetric(params: {
 
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Adaptive metric API failed (${response.status}): ${message}`);
+    throw new Error(
+      `Adaptive metric API failed (${response.status}): ${message}`,
+    );
   }
 
   return (await response.json()) as RetuneAdaptiveMetricResult;
@@ -298,6 +322,7 @@ export async function exportAdaptiveMetric(params: {
     ),
     {
       cache: "no-store",
+      credentials: "include",
       headers: withAuthHeaders({
         "x-user-id": "local-user",
         "x-user-role": "admin",
@@ -306,7 +331,9 @@ export async function exportAdaptiveMetric(params: {
   );
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Adaptive metric API failed (${response.status}): ${message}`);
+    throw new Error(
+      `Adaptive metric API failed (${response.status}): ${message}`,
+    );
   }
   const payload = (await response.json()) as { export: AdaptiveMetricExport };
   return payload.export;
@@ -322,6 +349,7 @@ export async function importAdaptiveMetric(params: {
     {
       method: "POST",
       cache: "no-store",
+      credentials: "include",
       headers: withAuthHeaders({
         "content-type": "application/json",
         "x-user-id": "local-user",
@@ -335,7 +363,9 @@ export async function importAdaptiveMetric(params: {
   );
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Adaptive metric API failed (${response.status}): ${message}`);
+    throw new Error(
+      `Adaptive metric API failed (${response.status}): ${message}`,
+    );
   }
   return (await response.json()) as {
     metricId: string;
@@ -355,6 +385,7 @@ export async function fetchAdaptiveMetricByName(params: {
     ),
     {
       cache: "no-store",
+      credentials: "include",
       headers: withAuthHeaders({
         "x-user-id": "local-user",
         "x-user-role": "annotator",
@@ -363,7 +394,9 @@ export async function fetchAdaptiveMetricByName(params: {
   );
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Adaptive metric API failed (${response.status}): ${message}`);
+    throw new Error(
+      `Adaptive metric API failed (${response.status}): ${message}`,
+    );
   }
   return (await response.json()) as {
     metric: {
@@ -377,18 +410,26 @@ export async function fetchAdaptiveMetricByName(params: {
 export async function fetchAdaptiveMetricVersions(params: {
   metricId: string;
 }): Promise<AdaptiveMetricVersion[]> {
-  const response = await fetch(buildApiUrl(`/metrics/adaptive/${params.metricId}/versions`), {
-    cache: "no-store",
-    headers: withAuthHeaders({
-      "x-user-id": "local-user",
-      "x-user-role": "annotator",
-    }),
-  });
+  const response = await fetch(
+    buildApiUrl(`/metrics/adaptive/${params.metricId}/versions`),
+    {
+      cache: "no-store",
+      credentials: "include",
+      headers: withAuthHeaders({
+        "x-user-id": "local-user",
+        "x-user-role": "annotator",
+      }),
+    },
+  );
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Adaptive metric API failed (${response.status}): ${message}`);
+    throw new Error(
+      `Adaptive metric API failed (${response.status}): ${message}`,
+    );
   }
-  const payload = (await response.json()) as { versions: AdaptiveMetricVersion[] };
+  const payload = (await response.json()) as {
+    versions: AdaptiveMetricVersion[];
+  };
   return payload.versions;
 }
 
@@ -406,6 +447,7 @@ export async function createAdaptiveMetricVersion(params: {
     {
       method: "POST",
       cache: "no-store",
+      credentials: "include",
       headers: withAuthHeaders({
         "content-type": "application/json",
         "x-user-id": "local-user",
@@ -423,7 +465,9 @@ export async function createAdaptiveMetricVersion(params: {
   );
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Adaptive metric API failed (${response.status}): ${message}`);
+    throw new Error(
+      `Adaptive metric API failed (${response.status}): ${message}`,
+    );
   }
   return (await response.json()) as { version: AdaptiveMetricVersion };
 }

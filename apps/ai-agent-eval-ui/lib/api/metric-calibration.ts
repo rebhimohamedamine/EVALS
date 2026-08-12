@@ -1,6 +1,4 @@
-import { withAuthHeaders } from "@/lib/api/auth-headers";
-
-const DEFAULT_API_BASE_URL = "http://localhost:4097";
+import { getApiBaseUrl, withAuthHeaders } from "@/lib/api/auth-headers";
 
 export type MetricCalibrationEntry = {
   metricName: string;
@@ -52,13 +50,6 @@ export type MetricCalibrationDetail = MetricCalibrationEntry & {
   }>;
 };
 
-function getApiBaseUrl() {
-  const configured = process.env.NEXT_PUBLIC_EVALS_API_BASE_URL?.trim();
-  return (configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL).replace(
-    /\/+$/,
-    "",
-  );
-}
 
 function buildApiUrl(path: string, query?: Record<string, string | undefined>) {
   const url = new URL(path, `${getApiBaseUrl()}/`);
@@ -73,6 +64,7 @@ function buildApiUrl(path: string, query?: Record<string, string | undefined>) {
 async function fetchCalibrationJson<T>(path: string): Promise<T> {
   const response = await fetch(buildApiUrl(path), {
     cache: "no-store",
+    credentials: "include",
     headers: withAuthHeaders({
       "x-user-id": "local-user",
       "x-user-role": "admin",
@@ -80,13 +72,17 @@ async function fetchCalibrationJson<T>(path: string): Promise<T> {
   });
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Metric calibration API failed (${response.status}): ${message}`);
+    throw new Error(
+      `Metric calibration API failed (${response.status}): ${message}`,
+    );
   }
   return (await response.json()) as T;
 }
 
 export async function fetchMetricCalibrationDashboard(projectId: string) {
-  const payload = await fetchCalibrationJson<{ metrics: MetricCalibrationEntry[] }>(
+  const payload = await fetchCalibrationJson<{
+    metrics: MetricCalibrationEntry[];
+  }>(
     `/metrics/calibration/dashboard?projectId=${encodeURIComponent(projectId)}`,
   );
   return payload.metrics;
@@ -96,7 +92,9 @@ export async function fetchMetricCalibrationDetail(params: {
   projectId: string;
   metricName: string;
 }) {
-  const payload = await fetchCalibrationJson<{ calibration: MetricCalibrationDetail }>(
+  const payload = await fetchCalibrationJson<{
+    calibration: MetricCalibrationDetail;
+  }>(
     `/metrics/calibration/${encodeURIComponent(params.metricName)}?projectId=${encodeURIComponent(params.projectId)}`,
   );
   return payload.calibration;

@@ -13,15 +13,18 @@ import {
   LayoutDashboard,
   Home,
   LineChart,
+  LogOut,
   MessageSquareText,
   PanelLeftClose,
   PanelLeftOpen,
   PlugZap,
+  Settings,
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
 
 import { fetchHomeProjects } from "@/lib/api/dashboard";
+import { getMe, logout, type CurrentSession } from "@/lib/api/auth";
 import { useNavigationPathname, useDashboardNavigationFeedback } from "@/components/progress/DashboardNavigationFeedback";
 import { cn } from "@/lib/utils";
 import { Project } from "@/types/project";
@@ -76,14 +79,44 @@ export function Sidebar() {
   const routePathname = usePathname();
   const matchedProjectId = routePathname.match(/^\/dashboard\/projects\/([^/]+)/)?.[1];
   const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [storedProjectId, setStoredProjectId] = useState<string | null>(null);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const projectPickerRef = useRef<HTMLDivElement>(null);
+  const [session, setSession] = useState<CurrentSession | null>(null);
 
   useEffect(() => {
     setStoredProjectId(window.localStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY));
   }, []);
+
+  useEffect(() => {
+    let subscribed = true;
+
+    getMe()
+      .then((result) => {
+        if (subscribed) setSession(result);
+      })
+      .catch(() => {
+        if (subscribed) setSession(null);
+      });
+
+    return () => {
+      subscribed = false;
+    };
+  }, []);
+
+  async function handleLogout() {
+    // Otherwise a next sign-in on this browser (a different account) would
+    // start out with this account's last-visited project id still in
+    // localStorage — activeProjectId below guards against trusting an
+    // unvalidated one, but there's no reason to leave it lying around.
+    window.localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY);
+    await logout();
+    setSession(null);
+    router.push("/login");
+    router.refresh();
+  }
 
   useEffect(() => {
     if (!matchedProjectId) return;
@@ -99,10 +132,12 @@ export function Sidebar() {
         const data = await fetchHomeProjects();
         if (subscribed) {
           setProjects(data);
+          setProjectsLoaded(true);
         }
       } catch {
         if (subscribed) {
           setProjects([]);
+          setProjectsLoaded(true);
         }
       }
     }
@@ -113,6 +148,18 @@ export function Sidebar() {
       subscribed = false;
     };
   }, []);
+
+  // A stored project id can outlive the account it belonged to (a
+  // previous session on this browser, or a project that was since removed
+  // from the caller's own orgs) — never trust it as a fallback until it's
+  // confirmed present in this caller's own (server-scoped) project list.
+  useEffect(() => {
+    if (!projectsLoaded || !storedProjectId) return;
+    if (!projects.some((project) => project.id === storedProjectId)) {
+      window.localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY);
+      setStoredProjectId(null);
+    }
+  }, [projectsLoaded, projects, storedProjectId]);
 
   useEffect(() => {
     if (!projectPickerOpen) return;
@@ -134,7 +181,16 @@ export function Sidebar() {
     setProjectPickerOpen(false);
   }, [routePathname, collapsed]);
 
-  const activeProjectId = matchedProjectId ?? storedProjectId;
+  // storedProjectId is untrusted until it's confirmed to belong to one of
+  // this caller's own projects — see the validation effect above. Before
+  // projects has loaded this is indistinguishable from "no stored id",
+  // which is the correct, safe default (falls through to projects[0] once
+  // loaded, never to a stale foreign id).
+  const activeProjectId =
+    matchedProjectId ??
+    (storedProjectId && projects.some((project) => project.id === storedProjectId)
+      ? storedProjectId
+      : null);
   const fallbackProject = useMemo<Project>(
     () => ({
       id: activeProjectId ?? projects[0]?.id ?? "project",
@@ -371,6 +427,19 @@ export function Sidebar() {
 
         <div className="space-y-3 border-t border-border px-2 py-3">
           <Link
+            href="/dashboard/settings"
+            prefetch
+            className={cn(
+              "flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm text-text-secondary transition-colors hover:bg-accent-soft hover:text-text-primary",
+              collapsed && "justify-center px-2",
+            )}
+            title="Settings"
+          >
+            <Settings className="h-4 w-4" />
+            {collapsed ? null : <span>Settings</span>}
+          </Link>
+
+          <Link
             href="/dashboard/docs"
             prefetch
             className={cn(
@@ -382,6 +451,28 @@ export function Sidebar() {
             <BookOpen className="h-4 w-4" />
             {collapsed ? null : <span>Docs</span>}
           </Link>
+
+          {session?.user ? (
+            <div className={cn("flex items-center gap-2 px-4", collapsed && "flex-col px-0")}>
+              {collapsed ? null : (
+                <span
+                  className="min-w-0 flex-1 truncate text-[12.5px] text-text-secondary"
+                  title={session.user.email}
+                >
+                  {session.user.email}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary hover:bg-accent-soft hover:text-text-primary"
+                title="Sign out"
+                aria-label="Sign out"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
     </aside>

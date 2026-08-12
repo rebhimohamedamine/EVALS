@@ -1,5 +1,6 @@
 import { AiConnectorTester } from "@/components/connectors/AiConnectorTester";
 import { fetchEvalConnectors } from "@/lib/api/evaluation";
+import { forwardedCookieHeader } from "@/lib/server/forwarded-session";
 import type { EvalConnector } from "@/types/nocode-pipeline";
 
 type ConnectorsPageProps = {
@@ -13,7 +14,7 @@ export default async function ConnectorsPage({ searchParams }: ConnectorsPagePro
   let connectors: EvalConnector[] = [];
 
   try {
-    connectors = await fetchEvalConnectors(projectId);
+    connectors = await fetchEvalConnectors(projectId, forwardedCookieHeader());
   } catch {
     connectors = [];
   }

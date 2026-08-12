@@ -19,6 +19,7 @@ import {
   findTraceById,
   getProjectNameFromId,
 } from "@/lib/api/dashboard";
+import { forwardedCookieHeader } from "@/lib/server/forwarded-session";
 
 function formatComputedMetric(metric: ObservabilityMetricResult) {
   if (metric.kind === "measurement" || metric.kind === "classification") {
@@ -56,7 +57,7 @@ function metricResultValue(
   };
 }
 
-async function loadMetricValuesByView(projectId: string) {
+async function loadMetricValuesByView(projectId: string, extraHeaders: HeadersInit) {
   const values: {
     sessions: MetricResultValues;
     traces: MetricResultValues;
@@ -67,7 +68,7 @@ async function loadMetricValuesByView(projectId: string) {
     const groups = await Promise.all(
       (["session", "trace", "span"] as const).map(async (level) => ({
         level,
-        results: await fetchObservabilityMetricResults(projectId, level),
+        results: await fetchObservabilityMetricResults(projectId, level, extraHeaders),
       })),
     );
 
@@ -119,10 +120,11 @@ function parseView(value: string) {
 }
 
 export default async function TraceDetailsPage({ params, searchParams = {} }: TraceDetailsPageProps) {
+  const forwardedCookie = forwardedCookieHeader();
   let traces = [] as Awaited<ReturnType<typeof fetchProjectObservabilityTraces>>;
 
   try {
-    traces = await fetchProjectObservabilityTraces(params.id);
+    traces = await fetchProjectObservabilityTraces(params.id, {}, forwardedCookie);
   } catch {
     traces = [];
   }
@@ -144,7 +146,7 @@ export default async function TraceDetailsPage({ params, searchParams = {} }: Tr
 
   if (requestedSessionId && sessionTraces.length <= 1 && requestedSessionId !== selectedTrace.sessionId) {
     try {
-      const detailMetricsByTraceId = await fetchTraceDetailMetricsForTraces(traces);
+      const detailMetricsByTraceId = await fetchTraceDetailMetricsForTraces(traces, forwardedCookie);
       const matchedByDerivedSession = traces.filter(
         (trace) => (detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId) === requestedSessionId,
       );
@@ -164,8 +166,11 @@ export default async function TraceDetailsPage({ params, searchParams = {} }: Tr
     effectiveSessionId = selectedTrace.sessionId;
   }
 
-  const { traceDetailsByTraceId } = await fetchTraceDetailsAndMetricsForTraces(sessionTraces);
-  const metricValuesByView = await loadMetricValuesByView(params.id);
+  const { traceDetailsByTraceId } = await fetchTraceDetailsAndMetricsForTraces(
+    sessionTraces,
+    forwardedCookie,
+  );
+  const metricValuesByView = await loadMetricValuesByView(params.id, forwardedCookie);
   const orderedSessionTraces = [...sessionTraces].sort(
     (left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt),
   );

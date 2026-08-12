@@ -1,4 +1,4 @@
-import { withAuthHeaders } from "@/lib/api/auth-headers";
+import { getApiBaseUrl, withAuthHeaders } from "@/lib/api/auth-headers";
 import {
   CreateRuntimeAnnotationInput,
   RuntimeAnnotation,
@@ -6,18 +6,14 @@ import {
   RuntimeAnnotationType,
 } from "@/types/annotations";
 
-const DEFAULT_API_BASE_URL = "http://localhost:4097";
-
 type ListAnnotationsResponse = {
   annotations: RuntimeAnnotation[];
 };
 
-function getApiBaseUrl() {
-  const configured = process.env.NEXT_PUBLIC_EVALS_API_BASE_URL?.trim();
-  return (configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL).replace(/\/+$/, "");
-}
-
-function buildApiUrl(path: string, query?: Record<string, string | number | undefined>) {
+function buildApiUrl(
+  path: string,
+  query?: Record<string, string | number | undefined>,
+) {
   const url = new URL(path, `${getApiBaseUrl()}/`);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
@@ -29,10 +25,14 @@ function buildApiUrl(path: string, query?: Record<string, string | number | unde
   return url.toString();
 }
 
-async function fetchAnnotationJson<T>(path: string, init?: RequestInit): Promise<T> {
+async function fetchAnnotationJson<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
   const response = await fetch(buildApiUrl(path), {
     cache: "no-store",
     ...init,
+    credentials: "include",
     headers: withAuthHeaders({
       "content-type": "application/json",
       "x-user-id": "local-user",
@@ -43,7 +43,9 @@ async function fetchAnnotationJson<T>(path: string, init?: RequestInit): Promise
 
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Annotation API request failed (${response.status}): ${message}`);
+    throw new Error(
+      `Annotation API request failed (${response.status}): ${message}`,
+    );
   }
 
   return (await response.json()) as T;
@@ -72,7 +74,9 @@ export async function fetchAnnotations(params: {
   return data.annotations;
 }
 
-export async function createAnnotation(input: CreateRuntimeAnnotationInput): Promise<RuntimeAnnotation> {
+export async function createAnnotation(
+  input: CreateRuntimeAnnotationInput,
+): Promise<RuntimeAnnotation> {
   return fetchAnnotationJson<RuntimeAnnotation>("/annotations", {
     method: "POST",
     body: JSON.stringify(input),
@@ -83,14 +87,20 @@ export async function updateAnnotation(
   id: string,
   input: Partial<Omit<CreateRuntimeAnnotationInput, "trace_id">>,
 ): Promise<RuntimeAnnotation> {
-  return fetchAnnotationJson<RuntimeAnnotation>(`/annotations/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    body: JSON.stringify(input),
-  });
+  return fetchAnnotationJson<RuntimeAnnotation>(
+    `/annotations/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  );
 }
 
 export async function deleteAnnotation(id: string): Promise<RuntimeAnnotation> {
-  return fetchAnnotationJson<RuntimeAnnotation>(`/annotations/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  });
+  return fetchAnnotationJson<RuntimeAnnotation>(
+    `/annotations/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+    },
+  );
 }

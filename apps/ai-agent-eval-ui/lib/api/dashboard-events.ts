@@ -24,7 +24,14 @@ export function subscribeDashboardStream(params: {
     return () => undefined;
   }
 
-  const source = new EventSource(buildEventsUrl(params.projectId));
+  // withCredentials sends the qwery_session cookie alongside the legacy
+  // apiKey query param — native EventSource can't set a custom Authorization
+  // header, so the query param stays as the zero-config/unauthenticated
+  // fallback while a logged-in session additionally rides along on the same
+  // connection (sessionOrIdentityMiddleware checks the cookie first anyway).
+  const source = new EventSource(buildEventsUrl(params.projectId), {
+    withCredentials: true,
+  });
 
   const handlePayload = (raw: MessageEvent<string>) => {
     try {

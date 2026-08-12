@@ -1,4 +1,8 @@
-import { withAuthHeaders } from "@/lib/api/auth-headers";
+import {
+  getApiBaseUrl,
+  withAuthHeaders,
+  withForwardedSessionHeaders,
+} from "@/lib/api/auth-headers";
 import { Project } from "@/types/project";
 import {
   DashboardMetricItem,
@@ -13,8 +17,6 @@ import {
   TraceDetailMetrics,
   TraceDatasetStats,
 } from "@/types/observability";
-
-const DEFAULT_API_BASE_URL = "http://localhost:4097";
 
 type DashboardProjectsResponse = {
   projects: DashboardProjectItem[];
@@ -47,6 +49,7 @@ const DASHBOARD_METRIC_DETAIL_PREFIXES = [
 type DashboardProjectOptions = {
   limit?: number;
   lookback?: string;
+  orgId?: string;
 };
 
 type DashboardTracesOptions = {
@@ -55,15 +58,10 @@ type DashboardTracesOptions = {
   lookback?: string;
 };
 
-function getApiBaseUrl() {
-  const configured = process.env.NEXT_PUBLIC_EVALS_API_BASE_URL?.trim();
-  const rawBase = configured && configured.length > 0 ? configured : DEFAULT_API_BASE_URL;
-  const trimmed = rawBase.replace(/\/+$/, "");
-
-  return trimmed.endsWith("/dashboard") ? trimmed.slice(0, -"/dashboard".length) : trimmed;
-}
-
-function buildDashboardApiUrl(path: string, query?: Record<string, string | number | undefined>) {
+function buildDashboardApiUrl(
+  path: string,
+  query?: Record<string, string | number | undefined>,
+) {
   const base = getApiBaseUrl();
   const url = new URL(`/dashboard/api${path}`, `${base}/`);
 
@@ -80,24 +78,43 @@ function buildDashboardApiUrl(path: string, query?: Record<string, string | numb
   return url.toString();
 }
 
-async function fetchJson<T>(path: string, query?: Record<string, string | number | undefined>) {
+async function fetchJson<T>(
+  path: string,
+  query?: Record<string, string | number | undefined>,
+  // See lib/api/evaluation.ts's fetchEvaluationJson for why this exists:
+  // Server Components have no browser cookie jar, so callers that must
+  // resolve the real signed-in caller pass their own forwarded session
+  // cookie header (lib/server/forwarded-session.ts). Its presence also
+  // skips the shared-key fallback entirely.
+  extraHeaders?: HeadersInit,
+) {
   const response = await fetch(buildDashboardApiUrl(path, query), {
     cache: "no-store",
-    headers: withAuthHeaders(),
+    credentials: "include",
+    headers: extraHeaders
+      ? withForwardedSessionHeaders(extraHeaders)
+      : withAuthHeaders(),
   });
 
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Dashboard API request failed (${response.status}): ${message}`);
+    throw new Error(
+      `Dashboard API request failed (${response.status}): ${message}`,
+    );
   }
 
   return (await response.json()) as T;
 }
 
-async function sendJson<T>(path: string, method: "POST" | "PATCH", body: unknown) {
+async function sendJson<T>(
+  path: string,
+  method: "POST" | "PATCH",
+  body: unknown,
+) {
   const response = await fetch(buildDashboardApiUrl(path), {
     method,
     cache: "no-store",
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...withAuthHeaders(),
@@ -107,15 +124,15 @@ async function sendJson<T>(path: string, method: "POST" | "PATCH", body: unknown
 
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(`Dashboard API request failed (${response.status}): ${message}`);
+    throw new Error(
+      `Dashboard API request failed (${response.status}): ${message}`,
+    );
   }
 
   return (await response.json()) as T;
 }
 
-async function fetchFirstAvailableJson<T>(
-  paths: readonly string[],
-): Promise<{
+async function fetchFirstAvailableJson<T>(paths: readonly string[]): Promise<{
   data: T;
   path: string;
 }> {
@@ -125,6 +142,7 @@ async function fetchFirstAvailableJson<T>(
     try {
       const response = await fetch(buildDashboardApiUrl(path), {
         cache: "no-store",
+        credentials: "include",
         headers: withAuthHeaders(),
       });
 
@@ -134,7 +152,9 @@ async function fetchFirstAvailableJson<T>(
 
       if (!response.ok) {
         const message = await response.text();
-        lastError = new Error(`Dashboard API request failed (${response.status}) for ${path}: ${message}`);
+        lastError = new Error(
+          `Dashboard API request failed (${response.status}) for ${path}: ${message}`,
+        );
         continue;
       }
 
@@ -143,7 +163,10 @@ async function fetchFirstAvailableJson<T>(
         path,
       };
     } catch (error) {
-      lastError = error instanceof Error ? error : new Error("Failed to reach dashboard API.");
+      lastError =
+        error instanceof Error
+          ? error
+          : new Error("Failed to reach dashboard API.");
     }
   }
 
@@ -321,7 +344,10 @@ function stringifyRichValue(value: unknown): string | null {
   if (Array.isArray(value)) {
     const list = value
       .map((entry) => stringifyRichValue(entry))
-      .filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
+      .filter(
+        (entry): entry is string =>
+          typeof entry === "string" && entry.length > 0,
+      );
 
     return list.length > 0 ? list.join("\n\n") : null;
   }
@@ -406,28 +432,81 @@ function extractMetricRecord(payload: unknown): UnknownRecord | null {
   return null;
 }
 
-function normalizeMetricItem(value: unknown, index: number): DashboardMetricItem | null {
+function normalizeMetricItem(
+  value: unknown,
+  index: number,
+): DashboardMetricItem | null {
   if (!isRecord(value)) {
     return null;
   }
 
   const id =
-    coerceString(getFirstMatchingValue(value, ["id", "metricId", "metric_id", "slug", "key"])) ??
-    `metric-${index + 1}`;
+    coerceString(
+      getFirstMatchingValue(value, [
+        "id",
+        "metricId",
+        "metric_id",
+        "slug",
+        "key",
+      ]),
+    ) ?? `metric-${index + 1}`;
   const name =
-    coerceString(getFirstMatchingValue(value, ["name", "title", "label", "metricName", "metric_name"])) ?? id;
+    coerceString(
+      getFirstMatchingValue(value, [
+        "name",
+        "title",
+        "label",
+        "metricName",
+        "metric_name",
+      ]),
+    ) ?? id;
   const description =
-    coerceString(getFirstMatchingValue(value, ["description", "summary", "purpose", "details"])) ?? "";
-  const type = coerceString(getFirstMatchingValue(value, ["type", "metricType", "metric_type", "kind"])) ?? "Custom";
+    coerceString(
+      getFirstMatchingValue(value, [
+        "description",
+        "summary",
+        "purpose",
+        "details",
+      ]),
+    ) ?? "";
+  const type =
+    coerceString(
+      getFirstMatchingValue(value, [
+        "type",
+        "metricType",
+        "metric_type",
+        "kind",
+      ]),
+    ) ?? "Custom";
   const level =
-    coerceString(getFirstMatchingValue(value, ["level", "metricLevel", "metric_level", "scope"])) ?? "Workspace";
+    coerceString(
+      getFirstMatchingValue(value, [
+        "level",
+        "metricLevel",
+        "metric_level",
+        "scope",
+      ]),
+    ) ?? "Workspace";
   const owner =
     coerceString(
-      getFirstMatchingValue(value, ["owner", "owner.name", "createdBy", "createdBy.name", "updatedBy", "author"]),
+      getFirstMatchingValue(value, [
+        "owner",
+        "owner.name",
+        "createdBy",
+        "createdBy.name",
+        "updatedBy",
+        "author",
+      ]),
     ) ?? null;
   const updatedAt =
     coerceString(
-      getFirstMatchingValue(value, ["updatedAt", "updated_at", "lastEdited", "lastModified", "createdAt"]),
+      getFirstMatchingValue(value, [
+        "updatedAt",
+        "updated_at",
+        "lastEdited",
+        "lastModified",
+        "createdAt",
+      ]),
     ) ?? null;
   const prompt = stringifyRichValue(
     getFirstMatchingValue(value, [
@@ -462,7 +541,13 @@ function normalizeMetricItem(value: unknown, index: number): DashboardMetricItem
     type,
     level,
     tags: coerceStringArray(
-      getFirstMatchingValue(value, ["tags", "labels", "categories", "metadata.tags", "metadata.labels"]),
+      getFirstMatchingValue(value, [
+        "tags",
+        "labels",
+        "categories",
+        "metadata.tags",
+        "metadata.labels",
+      ]),
     ),
     projectCount:
       coerceNumber(
@@ -482,9 +567,23 @@ function normalizeMetricItem(value: unknown, index: number): DashboardMetricItem
     prompt,
     rubric,
     model:
-      coerceString(getFirstMatchingValue(value, ["model", "judgeModel", "judge_model", "config.model"])) ?? null,
+      coerceString(
+        getFirstMatchingValue(value, [
+          "model",
+          "judgeModel",
+          "judge_model",
+          "config.model",
+        ]),
+      ) ?? null,
     judgeCount:
-      coerceNumber(getFirstMatchingValue(value, ["judgeCount", "judge_count", "numJudges", "judges"])) ?? null,
+      coerceNumber(
+        getFirstMatchingValue(value, [
+          "judgeCount",
+          "judge_count",
+          "numJudges",
+          "judges",
+        ]),
+      ) ?? null,
     stepByStepReasoning:
       coerceBoolean(
         getFirstMatchingValue(value, [
@@ -495,22 +594,62 @@ function normalizeMetricItem(value: unknown, index: number): DashboardMetricItem
         ]),
       ) ?? null,
     definitionSource:
-      coerceString(getFirstMatchingValue(value, ["definitionSource", "definition_source", "source"])) ?? null,
+      coerceString(
+        getFirstMatchingValue(value, [
+          "definitionSource",
+          "definition_source",
+          "source",
+        ]),
+      ) ?? null,
     selectionStorage:
-      coerceString(getFirstMatchingValue(value, ["selectionStorage", "selection_storage", "storage"])) ?? null,
+      coerceString(
+        getFirstMatchingValue(value, [
+          "selectionStorage",
+          "selection_storage",
+          "storage",
+        ]),
+      ) ?? null,
     requiredInputs: coerceStringArray(
-      getFirstMatchingValue(value, ["requiredInputs", "required_inputs", "requires"]),
+      getFirstMatchingValue(value, [
+        "requiredInputs",
+        "required_inputs",
+        "requires",
+      ]),
     ),
     scoringMethod:
-      coerceString(getFirstMatchingValue(value, ["scoringMethod", "scoring_method", "implementation"])) ?? null,
+      coerceString(
+        getFirstMatchingValue(value, [
+          "scoringMethod",
+          "scoring_method",
+          "implementation",
+        ]),
+      ) ?? null,
     passCondition:
-      coerceString(getFirstMatchingValue(value, ["passCondition", "pass_condition", "threshold"])) ?? null,
+      coerceString(
+        getFirstMatchingValue(value, [
+          "passCondition",
+          "pass_condition",
+          "threshold",
+        ]),
+      ) ?? null,
     rubricId:
-      coerceString(getFirstMatchingValue(value, ["rubricId", "rubric_id", "rubric.id"])) ?? null,
+      coerceString(
+        getFirstMatchingValue(value, ["rubricId", "rubric_id", "rubric.id"]),
+      ) ?? null,
     rubricVersion:
-      coerceString(getFirstMatchingValue(value, ["rubricVersion", "rubric_version", "rubric.version"])) ?? null,
+      coerceString(
+        getFirstMatchingValue(value, [
+          "rubricVersion",
+          "rubric_version",
+          "rubric.version",
+        ]),
+      ) ?? null,
     runtimeInputs: coerceStringArray(
-      getFirstMatchingValue(value, ["runtimeInputs", "runtime_inputs", "evidence"]),
+      getFirstMatchingValue(value, [
+        "runtimeInputs",
+        "runtime_inputs",
+        "evidence",
+      ]),
     ),
   };
 }
@@ -562,10 +701,14 @@ function getInputParts(inputValue: string) {
 }
 
 function getStreamId(trace: DashboardTraceListItem) {
-  return normalizeStreamId(trace.conversationSlug || trace.conversationId || "all-traces");
+  return normalizeStreamId(
+    trace.conversationSlug || trace.conversationId || "all-traces",
+  );
 }
 
-function toObservabilityTrace(trace: DashboardTraceListItem): ObservabilityTrace {
+function toObservabilityTrace(
+  trace: DashboardTraceListItem,
+): ObservabilityTrace {
   const input = getInputParts(trace.inputValue);
 
   return {
@@ -588,7 +731,10 @@ function toObservabilityTrace(trace: DashboardTraceListItem): ObservabilityTrace
 }
 
 function toObservabilityStreamRows(traces: ObservabilityTrace[]) {
-  const grouped = new Map<string, { traceCount: number; latest: number; model: string }>();
+  const grouped = new Map<
+    string,
+    { traceCount: number; latest: number; model: string }
+  >();
 
   for (const trace of traces) {
     const timestamp = Date.parse(trace.createdAt);
@@ -614,7 +760,10 @@ function toObservabilityStreamRows(traces: ObservabilityTrace[]) {
       id,
       name: formatProjectName(id),
       source: data.model,
-      lastActivity: data.latest > 0 ? formatRelativeTime(new Date(data.latest).toISOString()) : "No data",
+      lastActivity:
+        data.latest > 0
+          ? formatRelativeTime(new Date(data.latest).toISOString())
+          : "No data",
       traceCount: data.traceCount,
     }))
     .sort((a, b) => b.traceCount - a.traceCount);
@@ -646,7 +795,9 @@ function toolNameFromSpan(span: DashboardSpan) {
   return span.operationName;
 }
 
-export function extractToolNamesFromDetail(detail: DashboardTraceDetail): string[] {
+export function extractToolNamesFromDetail(
+  detail: DashboardTraceDetail,
+): string[] {
   const names: string[] = [];
   for (const span of detail.spans) {
     if (!isToolSpan(span)) continue;
@@ -700,7 +851,9 @@ function spanContainsPattern(span: DashboardSpan, pattern: RegExp) {
 
 function countToolStepEvents(detail: DashboardTraceDetail) {
   return detail.spans.reduce((total, span) => {
-    const stepEvents = span.events.filter((event) => TOOL_STEP_PATTERN.test(event.name)).length;
+    const stepEvents = span.events.filter((event) =>
+      TOOL_STEP_PATTERN.test(event.name),
+    ).length;
     return total + stepEvents;
   }, 0);
 }
@@ -709,7 +862,10 @@ function extractTraceDetailMetrics(
   detail: DashboardTraceDetail,
   fallbackTrace: ObservabilityTrace,
 ): TraceDetailMetrics {
-  const spanCount = detail.spans.length > 0 ? detail.spans.length : detail.spanCount || fallbackTrace.spanCount;
+  const spanCount =
+    detail.spans.length > 0
+      ? detail.spans.length
+      : detail.spanCount || fallbackTrace.spanCount;
 
   const sessionId =
     detail.spans
@@ -717,8 +873,12 @@ function extractTraceDetailMetrics(
       .find((value) => typeof value === "string" && value.trim().length > 0) ??
     fallbackTrace.sessionId;
 
-  const toolCallsFromDetail = detail.spans.filter((span) => isToolSpan(span)).length;
-  const toolStepsFromSpans = detail.spans.filter((span) => spanContainsPattern(span, TOOL_STEP_PATTERN)).length;
+  const toolCallsFromDetail = detail.spans.filter((span) =>
+    isToolSpan(span),
+  ).length;
+  const toolStepsFromSpans = detail.spans.filter((span) =>
+    spanContainsPattern(span, TOOL_STEP_PATTERN),
+  ).length;
   const toolStepsFromEvents = countToolStepEvents(detail);
 
   return {
@@ -759,11 +919,17 @@ async function runWithConcurrency<T>(
 
 export async function fetchDashboardProjects(
   options: DashboardProjectOptions = {},
+  extraHeaders?: HeadersInit,
 ): Promise<DashboardProjectItem[]> {
-  const data = await fetchJson<DashboardProjectsResponse>("/projects", {
-    limit: options.limit ?? 2000,
-    lookback: options.lookback ?? "all",
-  });
+  const data = await fetchJson<DashboardProjectsResponse>(
+    "/projects",
+    {
+      limit: options.limit ?? 2000,
+      lookback: options.lookback ?? "all",
+      orgId: options.orgId,
+    },
+    extraHeaders,
+  );
 
   return data.projects;
 }
@@ -779,11 +945,15 @@ export async function createDashboardProject(input: {
   projectId?: string;
   name: string;
   description?: string;
+  orgId?: string;
 }) {
   return sendJson<SavedDashboardProject>("/projects", "POST", input);
 }
 
-export async function updateDashboardProjectBookmark(projectId: string, bookmarked: boolean) {
+export async function updateDashboardProjectBookmark(
+  projectId: string,
+  bookmarked: boolean,
+) {
   return sendJson<SavedDashboardProject>(
     `/projects/${encodeURIComponent(projectId)}/bookmark`,
     "PATCH",
@@ -793,18 +963,30 @@ export async function updateDashboardProjectBookmark(projectId: string, bookmark
 
 export async function fetchDashboardTraces(
   options: DashboardTracesOptions = {},
+  extraHeaders?: HeadersInit,
 ): Promise<DashboardTraceListItem[]> {
-  const data = await fetchJson<DashboardTracesResponse>("/traces", {
-    limit: options.limit ?? 500,
-    lookback: options.lookback ?? "all",
-    projectId: options.projectId,
-  });
+  const data = await fetchJson<DashboardTracesResponse>(
+    "/traces",
+    {
+      limit: options.limit ?? 500,
+      lookback: options.lookback ?? "all",
+      projectId: options.projectId,
+    },
+    extraHeaders,
+  );
 
   return data.traces;
 }
 
-export async function fetchDashboardTraceDetail(traceId: string): Promise<DashboardTraceDetail> {
-  return fetchJson<DashboardTraceDetail>(`/traces/${encodeURIComponent(traceId)}`);
+export async function fetchDashboardTraceDetail(
+  traceId: string,
+  extraHeaders?: HeadersInit,
+): Promise<DashboardTraceDetail> {
+  return fetchJson<DashboardTraceDetail>(
+    `/traces/${encodeURIComponent(traceId)}`,
+    undefined,
+    extraHeaders,
+  );
 }
 
 type DashboardProjectSpansResponse = {
@@ -814,6 +996,7 @@ type DashboardProjectSpansResponse = {
 export async function fetchDashboardProjectSpans(
   projectId: string,
   options: { lookback?: string; limit?: number; offset?: number } = {},
+  extraHeaders?: HeadersInit,
 ): Promise<DashboardProjectSpanListItem[]> {
   const data = await fetchJson<DashboardProjectSpansResponse>(
     `/projects/${encodeURIComponent(projectId)}/spans`,
@@ -822,13 +1005,16 @@ export async function fetchDashboardProjectSpans(
       limit: options.limit ?? 10_000,
       offset: options.offset ?? 0,
     },
+    extraHeaders,
   );
 
   return data.spans;
 }
 
 export async function fetchDashboardMetrics(): Promise<DashboardMetricItem[]> {
-  const { data } = await fetchFirstAvailableJson<unknown>(DASHBOARD_METRIC_LIST_PATHS);
+  const { data } = await fetchFirstAvailableJson<unknown>(
+    DASHBOARD_METRIC_LIST_PATHS,
+  );
 
   return extractMetricCollection(data)
     .map((metric, index) => normalizeMetricItem(metric, index))
@@ -836,19 +1022,25 @@ export async function fetchDashboardMetrics(): Promise<DashboardMetricItem[]> {
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
-export async function fetchDashboardMetricDetail(metricId: string): Promise<DashboardMetricItem | null> {
+export async function fetchDashboardMetricDetail(
+  metricId: string,
+): Promise<DashboardMetricItem | null> {
   const { data } = await fetchFirstAvailableJson<unknown>(
-    DASHBOARD_METRIC_DETAIL_PREFIXES.map((prefix) => `${prefix}/${encodeURIComponent(metricId)}`),
+    DASHBOARD_METRIC_DETAIL_PREFIXES.map(
+      (prefix) => `${prefix}/${encodeURIComponent(metricId)}`,
+    ),
   );
 
   return normalizeMetricItem(extractMetricRecord(data), 0);
 }
 
-export async function fetchHomeProjects() {
-  const projects = await fetchDashboardProjects();
+export async function fetchHomeProjects(options: { orgId?: string } = {}) {
+  const projects = await fetchDashboardProjects(options);
 
   return projects.map<Project>((project) => {
-    const isSample = project.projectId.includes("sample") || project.projectId.includes("demo");
+    const isSample =
+      project.projectId.includes("sample") ||
+      project.projectId.includes("demo");
     const created = formatRelativeTime(project.lastActive);
 
     return {
@@ -868,18 +1060,23 @@ export async function fetchHomeProjects() {
 export async function fetchProjectObservabilityTraces(
   projectId: string,
   options: { lookback?: string; limit?: number } = {},
+  extraHeaders?: HeadersInit,
 ) {
-  const traces = await fetchDashboardTraces({
-    projectId,
-    lookback: options.lookback ?? "all",
-    limit: options.limit ?? 10_000,
-  });
+  const traces = await fetchDashboardTraces(
+    {
+      projectId,
+      lookback: options.lookback ?? "all",
+      limit: options.limit ?? 10_000,
+    },
+    extraHeaders,
+  );
 
   return traces.map(toObservabilityTrace);
 }
 
 export async function fetchTraceDetailsAndMetricsForTraces(
   traces: ObservabilityTrace[],
+  extraHeaders?: HeadersInit,
 ): Promise<{
   detailMetricsByTraceId: Record<string, TraceDetailMetrics>;
   traceDetailsByTraceId: Record<string, DashboardTraceDetail>;
@@ -889,9 +1086,12 @@ export async function fetchTraceDetailsAndMetricsForTraces(
 
   await runWithConcurrency(traces.slice(0, 250), 10, async (trace) => {
     try {
-      const detail = await fetchDashboardTraceDetail(trace.traceId);
+      const detail = await fetchDashboardTraceDetail(trace.traceId, extraHeaders);
       traceDetailsByTraceId[trace.traceId] = detail;
-      detailMetricsByTraceId[trace.traceId] = extractTraceDetailMetrics(detail, trace);
+      detailMetricsByTraceId[trace.traceId] = extractTraceDetailMetrics(
+        detail,
+        trace,
+      );
     } catch {
       detailMetricsByTraceId[trace.traceId] = {
         sessionId: trace.sessionId,
@@ -910,12 +1110,16 @@ export async function fetchTraceDetailsAndMetricsForTraces(
 
 export async function fetchTraceDetailMetricsForTraces(
   traces: ObservabilityTrace[],
+  extraHeaders?: HeadersInit,
 ): Promise<Record<string, TraceDetailMetrics>> {
-  const { detailMetricsByTraceId } = await fetchTraceDetailsAndMetricsForTraces(traces);
+  const { detailMetricsByTraceId } =
+    await fetchTraceDetailsAndMetricsForTraces(traces, extraHeaders);
   return detailMetricsByTraceId;
 }
 
-export function buildObservabilityStreams(traces: ObservabilityTrace[]): ObservabilityStream[] {
+export function buildObservabilityStreams(
+  traces: ObservabilityTrace[],
+): ObservabilityStream[] {
   const streams = toObservabilityStreamRows(traces);
 
   if (streams.length > 0) {
@@ -938,7 +1142,10 @@ export function getProjectNameFromId(projectId: string) {
   return formatted.length > 0 ? formatted : projectId;
 }
 
-export function filterTracesByStream(traces: ObservabilityTrace[], streamId: string) {
+export function filterTracesByStream(
+  traces: ObservabilityTrace[],
+  streamId: string,
+) {
   if (streamId === "all-traces") {
     return traces;
   }
@@ -957,18 +1164,27 @@ export function buildTraceDatasetStats(
   return {
     traces: traces.length,
     sessions: new Set(
-      traces.map((trace) => detailMetricsByTraceId?.[trace.traceId]?.sessionId ?? trace.sessionId),
+      traces.map(
+        (trace) =>
+          detailMetricsByTraceId?.[trace.traceId]?.sessionId ?? trace.sessionId,
+      ),
     ).size,
     spans: traces.reduce(
-      (total, trace) => total + (detailMetricsByTraceId?.[trace.traceId]?.spanCount ?? trace.spanCount),
+      (total, trace) =>
+        total +
+        (detailMetricsByTraceId?.[trace.traceId]?.spanCount ?? trace.spanCount),
       0,
     ),
     toolCalls: traces.reduce(
-      (total, trace) => total + (detailMetricsByTraceId?.[trace.traceId]?.toolCalls ?? trace.toolCalls.length),
+      (total, trace) =>
+        total +
+        (detailMetricsByTraceId?.[trace.traceId]?.toolCalls ??
+          trace.toolCalls.length),
       0,
     ),
     toolSteps: traces.reduce(
-      (total, trace) => total + (detailMetricsByTraceId?.[trace.traceId]?.toolSteps ?? 0),
+      (total, trace) =>
+        total + (detailMetricsByTraceId?.[trace.traceId]?.toolSteps ?? 0),
       0,
     ),
   };
@@ -1003,7 +1219,8 @@ export function buildExperimentSummariesFromTraces(
         sessions: new Set([
           detailMetricsByTraceId?.[trace.traceId]?.sessionId ?? trace.sessionId,
         ]),
-        spans: detailMetricsByTraceId?.[trace.traceId]?.spanCount ?? trace.spanCount,
+        spans:
+          detailMetricsByTraceId?.[trace.traceId]?.spanCount ?? trace.spanCount,
         failures: trace.status === "error" ? 1 : 0,
         toolErrorSamples:
           trace.toolErrorRate === null || Number.isNaN(trace.toolErrorRate)
@@ -1015,8 +1232,11 @@ export function buildExperimentSummariesFromTraces(
     }
 
     existing.traces.push(trace);
-    existing.sessions.add(detailMetricsByTraceId?.[trace.traceId]?.sessionId ?? trace.sessionId);
-    existing.spans += detailMetricsByTraceId?.[trace.traceId]?.spanCount ?? trace.spanCount;
+    existing.sessions.add(
+      detailMetricsByTraceId?.[trace.traceId]?.sessionId ?? trace.sessionId,
+    );
+    existing.spans +=
+      detailMetricsByTraceId?.[trace.traceId]?.spanCount ?? trace.spanCount;
     if (trace.status === "error") {
       existing.failures += 1;
     }
@@ -1034,10 +1254,15 @@ export function buildExperimentSummariesFromTraces(
       const failureRate = traceCount > 0 ? summary.failures / traceCount : 0;
       const avgToolErrorRate =
         summary.toolErrorSamples.length > 0
-          ? summary.toolErrorSamples.reduce((total, value) => total + value, 0) /
-            summary.toolErrorSamples.length
+          ? summary.toolErrorSamples.reduce(
+              (total, value) => total + value,
+              0,
+            ) / summary.toolErrorSamples.length
           : 0;
-      const score = Math.max(0, Math.min(1, 1 - failureRate * 0.7 - avgToolErrorRate * 0.3));
+      const score = Math.max(
+        0,
+        Math.min(1, 1 - failureRate * 0.7 - avgToolErrorRate * 0.3),
+      );
 
       let status: ExperimentSummary["status"] = "completed";
       if (traceCount < 3) {
@@ -1063,5 +1288,7 @@ export function buildExperimentSummariesFromTraces(
             : new Date(0).toISOString(),
       };
     })
-    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
+    .sort(
+      (left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt),
+    );
 }

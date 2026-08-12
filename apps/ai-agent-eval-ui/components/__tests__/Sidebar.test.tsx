@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { Sidebar } from "../Sidebar";
 import { fetchHomeProjects } from "@/lib/api/dashboard";
+import { getMe, logout } from "@/lib/api/auth";
 import { Project } from "@/types/project";
 
 vi.mock("next/navigation", () => ({
@@ -25,6 +26,11 @@ vi.mock("@/components/progress/DashboardNavigationFeedback", async (importOrigin
 
 vi.mock("@/lib/api/dashboard", () => ({
   fetchHomeProjects: vi.fn(),
+}));
+
+vi.mock("@/lib/api/auth", () => ({
+  getMe: vi.fn(),
+  logout: vi.fn(),
 }));
 
 const projects: Project[] = [
@@ -53,10 +59,14 @@ const projects: Project[] = [
 beforeEach(() => {
   window.localStorage.clear();
   vi.mocked(usePathname).mockReturnValue("/dashboard");
-  vi.mocked(useRouter).mockReturnValue({ push: vi.fn(), replace: vi.fn() } as unknown as ReturnType<
-    typeof useRouter
-  >);
+  vi.mocked(useRouter).mockReturnValue({
+    push: vi.fn(),
+    replace: vi.fn(),
+    refresh: vi.fn(),
+  } as unknown as ReturnType<typeof useRouter>);
   vi.mocked(fetchHomeProjects).mockResolvedValue(projects);
+  vi.mocked(getMe).mockResolvedValue(null);
+  vi.mocked(logout).mockResolvedValue(undefined);
 });
 
 describe("Sidebar", () => {
@@ -135,6 +145,45 @@ describe("Sidebar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Switch project" }));
 
     expect(await screen.findByText("No projects available")).toBeInTheDocument();
+  });
+
+  it("ignores a stale/foreign project id left in localStorage and falls back to the caller's own first project", async () => {
+    // Simulates a browser previously used to sign in as a different
+    // account: nothing in the current session's own (server-scoped)
+    // project list matches this id.
+    window.localStorage.setItem("evals-active-project-id", "proj-foreign");
+
+    render(<Sidebar />);
+
+    expect(await screen.findByTitle("Alpha Project")).toBeInTheDocument();
+    expect(screen.queryByTitle("proj-foreign")).not.toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(window.localStorage.getItem("evals-active-project-id")).toBeNull();
+    });
+  });
+
+  it("clears the stored project id on logout", async () => {
+    vi.mocked(usePathname).mockReturnValue("/dashboard/projects/proj-a/overview");
+    vi.mocked(getMe).mockResolvedValue({
+      identity: { userId: "user-1", isSiteAdmin: false, apiKeyId: null, apiKeyProjectId: null },
+      user: {
+        id: "user-1",
+        email: "person@example.com",
+        isSiteAdmin: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      organizations: [],
+    });
+
+    render(<Sidebar />);
+    await screen.findByTitle("Alpha Project");
+    expect(window.localStorage.getItem("evals-active-project-id")).toBe("proj-a");
+
+    const logoutButton = await screen.findByRole("button", { name: "Sign out" });
+    await userEvent.click(logoutButton);
+
+    expect(window.localStorage.getItem("evals-active-project-id")).toBeNull();
   });
 
   it("collapses the sidebar and hides text labels when the collapse toggle is clicked", async () => {

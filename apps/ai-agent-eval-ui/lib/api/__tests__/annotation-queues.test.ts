@@ -40,7 +40,8 @@ describe("annotation-queues", () => {
       const [url, init] = mockFetch.mock.calls[0];
       expect(url).toBe("http://localhost:4097/annotations/queues?projectId=proj-1");
       expect(init.cache).toBe("no-store");
-      expect(init.headers).toEqual({ Authorization: "Bearer local-dev" });
+      expect(init.credentials).toBe("include");
+      expect(init.headers).toEqual({});
       expect(result).toEqual(queues);
     });
 
@@ -73,8 +74,8 @@ describe("annotation-queues", () => {
       const [url, init] = mockFetch.mock.calls[0];
       expect(url).toBe("http://localhost:4097/annotations/queues");
       expect(init.method).toBe("POST");
+      expect(init.credentials).toBe("include");
       expect(init.headers).toEqual({
-        Authorization: "Bearer local-dev",
         "content-type": "application/json",
       });
       expect(JSON.parse(init.body as string)).toEqual(params);
