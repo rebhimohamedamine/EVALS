@@ -19,7 +19,9 @@ describe("OTLP parser", () => {
     expect(batch.traces).toHaveLength(1);
     expect(batch.traces[0]?.projectId).toBe("demo");
     expect(batch.traces[0]?.modelName).toBe("gpt-5-mini");
+    expect(batch.traces[0]?.origin).toBe("application");
     expect(batch.traces[0]?.spans).toHaveLength(1);
+    expect(batch.traces[0]?.spans[0]?.stepType).toBe("llm_call");
     expect(batch.traces[0]?.spans[0]?.tokenUsage?.totalTokens).toBe(150);
   });
 });

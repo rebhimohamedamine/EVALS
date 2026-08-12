@@ -18,9 +18,11 @@ export function mapOtlpTraceToDomain(params: {
     agentVersion: params.parsed.agentVersion,
     modelName: params.parsed.modelName,
     input: params.parsed.input,
+    origin: params.parsed.origin,
     metadata: {
       ...params.parsed.metadata,
       otlpTraceId: params.parsed.traceId,
+      origin: params.parsed.origin,
     },
     apiKey: params.apiKey,
   });
@@ -30,8 +32,20 @@ export function mapOtlpTraceToDomain(params: {
     startedAt: params.parsed.startedAt,
   };
 
+  const spanIdToStepId = new Map<string, string>();
   for (const span of params.parsed.spans) {
+    spanIdToStepId.set(span.spanId, span.spanId);
+  }
+
+  for (const span of params.parsed.spans) {
+    const parentId =
+      span.parentSpanId && spanIdToStepId.has(span.parentSpanId)
+        ? spanIdToStepId.get(span.parentSpanId) ?? null
+        : null;
+
     trace = addStepToTrace(trace, {
+      id: span.spanId,
+      parentId,
       type: span.stepType,
       name: span.name,
       input: span.input,
@@ -48,13 +62,13 @@ export function mapOtlpTraceToDomain(params: {
   if (params.parsed.error) {
     return failTrace(trace, {
       error: params.parsed.error,
-      metadata: { source: "otlp" },
+      metadata: { source: "otlp", origin: params.parsed.origin },
     });
   }
 
   return completeTrace(trace, {
     output: params.parsed.output,
-    metadata: { source: "otlp" },
+    metadata: { source: "otlp", origin: params.parsed.origin },
   });
 }
 

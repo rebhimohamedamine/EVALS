@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  canonicalizeSpan,
+  resolveOriginFromAttributes,
+} from "./canonical";
 import type {
   ExportTraceServiceRequest,
   OtlpKeyValue,
@@ -27,12 +31,14 @@ const exportTraceServiceRequestSchema = z.object({
       z.object({
         resource: z
           .object({
-            attributes: z.array(
-              z.object({
-                key: z.string(),
-                value: attributeValueSchema,
-              }),
-            ).optional(),
+            attributes: z
+              .array(
+                z.object({
+                  key: z.string(),
+                  value: attributeValueSchema,
+                }),
+              )
+              .optional(),
           })
           .optional(),
         scopeSpans: z
@@ -121,70 +127,34 @@ function nanoDurationMs(startNano: string, endNano: string): number {
   return Math.max(0, Number(diffNs / 1_000_000n));
 }
 
-function inferStepType(params: {
-  name: string;
-  attributes: Record<string, unknown>;
-}): ParsedOtlpSpan["stepType"] {
-  const kind = String(
-    params.attributes["openinference.span.kind"] ??
-      params.attributes["span.kind"] ??
-      "",
-  ).toLowerCase();
-  if (kind.includes("llm")) return "llm_call";
-  if (kind.includes("tool")) return "tool_call";
-  if (kind.includes("retriev")) return "retrieval";
-  if (kind.includes("agent") || kind.includes("chain")) return "reasoning";
-  if (params.name.startsWith("tool.")) return "tool_call";
-  if (params.name.startsWith("llm.")) return "llm_call";
-  if (params.name.startsWith("retrieval.")) return "retrieval";
-  return "custom";
-}
-
-function readTokenUsage(attributes: Record<string, unknown>) {
-  const promptTokens = Number(
-    attributes["llm.token_count.prompt"] ??
-      attributes["gen_ai.usage.prompt_tokens"] ??
-      0,
-  );
-  const completionTokens = Number(
-    attributes["llm.token_count.completion"] ??
-      attributes["gen_ai.usage.completion_tokens"] ??
-      0,
-  );
-  const totalTokens = Number(
-    attributes["llm.token_count.total"] ??
-      attributes["gen_ai.usage.total_tokens"] ??
-      promptTokens + completionTokens,
-  );
-  if (totalTokens <= 0) return null;
-  return {
-    promptTokens,
-    completionTokens,
-    totalTokens,
-  };
-}
-
-function parseSpan(span: OtlpSpan): ParsedOtlpSpan {
+function parseSpan(span: OtlpSpan, scopeName?: string | null): ParsedOtlpSpan {
   const attributes = attributesToRecord(span.attributes);
   const startedAt = nanoToDate(span.startTimeUnixNano);
   const endedAt = nanoToDate(span.endTimeUnixNano);
   const statusCode = span.status?.code ?? 0;
   const error =
-    statusCode === 2
-      ? String(span.status?.message ?? "span error")
-      : null;
+    statusCode === 2 ? String(span.status?.message ?? "span error") : null;
+  const canonical = canonicalizeSpan({
+    name: span.name,
+    attributes,
+    scopeName,
+  });
 
   return {
     spanId: span.spanId,
     parentSpanId: span.parentSpanId ?? null,
     name: span.name,
-    stepType: inferStepType({ name: span.name, attributes }),
-    input: attributes["input.value"] ?? attributes["gen_ai.prompt"] ?? null,
-    output: attributes["output.value"] ?? attributes["gen_ai.completion"] ?? null,
+    stepType: canonical.stepType,
+    input: canonical.input,
+    output: canonical.output,
     error,
     latencyMs: nanoDurationMs(span.startTimeUnixNano, span.endTimeUnixNano),
-    tokenUsage: readTokenUsage(attributes),
-    metadata: attributes,
+    tokenUsage: canonical.tokenUsage,
+    metadata: {
+      ...attributes,
+      ...(scopeName ? { "otel.scope.name": scopeName } : {}),
+      ...(canonical.modelName ? { "llm.model_name": canonical.modelName } : {}),
+    },
     startedAt,
     endedAt,
   };
@@ -196,8 +166,10 @@ function resolveProjectId(params: {
   defaultProjectId?: string;
 }): string {
   const candidate =
+    params.resourceAttributes["evals.project_id"] ??
     params.resourceAttributes["qwery.project_id"] ??
     params.resourceAttributes["project.id"] ??
+    params.rootAttributes["evals.project_id"] ??
     params.rootAttributes["qwery.project_id"] ??
     params.rootAttributes["agent.id"] ??
     params.resourceAttributes["service.name"] ??
@@ -208,13 +180,15 @@ function resolveProjectId(params: {
 
 function buildTraceFromSpanGroup(params: {
   traceId: string;
-  spans: OtlpSpan[];
+  spans: Array<OtlpSpan & { __scopeName?: string }>;
   resourceAttributes: Record<string, unknown>;
   defaultProjectId?: string;
 }): ParsedOtlpTrace | null {
   if (params.spans.length === 0) return null;
 
-  const parsedSpans = params.spans.map(parseSpan);
+  const parsedSpans = params.spans.map((span) =>
+    parseSpan(span, span.__scopeName ?? null),
+  );
   const spanIds = new Set(parsedSpans.map((span) => span.spanId));
   const rootCandidates = parsedSpans.filter(
     (span) => !span.parentSpanId || !spanIds.has(span.parentSpanId),
@@ -240,11 +214,14 @@ function buildTraceFromSpanGroup(params: {
   const conversationId = String(
     rootAttributes["session.id"] ??
       rootAttributes["conversation.id"] ??
+      rootAttributes["gen_ai.conversation.id"] ??
       params.traceId,
   );
 
   const agentVersion = String(
-    rootAttributes["agent.version"] ?? rootAttributes["service.version"] ?? "1.0.0",
+    rootAttributes["agent.version"] ??
+      rootAttributes["service.version"] ??
+      "1.0.0",
   );
 
   const startedAt = parsedSpans.reduce(
@@ -259,6 +236,10 @@ function buildTraceFromSpanGroup(params: {
   );
 
   const hasError = parsedSpans.some((span) => span.error !== null);
+  const origin = resolveOriginFromAttributes({
+    resourceAttributes: params.resourceAttributes,
+    rootAttributes,
+  });
 
   return {
     traceId: params.traceId,
@@ -272,11 +253,13 @@ function buildTraceFromSpanGroup(params: {
     modelName,
     input: root.input ?? null,
     output: root.output ?? null,
-    error: hasError ? root.error ?? "trace contains span errors" : null,
+    error: hasError ? (root.error ?? "trace contains span errors") : null,
+    origin,
     metadata: {
       ...resourceAttributesRecord(params.resourceAttributes),
       source: "otlp",
       otlpTraceId: params.traceId,
+      origin,
     },
     spans: childSpans,
     startedAt,
@@ -295,7 +278,10 @@ function resourceAttributesRecord(
 function groupSpansByTraceId(resourceSpans: OtlpResourceSpans[]) {
   const grouped = new Map<
     string,
-    { spans: OtlpSpan[]; resourceAttributes: Record<string, unknown> }
+    {
+      spans: Array<OtlpSpan & { __scopeName?: string }>;
+      resourceAttributes: Record<string, unknown>;
+    }
   >();
 
   for (const resourceSpan of resourceSpans) {
@@ -303,16 +289,18 @@ function groupSpansByTraceId(resourceSpans: OtlpResourceSpans[]) {
       resourceSpan.resource?.attributes,
     );
     for (const scopeSpan of resourceSpan.scopeSpans ?? []) {
+      const scopeName = scopeSpan.scope?.name;
       for (const span of scopeSpan.spans ?? []) {
+        const withScope = { ...span, __scopeName: scopeName };
         const existing = grouped.get(span.traceId);
         if (!existing) {
           grouped.set(span.traceId, {
-            spans: [span],
+            spans: [withScope],
             resourceAttributes,
           });
           continue;
         }
-        existing.spans.push(span);
+        existing.spans.push(withScope);
       }
     }
   }
@@ -323,7 +311,9 @@ function groupSpansByTraceId(resourceSpans: OtlpResourceSpans[]) {
 export function parseExportTraceServiceRequest(
   body: unknown,
 ): ExportTraceServiceRequest {
-  return exportTraceServiceRequestSchema.parse(body) as ExportTraceServiceRequest;
+  return exportTraceServiceRequestSchema.parse(
+    body,
+  ) as ExportTraceServiceRequest;
 }
 
 export function parseOtlpBatch(params: {

@@ -38,6 +38,9 @@ const createTraceSchema = z.object({
   modelName: z.string().min(1),
   input: z.unknown(),
   metadata: z.record(z.string(), z.unknown()).optional(),
+  origin: z
+    .enum(["application", "evaluation", "simulation", "playground"])
+    .optional(),
 });
 
 const addStepSchema = z.object({

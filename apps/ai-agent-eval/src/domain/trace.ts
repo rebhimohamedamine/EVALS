@@ -35,6 +35,27 @@ export type StepType =
   | "reasoning"
   | "custom";
 
+/** Where the traffic came from — used to gate monitors/analytics. */
+export type TraceOrigin =
+  | "application"
+  | "evaluation"
+  | "simulation"
+  | "playground";
+
+export const TRACE_ORIGINS: ReadonlyArray<TraceOrigin> = [
+  "application",
+  "evaluation",
+  "simulation",
+  "playground",
+];
+
+export function isTraceOrigin(value: unknown): value is TraceOrigin {
+  return (
+    typeof value === "string" &&
+    (TRACE_ORIGINS as ReadonlyArray<string>).includes(value)
+  );
+}
+
 // ─── Token Usage ──────────────────────────────────────────────────────────────
 
 export type TokenUsage = {
@@ -90,7 +111,18 @@ export type Trace = {
   // Optional (not just nullable) so existing hand-built Trace fixtures in
   // tests don't all need updating.
   readonly apiKeyOrgId?: string | null;
+  /** Defaults to "application" when omitted (legacy rows / fixtures). */
+  readonly origin?: TraceOrigin;
 };
+
+export function resolveTraceOrigin(
+  trace: Pick<Trace, "origin" | "metadata">,
+): TraceOrigin {
+  if (isTraceOrigin(trace.origin)) return trace.origin;
+  const fromMeta = trace.metadata?.["origin"];
+  if (isTraceOrigin(fromMeta)) return fromMeta;
+  return "application";
+}
 
 // ─── Domain Factories ─────────────────────────────────────────────────────────
 
@@ -103,6 +135,7 @@ export type CreateTraceParams = {
   metadata?: Record<string, unknown>;
   apiKey: string;
   apiKeyOrgId?: string | null;
+  origin?: TraceOrigin;
 };
 
 export function createTrace(params: CreateTraceParams): Trace {
@@ -114,6 +147,9 @@ export function createTrace(params: CreateTraceParams): Trace {
       : typeof metadata["conversationSlug"] === "string"
         ? metadata["conversationSlug"]
         : params.projectId);
+  const origin: TraceOrigin =
+    params.origin ??
+    (isTraceOrigin(metadata["origin"]) ? metadata["origin"] : "application");
 
   return {
     id: newTraceId(),
@@ -128,11 +164,12 @@ export function createTrace(params: CreateTraceParams): Trace {
     error: null,
     totalLatencyMs: 0,
     totalTokenUsage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
-    metadata,
+    metadata: { ...metadata, origin },
     startedAt: new Date(),
     endedAt: null,
     apiKey: params.apiKey,
     apiKeyOrgId: params.apiKeyOrgId ?? null,
+    origin,
   };
 }
 

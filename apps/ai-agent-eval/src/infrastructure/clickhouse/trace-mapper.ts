@@ -1,5 +1,6 @@
 import { readTraceCostUsd } from "../../application/enrichment/cost-enrichment";
 import type { Trace, TraceStep, TokenUsage } from "../../domain/trace";
+import { resolveTraceOrigin } from "../../domain/trace";
 import { resolveCanonicalProjectId } from "../persistence/project-id-aliases";
 import { getDashboardApiKey } from "../persistence/project-scope";
 
@@ -17,6 +18,7 @@ function stringify(value: unknown): string {
 export function normalizeTraceForClickHouse(trace: Trace): Trace {
   const steps = Array.isArray(trace.steps) ? trace.steps : [];
   const rawProjectId = trace.projectId?.trim() || "default";
+  const origin = resolveTraceOrigin(trace);
   return {
     ...trace,
     projectId: resolveCanonicalProjectId(rawProjectId),
@@ -24,13 +26,14 @@ export function normalizeTraceForClickHouse(trace: Trace): Trace {
     totalTokenUsage: trace.totalTokenUsage ?? EMPTY_TOKEN_USAGE,
     apiKey: trace.apiKey?.trim() || getDashboardApiKey() || "",
     totalLatencyMs: Number.isFinite(trace.totalLatencyMs) ? trace.totalLatencyMs : 0,
-    metadata: trace.metadata ?? {},
+    metadata: { ...(trace.metadata ?? {}), origin },
     conversationId: trace.conversationId || trace.id,
     agentVersion: trace.agentVersion || "unknown",
     modelName: trace.modelName || "unknown",
     status: trace.status ?? "completed",
     error: trace.error ?? null,
     endedAt: trace.endedAt ?? null,
+    origin,
   };
 }
 
@@ -208,6 +211,11 @@ export function summaryRowToTrace(
     toolCalls,
   );
 
+  const origin = resolveTraceOrigin({
+    origin: undefined,
+    metadata,
+  });
+
   return {
     id: row.TraceId as Trace["id"],
     projectId,
@@ -232,10 +240,12 @@ export function summaryRowToTrace(
       ...metadata,
       spanCount,
       toolCalls,
+      origin,
     },
     apiKey: row.ApiKey,
     startedAt,
     endedAt: row.EndedAt ? parseDateTime64(row.EndedAt) : null,
+    origin,
   };
 }
 

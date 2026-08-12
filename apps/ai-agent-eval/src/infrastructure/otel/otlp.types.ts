@@ -68,6 +68,7 @@ export type ParsedOtlpTrace = {
   input: unknown;
   output: unknown;
   error: string | null;
+  origin: "application" | "evaluation" | "simulation" | "playground";
   metadata: Record<string, unknown>;
   spans: ParsedOtlpSpan[];
   startedAt: Date;

@@ -8,14 +8,14 @@
             "value": { "stringValue": "demo-agent" }
           },
           {
-            "key": "qwery.project_id",
+            "key": "evals.project_id",
             "value": { "stringValue": "demo" }
           }
         ]
       },
       "scopeSpans": [
         {
-          "scope": { "name": "qwery-eval-fixture" },
+          "scope": { "name": "evals-fixture" },
           "spans": [
             {
               "traceId": "AAAAAAAAAAAAAAAAAAAAAA==",

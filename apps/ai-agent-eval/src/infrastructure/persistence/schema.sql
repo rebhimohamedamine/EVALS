@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS traces (
   -- SaaS multi-tenant isolation
   api_key             TEXT        NOT NULL,
 
+  -- traffic origin (application | evaluation | simulation | playground)
+  origin              TEXT        NOT NULL DEFAULT 'application',
+
   -- timestamps
   started_at          TIMESTAMPTZ NOT NULL,
   ended_at            TIMESTAMPTZ

@@ -4,6 +4,7 @@ import type {
   ListTracesFilter,
 } from "../../domain/ports/trace-repository.port";
 import type { Trace, TraceId, TraceStep, TokenUsage } from "../../domain/trace";
+import { isTraceOrigin, resolveTraceOrigin } from "../../domain/trace";
 import { expandProjectIdsForQuery } from "./project-id-aliases";
 import { inferOrgIdForApiKey } from "./project-org";
 import { withDbRetry } from "./db-retry";
@@ -28,6 +29,7 @@ type TraceRow = {
   api_key: string;
   started_at: Date;
   ended_at: Date | null;
+  origin?: string | null;
 };
 
 type StepRow = {
@@ -82,6 +84,9 @@ function rowToStep(row: StepRow): TraceStep {
 }
 
 function rowToTrace(row: TraceRow, steps: TraceStep[]): Trace {
+  const origin = isTraceOrigin(row.origin)
+    ? row.origin
+    : resolveTraceOrigin({ origin: undefined, metadata: row.metadata ?? {} });
   return {
     id: row.id as TraceId,
     conversationId: row.conversation_id,
@@ -99,10 +104,14 @@ function rowToTrace(row: TraceRow, steps: TraceStep[]): Trace {
       completionTokens: Number(row.total_completion_tokens),
       totalTokens: Number(row.total_tokens),
     },
-    metadata: row.metadata,
+    metadata: {
+      ...(row.metadata ?? {}),
+      origin,
+    },
     apiKey: row.api_key,
     startedAt: row.started_at,
     endedAt: row.ended_at,
+    origin,
   };
 }
 
@@ -178,6 +187,7 @@ async function ensureTraceSchema(sql: postgres.Sql): Promise<void> {
     `;
     await sql`ALTER TABLE eval_projects ADD COLUMN IF NOT EXISTS bookmarked BOOLEAN NOT NULL DEFAULT FALSE`;
     await sql`ALTER TABLE eval_projects ADD COLUMN IF NOT EXISTS retention_days INTEGER NOT NULL DEFAULT 90`;
+    await sql`ALTER TABLE traces ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'application'`;
     await sql`
       CREATE INDEX IF NOT EXISTS idx_eval_projects_api_key_updated_at
       ON eval_projects (api_key, updated_at DESC)
@@ -206,6 +216,9 @@ export class PostgresTraceRepository implements TraceRepository {
           ? trace.metadata["projectName"].trim()
           : trace.projectId;
 
+      const origin = resolveTraceOrigin(trace);
+      const metadata = { ...trace.metadata, origin };
+
       // Upsert the trace row
       await this.sql`
         INSERT INTO traces (
@@ -213,7 +226,7 @@ export class PostgresTraceRepository implements TraceRepository {
           input, output, status, error,
           total_latency_ms,
           total_prompt_tokens, total_completion_tokens, total_tokens,
-          metadata, api_key, started_at, ended_at
+          metadata, api_key, started_at, ended_at, origin
         ) VALUES (
           ${trace.id}, ${trace.conversationId}, ${trace.projectId}, ${trace.agentVersion}, ${trace.modelName},
           ${JSON.stringify(trace.input)}, ${trace.output !== null ? JSON.stringify(trace.output) : null},
@@ -222,8 +235,8 @@ export class PostgresTraceRepository implements TraceRepository {
           ${trace.totalTokenUsage.promptTokens},
           ${trace.totalTokenUsage.completionTokens},
           ${trace.totalTokenUsage.totalTokens},
-          ${JSON.stringify(trace.metadata)}, ${trace.apiKey},
-          ${trace.startedAt}, ${trace.endedAt}
+          ${JSON.stringify(metadata)}, ${trace.apiKey},
+          ${trace.startedAt}, ${trace.endedAt}, ${origin}
         )
         ON CONFLICT (id) DO UPDATE SET
           conversation_id         = EXCLUDED.conversation_id,
@@ -236,7 +249,8 @@ export class PostgresTraceRepository implements TraceRepository {
           total_completion_tokens = EXCLUDED.total_completion_tokens,
           total_tokens            = EXCLUDED.total_tokens,
           metadata                = EXCLUDED.metadata,
-          ended_at                = EXCLUDED.ended_at
+          ended_at                = EXCLUDED.ended_at,
+          origin                  = EXCLUDED.origin
       `;
 
       // org_id is NOT NULL, but ON CONFLICT ... DO UPDATE never touches it —
