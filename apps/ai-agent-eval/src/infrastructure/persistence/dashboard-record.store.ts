@@ -64,6 +64,26 @@ export class DashboardRecordStore {
     return rows.map(rowToDashboardRecord);
   }
 
+  async listAll(): Promise<DashboardRecord[]> {
+    const rows = await this.sql<DashboardRecordRow[]>`
+      SELECT *
+      FROM dashboard_records
+      ORDER BY updated_at DESC
+    `;
+    return rows.map(rowToDashboardRecord);
+  }
+
+  async listByProjectIds(projectIds: string[]): Promise<DashboardRecord[]> {
+    if (projectIds.length === 0) return [];
+    const rows = await this.sql<DashboardRecordRow[]>`
+      SELECT *
+      FROM dashboard_records
+      WHERE project_id IN ${this.sql(projectIds)}
+      ORDER BY updated_at DESC
+    `;
+    return rows.map(rowToDashboardRecord);
+  }
+
   async findById(id: string): Promise<DashboardRecord | null> {
     const [row] = await this.sql<DashboardRecordRow[]>`
       SELECT *

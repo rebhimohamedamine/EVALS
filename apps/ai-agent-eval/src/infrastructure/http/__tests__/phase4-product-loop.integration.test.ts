@@ -39,6 +39,7 @@ async function drainAllQueuedJobs() {
 describe("Phase 4 product loop integration", () => {
   let testDb: EphemeralTestDatabase;
   let app: Hono;
+  let waitForPendingAlertEvaluations: () => Promise<void>;
   const originalEnv = { ...process.env };
   const headers = {
     Authorization: "Bearer local-dev",
@@ -54,6 +55,9 @@ describe("Phase 4 product loop integration", () => {
     };
     vi.resetModules();
     const { createApp } = await import("../../../server");
+    ({ waitForPendingAlertEvaluations } = await import(
+      "../../monitors/monitor-trace-listener"
+    ));
     app = createApp();
   }, 60_000);
 
@@ -244,6 +248,7 @@ describe("Phase 4 product loop integration", () => {
     });
 
     await drainAllQueuedJobs();
+    await waitForPendingAlertEvaluations();
 
     fetchMock.mockRestore();
 
@@ -259,6 +264,169 @@ describe("Phase 4 product loop integration", () => {
     expect(webhookCalls.length).toBeGreaterThan(0);
 
     void monitor;
+  });
+
+  it("fires a metric threshold webhook once inside the cooldown window", async () => {
+    const webhookCalls: unknown[] = [];
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "https://hooks.test/metric") {
+        webhookCalls.push(JSON.parse(String(init?.body ?? "{}")));
+        return new Response("ok", { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const projectId = "alerts-metric";
+    const ruleResponse = await app.request("/alerts/rules", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId,
+        streamId: "default",
+        name: "slow-traces",
+        severity: "warning",
+        windowMinutes: 15,
+        enabled: true,
+        triggerType: "metric.threshold",
+        webhookUrl: "https://hooks.test/metric",
+        conditions: [
+          {
+            metric: "latency_ms",
+            level: "trace",
+            aggregation: "average",
+            operator: "gte",
+            threshold: 0,
+          },
+        ],
+      }),
+    });
+    expect(ruleResponse.status).toBe(201);
+
+    const first = await app.request("/traces", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId,
+        agentVersion: "1.0.0",
+        modelName: "gpt-5-mini",
+        input: "one",
+      }),
+    });
+    const created = (await first.json()) as { id: string };
+    await app.request(`/traces/${created.id}/complete`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ output: "x" }),
+    });
+    await waitForPendingAlertEvaluations();
+
+    expect(webhookCalls.length).toBe(1);
+
+    const second = await app.request("/traces", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId,
+        agentVersion: "1.0.0",
+        modelName: "gpt-5-mini",
+        input: "two",
+      }),
+    });
+    const createdTwo = (await second.json()) as { id: string };
+    await app.request(`/traces/${createdTwo.id}/complete`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ output: "y" }),
+    });
+    await waitForPendingAlertEvaluations();
+
+    expect(webhookCalls.length).toBe(1);
+
+    const historyResponse = await app.request(
+      `/alerts/history?projectId=${projectId}`,
+      { headers },
+    );
+    const history = (await historyResponse.json()) as {
+      history: Array<{ webhookStatus?: string }>;
+    };
+    expect(history.history).toHaveLength(1);
+    expect(history.history[0]?.webhookStatus).toBe("sent");
+
+    fetchMock.mockRestore();
+  });
+
+  it("rejects a private webhook URL", async () => {
+    const response = await app.request("/alerts/rules", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId: "alerts-ssrf",
+        streamId: "default",
+        name: "bad-hook",
+        severity: "warning",
+        windowMinutes: 15,
+        enabled: true,
+        webhookUrl: "http://127.0.0.1/hook",
+        conditions: [
+          {
+            metric: "latency_ms",
+            level: "trace",
+            aggregation: "average",
+            operator: "gt",
+            threshold: 1,
+          },
+        ],
+      }),
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it("delivers a test webhook without waiting for traffic", async () => {
+    const webhookCalls: unknown[] = [];
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "https://hooks.test/test-hook") {
+        webhookCalls.push(JSON.parse(String(init?.body ?? "{}")));
+        return new Response("ok", { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const created = await app.request("/alerts/rules", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        projectId: "alerts-test",
+        streamId: "default",
+        name: "test-hook",
+        severity: "info",
+        windowMinutes: 15,
+        enabled: true,
+        webhookUrl: "https://hooks.test/test-hook",
+        conditions: [
+          {
+            metric: "latency_ms",
+            level: "trace",
+            aggregation: "average",
+            operator: "gt",
+            threshold: 1,
+          },
+        ],
+      }),
+    });
+    expect(created.status).toBe(201);
+    const { rule } = (await created.json()) as { rule: { id: string } };
+
+    const testResponse = await app.request(`/alerts/rules/${rule.id}/test`, {
+      method: "POST",
+      headers,
+    });
+    expect(testResponse.status).toBe(200);
+    expect(webhookCalls.length).toBe(1);
+    expect(webhookCalls[0]).toMatchObject({ text: 'Test alert "test-hook"' });
+
+    fetchMock.mockRestore();
   });
 
   it("creates annotation queues and assigns traces", async () => {

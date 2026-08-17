@@ -334,7 +334,7 @@ export function TestRunsOverview({
           </div>
           {typeFilter !== "benchmark" ? (
             <Button asChild>
-              <Link href={`/dashboard/pipelines?projectId=${encodeURIComponent(projectId)}`}>
+              <Link href={`/dashboard/projects/${encodeURIComponent(projectId)}/pipelines`}>
                 <Play className="mr-2 h-4 w-4" />
                 Evaluate
               </Link>

@@ -282,7 +282,7 @@ function EmptyBenchmarks({ projectId }: { projectId: string }) {
         Run your first benchmark to see scores here.
       </p>
       <Button asChild className="mt-5">
-        <Link href={`/dashboard/pipelines?projectId=${encodeURIComponent(projectId)}`}>
+        <Link href={`/dashboard/projects/${encodeURIComponent(projectId)}/pipelines`}>
           <Play className="mr-2 h-4 w-4" />
           Run benchmark
         </Link>
@@ -1176,7 +1176,7 @@ export function BenchmarkRunsView({
           </Button>
           <Button asChild>
             <Link
-              href={`/dashboard/pipelines?projectId=${encodeURIComponent(projectId)}`}
+              href={`/dashboard/projects/${encodeURIComponent(projectId)}/pipelines`}
             >
               <Play className="mr-2 h-4 w-4" />
               Run benchmark
@@ -1308,7 +1308,7 @@ export function BenchmarkRunsView({
                       <td colSpan={4} />
                       <td className="px-4 py-4">
                         <Button asChild variant="outline" size="sm">
-                          <Link href={`/dashboard/pipelines?projectId=${encodeURIComponent(projectId)}`}>
+                          <Link href={`/dashboard/projects/${encodeURIComponent(projectId)}/pipelines`}>
                             <Play className="mr-1.5 h-3.5 w-3.5" />
                             Run again
                           </Link>

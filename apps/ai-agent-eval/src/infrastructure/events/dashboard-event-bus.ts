@@ -20,13 +20,19 @@ export type DashboardEvent =
       runId: string;
       status: string;
     }
-  | {
+    | {
       type: "monitor.eval.completed";
       projectId: string;
       monitorId: string;
       traceId: string;
       score: number;
       passed: boolean;
+    }
+    | {
+      type: "alert.fired";
+      projectId: string;
+      ruleId: string;
+      streamId: string;
     };
 
 type DashboardEventListener = (event: DashboardEvent) => void;

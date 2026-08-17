@@ -126,13 +126,13 @@ export function createApp() {
     dashboardRecordStore,
     alertRuleStore,
     alertHistoryStore,
+    alertWindowQuery,
     evaluateTraceMonitor,
     simulationRunner,
     traceEvalStore,
     metricFeedbackService,
     promptOptimizationStore,
     adaptiveMetricService,
-    adaptiveMetricStore,
     retuneAdaptiveMetric,
     recalculateAdaptiveMetric,
     recalculationStore,
@@ -149,6 +149,7 @@ export function createApp() {
     monitorStore,
     ruleStore: alertRuleStore,
     historyStore: alertHistoryStore,
+    windowQuery: alertWindowQuery,
   });
 
   app.get("/health/db", async (c) => {
@@ -385,7 +386,7 @@ export function createApp() {
   app.use("/repositories/*", auth);
   app.route("/repositories", createRepositoryExperimentRoutes());
 
-  // Project-scoped alert rule configuration. Delivery channels are added later.
+  // Project-scoped alert rules: windowed metric evaluation + webhook delivery.
   app.use("/alerts/*", auth);
   app.route("/alerts", createAlertRoutes(
     observabilityMetricStore,

@@ -20,7 +20,7 @@ import { ObservabilityMetricStore } from "../../infrastructure/persistence/obser
 import { publishDashboardEvent } from "../../infrastructure/events/dashboard-event-bus";
 import type { AdaptiveMetricStore } from "../../infrastructure/persistence/adaptive-metric.store";
 
-const LLM_METRICS = new Set([
+export const LLM_METRICS = new Set([
   "faithfulness",
   "relevance",
   "instruction_adherence",
@@ -35,6 +35,7 @@ const LLM_METRICS = new Set([
   "session_satisfaction_proxy",
   "consistency",
   "context_retention",
+  "user_correction_recovery",
 ]);
 
 export const evaluationInputSchema = z.object({

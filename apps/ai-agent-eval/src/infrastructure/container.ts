@@ -79,6 +79,7 @@ import { MonitorStore } from "./persistence/monitor.store";
 import { DashboardRecordStore } from "./persistence/dashboard-record.store";
 import { AlertRuleStore } from "./persistence/alert-rule.store";
 import { AlertHistoryStore } from "./persistence/alert-history.store";
+import { createAlertWindowMetricsQuery } from "./alerts/create-alert-window-metrics-query";
 import { AnnotationQueueStore } from "./persistence/annotation-queue.store";
 import { TraceEvalStore } from "./persistence/trace-eval.store";
 import { MetricFeedbackStore } from "./persistence/metric-feedback.store";
@@ -208,6 +209,10 @@ function buildContainer() {
   const dashboardRecordStore = new DashboardRecordStore(sql);
   const alertRuleStore = new AlertRuleStore(sql);
   const alertHistoryStore = new AlertHistoryStore(sql);
+  const alertWindowQuery = createAlertWindowMetricsQuery({
+    sql,
+    storageBackend,
+  });
   const annotationQueueStore = new AnnotationQueueStore(sql);
   const annotationQueueService = new AnnotationQueueService(annotationQueueStore);
   const traceEvalStore = new TraceEvalStore(sql);
@@ -386,6 +391,7 @@ function buildContainer() {
     dashboardRecordStore,
     alertRuleStore,
     alertHistoryStore,
+    alertWindowQuery,
     traceEvalStore,
     metricFeedbackService,
     promptOptimizationStore,

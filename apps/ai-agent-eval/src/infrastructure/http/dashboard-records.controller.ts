@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { DashboardRecord, DashboardRecordId } from "../../domain/dashboard-record";
 import type { DashboardRecordStore } from "../persistence/dashboard-record.store";
 import type { AuthVariables } from "./auth.middleware";
-import { requireProjectAccess } from "./project-auth";
+import { listAccessibleProjectIdsForRequest, requireProjectAccess } from "./project-auth";
 
 const widgetLayoutSchema = z.object({
   x: z.number().int().min(0),
@@ -44,11 +44,19 @@ export function createDashboardRecordRoutes(deps: { dashboardRecordStore: Dashbo
 
   app.get("/", async (c) => {
     const projectId = c.req.query("projectId");
-    if (!projectId) return c.json({ error: "projectId is required." }, 400);
-    await requireProjectAccess(c, projectId);
-    return c.json({
-      dashboards: await deps.dashboardRecordStore.list(projectId),
-    });
+    if (projectId) {
+      await requireProjectAccess(c, projectId);
+      return c.json({
+        dashboards: await deps.dashboardRecordStore.list(projectId),
+      });
+    }
+
+    const accessibleProjectIds = await listAccessibleProjectIdsForRequest(c);
+    const dashboards =
+      accessibleProjectIds === null
+        ? await deps.dashboardRecordStore.listAll()
+        : await deps.dashboardRecordStore.listByProjectIds(accessibleProjectIds);
+    return c.json({ dashboards });
   });
 
   app.get("/:id", async (c) => {

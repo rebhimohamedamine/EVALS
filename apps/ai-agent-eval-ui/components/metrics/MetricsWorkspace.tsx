@@ -31,6 +31,7 @@ import { DashboardMetricItem } from "@/types/observability";
 type MetricsWorkspaceProps = {
   metrics: DashboardMetricItem[];
   loadError: string | null;
+  basePath?: string;
 };
 
 function SortableHeader({
@@ -125,7 +126,11 @@ function renderOwner(metric: DashboardMetricItem) {
   );
 }
 
-export function MetricsWorkspace({ metrics, loadError }: MetricsWorkspaceProps) {
+export function MetricsWorkspace({
+  metrics,
+  loadError,
+  basePath = "/dashboard/metrics",
+}: MetricsWorkspaceProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -191,7 +196,7 @@ export function MetricsWorkspace({ metrics, loadError }: MetricsWorkspaceProps) 
       params.delete("q");
     }
     const query = params.toString();
-    router.replace(query ? `/dashboard/metrics?${query}` : "/dashboard/metrics");
+    router.replace(query ? `${basePath}?${query}` : basePath);
   };
 
   const columns = useMemo<ColumnDef<DashboardMetricItem>[]>(
@@ -363,7 +368,7 @@ export function MetricsWorkspace({ metrics, loadError }: MetricsWorkspaceProps) 
                 className="h-10 border-gray-200 text-gray-700"
                 onClick={() => {
                   setSearchQuery("");
-                  router.replace("/dashboard/metrics");
+                  router.replace(basePath);
                 }}
               >
                 Clear filters
@@ -402,7 +407,7 @@ export function MetricsWorkspace({ metrics, loadError }: MetricsWorkspaceProps) 
                       key={row.id}
                       className="cursor-pointer hover:bg-gray-50/80"
                       onClick={() => {
-                        router.push(`/dashboard/metrics/${encodeURIComponent(row.original.id)}`);
+                        router.push(`${basePath}/${encodeURIComponent(row.original.id)}`);
                       }}
                     >
                       {row.getVisibleCells().map((cell) => (

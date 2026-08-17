@@ -20,9 +20,13 @@ import { subscribeDashboardEvents } from "../events/dashboard-event-bus";
 import { readTraceCostUsd } from "../../application/enrichment/cost-enrichment";
 import { getClickHouseClient } from "../clickhouse/client";
 import { listProjectStatsFromClickHouse } from "../clickhouse/clickhouse-project-stats";
-import { listProjectSpansFromClickHouse } from "../clickhouse/list-project-spans";
+import {
+  countProjectSpansFromClickHouse,
+  listProjectSpansFromClickHouse,
+} from "../clickhouse/list-project-spans";
 import { expandProjectIdsForQuery } from "../persistence/project-id-aliases";
 import { streamSSE } from "hono/streaming";
+import { MetricRegistry } from "../../domain/registries/metric.registry";
 
 // ─── Types matching the dashboard's expected wire format ─────────────────────
 
@@ -1005,6 +1009,19 @@ export function createDashboardRoutes(
     },
   });
 
+  app.get("/api/metrics", (c) => {
+    return c.json({ metrics: MetricRegistry.list() });
+  });
+
+  app.get("/api/metrics/:metricId", (c) => {
+    const metricId = c.req.param("metricId");
+    const metric = MetricRegistry.get(metricId);
+    if (!metric) {
+      return c.json({ error: `Metric not found: ${metricId}` }, 404);
+    }
+    return c.json({ metric });
+  });
+
   app.get("/api/events", async (c) => {
     const projectId = (c.req.query("projectId") ?? "").trim() || undefined;
     const apiKey = c.get("apiKey") ?? getDashboardApiKey();
@@ -1529,49 +1546,71 @@ export function createDashboardRoutes(
     const clickhouse = getClickHouseClient();
     if (clickhouse) {
       try {
-        const spans = await listProjectSpansFromClickHouse({
-          client: clickhouse,
-          projectId,
-          apiKey,
-          since,
-          until,
-          limit,
-          offset,
-        });
-        return c.json({ spans });
+        const [spans, total] = await Promise.all([
+          listProjectSpansFromClickHouse({
+            client: clickhouse,
+            projectId,
+            apiKey,
+            since,
+            until,
+            limit,
+            offset,
+          }),
+          countProjectSpansFromClickHouse({
+            client: clickhouse,
+            projectId,
+            apiKey,
+            since,
+            until,
+          }),
+        ]);
+        return c.json({ spans, total });
       } catch (error) {
         console.warn('[dashboard] ClickHouse span list failed; falling back to Postgres', error);
       }
     }
 
     if (!sql) {
-      return c.json({ spans: [] });
+      return c.json({ spans: [], total: 0 });
     }
 
     const projectIds = expandProjectIdsForQuery(projectId);
-    const rows = await sql<
-      {
-        id: string;
-        trace_id: string;
-        sequence: string;
-        name: string;
-        latency_ms: string;
-        error: string | null;
-        started_at: Date;
-      }[]
-    >`
-      SELECT s.id, s.trace_id, s.sequence, s.name, s.latency_ms, s.error, s.started_at
-      FROM trace_steps s
-      INNER JOIN traces t ON t.id = s.trace_id
-      WHERE t.api_key = ${apiKey}
-        AND t.project_id IN ${sql(projectIds)}
-        ${lookbackMs == null ? sql`` : sql`AND t.started_at >= ${since}`}
-      ORDER BY s.started_at DESC
-      LIMIT ${limit}
-      OFFSET ${offset}
-    `;
+    const lookbackFilter =
+      lookbackMs == null ? sql`` : sql`AND t.started_at >= ${since}`;
+    const [rows, countRows] = await Promise.all([
+      sql<
+        {
+          id: string;
+          trace_id: string;
+          sequence: string;
+          name: string;
+          latency_ms: string;
+          error: string | null;
+          started_at: Date;
+        }[]
+      >`
+        SELECT s.id, s.trace_id, s.sequence, s.name, s.latency_ms, s.error, s.started_at
+        FROM trace_steps s
+        INNER JOIN traces t ON t.id = s.trace_id
+        WHERE t.api_key = ${apiKey}
+          AND t.project_id IN ${sql(projectIds)}
+          ${lookbackFilter}
+        ORDER BY s.started_at DESC
+        LIMIT ${limit}
+        OFFSET ${offset}
+      `,
+      sql<{ total: string }[]>`
+        SELECT COUNT(*)::text AS total
+        FROM trace_steps s
+        INNER JOIN traces t ON t.id = s.trace_id
+        WHERE t.api_key = ${apiKey}
+          AND t.project_id IN ${sql(projectIds)}
+          ${lookbackFilter}
+      `,
+    ]);
 
     return c.json({
+      total: Number(countRows[0]?.total ?? 0),
       spans: rows.map((row) => ({
         traceId: row.trace_id,
         spanId: row.id,

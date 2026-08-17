@@ -128,6 +128,8 @@ type PipelineBuilderProps = {
   benchmarkDatasets: EvalDataset[];
   benchmarks: EvalBenchmarkDefinition[];
   pipelines: EvalPipeline[];
+  defaultProjectId?: string;
+  metricsBasePath?: string;
 };
 
 type PaletteItem = {
@@ -425,8 +427,8 @@ function updateMetrics(
   };
 }
 
-function resultHref(runId: string) {
-  return `/dashboard/metrics/${encodeURIComponent(runId)}`;
+function resultHref(runId: string, metricsBasePath: string) {
+  return `${metricsBasePath}/${encodeURIComponent(runId)}`;
 }
 
 function parseJson(value: string, label: string): unknown {
@@ -1403,6 +1405,8 @@ export function PipelineBuilder({
   benchmarkDatasets,
   benchmarks,
   pipelines,
+  defaultProjectId = "qwery-core",
+  metricsBasePath = "/dashboard/metrics",
 }: PipelineBuilderProps) {
   const { failOperation, finishOperation, startOperation } =
     useProgressJobs();
@@ -1425,7 +1429,7 @@ export function PipelineBuilder({
   );
 
   const [pipelineName, setPipelineName] = useState("Untitled pipeline");
-  const [projectId, setProjectId] = useState("qwery-core");
+  const [projectId, setProjectId] = useState(defaultProjectId);
   const [canvasZoom, setCanvasZoom] = useState(1);
   const [nodes, setNodes] = useState<CanvasNode[]>([]);
   const [edges, setEdges] = useState<EvalPipelineEdge[]>([]);
@@ -1568,7 +1572,7 @@ export function PipelineBuilder({
 
   function resetEditor() {
     setPipelineName("Untitled workflow");
-    setProjectId("qwery-core");
+    setProjectId(defaultProjectId);
     setNodes([]);
     setEdges([]);
     setSelectedNodeId(null);
@@ -3759,7 +3763,7 @@ export function PipelineBuilder({
           <div className="flex gap-2">
             {selectedRun ? (
               <a
-                href={resultHref(selectedRun.runId)}
+                href={resultHref(selectedRun.runId, metricsBasePath)}
                 className="px-2 py-1.5 text-[13px] text-[#534AB7] hover:text-[#463E9F]"
               >
                 Open result
@@ -4712,7 +4716,7 @@ export function PipelineBuilder({
               <div className="flex items-center justify-between gap-3">
                 <p className="text-sm font-semibold text-gray-900">Run result</p>
                 <a
-                  href={resultHref(runResult.run.id)}
+                  href={resultHref(runResult.run.id, metricsBasePath)}
                   className="text-xs font-medium text-gray-600 hover:text-gray-950"
                 >
                   Open
@@ -5109,7 +5113,7 @@ export function PipelineBuilder({
                       {runResult.execution.avgScore}
                     </span>
                     <a
-                      href={resultHref(runResult.run.id)}
+                      href={resultHref(runResult.run.id, metricsBasePath)}
                       className="font-medium text-gray-950 hover:text-gray-700"
                     >
                       Open result

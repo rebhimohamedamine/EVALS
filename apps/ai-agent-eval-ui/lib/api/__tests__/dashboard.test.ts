@@ -78,6 +78,9 @@ function makeObservabilityTrace(
     model: "gpt-4o",
     status: "ok",
     totalTokens: 100,
+    promptTokens: 0,
+    completionTokens: 0,
+    costUsd: null,
     toolCalls: [],
     ...overrides,
   };
@@ -225,6 +228,31 @@ describe("dashboard", () => {
       );
     });
 
+    it("returns the uncapped total separately from the page of spans", async () => {
+      const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
+      mockFetch.mockResolvedValue(
+        jsonResponse({
+          spans: [{ traceId: "t1", spanId: "s1", sequence: 1, operationName: "llm", durationMs: 1, status: "ok", startedAt: "2026-01-01T00:00:00.000Z" }],
+          total: 44800,
+        }),
+      );
+
+      await expect(fetchDashboardProjectSpans("proj-1")).resolves.toEqual({
+        spans: [
+          {
+            traceId: "t1",
+            spanId: "s1",
+            sequence: 1,
+            operationName: "llm",
+            durationMs: 1,
+            status: "ok",
+            startedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        total: 44800,
+      });
+    });
+
     it("honors provided lookback, limit and offset", async () => {
       const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
       mockFetch.mockResolvedValue(jsonResponse({ spans: [] }));
@@ -330,6 +358,8 @@ describe("dashboard", () => {
           traceId: "t1",
           inputValue: JSON.stringify({ prompt: "What is 2+2?", context: "math" }),
           status: "ok",
+          tokens: { total: 100, prompt: 60, completion: 40 },
+          cost: { usd: 0.0123 },
         }),
         makeTrace({
           traceId: "t2",
@@ -348,6 +378,10 @@ describe("dashboard", () => {
       );
 
       expect(result[0].input).toEqual({ role: "user", prompt: "What is 2+2?", context: "math" });
+      expect(result[0].totalTokens).toBe(100);
+      expect(result[0].promptTokens).toBe(60);
+      expect(result[0].completionTokens).toBe(40);
+      expect(result[0].costUsd).toBe(0.0123);
       expect(result[0].agentDecision).toBe(true);
       expect(result[0].toolErrorRate).toBe(0);
 
@@ -385,13 +419,14 @@ describe("dashboard", () => {
         await fetchTraceDetailsAndMetricsForTraces([trace]);
 
       expect(traceDetailsByTraceId["t1"]).toEqual(detail);
-      // spanCount is derived from detail.spans.length (1), not the detail.spanCount
-      // field (2), once any spans are present. toolSteps double-counts this span:
-      // once because its "tool_step.begin" event makes spanContainsPattern match the
-      // whole span, and again because countToolStepEvents scans events directly.
+      // spanCount keeps the larger of the list metadata, detail.spanCount, and
+      // the materialized spans array so a truncated detail payload cannot drop
+      // the toolbar total. toolSteps still double-counts this span: once because
+      // its "tool_step.begin" event makes spanContainsPattern match the whole
+      // span, and again because countToolStepEvents scans events directly.
       expect(detailMetricsByTraceId["t1"]).toEqual({
         sessionId: "session-xyz",
-        spanCount: 1,
+        spanCount: 2,
         toolCalls: 1,
         toolSteps: 2,
       });

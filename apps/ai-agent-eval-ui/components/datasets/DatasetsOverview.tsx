@@ -19,12 +19,14 @@ export function DatasetsOverview({
   multiTurnRows,
   benchmarkRows,
   loadError,
+  listBase = "/dashboard/datasets",
 }: {
   initialKind: string;
   singleTurnRows: DatasetManagerRow[];
   multiTurnRows: DatasetManagerRow[];
   benchmarkRows: DatasetManagerRow[];
   loadError: string | null;
+  listBase?: string;
 }) {
   const router = useRouter();
   const [kind, setKind] = useState<DatasetKind>(() => parseKind(initialKind));
@@ -50,7 +52,7 @@ export function DatasetsOverview({
           onValueChange={(value) => {
             const nextKind = parseKind(value);
             setKind(nextKind);
-            router.replace(`/dashboard/datasets?kind=${encodeURIComponent(nextKind)}`);
+            router.replace(`${listBase}?kind=${encodeURIComponent(nextKind)}`);
           }}
         >
           <TabsList>

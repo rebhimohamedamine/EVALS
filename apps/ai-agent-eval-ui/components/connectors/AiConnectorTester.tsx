@@ -36,7 +36,7 @@ import type {
   TestEvalConnectorResult,
 } from "@/types/nocode-pipeline";
 
-type AiConnectorTesterProps = { initialConnectors: EvalConnector[] };
+type AiConnectorTesterProps = { initialConnectors: EvalConnector[]; defaultProjectId?: string };
 type EditorTab =
   | "body"
   | "headers"
@@ -87,9 +87,9 @@ function headerRows(headers: Record<string, string> = {}): HeaderRow[] {
   }));
 }
 
-function connectorFormState(connector?: EvalConnector) {
+function connectorFormState(connector?: EvalConnector, defaultProjectId = "default") {
   return {
-    projectId: connector?.projectId ?? "default",
+    projectId: connector?.projectId ?? defaultProjectId,
     name: connector?.name ?? "",
     description: "",
     url: connector?.config.url ?? "",
@@ -178,10 +178,15 @@ const TABS: Array<{ id: EditorTab; label: string; icon: typeof Braces }> = [
   { id: "general", label: "General", icon: Settings2 },
 ];
 
-export function AiConnectorTester({ initialConnectors }: AiConnectorTesterProps) {
+export function AiConnectorTester({
+  initialConnectors,
+  defaultProjectId = "default",
+}: AiConnectorTesterProps) {
   const [connectors, setConnectors] = useState(initialConnectors);
   const [selectedId, setSelectedId] = useState(initialConnectors[0]?.id ?? "");
-  const [form, setForm] = useState<ConnectorFormState>(() => connectorFormState(initialConnectors[0]));
+  const [form, setForm] = useState<ConnectorFormState>(() =>
+    connectorFormState(initialConnectors[0], defaultProjectId),
+  );
   const [activeTab, setActiveTab] = useState<EditorTab>("body");
   const [menuId, setMenuId] = useState<string | null>(null);
   const [authType, setAuthType] = useState<AuthType>("none");
@@ -208,7 +213,7 @@ export function AiConnectorTester({ initialConnectors }: AiConnectorTesterProps)
 
   function selectConnector(connector: EvalConnector) {
     setSelectedId(connector.id);
-    setForm(connectorFormState(connector));
+    setForm(connectorFormState(connector, defaultProjectId));
     setResult(null);
     setError(null);
     setMenuId(null);
@@ -216,18 +221,18 @@ export function AiConnectorTester({ initialConnectors }: AiConnectorTesterProps)
 
   function newConnector() {
     setSelectedId("");
-    setForm(connectorFormState());
+    setForm(connectorFormState(undefined, defaultProjectId));
     setResult(null);
     setError(null);
     setActiveTab("body");
   }
 
   async function refreshConnectors() {
-    const fresh = await fetchEvalConnectors();
+    const fresh = await fetchEvalConnectors(defaultProjectId === "default" ? undefined : defaultProjectId);
     setConnectors(fresh);
     const selected = fresh.find((connector) => connector.id === selectedId) ?? fresh[0];
     setSelectedId(selected?.id ?? "");
-    setForm(connectorFormState(selected));
+    setForm(connectorFormState(selected, defaultProjectId));
   }
 
   function buildInput(): CreateEvalConnectorInput {
@@ -268,7 +273,7 @@ export function AiConnectorTester({ initialConnectors }: AiConnectorTesterProps)
         : await createEvalConnector(input);
       setConnectors((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
       setSelectedId(saved.id);
-      setForm(connectorFormState(saved));
+      setForm(connectorFormState(saved, defaultProjectId));
       return saved;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Failed to save connector.");
@@ -319,7 +324,7 @@ export function AiConnectorTester({ initialConnectors }: AiConnectorTesterProps)
   );
   const TabActions = () => (
     <div className="flex justify-end gap-2 border-t border-gray-200 pt-4">
-      <Button variant="outline" onClick={() => setForm(connectorFormState(selectedConnector))} className="h-9 text-[13px]">Cancel</Button>
+      <Button variant="outline" onClick={() => setForm(connectorFormState(selectedConnector, defaultProjectId))} className="h-9 text-[13px]">Cancel</Button>
       <Button onClick={saveConnector} disabled={saving} className="h-9 bg-[#534AB7] text-[13px] text-white hover:bg-[#463E9F]">
         <Save className="mr-1.5 h-4 w-4" />{saving ? "Saving" : "Save"}
       </Button>

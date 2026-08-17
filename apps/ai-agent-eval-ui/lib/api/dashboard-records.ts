@@ -38,12 +38,13 @@ async function fetchDashboardRecordJson<T>(
 }
 
 export async function listDashboardRecords(
-  projectId: string,
+  projectId?: string,
   extraHeaders?: HeadersInit,
 ): Promise<DashboardRecord[]> {
+  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
   const { dashboards } = await fetchDashboardRecordJson<{
     dashboards: DashboardRecord[];
-  }>(`/dashboards?projectId=${encodeURIComponent(projectId)}`, undefined, extraHeaders);
+  }>(`/dashboards${query}`, undefined, extraHeaders);
   return dashboards;
 }
 

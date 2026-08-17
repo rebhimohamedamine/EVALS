@@ -45,6 +45,7 @@ export function subscribeDashboardStream(params: {
   source.addEventListener("trace.completed", handlePayload);
   source.addEventListener("eval.run.completed", handlePayload);
   source.addEventListener("judge.metric.completed", handlePayload);
+  source.addEventListener("alert.fired", handlePayload);
 
   source.onerror = () => {
     // EventSource reconnects automatically.

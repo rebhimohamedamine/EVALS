@@ -62,6 +62,7 @@ import { DashboardMetricItem, DashboardProjectItem, ObservabilityTrace, TraceDet
 
 type MetricDetailViewProps = {
   metric: DashboardMetricItem;
+  listBasePath?: string;
 };
 
 type TestResult = ObservabilityMetricResult & { entityId?: string };
@@ -1415,6 +1416,7 @@ function TestMetricTab({
                     .map((trace) => buildTraceEvidenceForTest(trace, detailMetricsByTraceId)),
                   turnCount: selectedSession.traces.length,
                   completed: selectedSession.traces.every((trace) => trace.status !== "error"),
+                  userCorrections: Math.max(0, selectedSession.traces.length - 1),
                   metadata: { source: "current_logs" },
                 },
               }
@@ -1641,7 +1643,10 @@ function TestMetricTab({
   );
 }
 
-export function MetricDetailView({ metric }: MetricDetailViewProps) {
+export function MetricDetailView({
+  metric,
+  listBasePath = "/dashboard/metrics",
+}: MetricDetailViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const requestedProjectId = searchParams?.get("projectId") ?? undefined;
@@ -1846,7 +1851,7 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
   }, [isCopy, isLlm, showCalibration]);
 
   function duplicateMetric() {
-    router.push(`/dashboard/metrics/${encodeURIComponent(metric.id)}?duplicate=1`);
+    router.push(`${listBasePath}/${encodeURIComponent(metric.id)}?duplicate=1`);
   }
 
   return (
@@ -1854,7 +1859,7 @@ export function MetricDetailView({ metric }: MetricDetailViewProps) {
       <div className="border-b border-gray-200 px-6 py-5">
         <div className="flex items-center justify-between gap-4">
           <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-sm">
-            <Link href="/dashboard/metrics" className="text-gray-500 transition hover:text-gray-900">
+            <Link href={listBasePath} className="text-gray-500 transition hover:text-gray-900">
               Metrics
             </Link>
             <ChevronRight className="h-4 w-4 text-gray-400" aria-hidden="true" />

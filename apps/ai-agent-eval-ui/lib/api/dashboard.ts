@@ -725,7 +725,13 @@ function toObservabilityTrace(
     durationMs: trace.durationMs,
     model: trace.model,
     status: trace.status,
-    totalTokens: trace.tokens.total,
+    totalTokens: Number(trace.tokens.total) || 0,
+    promptTokens: Number(trace.tokens.prompt) || 0,
+    completionTokens: Number(trace.tokens.completion) || 0,
+    costUsd:
+      typeof trace.cost?.usd === "number" && Number.isFinite(trace.cost.usd)
+        ? trace.cost.usd
+        : null,
     toolCalls: trace.toolCalls,
   };
 }
@@ -862,10 +868,11 @@ function extractTraceDetailMetrics(
   detail: DashboardTraceDetail,
   fallbackTrace: ObservabilityTrace,
 ): TraceDetailMetrics {
-  const spanCount =
-    detail.spans.length > 0
-      ? detail.spans.length
-      : detail.spanCount || fallbackTrace.spanCount;
+  const spanCount = Math.max(
+    fallbackTrace.spanCount,
+    detail.spanCount || 0,
+    detail.spans.length,
+  );
 
   const sessionId =
     detail.spans
@@ -991,13 +998,14 @@ export async function fetchDashboardTraceDetail(
 
 type DashboardProjectSpansResponse = {
   spans: DashboardProjectSpanListItem[];
+  total?: number;
 };
 
 export async function fetchDashboardProjectSpans(
   projectId: string,
   options: { lookback?: string; limit?: number; offset?: number } = {},
   extraHeaders?: HeadersInit,
-): Promise<DashboardProjectSpanListItem[]> {
+): Promise<{ spans: DashboardProjectSpanListItem[]; total: number }> {
   const data = await fetchJson<DashboardProjectSpansResponse>(
     `/projects/${encodeURIComponent(projectId)}/spans`,
     {
@@ -1008,7 +1016,10 @@ export async function fetchDashboardProjectSpans(
     extraHeaders,
   );
 
-  return data.spans;
+  return {
+    spans: data.spans,
+    total: typeof data.total === "number" && Number.isFinite(data.total) ? data.total : 0,
+  };
 }
 
 export async function fetchDashboardMetrics(): Promise<DashboardMetricItem[]> {
@@ -1034,8 +1045,11 @@ export async function fetchDashboardMetricDetail(
   return normalizeMetricItem(extractMetricRecord(data), 0);
 }
 
-export async function fetchHomeProjects(options: { orgId?: string } = {}) {
-  const projects = await fetchDashboardProjects(options);
+export async function fetchHomeProjects(
+  options: { orgId?: string } = {},
+  extraHeaders?: HeadersInit,
+) {
+  const projects = await fetchDashboardProjects(options, extraHeaders);
 
   return projects.map<Project>((project) => {
     const isSample =

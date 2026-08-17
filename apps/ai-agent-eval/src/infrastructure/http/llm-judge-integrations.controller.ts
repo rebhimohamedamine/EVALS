@@ -7,7 +7,10 @@ import type {
   LLMMetricCostEstimate,
   LLMMetricEvaluationRun,
 } from "../../domain/llm-judge-integration";
-import { evaluationInputSchema } from "../../application/use-cases/execute-llm-judge-metric-run.use-case";
+import {
+  evaluationInputSchema,
+  LLM_METRICS,
+} from "../../application/use-cases/execute-llm-judge-metric-run.use-case";
 import {
   createConfiguredLLMJudgeClient,
   listConfiguredJudgeModels,
@@ -62,19 +65,6 @@ const integrationSchema = z.object({
 const createRunSchema = evaluationInputSchema.extend({
   estimateId: z.string().min(1),
 });
-
-const LLM_METRICS = new Set([
-  "faithfulness",
-  "relevance",
-  "instruction_adherence",
-  "reasoning_quality",
-  "context_precision",
-  "context_recall",
-  "agentic_planning_quality",
-  "session_satisfaction_proxy",
-  "consistency",
-  "context_retention",
-]);
 
 const estimates = new Map<string, LLMMetricCostEstimate>();
 
