@@ -184,7 +184,7 @@ export default function ConfigureDatasetColumnsPage() {
         })),
       );
       sessionStorage.removeItem(sourceKey);
-      router.push(`/dashboard/datasets/single-turn/${payload.dataset.id}`);
+      router.push(`/dashboard/projects/${params.id}/datasets/single-turn/${payload.dataset.id}`);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Failed to save dataset examples.");
     } finally {

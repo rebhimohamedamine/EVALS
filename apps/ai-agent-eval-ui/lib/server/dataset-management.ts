@@ -56,8 +56,14 @@ function inferBenchmarkId(dataset: { name: string; sourceMetadata?: Record<strin
   return null;
 }
 
-export async function buildSingleTurnDatasetRows() {
-  const datasets = (await fetchEvalDatasets(undefined, forwardedCookieHeader())).filter(
+type DatasetRowOptions = {
+  projectId?: string;
+  listBase?: string;
+};
+
+export async function buildSingleTurnDatasetRows(options: DatasetRowOptions = {}) {
+  const listBase = options.listBase ?? "/dashboard/datasets";
+  const datasets = (await fetchEvalDatasets(options.projectId, forwardedCookieHeader())).filter(
     (dataset) => !isBenchmarkDataset(dataset),
   );
   const sorted = sortByUpdatedAt(datasets);
@@ -69,12 +75,13 @@ export async function buildSingleTurnDatasetRows() {
     createdBy: buildCreatedBy(dataset.projectId),
     createdAt: dataset.createdAt,
     updatedAt: dataset.updatedAt,
-    href: `/dashboard/datasets/single-turn/${dataset.id}`,
+    href: `${listBase}/single-turn/${dataset.id}`,
   }));
 }
 
-export async function buildMultiTurnDatasetRows() {
-  const datasets = await fetchConversationDatasets(undefined, forwardedCookieHeader());
+export async function buildMultiTurnDatasetRows(options: DatasetRowOptions = {}) {
+  const listBase = options.listBase ?? "/dashboard/datasets";
+  const datasets = await fetchConversationDatasets(options.projectId, forwardedCookieHeader());
   const sorted = sortByUpdatedAt(datasets);
   return sorted.map<DatasetManagerRow>((dataset) => ({
     id: dataset.id,
@@ -84,14 +91,14 @@ export async function buildMultiTurnDatasetRows() {
     createdBy: buildCreatedBy(dataset.projectId),
     createdAt: dataset.createdAt,
     updatedAt: dataset.updatedAt,
-    href: `/dashboard/datasets/multi-turn/${dataset.id}`,
+    href: `${listBase}/multi-turn/${dataset.id}`,
   }));
 }
 
-export async function buildBenchmarkDatasetRows() {
+export async function buildBenchmarkDatasetRows(options: DatasetRowOptions = {}) {
   const [benchmarks, datasets] = await Promise.all([
     fetchEvalBenchmarks(),
-    fetchEvalDatasets(undefined, forwardedCookieHeader()),
+    fetchEvalDatasets(options.projectId, forwardedCookieHeader()),
   ]);
   const benchmarkDatasets = datasets.filter(isBenchmarkDataset);
   const latestById = new Map<string, (typeof benchmarkDatasets)[number]>();
@@ -119,7 +126,7 @@ export async function buildBenchmarkDatasetRows() {
       createdBy,
       createdAt: dataset?.createdAt ?? "",
       updatedAt: dataset?.updatedAt ?? "",
-      href: `/dashboard/datasets/benchmark/${encodeURIComponent(benchmark.id)}`,
+      href: `${options.listBase ?? "/dashboard/datasets"}/benchmark/${encodeURIComponent(benchmark.id)}`,
     };
   });
 }

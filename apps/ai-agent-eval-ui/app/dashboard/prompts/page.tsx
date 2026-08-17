@@ -1,9 +1,5 @@
-import { PromptStudioWorkspace } from "@/components/prompt-optimizations/PromptStudioWorkspace";
-import { fetchPromptOptimizationsWorkspace } from "@/lib/api/prompt-optimizations";
-import { forwardedCookieHeader } from "@/lib/server/forwarded-session";
+import { RedirectOrgResourceIntoProject } from "@/components/navigation/RedirectOrgResourceIntoProject";
 
-export default async function PromptsPage() {
-  const data = await fetchPromptOptimizationsWorkspace(undefined, forwardedCookieHeader());
-
-  return <PromptStudioWorkspace data={data} />;
+export default function PromptsPage() {
+  return <RedirectOrgResourceIntoProject />;
 }

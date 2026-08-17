@@ -142,6 +142,8 @@ const rangeMsMap: Record<Exclude<TimeRange, "all">, number> = {
   "30d": 30 * 24 * 60 * 60 * 1000,
 };
 
+const SPAN_LIST_LIMIT = 20_000;
+
 const TOOL_KEY_PATTERN = /(tool|function|invoke|call|arg|input|output|name|error)/i;
 
 function safeDateMs(value: string) {
@@ -386,6 +388,7 @@ export default function ObservabilityLogsPage() {
   const [detailMetricsByTraceId, setDetailMetricsByTraceId] = useState<Record<string, TraceDetailMetrics>>({});
   const [traceDetailsByTraceId, setTraceDetailsByTraceId] = useState<Record<string, DashboardTraceDetail>>({});
   const [projectSpans, setProjectSpans] = useState<DashboardProjectSpanListItem[]>([]);
+  const [projectSpanTotal, setProjectSpanTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -411,14 +414,14 @@ export default function ObservabilityLogsPage() {
         setTraces(data);
         finishOperation(operationId);
 
-        void fetchDashboardProjectSpans(params.id, { lookback: "all", limit: 20_000 })
-          .then((spans) => {
+        void fetchDashboardProjectSpans(params.id, { lookback: "all", limit: SPAN_LIST_LIMIT })
+          .then((result) => {
             if (!subscribed) return;
-            setProjectSpans(spans);
+            setProjectSpans(result.spans);
+            setProjectSpanTotal(result.total);
           })
           .catch(() => {
-            if (!subscribed) return;
-            setProjectSpans([]);
+            // Keep the toolbar on the uncapped trace/API totals.
           });
 
         void fetchTraceDetailsAndMetricsForTraces(data)
@@ -474,6 +477,14 @@ export default function ObservabilityLogsPage() {
         void fetchProjectObservabilityTraces(params.id).then((data) => {
           setTraces(data);
         });
+        void fetchDashboardProjectSpans(params.id, { lookback: "all", limit: SPAN_LIST_LIMIT })
+          .then((result) => {
+            setProjectSpans(result.spans);
+            setProjectSpanTotal(result.total);
+          })
+          .catch(() => {
+            // Trace counts still refresh; leave the last successful span page in place.
+          });
       },
     });
     return unsubscribe;
@@ -871,14 +882,10 @@ export default function ObservabilityLogsPage() {
   }, [orderedTracesBase, projectSpans, traceDetailsByTraceId]);
 
   const aggregateSpanCount = useMemo(
-    () =>
-      filteredTraceRows.reduce(
-        (total, trace) =>
-          total + (detailMetricsByTraceId[trace.traceId]?.spanCount ?? trace.spanCount),
-        0,
-      ),
-    [detailMetricsByTraceId, filteredTraceRows],
+    () => filteredTraceRows.reduce((total, trace) => total + trace.spanCount, 0),
+    [filteredTraceRows],
   );
+  const displayedSpanCount = Math.max(projectSpanTotal, aggregateSpanCount);
 
   const selectedInspectorTrace = useMemo(() => {
     if (!inspectorSelection) {
@@ -1467,6 +1474,7 @@ export default function ObservabilityLogsPage() {
                     traces: sessionTraces.map(buildTraceEvidence),
                     turnCount: session.traces,
                     completed: sessionTraces.every((trace) => trace.status !== "error"),
+                    userCorrections: Math.max(0, sessionTraces.length - 1),
                     metadata: { tokens: session.tokens, durationMs: session.durationMs },
                   },
                 };
@@ -1630,6 +1638,7 @@ export default function ObservabilityLogsPage() {
                     traces: sessionTraces.map(buildTraceEvidence),
                     turnCount: session.traces,
                     completed: sessionTraces.every((trace) => trace.status !== "error"),
+                    userCorrections: Math.max(0, sessionTraces.length - 1),
                     metadata: { tokens: session.tokens, durationMs: session.durationMs },
                   },
                 };
@@ -1859,7 +1868,7 @@ export default function ObservabilityLogsPage() {
             searchColumn={searchColumn}
             sessionCount={filteredSessionRows.length}
             traceCount={filteredTraceRows.length}
-            spanCount={filteredSpanRows.length > 0 ? filteredSpanRows.length : aggregateSpanCount}
+            spanCount={displayedSpanCount}
             selectedCount={activeSelection.size}
             actionPending={selectionAction}
             datasets={datasets}

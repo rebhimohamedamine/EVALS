@@ -225,6 +225,7 @@ export default function DashboardPage() {
       />
 
       <section className="px-4 py-6 sm:px-6 lg:px-8">
+        <h1 className="mb-4 text-xl font-semibold text-gray-950">Projects</h1>
         {actionError ? (
           <article className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
             {actionError}
