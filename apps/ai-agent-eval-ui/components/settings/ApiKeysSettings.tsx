@@ -45,7 +45,7 @@ const INITIAL_STATE: State = {
   revealedSecret: null,
 };
 
-export function ApiKeysSettings() {
+export function ApiKeysSettings({ embedded = false }: { embedded?: boolean }) {
   const [state, setState] = useState<State>(INITIAL_STATE);
 
   async function loadKeysFor(orgId: string | null) {
@@ -136,15 +136,17 @@ export function ApiKeysSettings() {
       : "Put a key in your app's environment as EVALS_API_KEY to send traces and run evaluations.";
 
   return (
-    <div className="min-h-[calc(100vh-5rem)] w-full min-w-0 bg-white">
-      <header className="border-b border-gray-200 px-5 py-5">
-        <h1 className="text-xl font-semibold text-gray-900">Settings</h1>
-        <p className="mt-1 text-[13px] text-gray-500">
-          Manage API keys used to connect your agents and tools to Evals.
-        </p>
-      </header>
+    <div className={embedded ? "w-full min-w-0" : "min-h-[calc(100vh-5rem)] w-full min-w-0 bg-white"}>
+      {embedded ? null : (
+        <header className="border-b border-gray-200 px-5 py-5">
+          <h1 className="text-xl font-semibold text-gray-900">Settings</h1>
+          <p className="mt-1 text-[13px] text-gray-500">
+            Manage API keys used to connect your agents and tools to Evals.
+          </p>
+        </header>
+      )}
 
-      <div className="max-w-2xl space-y-6 p-5">
+      <div className={embedded ? "space-y-6" : "max-w-2xl space-y-6 p-5"}>
         <SectionCard
           title="API keys"
           description={scopeDescription}

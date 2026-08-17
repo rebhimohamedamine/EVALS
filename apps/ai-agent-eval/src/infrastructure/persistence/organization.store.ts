@@ -83,4 +83,19 @@ export class OrganizationStore {
     const rows = await sql<OrganizationRow[]>`SELECT * FROM organizations ORDER BY created_at ASC`;
     return rows.map(toOrganization);
   }
+
+  async update(id: string, input: CreateOrganizationInput): Promise<Organization | null> {
+    const sql = this.requireSql();
+    const name = input.name.trim();
+    const existing = await this.findByName(name);
+    if (existing && existing.id !== id) throw new OrganizationNameTakenError(name);
+
+    const rows = await sql<OrganizationRow[]>`
+      UPDATE organizations
+      SET name = ${name}, updated_at = now()
+      WHERE id = ${id}
+      RETURNING *
+    `;
+    return rows[0] ? toOrganization(rows[0]) : null;
+  }
 }

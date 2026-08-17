@@ -159,6 +159,65 @@ export async function listMyOrganizations(): Promise<Organization[]> {
   return body.organizations;
 }
 
+export async function updateOrganization(orgId: string, name: string): Promise<Organization> {
+  const res = await authFetch(`/organizations/${encodeURIComponent(orgId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ name }),
+  });
+  return parseOrThrow<Organization>(res);
+}
+
+export type OrganizationMember = {
+  userId: string;
+  orgId: string;
+  role: "member" | "admin";
+  email: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export async function listOrganizationMembers(orgId: string): Promise<OrganizationMember[]> {
+  const res = await authFetch(`/organizations/${encodeURIComponent(orgId)}/members`, {
+    cache: "no-store",
+  });
+  const body = await parseOrThrow<{ members: OrganizationMember[] }>(res);
+  return body.members;
+}
+
+export async function addOrganizationMember(
+  orgId: string,
+  email: string,
+  role: "member" | "admin" = "member",
+): Promise<OrganizationMember> {
+  const res = await authFetch(`/organizations/${encodeURIComponent(orgId)}/members`, {
+    method: "POST",
+    body: JSON.stringify({ email, role }),
+  });
+  return parseOrThrow<OrganizationMember>(res);
+}
+
+export async function updateOrganizationMember(
+  orgId: string,
+  userId: string,
+  role: "member" | "admin",
+): Promise<OrganizationMember> {
+  const res = await authFetch(
+    `/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    },
+  );
+  return parseOrThrow<OrganizationMember>(res);
+}
+
+export async function removeOrganizationMember(orgId: string, userId: string): Promise<void> {
+  await authFetch(
+    `/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
+  );
+}
+
 // ── API keys ─────────────────────────────────────────────────────────────
 
 export async function listApiKeys(

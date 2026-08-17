@@ -71,4 +71,46 @@ describe("organization.controller", () => {
     });
     expect(response.status).toBe(403);
   });
+
+  it("lists members after creating an org and adding another user by email", async () => {
+    const founder = await ctx.userStore.create({
+      email: "founder@example.com",
+      password: "correct-horse",
+      isSiteAdmin: false,
+    });
+    const teammate = await ctx.userStore.create({
+      email: "teammate@example.com",
+      password: "correct-horse",
+      isSiteAdmin: false,
+    });
+    const session = await ctx.sessionStore.create(founder.id);
+    const cookie = `qwery_session=${session.token}`;
+
+    const createRes = await app.request("/organizations", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ name: "Guepard" }),
+    });
+    const org = await json(createRes);
+
+    const addRes = await app.request(`/organizations/${org.id}/members`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ email: teammate.email, role: "member" }),
+    });
+    expect(addRes.status).toBe(201);
+
+    const listRes = await app.request(`/organizations/${org.id}/members`, { headers: { cookie } });
+    expect(listRes.status).toBe(200);
+    const { members } = await json(listRes);
+    expect(members).toHaveLength(2);
+
+    const renameRes = await app.request(`/organizations/${org.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ name: "Guepard Labs" }),
+    });
+    expect(renameRes.status).toBe(200);
+    expect((await json(renameRes)).name).toBe("Guepard Labs");
+  });
 });

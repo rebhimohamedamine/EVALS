@@ -593,4 +593,70 @@ describe("AuthService", () => {
       void session;
     });
   });
+
+  describe("organization members", () => {
+    it("lets an org admin invite an existing user by email", async () => {
+      const admin = await ctx.userStore.create({
+        email: "owner@example.com",
+        password: "correct-horse",
+        isSiteAdmin: false,
+      });
+      const invitee = await ctx.userStore.create({
+        email: "teammate@example.com",
+        password: "correct-horse",
+        isSiteAdmin: false,
+      });
+      const org = await ctx.authService.createOrganization(
+        { name: "Acme" },
+        {
+          userId: admin.id,
+          isSiteAdmin: false,
+          apiKeyId: null,
+          apiKeyProjectId: null,
+          apiKeyOrgId: null,
+        },
+      );
+      const identity: AuthenticatedIdentity = {
+        userId: admin.id,
+        isSiteAdmin: false,
+        apiKeyId: null,
+        apiKeyProjectId: null,
+        apiKeyOrgId: null,
+      };
+
+      const member = await ctx.authService.addOrganizationMember(
+        org.id,
+        { email: invitee.email, role: "member" },
+        identity,
+      );
+
+      expect(member.email).toBe("teammate@example.com");
+      expect(member.role).toBe("member");
+      const listed = await ctx.authService.listOrganizationMembers(org.id, identity);
+      expect(listed.map((item) => item.email).sort()).toEqual([
+        "owner@example.com",
+        "teammate@example.com",
+      ]);
+    });
+
+    it("blocks demoting the last organization admin", async () => {
+      const admin = await ctx.userStore.create({
+        email: "owner@example.com",
+        password: "correct-horse",
+        isSiteAdmin: false,
+      });
+      const identity: AuthenticatedIdentity = {
+        userId: admin.id,
+        isSiteAdmin: false,
+        apiKeyId: null,
+        apiKeyProjectId: null,
+        apiKeyOrgId: null,
+      };
+      const org = await ctx.authService.createOrganization({ name: "Acme" }, identity);
+
+      await expect(
+        ctx.authService.removeOrganizationMember(org.id, admin.id, identity),
+      ).rejects.toBeInstanceOf(ForbiddenError);
+    });
+  });
 });

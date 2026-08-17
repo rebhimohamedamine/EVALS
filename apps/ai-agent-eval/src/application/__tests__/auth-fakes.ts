@@ -271,6 +271,18 @@ export class MemoryOrganizationStore extends OrganizationStore {
   override async list(): Promise<Organization[]> {
     return this.orgs.map((o) => ({ ...o }));
   }
+
+  override async update(id: string, input: CreateOrganizationInput): Promise<Organization | null> {
+    const name = input.name.trim();
+    if (this.orgs.some((o) => o.id !== id && o.name.toLowerCase() === name.toLowerCase())) {
+      throw new OrganizationNameTakenError(name);
+    }
+    const org = this.orgs.find((o) => o.id === id);
+    if (!org) return null;
+    org.name = name;
+    org.updatedAt = new Date().toISOString();
+    return { ...org };
+  }
 }
 
 export class MemoryOrganizationMemberStore extends OrganizationMemberStore {

@@ -37,6 +37,20 @@ export const createOrganizationSchema = z.object({
 });
 export type CreateOrganizationInput = z.infer<typeof createOrganizationSchema>;
 
+export const updateOrganizationSchema = createOrganizationSchema;
+export type UpdateOrganizationInput = z.infer<typeof updateOrganizationSchema>;
+
+export const addOrganizationMemberSchema = z.object({
+  email: z.string().email(),
+  role: organizationRoleSchema.default("member"),
+});
+export type AddOrganizationMemberInput = z.infer<typeof addOrganizationMemberSchema>;
+
+export const updateOrganizationMemberSchema = z.object({
+  role: organizationRoleSchema,
+});
+export type UpdateOrganizationMemberInput = z.infer<typeof updateOrganizationMemberSchema>;
+
 export const organizationMemberSchema = z.object({
   userId: userIdSchema,
   orgId: organizationIdSchema,
@@ -45,6 +59,8 @@ export const organizationMemberSchema = z.object({
   updatedAt: z.string().datetime(),
 });
 export type OrganizationMember = z.infer<typeof organizationMemberSchema>;
+
+export type OrganizationMemberWithUser = OrganizationMember & { email: string };
 
 // A caller's own organizations, each annotated with their role in it —
 // what GET /auth/organizations and /auth/me return.

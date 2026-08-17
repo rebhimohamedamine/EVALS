@@ -13,10 +13,13 @@ import {
 } from "../infrastructure/persistence/project-scope";
 import {
   organizationRoleAtLeast,
+  type AddOrganizationMemberInput,
   type CreateOrganizationInput,
   type Organization,
+  type OrganizationMemberWithUser,
   type OrganizationRole,
   type OrganizationWithRole,
+  type UpdateOrganizationInput,
 } from "../domain/organization";
 import {
   roleAtLeast,
@@ -56,6 +59,13 @@ export class UserNotFoundError extends Error {
   constructor(id: string) {
     super(`User ${id} was not found`);
     this.name = "UserNotFoundError";
+  }
+}
+
+export class OrganizationNotFoundError extends Error {
+  constructor(id: string) {
+    super(`Organization ${id} was not found`);
+    this.name = "OrganizationNotFoundError";
   }
 }
 
@@ -346,6 +356,80 @@ export class AuthService {
   ): Promise<void> {
     const role = await this.effectiveOrgRole(identity, orgId);
     if (!role || !organizationRoleAtLeast(role, minRole)) throw new ForbiddenError();
+  }
+
+  async updateOrganization(
+    orgId: string,
+    input: UpdateOrganizationInput,
+    identity: AuthenticatedIdentity,
+  ): Promise<Organization> {
+    await this.requireOrgRole(identity, orgId, "admin");
+    const updated = await this.organizationStore.update(orgId, input);
+    if (!updated) throw new OrganizationNotFoundError(orgId);
+    return updated;
+  }
+
+  async listOrganizationMembers(
+    orgId: string,
+    identity: AuthenticatedIdentity,
+  ): Promise<OrganizationMemberWithUser[]> {
+    await this.requireOrgRole(identity, orgId, "member");
+    const members = await this.organizationMemberStore.listByOrg(orgId);
+    return Promise.all(
+      members.map(async (member) => {
+        const user = await this.userStore.findById(member.userId);
+        return { ...member, email: user?.email ?? "" };
+      }),
+    );
+  }
+
+  async addOrganizationMember(
+    orgId: string,
+    input: AddOrganizationMemberInput,
+    identity: AuthenticatedIdentity,
+  ): Promise<OrganizationMemberWithUser> {
+    await this.requireOrgRole(identity, orgId, "admin");
+    const user = await this.userStore.findByEmail(input.email);
+    if (!user) throw new UserNotFoundError(input.email);
+    const member = await this.organizationMemberStore.upsert(orgId, user.id, input.role);
+    return { ...member, email: user.email };
+  }
+
+  async updateOrganizationMember(
+    orgId: string,
+    userId: string,
+    role: OrganizationRole,
+    identity: AuthenticatedIdentity,
+  ): Promise<OrganizationMemberWithUser> {
+    await this.requireOrgRole(identity, orgId, "admin");
+    await this.assertNotLastAdmin(orgId, userId, role === "admin" ? "keep" : "demote");
+    const user = await this.userStore.findById(userId);
+    if (!user) throw new UserNotFoundError(userId);
+    const member = await this.organizationMemberStore.upsert(orgId, userId, role);
+    return { ...member, email: user.email };
+  }
+
+  async removeOrganizationMember(
+    orgId: string,
+    userId: string,
+    identity: AuthenticatedIdentity,
+  ): Promise<void> {
+    await this.requireOrgRole(identity, orgId, "admin");
+    await this.assertNotLastAdmin(orgId, userId, "remove");
+    await this.organizationMemberStore.remove(orgId, userId);
+  }
+
+  private async assertNotLastAdmin(
+    orgId: string,
+    userId: string,
+    action: "keep" | "demote" | "remove",
+  ): Promise<void> {
+    if (action === "keep") return;
+    const members = await this.organizationMemberStore.listByOrg(orgId);
+    const admins = members.filter((member) => member.role === "admin");
+    if (admins.length === 1 && admins[0]?.userId === userId) {
+      throw new ForbiddenError("Cannot remove or demote the last organization admin");
+    }
   }
 
   // ── User management (site admin only) ──────────────────────────────────
