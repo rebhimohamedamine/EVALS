@@ -17,7 +17,8 @@ export type DashboardTraceListItem = {
   spanCount: number;
   durationMs: number;
   status: "ok" | "error";
-  tokens: { total: number };
+  tokens: { total: number; prompt?: number; completion?: number };
+  cost?: { usd: number | null };
   toolCalls: string[];
 };
 
@@ -76,6 +77,9 @@ export type ObservabilityTrace = {
   model: string;
   status: "ok" | "error";
   totalTokens: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  costUsd?: number | null;
   toolCalls: string[];
 };
 

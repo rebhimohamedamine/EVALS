@@ -12,6 +12,54 @@ export type ProjectSpanListItem = {
   startedAt: string;
 };
 
+function spanListQueryParams(params: {
+  projectId: string;
+  apiKey: string;
+  since: Date;
+  until: Date;
+}) {
+  return {
+    p_project_ids: expandProjectIdsForQuery(params.projectId),
+    p_api_key: params.apiKey,
+    p_since: params.since,
+    p_until: params.until,
+  };
+}
+
+export async function countProjectSpansFromClickHouse(params: {
+  client: ClickHouseClient;
+  projectId: string;
+  apiKey: string;
+  since: Date;
+  until: Date;
+}): Promise<number> {
+  const rows = await params.client.query<{ total: string | number }>({
+    query: `
+      SELECT count() AS total
+      FROM (
+        SELECT 1
+        FROM spans
+        WHERE has({p_project_ids:Array(String)}, spans.ProjectId)
+          AND spans.StartedAt >= {p_since:DateTime64(3)}
+          AND spans.StartedAt < {p_until:DateTime64(3)}
+          AND TraceId IN (
+            SELECT TraceId
+            FROM trace_summaries
+            WHERE has({p_project_ids:Array(String)}, trace_summaries.ProjectId)
+              AND trace_summaries.ApiKey = {p_api_key:String}
+              AND trace_summaries.StartedAt >= {p_since:DateTime64(3)}
+              AND trace_summaries.StartedAt < {p_until:DateTime64(3)}
+            GROUP BY ProjectId, TraceId
+          )
+        GROUP BY ProjectId, TraceId, SpanId
+      )
+    `,
+    queryParams: spanListQueryParams(params),
+  });
+
+  return Math.max(0, Number(rows[0]?.total ?? 0));
+}
+
 export async function listProjectSpansFromClickHouse(params: {
   client: ClickHouseClient;
   projectId: string;
@@ -52,10 +100,7 @@ export async function listProjectSpansFromClickHouse(params: {
       OFFSET {p_offset:UInt32}
     `,
     queryParams: {
-      p_project_ids: expandProjectIdsForQuery(params.projectId),
-      p_api_key: params.apiKey,
-      p_since: params.since,
-      p_until: params.until,
+      ...spanListQueryParams(params),
       p_limit: params.limit,
       p_offset: params.offset ?? 0,
     },

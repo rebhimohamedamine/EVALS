@@ -126,6 +126,11 @@ describe("buildAgentMap", () => {
     expect(map.insight.summary).toContain("follow:");
     expect(map.insight.summary).toMatch(/getSchema|runQuery|LLM|Agent/);
     expect(map.insight.hotspotLabel).toBe("runQuery");
+    expect(map.insight.uniquePathCount).toBe(1);
+    expect(map.insight.commonPaths[0]?.labels).toEqual(["Agent", "LLM", "getSchema", "runQuery"]);
+    expect(map.insight.commonPaths[0]?.count).toBe(3);
+    expect(map.insight.failureRate).toBeCloseTo(1 / 3);
+    expect(map.insight.diversity.length).toBeGreaterThan(0);
   });
 
   it("falls back to toolCalls when detail missing", () => {
@@ -133,10 +138,89 @@ describe("buildAgentMap", () => {
     expect(map.nodes.some((node) => node.id === "tool:getSchema")).toBe(true);
     expect(map.nodes.some((node) => node.id === "tool:runQuery")).toBe(true);
   });
+
+  it("ranks observed path signatures instead of a greedy walk", () => {
+    const schemaDetail = (traceId: string): DashboardTraceDetail => ({
+      traceId,
+      spanCount: 4,
+      rootOperation: "agent",
+      spans: [
+        span({
+          spanId: `${traceId}-root`,
+          operationName: "agent.run",
+          startTimeUs: 0,
+          attributes: { "openinference.span.kind": "agent" },
+        }),
+        span({
+          spanId: `${traceId}-llm`,
+          parentSpanId: `${traceId}-root`,
+          operationName: "llm.call",
+          startTimeUs: 1,
+          attributes: { "openinference.span.kind": "llm" },
+        }),
+        span({
+          spanId: `${traceId}-schema`,
+          parentSpanId: `${traceId}-root`,
+          operationName: "tool.getSchema",
+          startTimeUs: 2,
+        }),
+        span({
+          spanId: `${traceId}-sql`,
+          parentSpanId: `${traceId}-root`,
+          operationName: "tool.runQuery",
+          startTimeUs: 3,
+        }),
+      ],
+    });
+    const searchDetail = (traceId: string): DashboardTraceDetail => ({
+      traceId,
+      spanCount: 3,
+      rootOperation: "agent",
+      spans: [
+        span({
+          spanId: `${traceId}-root`,
+          operationName: "agent.run",
+          startTimeUs: 0,
+          attributes: { "openinference.span.kind": "agent" },
+        }),
+        span({
+          spanId: `${traceId}-llm`,
+          parentSpanId: `${traceId}-root`,
+          operationName: "llm.call",
+          startTimeUs: 1,
+          attributes: { "openinference.span.kind": "llm" },
+        }),
+        span({
+          spanId: `${traceId}-search`,
+          parentSpanId: `${traceId}-root`,
+          operationName: "tool.search",
+          startTimeUs: 2,
+        }),
+      ],
+    });
+
+    const map = buildAgentMap(
+      [
+        trace({ traceId: "a1" }),
+        trace({ traceId: "a2" }),
+        trace({ traceId: "b1", toolCalls: ["search"] }),
+      ],
+      {
+        a1: schemaDetail("a1"),
+        a2: schemaDetail("a2"),
+        b1: searchDetail("b1"),
+      },
+    );
+
+    expect(map.insight.uniquePathCount).toBe(2);
+    expect(map.insight.commonPaths[0]?.share).toBeCloseTo(2 / 3);
+    expect(map.insight.commonPaths[1]?.labels).toEqual(["Agent", "LLM", "search"]);
+    expect(map.edges.some((edge) => edge.target === "tool:search")).toBe(true);
+  });
 });
 
 describe("simplifyAgentMap", () => {
-  it("hides rare edges under the share threshold", () => {
+  it("keeps rare edges so they can be de-emphasized instead of dropped", () => {
     const simplified = simplifyAgentMap(
       [
         {
@@ -145,6 +229,7 @@ describe("simplifyAgentMap", () => {
           label: "User",
           count: 100,
           errorCount: 0,
+          retryCount: 0,
           totalDurationMs: 0,
           sampleSpanIds: [],
           sampleTraceIds: [],
@@ -155,6 +240,7 @@ describe("simplifyAgentMap", () => {
           label: "Agent",
           count: 100,
           errorCount: 0,
+          retryCount: 0,
           totalDurationMs: 0,
           sampleSpanIds: [],
           sampleTraceIds: [],
@@ -165,6 +251,7 @@ describe("simplifyAgentMap", () => {
           label: "rare",
           count: 1,
           errorCount: 0,
+          retryCount: 0,
           totalDurationMs: 1,
           sampleSpanIds: [],
           sampleTraceIds: [],
@@ -189,7 +276,7 @@ describe("simplifyAgentMap", () => {
       100,
     );
 
-    expect(simplified.hiddenEdgeCount).toBe(1);
-    expect(simplified.edges).toHaveLength(1);
+    expect(simplified.hiddenEdgeCount).toBe(0);
+    expect(simplified.edges).toHaveLength(2);
   });
 });

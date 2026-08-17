@@ -7,6 +7,7 @@ import type {
   AgentGraphNode,
   AgentGraphNodeKind,
   AgentGraphSpanRef,
+  PathDiversityPoint,
 } from "./types";
 
 type ClassifiedSpan = {
@@ -20,8 +21,7 @@ const USER_NODE_ID = "user:User";
 const AGENT_NODE_ID = "agent:Agent";
 const LLM_NODE_ID = "llm:LLM";
 const MAX_SAMPLES = 8;
-const MAX_NODES = 12;
-const MIN_EDGE_SHARE = 0.02;
+const MAX_NODES = 16;
 
 const NOISE_LABELS = new Set([
   "tools",
@@ -132,12 +132,18 @@ function ensureNode(
     label,
     count: 0,
     errorCount: 0,
+    retryCount: 0,
     totalDurationMs: 0,
     sampleSpanIds: [],
     sampleTraceIds: [],
   };
   nodes.set(key, created);
   return created;
+}
+
+function spanRetryCount(span: DashboardSpan) {
+  const fromName = /retry/i.test(span.operationName) ? 1 : 0;
+  return fromName + span.events.filter((event) => /retry/i.test(event.name)).length;
 }
 
 function bumpNode(
@@ -148,6 +154,7 @@ function bumpNode(
   const node = ensureNode(nodes, classified.nodeKey, classified.kind, classified.label);
   node.count += 1;
   node.totalDurationMs += classified.span.durationMs;
+  node.retryCount += spanRetryCount(classified.span);
   if (classified.span.status === "error") node.errorCount += 1;
   if (node.sampleSpanIds.length < MAX_SAMPLES) {
     node.sampleSpanIds.push(classified.span.spanId);
@@ -188,11 +195,41 @@ function walkSequentialEdges(edges: Map<string, AgentGraphEdge>, sequence: Class
   }
 }
 
+function pathLabelsFor(nodeIds: string[], nodes: AgentGraphNode[]) {
+  return nodeIds
+    .map((id) => nodes.find((node) => node.id === id)?.label)
+    .filter((label): label is string => Boolean(label) && label !== "User");
+}
+
+function recordPath(
+  signatures: Map<string, { nodeIds: string[]; count: number; errorCount: number }>,
+  nodeIds: string[],
+  failed: boolean,
+) {
+  if (nodeIds.length === 0) return;
+  const id = nodeIds.join(">");
+  const existing = signatures.get(id);
+  if (existing) {
+    existing.count += 1;
+    if (failed) existing.errorCount += 1;
+    return;
+  }
+  signatures.set(id, { nodeIds, count: 1, errorCount: failed ? 1 : 0 });
+}
+
+function dayKey(value: string) {
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return null;
+  const date = new Date(parsed);
+  date.setHours(0, 0, 0, 0);
+  return date.getTime();
+}
+
 function fallbackFromTrace(
   trace: ObservabilityTrace,
   nodes: Map<string, AgentGraphNode>,
   edges: Map<string, AgentGraphEdge>,
-) {
+): string[] {
   ensureNode(nodes, USER_NODE_ID, "user", "User").count += 1;
   const agent = ensureNode(nodes, AGENT_NODE_ID, "agent", "Agent");
   agent.count += 1;
@@ -201,6 +238,7 @@ function fallbackFromTrace(
   if (agent.sampleTraceIds.length < MAX_SAMPLES) agent.sampleTraceIds.push(trace.traceId);
   bumpEdge(edges, USER_NODE_ID, AGENT_NODE_ID, trace.status === "error");
 
+  const pathIds = [USER_NODE_ID, AGENT_NODE_ID];
   let previous = AGENT_NODE_ID;
   if (trace.model) {
     const llm = ensureNode(nodes, LLM_NODE_ID, "llm", "LLM");
@@ -208,6 +246,7 @@ function fallbackFromTrace(
     if (llm.sampleTraceIds.length < MAX_SAMPLES) llm.sampleTraceIds.push(trace.traceId);
     bumpEdge(edges, previous, LLM_NODE_ID, false);
     previous = LLM_NODE_ID;
+    pathIds.push(LLM_NODE_ID);
   }
 
   const seenTools = new Set<string>();
@@ -221,7 +260,9 @@ function fallbackFromTrace(
     if (tool.sampleTraceIds.length < MAX_SAMPLES) tool.sampleTraceIds.push(trace.traceId);
     bumpEdge(edges, previous, toolKey, false);
     previous = toolKey;
+    pathIds.push(toolKey);
   }
+  return pathIds;
 }
 
 function findDominantPath(nodes: AgentGraphNode[], edges: AgentGraphEdge[]): string[] {
@@ -270,7 +311,7 @@ function pathShare(path: string[], edges: AgentGraphEdge[], traceCount: number) 
 
 function findHotspot(nodes: AgentGraphNode[]) {
   const candidates = nodes
-    .filter((node) => node.kind === "tool" || node.kind === "retrieval" || node.kind === "llm")
+    .filter((node) => node.kind === "tool" || node.kind === "retrieval" || node.kind === "llm" || node.kind === "agent")
     .filter((node) => node.errorCount > 0)
     .map((node) => ({
       label: node.label,
@@ -286,12 +327,27 @@ export function buildInsight(
   edges: AgentGraphEdge[],
   traceCount: number,
   hiddenEdgeCount = 0,
+  signatures: Map<string, { nodeIds: string[]; count: number; errorCount: number }> = new Map(),
+  stepsTotal = 0,
+  failedTraces = 0,
+  diversity: PathDiversityPoint[] = [],
 ): AgentGraphInsight {
-  const dominantPath = findDominantPath(nodes, edges);
-  const share = pathShare(dominantPath, edges, traceCount);
-  const pathLabels = dominantPath
-    .map((id) => nodes.find((node) => node.id === id)?.label)
-    .filter((label): label is string => Boolean(label) && label !== "User");
+  const commonPaths = [...signatures.values()]
+    .sort((a, b) => b.count - a.count || a.nodeIds.join(">").localeCompare(b.nodeIds.join(">")))
+    .slice(0, 5)
+    .map((path) => ({
+      id: path.nodeIds.join(">"),
+      nodeIds: path.nodeIds,
+      labels: pathLabelsFor(path.nodeIds, nodes),
+      count: path.count,
+      share: traceCount > 0 ? path.count / traceCount : 0,
+      errorCount: path.errorCount,
+    }));
+
+  const dominant = commonPaths[0];
+  const dominantPath = dominant?.nodeIds ?? findDominantPath(nodes, edges);
+  const share = dominant?.share ?? pathShare(dominantPath, edges, traceCount);
+  const pathLabels = pathLabelsFor(dominantPath, nodes);
   const hotspot = findHotspot(nodes);
   const sharePct = Math.round(share * 100);
   const pathText = pathLabels.length > 0 ? pathLabels.join(" → ") : "no clear path yet";
@@ -311,6 +367,11 @@ export function buildInsight(
     hotspotErrorRate: hotspot?.errorRate ?? 0,
     traceCount,
     hiddenEdgeCount,
+    uniquePathCount: signatures.size,
+    avgSteps: traceCount > 0 ? stepsTotal / traceCount : 0,
+    failureRate: traceCount > 0 ? failedTraces / traceCount : 0,
+    commonPaths,
+    diversity,
   };
 }
 
@@ -319,37 +380,21 @@ export function simplifyAgentMap(
   edges: AgentGraphEdge[],
   traceCount: number,
 ): { nodes: AgentGraphNode[]; edges: AgentGraphEdge[]; hiddenEdgeCount: number } {
-  const maxWeight = edges.reduce((max, edge) => Math.max(max, edge.weight), 0);
-  const threshold = Math.max(1, Math.ceil(Math.max(maxWeight, traceCount) * MIN_EDGE_SHARE));
-
-  const keptEdges = edges.filter((edge) => {
-    const errorRate = edge.weight > 0 ? edge.errorCount / edge.weight : 0;
-    return edge.weight >= threshold || errorRate >= 0.1;
-  });
-  const hiddenEdgeCount = Math.max(0, edges.length - keptEdges.length);
-
-  const referenced = new Set<string>();
-  for (const edge of keptEdges) {
-    referenced.add(edge.source);
-    referenced.add(edge.target);
-  }
-  referenced.add(USER_NODE_ID);
-  referenced.add(AGENT_NODE_ID);
-
   const ranked = [...nodes]
-    .filter((node) => referenced.has(node.id) || node.errorCount > 0)
     .sort((a, b) => {
       const aKeep = a.id === USER_NODE_ID || a.id === AGENT_NODE_ID || a.id === LLM_NODE_ID ? 1 : 0;
       const bKeep = b.id === USER_NODE_ID || b.id === AGENT_NODE_ID || b.id === LLM_NODE_ID ? 1 : 0;
       if (aKeep !== bKeep) return bKeep - aKeep;
+      if (a.errorCount > 0 !== b.errorCount > 0) return a.errorCount > 0 ? -1 : 1;
       return b.count - a.count || a.label.localeCompare(b.label);
     })
     .slice(0, MAX_NODES);
 
   const keptIds = new Set(ranked.map((node) => node.id));
-  const finalEdges = keptEdges
+  const finalEdges = edges
     .filter((edge) => keptIds.has(edge.source) && keptIds.has(edge.target))
     .sort((a, b) => b.weight - a.weight);
+  const hiddenEdgeCount = Math.max(0, edges.length - finalEdges.length);
 
   return {
     nodes: ranked,
@@ -363,10 +408,14 @@ function ingestTrace(
   detail: DashboardTraceDetail | undefined,
   nodes: Map<string, AgentGraphNode>,
   edges: Map<string, AgentGraphEdge>,
-) {
+): { spanCount: number; pathIds: string[]; failed: boolean } {
   if (!detail || detail.spans.length === 0) {
-    fallbackFromTrace(trace, nodes, edges);
-    return 0;
+    const pathIds = fallbackFromTrace(trace, nodes, edges);
+    return {
+      spanCount: 0,
+      pathIds,
+      failed: trace.status === "error",
+    };
   }
 
   const classified = dedupeConsecutive(classifySpans(detail.spans));
@@ -388,7 +437,44 @@ function ingestTrace(
     bumpEdge(edges, agent.nodeKey, flow[0].nodeKey, flow[0].span.status === "error");
   }
   walkSequentialEdges(edges, flow);
-  return classified.length;
+
+  const pathIds = [
+    USER_NODE_ID,
+    agent?.nodeKey ?? AGENT_NODE_ID,
+    ...flow.map((item) => item.nodeKey),
+  ];
+  const failed =
+    trace.status === "error" || classified.some((item) => item.span.status === "error");
+
+  return { spanCount: classified.length, pathIds, failed };
+}
+
+function buildDiversity(
+  traces: ObservabilityTrace[],
+  pathByTraceId: Map<string, { signature: string; failed: boolean }>,
+): PathDiversityPoint[] {
+  const buckets = new Map<number, { signatures: Set<string>; traceCount: number; failureCount: number }>();
+
+  for (const trace of traces) {
+    const day = dayKey(trace.createdAt);
+    if (day === null) continue;
+    const bucket = buckets.get(day) ?? { signatures: new Set<string>(), traceCount: 0, failureCount: 0 };
+    const recorded = pathByTraceId.get(trace.traceId);
+    if (recorded) bucket.signatures.add(recorded.signature);
+    bucket.traceCount += 1;
+    if (recorded?.failed || trace.status === "error") bucket.failureCount += 1;
+    buckets.set(day, bucket);
+  }
+
+  return [...buckets.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([timestamp, bucket]) => ({
+      timestamp,
+      label: new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+      uniquePaths: bucket.signatures.size,
+      traceCount: bucket.traceCount,
+      failureCount: bucket.failureCount,
+    }));
 }
 
 export function buildAgentMap(
@@ -397,10 +483,21 @@ export function buildAgentMap(
 ): AgentGraphModel {
   const nodes = new Map<string, AgentGraphNode>();
   const edges = new Map<string, AgentGraphEdge>();
+  const signatures = new Map<string, { nodeIds: string[]; count: number; errorCount: number }>();
+  const pathByTraceId = new Map<string, { signature: string; failed: boolean }>();
   let spanCount = 0;
+  let stepsTotal = 0;
+  let failedTraces = 0;
 
   for (const trace of traces) {
-    spanCount += ingestTrace(trace, detailsByTraceId[trace.traceId], nodes, edges);
+    const ingested = ingestTrace(trace, detailsByTraceId[trace.traceId], nodes, edges);
+    spanCount += ingested.spanCount;
+    const pathIds = ingested.pathIds;
+    const failed = ingested.failed;
+    if (failed) failedTraces += 1;
+    stepsTotal += pathIds.filter((id) => id !== USER_NODE_ID).length;
+    recordPath(signatures, pathIds, failed);
+    pathByTraceId.set(trace.traceId, { signature: pathIds.join(">"), failed });
   }
 
   const simplified = simplifyAgentMap([...nodes.values()], [...edges.values()], traces.length);
@@ -409,6 +506,10 @@ export function buildAgentMap(
     simplified.edges,
     traces.length,
     simplified.hiddenEdgeCount,
+    signatures,
+    stepsTotal,
+    failedTraces,
+    buildDiversity(traces, pathByTraceId),
   );
 
   return {

@@ -1,63 +1,99 @@
 "use client";
 
-import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
+import {
+  Bot,
+  Check,
+  Database,
+  Play,
+  Search,
+  Sparkles,
+  User,
+  Wrench,
+} from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import type { AgentGraphFlowNodeData } from "@/lib/agent-graph/layout";
-import type { AgentGraphNodeKind } from "@/lib/agent-graph/types";
+import type { AgentGraphNode, AgentGraphNodeKind } from "@/lib/agent-graph/types";
 
-type AgentGraphFlowNodeType = Node<AgentGraphFlowNodeData, "agentGraph">;
+type Tone = "lilac" | "blue" | "green" | "amber" | "gray";
 
-const KIND_STYLES: Record<AgentGraphNodeKind, { ring: string; bg: string; text: string }> = {
-  user: { ring: "border-slate-200", bg: "bg-white", text: "text-slate-900" },
-  agent: { ring: "border-slate-900", bg: "bg-slate-900", text: "text-white" },
-  llm: { ring: "border-amber-300", bg: "bg-amber-50", text: "text-slate-900" },
-  tool: { ring: "border-teal-300", bg: "bg-teal-50", text: "text-slate-900" },
-  retrieval: { ring: "border-emerald-300", bg: "bg-emerald-50", text: "text-slate-900" },
+const TONE: Record<Tone, { wrap: string; icon: string }> = {
+  lilac: { wrap: "border-[#ddd6fe] bg-[#f5f3ff]", icon: "bg-[#ede9fe] text-[#7c3aed]" },
+  blue: { wrap: "border-[#bfdbfe] bg-[#eff6ff]", icon: "bg-[#dbeafe] text-[#2563eb]" },
+  green: { wrap: "border-[#a7f3d0] bg-[#ecfdf5]", icon: "bg-[#d1fae5] text-[#059669]" },
+  amber: { wrap: "border-[#fde68a] bg-[#fffbeb]", icon: "bg-[#fef3c7] text-[#d97706]" },
+  gray: { wrap: "border-slate-200 bg-white", icon: "bg-slate-100 text-slate-500" },
 };
 
-export function AgentGraphFlowNode({ data, selected }: NodeProps<AgentGraphFlowNodeType>) {
-  const style = KIND_STYLES[data.kind] ?? KIND_STYLES.tool;
-  const showError = data.errorRate > 0;
-  const volume =
-    data.kind === "tool" || data.kind === "retrieval"
-      ? data.count.toLocaleString()
-      : null;
+function toneFor(kind: AgentGraphNodeKind, terminal: boolean): Tone {
+  if (kind === "user" || kind === "agent") return "lilac";
+  if (kind === "llm") return "blue";
+  if (kind === "retrieval") return "green";
+  if (terminal) return "amber";
+  return "green";
+}
+
+function iconFor(kind: AgentGraphNodeKind, label: string, terminal: boolean) {
+  if (kind === "user") return User;
+  if (kind === "agent") return Bot;
+  if (kind === "llm") return Sparkles;
+  if (kind === "retrieval" || /retriev|search/i.test(label)) {
+    return /search/i.test(label) ? Search : Database;
+  }
+  if (terminal) return /answer|final|done/i.test(label) ? Check : Play;
+  return Wrench;
+}
+
+export function AgentGraphFlowNode({
+  node,
+  selected,
+  terminal,
+  onPath,
+}: {
+  node: AgentGraphNode;
+  selected: boolean;
+  terminal: boolean;
+  onPath: boolean;
+}) {
+  const tone = toneFor(node.kind, terminal);
+  const Icon = iconFor(node.kind, node.label, terminal);
+  const failRate = node.count > 0 ? node.errorCount / node.count : 0;
+  const countLabel =
+    node.kind === "tool" || node.kind === "retrieval"
+      ? `${node.count.toLocaleString()} calls`
+      : node.count.toLocaleString();
 
   return (
     <div
       className={cn(
-        "w-[176px] rounded-xl border px-3.5 py-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.06)] transition-shadow",
-        style.ring,
-        style.bg,
-        data.onPath ? "border-2" : "border opacity-55",
-        selected ? "shadow-md ring-2 ring-slate-900/15" : "",
-        showError && data.errorRate >= 0.08 ? "!border-red-500" : "",
+        "relative w-[156px] rounded-2xl border px-3 py-2.5 text-left shadow-[0_1px_2px_rgba(15,23,42,0.05)]",
+        TONE[tone].wrap,
+        onPath ? "border-2" : "",
+        selected ? "ring-2 ring-blue-500/25" : "",
       )}
       data-test="agent-graph-node"
     >
-      <Handle type="target" position={Position.Left} className="!h-2 !w-2 !border-0 !bg-slate-400" />
-      <div className="flex items-start justify-between gap-2">
-        <p className={cn("min-w-0 truncate text-[15px] font-semibold leading-5", style.text)} title={data.label}>
-          {data.label}
-        </p>
-        {showError ? (
-          <span className="shrink-0 text-[11px] font-semibold text-red-600">
-            {Math.round(data.errorRate * 100)}%
-          </span>
-        ) : volume ? (
-          <span className="shrink-0 text-[11px] font-medium text-slate-500">{volume}</span>
-        ) : null}
+      <div className="flex items-center gap-2.5">
+        <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-xl", TONE[tone].icon)}>
+          <Icon className="h-4 w-4" />
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-[13px] font-semibold leading-4 text-slate-900">{node.label}</p>
+          <p className="mt-0.5 text-[11px] tabular-nums text-slate-500">{countLabel}</p>
+        </div>
       </div>
-      <p
-        className={cn(
-          "mt-0.5 text-[11px] capitalize",
-          data.kind === "agent" ? "text-slate-400" : "text-slate-500",
-        )}
-      >
-        {data.kind}
-      </p>
-      <Handle type="source" position={Position.Right} className="!h-2 !w-2 !border-0 !bg-slate-400" />
+      {failRate > 0 ? (
+        <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+          {Math.round(failRate * 100)}% fail
+        </span>
+      ) : null}
     </div>
   );
+}
+
+export function pathChipTone(kind: AgentGraphNodeKind | undefined, terminal: boolean): Tone {
+  if (kind === "user" || kind === "agent") return "lilac";
+  if (kind === "llm") return "blue";
+  if (kind === "retrieval") return "green";
+  if (terminal) return "amber";
+  return "green";
 }

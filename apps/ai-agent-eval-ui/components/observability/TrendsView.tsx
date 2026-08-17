@@ -5,7 +5,6 @@ import {
   ChevronDown,
   Filter,
   GripVertical,
-  Info,
   Search,
   SlidersHorizontal,
   X,
@@ -16,8 +15,20 @@ import {
   useRef,
   useState,
   type DragEvent,
-  type MouseEvent,
 } from "react";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 
 import type { MetricResultValues } from "@/components/observability/metric-results";
 import { cn } from "@/lib/utils";
@@ -38,8 +49,8 @@ type TrendsViewProps = {
   };
 };
 
-type TrendTab = "quality" | "system";
 type TrendRange = "24h" | "7d" | "30d" | "all";
+type TrendSectionId = "glance" | "system" | "quality";
 type GroupBy = "auto" | "hour" | "day" | "week";
 type StatusFilter = "all" | "ok" | "error";
 type Bucket = {
@@ -58,7 +69,7 @@ type MetricOption = {
   key: string;
   label: string;
   description: string;
-  format: "percent" | "number" | "duration";
+  format: "percent" | "number" | "duration" | "currency";
 };
 
 const QUALITY_DEFAULTS: MetricOption[] = [
@@ -89,16 +100,26 @@ const QUALITY_DEFAULTS: MetricOption[] = [
 ];
 
 const SYSTEM_METRICS: MetricOption[] = [
-  { key: "total_tokens", label: "Total tokens", description: "All recorded tokens.", format: "number" },
-  { key: "input_tokens", label: "Input tokens", description: "Recorded prompt and input tokens.", format: "number" },
-  { key: "output_tokens", label: "Output tokens", description: "Recorded completion and output tokens.", format: "number" },
+  { key: "sessions", label: "Conversations", description: "Distinct sessions over time.", format: "number" },
   { key: "traces", label: "Traces", description: "Trace volume over time.", format: "number" },
-  { key: "sessions", label: "Sessions", description: "Distinct sessions over time.", format: "number" },
-  { key: "spans", label: "Spans", description: "Total spans over time.", format: "number" },
-  { key: "tool_calls", label: "Tool calls", description: "Observed tool calls.", format: "number" },
   { key: "errors", label: "Errors", description: "Traces ending in error.", format: "number" },
   { key: "avg_latency", label: "Average latency", description: "Average trace duration.", format: "duration" },
+  { key: "total_tokens", label: "Total tokens", description: "All recorded tokens.", format: "number" },
+  { key: "estimated_cost", label: "Estimated cost", description: "Estimated token cost in USD.", format: "currency" },
+  { key: "input_tokens", label: "Input tokens", description: "Recorded prompt and input tokens.", format: "number" },
+  { key: "output_tokens", label: "Output tokens", description: "Recorded completion and output tokens.", format: "number" },
+  { key: "spans", label: "Spans", description: "Total spans over time.", format: "number" },
+  { key: "tool_calls", label: "Tool calls", description: "Observed tool calls.", format: "number" },
 ];
+
+const DEFAULT_HIDDEN_METRICS = new Set([
+  "input_tokens",
+  "output_tokens",
+  "spans",
+  "tool_calls",
+  "tool_selection_quality",
+  "tool_reliability",
+]);
 
 const RANGE_MS: Record<Exclude<TrendRange, "all">, number> = {
   "24h": 24 * 60 * 60 * 1000,
@@ -132,11 +153,8 @@ function metricLabel(value: string) {
     .join(" ");
 }
 
-function formatCompact(value: number) {
-  return Intl.NumberFormat("en-US", {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(value);
+function formatCount(value: number) {
+  return value.toLocaleString("en-US");
 }
 
 function formatValue(value: number, format: MetricOption["format"]) {
@@ -148,7 +166,58 @@ function formatValue(value: number, format: MetricOption["format"]) {
       ? `${Math.round(value)} ms`
       : `${(value / 1000).toFixed(2)} s`;
   }
-  return formatCompact(value);
+  if (format === "currency") {
+    if (value === 0) return "$0.00";
+    if (value < 1) return `$${value.toFixed(4)}`;
+    return `$${value.toFixed(2)}`;
+  }
+  return formatCount(Math.round(value));
+}
+
+function estimateCostUsd(model: string, tokens: number) {
+  const normalized = model.toLowerCase();
+  const ratePerThousand =
+    normalized.includes("gpt-4") || normalized.includes("claude")
+      ? 0.015
+      : normalized.includes("gpt-3.5") || normalized.includes("haiku")
+        ? 0.002
+        : 0.005;
+  return (tokens / 1000) * ratePerThousand;
+}
+
+function resolvedTokenCount(
+  trace: ObservabilityTrace,
+  detail: DashboardTraceDetail | undefined,
+) {
+  if (trace.totalTokens > 0) return trace.totalTokens;
+  const fromParts = (trace.promptTokens ?? 0) + (trace.completionTokens ?? 0);
+  if (fromParts > 0) return fromParts;
+  const counts = tokenCounts(detail);
+  return counts.input + counts.output;
+}
+
+function resolvedCostUsd(
+  trace: ObservabilityTrace,
+  detail: DashboardTraceDetail | undefined,
+) {
+  if (typeof trace.costUsd === "number" && Number.isFinite(trace.costUsd)) {
+    return trace.costUsd;
+  }
+  const tokens = resolvedTokenCount(trace, detail);
+  return tokens > 0 ? estimateCostUsd(trace.model, tokens) : 0;
+}
+
+function conversationId(
+  trace: ObservabilityTrace,
+  detailMetricsByTraceId: Record<string, TraceDetailMetrics>,
+) {
+  return detailMetricsByTraceId[trace.traceId]?.sessionId || trace.sessionId;
+}
+
+function chartKind(option: MetricOption): "bar" | "line" | "area" {
+  if (option.format === "percent" || option.format === "duration") return "line";
+  if (option.format === "currency" || option.key === "total_tokens") return "area";
+  return "bar";
 }
 
 function tokenCounts(detail: DashboardTraceDetail | undefined) {
@@ -291,22 +360,25 @@ function pointsForSystem(
     if (metricKey === "traces") value = bucket.traces.length;
     if (metricKey === "sessions") {
       value = new Set(
-        bucket.traces.map(
-          (trace) =>
-            detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId,
-        ),
+        bucket.traces.map((trace) => conversationId(trace, detailMetricsByTraceId)),
       ).size;
     }
     if (metricKey === "total_tokens") {
       value = bucket.traces.reduce(
-        (total, trace) => total + trace.totalTokens,
+        (total, trace) =>
+          total + resolvedTokenCount(trace, traceDetailsByTraceId[trace.traceId]),
         0,
       );
     }
     if (metricKey === "input_tokens" || metricKey === "output_tokens") {
       value = bucket.traces.reduce((total, trace) => {
         const counts = tokenCounts(traceDetailsByTraceId[trace.traceId]);
-        return total + (metricKey === "input_tokens" ? counts.input : counts.output);
+        const fallback =
+          metricKey === "input_tokens"
+            ? (trace.promptTokens ?? 0)
+            : (trace.completionTokens ?? 0);
+        const fromSpans = metricKey === "input_tokens" ? counts.input : counts.output;
+        return total + (fromSpans > 0 ? fromSpans : fallback);
       }, 0);
     }
     if (metricKey === "spans") {
@@ -328,6 +400,13 @@ function pointsForSystem(
     }
     if (metricKey === "errors") {
       value = bucket.traces.filter((trace) => trace.status === "error").length;
+    }
+    if (metricKey === "estimated_cost") {
+      value = bucket.traces.reduce(
+        (total, trace) =>
+          total + resolvedCostUsd(trace, traceDetailsByTraceId[trace.traceId]),
+        0,
+      );
     }
     if (metricKey === "avg_latency") {
       value =
@@ -351,10 +430,10 @@ function aggregateLabel(points: TrendPoint[], option: MetricOption) {
       ? available.reduce((total, point) => total + point.value, 0) /
         available.length
       : available.reduce((total, point) => total + point.value, 0);
-  return `${formatValue(value, option.format)} ${
-    option.format === "percent" || option.key === "avg_latency" ? "avg" : "total"
-  }`;
+  return formatValue(value, option.format);
 }
+
+const CHART_COLOR = "#5158E0";
 
 function TrendChart({
   points,
@@ -364,180 +443,209 @@ function TrendChart({
   option: MetricOption;
 }) {
   const available = points.filter((point) => point.count > 0);
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const width = 640;
-  const height = 160;
-  const padding = { top: 10, right: 10, bottom: 28, left: 48 };
-  const chartWidth = width - padding.left - padding.right;
-  const chartHeight = height - padding.top - padding.bottom;
-  const maxValue = Math.max(
-    ...available.map((point) => point.value),
-    option.format === "percent" ? 1 : 0,
-    1,
-  );
-  const sparse = available.length < 5;
-  const xFor = (index: number) =>
-    padding.left +
-    (available.length <= 1
-      ? chartWidth / 2
-      : (index / (available.length - 1)) * chartWidth);
-  const yFor = (value: number) =>
-    padding.top + chartHeight - (value / maxValue) * chartHeight;
-  const path = available
-    .map(
-      (point, index) =>
-        `${index === 0 ? "M" : "L"} ${xFor(index)} ${yFor(point.value)}`,
-    )
-    .join(" ");
-
-  function handleMouseMove(event: MouseEvent<SVGSVGElement>) {
-    if (available.length === 0) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const relativeX = ((event.clientX - bounds.left) / bounds.width) * width;
-    const ratio = Math.max(
-      0,
-      Math.min(1, (relativeX - padding.left) / chartWidth),
-    );
-    setHoveredIndex(
-      Math.round(ratio * Math.max(available.length - 1, 0)),
-    );
-  }
-
-  const hovered =
-    hoveredIndex === null ? null : available[hoveredIndex] ?? null;
-  const tickIndexes =
-    available.length <= 4
-      ? available.map((_, index) => index)
-      : [0, Math.floor((available.length - 1) / 2), available.length - 1];
-  const barWidth = Math.min(54, chartWidth / Math.max(available.length * 1.8, 1));
+  const kind = chartKind(option);
+  const data = available.map((point) => ({
+    label: point.label,
+    value: point.value,
+    count: point.count,
+  }));
 
   if (available.length === 0) {
     return (
-      <div className="flex h-40 items-center justify-center text-[13px] text-gray-500">
+      <div className="flex h-44 items-center justify-center text-[13px] text-gray-500">
         No data for this period
       </div>
     );
   }
 
+  const yTicks = option.format === "percent" ? [0, 0.5, 1] : undefined;
+
   return (
-    <div className="relative mt-3 h-40">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="h-40 w-full touch-none"
-        role="img"
-        aria-label={`${option.label} trend chart`}
-        onMouseMove={handleMouseMove}
-        onMouseLeave={() => setHoveredIndex(null)}
+    <div className="mt-4 h-44" role="img" aria-label={`${option.label} trend chart`}>
+      <ResponsiveContainer width="100%" height={176}>
+        {kind === "bar" ? (
+          <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+            <CartesianGrid vertical={false} stroke="#E5E7EB" strokeDasharray="0" />
+            <XAxis
+              dataKey="label"
+              tick={{ fontSize: 11, fill: "#6B7280" }}
+              tickLine={false}
+              axisLine={false}
+              interval="preserveStartEnd"
+            />
+            <YAxis
+              tick={{ fontSize: 11, fill: "#6B7280" }}
+              tickLine={false}
+              axisLine={false}
+              width={48}
+              tickFormatter={(value: number) => formatValue(value, option.format)}
+              allowDecimals={option.format !== "number"}
+            />
+            <Tooltip
+              cursor={{ fill: "rgba(81, 88, 224, 0.06)" }}
+              content={({ active, payload, label }) =>
+                active && payload?.[0] ? (
+                  <div className="rounded-md border border-gray-200 bg-white px-2.5 py-2 text-xs shadow-sm">
+                    <p className="text-gray-500">{String(label)}</p>
+                    <p className="mt-0.5 font-medium text-gray-900">
+                      {formatValue(Number(payload[0].value), option.format)}
+                    </p>
+                  </div>
+                ) : null
+              }
+            />
+            <Bar dataKey="value" fill={CHART_COLOR} radius={[4, 4, 0, 0]} maxBarSize={36} />
+          </BarChart>
+        ) : kind === "area" ? (
+          <AreaChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+            <defs>
+              <linearGradient id={`fill-${option.key}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={CHART_COLOR} stopOpacity={0.28} />
+                <stop offset="100%" stopColor={CHART_COLOR} stopOpacity={0.02} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid vertical={false} stroke="#E5E7EB" />
+            <XAxis
+              dataKey="label"
+              tick={{ fontSize: 11, fill: "#6B7280" }}
+              tickLine={false}
+              axisLine={false}
+              interval="preserveStartEnd"
+            />
+            <YAxis
+              tick={{ fontSize: 11, fill: "#6B7280" }}
+              tickLine={false}
+              axisLine={false}
+              width={48}
+              tickFormatter={(value: number) => formatValue(value, option.format)}
+            />
+            <Tooltip
+              content={({ active, payload, label }) =>
+                active && payload?.[0] ? (
+                  <div className="rounded-md border border-gray-200 bg-white px-2.5 py-2 text-xs shadow-sm">
+                    <p className="text-gray-500">{String(label)}</p>
+                    <p className="mt-0.5 font-medium text-gray-900">
+                      {formatValue(Number(payload[0].value), option.format)}
+                    </p>
+                  </div>
+                ) : null
+              }
+            />
+            <Area
+              type="monotone"
+              dataKey="value"
+              stroke={CHART_COLOR}
+              strokeWidth={2}
+              fill={`url(#fill-${option.key})`}
+            />
+          </AreaChart>
+        ) : (
+          <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+            <CartesianGrid vertical={false} stroke="#E5E7EB" />
+            <XAxis
+              dataKey="label"
+              tick={{ fontSize: 11, fill: "#6B7280" }}
+              tickLine={false}
+              axisLine={false}
+              interval="preserveStartEnd"
+            />
+            <YAxis
+              tick={{ fontSize: 11, fill: "#6B7280" }}
+              tickLine={false}
+              axisLine={false}
+              width={48}
+              domain={option.format === "percent" ? [0, 1] : ["auto", "auto"]}
+              ticks={yTicks}
+              tickFormatter={(value: number) => formatValue(value, option.format)}
+            />
+            <Tooltip
+              content={({ active, payload, label }) =>
+                active && payload?.[0] ? (
+                  <div className="rounded-md border border-gray-200 bg-white px-2.5 py-2 text-xs shadow-sm">
+                    <p className="text-gray-500">{String(label)}</p>
+                    <p className="mt-0.5 font-medium text-gray-900">
+                      {formatValue(Number(payload[0].value), option.format)}
+                    </p>
+                  </div>
+                ) : null
+              }
+            />
+            <Line
+              type="monotone"
+              dataKey="value"
+              stroke={CHART_COLOR}
+              strokeWidth={2}
+              dot={{ r: 3, fill: CHART_COLOR, stroke: "#fff", strokeWidth: 1.5 }}
+              activeDot={{ r: 5 }}
+            />
+          </LineChart>
+        )}
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function TrendSection({
+  id,
+  title,
+  open,
+  onToggle,
+  children,
+}: {
+  id: TrendSectionId;
+  title: string;
+  open: boolean;
+  onToggle: (id: TrendSectionId) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="border-b border-gray-200 last:border-b-0">
+      <button
+        type="button"
+        onClick={() => onToggle(id)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 py-3 text-left text-sm font-medium text-gray-900"
       >
-        {[0, 0.5, 1].map((ratio) => {
-          const value = maxValue * ratio;
-          const y = yFor(value);
-          return (
-            <g key={ratio}>
-              <line
-                x1={padding.left}
-                x2={width - padding.right}
-                y1={y}
-                y2={y}
-                stroke="#e5e7eb"
-                strokeWidth="0.5"
-              />
-              <text
-                x={padding.left - 8}
-                y={y + 4}
-                textAnchor="end"
-                fontSize="11"
-                fill="#6b7280"
-              >
-                {formatValue(value, option.format)}
-              </text>
-            </g>
-          );
-        })}
-
-        {sparse
-          ? available.map((point, index) => (
-              <rect
-                key={point.timestamp}
-                x={xFor(index) - barWidth / 2}
-                y={yFor(point.value)}
-                width={barWidth}
-                height={Math.max(1, padding.top + chartHeight - yFor(point.value))}
-                rx="3"
-                fill="#378ADD"
-              />
-            ))
-          : (
-              <>
-                <path
-                  d={path}
-                  fill="none"
-                  stroke="#378ADD"
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-                {available.map((point, index) => (
-                  <circle
-                    key={point.timestamp}
-                    cx={xFor(index)}
-                    cy={yFor(point.value)}
-                    r={hoveredIndex === index ? 4 : 2.5}
-                    fill="#378ADD"
-                    stroke="white"
-                    strokeWidth="1.5"
-                  />
-                ))}
-              </>
-            )}
-
-        <line
-          x1={xFor(available.length - 1)}
-          x2={xFor(available.length - 1)}
-          y1={padding.top}
-          y2={padding.top + chartHeight}
-          stroke="#534AB7"
-          strokeWidth="0.5"
+        <ChevronDown
+          className={cn(
+            "h-4 w-4 shrink-0 text-gray-500 transition-transform",
+            !open && "-rotate-90",
+          )}
         />
+        {title}
+      </button>
+      {open ? <div className="pb-5">{children}</div> : null}
+    </section>
+  );
+}
 
-        {tickIndexes.map((index) => (
-          <text
-            key={`tick-${index}`}
-            x={xFor(index)}
-            y={height - 8}
-            textAnchor="middle"
-            fontSize="11"
-            fill="#6b7280"
-          >
-            {available[index]?.label}
-          </text>
-        ))}
-      </svg>
+function ChartGrid({
+  series,
+}: {
+  series: Array<{ option: MetricOption; points: TrendPoint[] }>;
+}) {
+  if (series.length === 0) {
+    return (
+      <div className="flex h-32 items-center justify-center rounded-lg border border-gray-200/80 bg-white text-[13px] text-gray-500">
+        No charts selected
+      </div>
+    );
+  }
 
-      {hovered ? (
-        <div
-          className="pointer-events-none absolute top-1 z-10 min-w-32 rounded-md border border-gray-200 bg-white px-2.5 py-2 text-xs"
-          style={{
-            left: `${Math.max(
-              4,
-              Math.min(
-                72,
-                ((hoveredIndex ?? 0) /
-                  Math.max(available.length - 1, 1)) *
-                  100,
-              ),
-            )}%`,
-          }}
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {series.map(({ option, points }) => (
+        <article
+          key={option.key}
+          className="min-w-0 rounded-xl border border-gray-200 bg-white p-4"
         >
-          <p className="text-gray-500">{hovered.label}</p>
-          <p className="mt-0.5 font-medium text-gray-900">
-            {formatValue(hovered.value, option.format)}
-          </p>
-          <p className="mt-0.5 text-gray-500">
-            {hovered.count} trace{hovered.count === 1 ? "" : "s"}
-          </p>
-        </div>
-      ) : null}
+          <div className="flex items-start justify-between gap-3">
+            <h3 className="text-sm font-medium text-gray-900">{option.label}</h3>
+            <span className="shrink-0 text-sm text-gray-500">{aggregateLabel(points, option)}</span>
+          </div>
+          <TrendChart points={points} option={option} />
+        </article>
+      ))}
     </div>
   );
 }
@@ -582,14 +690,18 @@ export function TrendsView({
   detailMetricsByTraceId,
   metricValuesByView,
 }: TrendsViewProps) {
-  const [activeTab, setActiveTab] = useState<TrendTab>("quality");
-  const [range, setRange] = useState<TrendRange>("30d");
+  const [openSections, setOpenSections] = useState<Record<TrendSectionId, boolean>>({
+    glance: true,
+    system: false,
+    quality: false,
+  });
+  const [range, setRange] = useState<TrendRange>("all");
   const [groupBy, setGroupBy] = useState<GroupBy>("auto");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [visibilityOpen, setVisibilityOpen] = useState(false);
   const [hiddenMetricKeys, setHiddenMetricKeys] = useState<Set<string>>(
-    new Set(),
+    () => new Set(DEFAULT_HIDDEN_METRICS),
   );
   const [metricOrder, setMetricOrder] = useState<string[]>([
     ...QUALITY_DEFAULTS.map((option) => option.key),
@@ -664,80 +776,101 @@ export function TrendsView({
     () => buildBuckets(visibleTraces, range, groupBy),
     [groupBy, range, visibleTraces],
   );
-  const activeOptions =
-    activeTab === "quality" ? qualityOptions : SYSTEM_METRICS;
-  const chartSeries = useMemo(() => {
+  const qualitySeries = useMemo(() => {
     const byKey = new Map(
-      activeOptions.map((option) => [
+      qualityOptions.map((option) => [
         option.key,
         {
           option,
-          points:
-            activeTab === "quality"
-              ? pointsForQuality(
-                  buckets,
-                  option.key,
-                  metricValuesByView.traces,
-                )
-              : pointsForSystem(
-                  buckets,
-                  option.key,
-                  traceDetailsByTraceId,
-                  detailMetricsByTraceId,
-                ),
+          points: pointsForQuality(buckets, option.key, metricValuesByView.traces),
         },
       ]),
     );
     return metricOrder
       .map((key) => byKey.get(key))
       .filter(
-        (
-          series,
-        ): series is { option: MetricOption; points: TrendPoint[] } =>
-          Boolean(series) && !hiddenMetricKeys.has(series!.option.key),
+        (series): series is { option: MetricOption; points: TrendPoint[] } =>
+          series != null && !hiddenMetricKeys.has(series.option.key),
+      );
+  }, [buckets, hiddenMetricKeys, metricOrder, metricValuesByView.traces, qualityOptions]);
+
+  const systemSeries = useMemo(() => {
+    const byKey = new Map(
+      SYSTEM_METRICS.map((option) => [
+        option.key,
+        {
+          option,
+          points: pointsForSystem(
+            buckets,
+            option.key,
+            traceDetailsByTraceId,
+            detailMetricsByTraceId,
+          ),
+        },
+      ]),
+    );
+    return metricOrder
+      .map((key) => byKey.get(key))
+      .filter(
+        (series): series is { option: MetricOption; points: TrendPoint[] } =>
+          series != null && !hiddenMetricKeys.has(series.option.key),
       );
   }, [
-    activeOptions,
-    activeTab,
     buckets,
     detailMetricsByTraceId,
     hiddenMetricKeys,
     metricOrder,
-    metricValuesByView.traces,
     traceDetailsByTraceId,
   ]);
 
-  const qualityValues = visibleTraces
-    .map((trace) =>
-      scoreForTrace(trace, "overall_quality", metricValuesByView.traces),
-    )
-    .filter((value): value is number => value !== null);
-  const averageQuality =
-    qualityValues.length > 0
-      ? qualityValues.reduce((total, value) => total + value, 0) /
-        qualityValues.length
-      : null;
-  const metricsAvailable = Math.max(
-    qualityOptions.length - QUALITY_DEFAULTS.length,
+  const conversationCount = new Set(
+    visibleTraces.map((trace) => conversationId(trace, detailMetricsByTraceId)),
+  ).size;
+  const errorCount = visibleTraces.filter((trace) => trace.status === "error").length;
+  const totalTokens = visibleTraces.reduce(
+    (total, trace) =>
+      total + resolvedTokenCount(trace, traceDetailsByTraceId[trace.traceId]),
+    0,
+  );
+  const estimatedCost = visibleTraces.reduce(
+    (total, trace) =>
+      total + resolvedCostUsd(trace, traceDetailsByTraceId[trace.traceId]),
     0,
   );
   const summary = [
     {
-      label: "Average quality",
+      title: "Conversations",
+      description: "Total number of conversations",
+      value: formatCount(conversationCount),
+    },
+    {
+      title: "Error rate",
+      description: "Share of traces that failed",
       value:
-        averageQuality === null
+        visibleTraces.length === 0
           ? "—"
-          : formatValue(averageQuality, "percent"),
+          : formatValue(errorCount / visibleTraces.length, "percent"),
     },
     {
-      label: "Metrics available",
-      value: metricsAvailable === 0 ? "—" : String(metricsAvailable),
+      title: "Tokens",
+      description: "Total tokens",
+      value: formatCount(totalTokens),
     },
     {
-      label: "Evaluated traces",
-      value: qualityValues.length === 0 ? "—" : formatCompact(qualityValues.length),
+      title: "Estimated cost",
+      description: "Total estimated cost sum",
+      value: formatValue(estimatedCost, "currency"),
+    },
+    {
+      title: "Traces",
+      description: "Total trace count",
+      value: formatCount(visibleTraces.length),
     },
   ];
+
+  function toggleSection(id: TrendSectionId) {
+    setOpenSections((current) => ({ ...current, [id]: !current[id] }));
+  }
 
   function toggleMetric(key: string) {
     setHiddenMetricKeys((current) => {
@@ -842,88 +975,48 @@ export function TrendsView({
         </button>
       </div>
 
-      <div className="flex border-b border-gray-200">
-        {[
-          {
-            key: "quality" as const,
-            label: "Agent Quality",
-            description:
-              "Average evaluation scores and agent reliability shown together.",
-          },
-          {
-            key: "system" as const,
-            label: "System Metrics",
-            description:
-              "Traffic, token, latency, and execution totals shown together.",
-          },
-        ].map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setActiveTab(tab.key)}
-            className={cn(
-              "inline-flex h-10 items-center gap-1.5 border-b-2 px-3 text-[13px] font-medium",
-              activeTab === tab.key
-                ? "border-[#534AB7] text-gray-900"
-                : "border-transparent text-gray-500 hover:text-gray-800",
-            )}
-          >
-            {tab.label}
-            <span title={tab.description}>
-              <Info
-                className="h-3.5 w-3.5 text-gray-400"
-                aria-label={tab.description}
-              />
-            </span>
-          </button>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {summary.map((item) => (
-          <div
-            key={item.label}
-            className="rounded-md bg-gray-100/80 px-4 py-3"
-          >
-            <p className="text-xs text-gray-500">{item.label}</p>
-            <p className="mt-1 text-[22px] font-medium leading-7 text-gray-900">
-              {item.value}
-            </p>
+      <div className="rounded-lg border border-gray-200/80 bg-white px-4">
+        <TrendSection
+          id="glance"
+          title="At a glance"
+          open={openSections.glance}
+          onToggle={toggleSection}
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            {summary.map((item) => (
+              <article key={item.title} className="overflow-hidden rounded-lg border border-gray-200">
+                <p className="border-b border-gray-200 px-4 py-2 text-sm font-medium text-gray-900">
+                  {item.title}
+                </p>
+                <div className="px-4 py-3">
+                  <p className="text-[13px] text-gray-500">{item.description}</p>
+                  <p className="mt-3 text-[28px] font-semibold leading-none text-gray-900">
+                    {item.value}
+                  </p>
+                </div>
+              </article>
+            ))}
           </div>
-        ))}
-      </div>
+        </TrendSection>
 
-      {chartSeries.length > 0 ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {chartSeries.map(({ option, points }) => (
-            <article
-              key={option.key}
-              className="min-w-0 rounded-lg border border-gray-200/80 bg-white p-4"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="truncate text-sm font-medium text-gray-900">
-                  {option.label}
-                </h3>
-                <span className="shrink-0 text-sm text-gray-500">
-                  {aggregateLabel(points, option)}
-                </span>
-              </div>
-              <p className="mt-1 truncate text-xs text-gray-500">
-                {option.description}
-              </p>
-              <TrendChart points={points} option={option} />
-              <div className="mt-2 flex items-center gap-2 text-xs text-gray-500">
-                <span className="h-2 w-2 rounded-[2px] bg-[#378ADD]" />
-                {option.label}
-              </div>
-            </article>
-          ))}
-        </div>
-      ) : (
-        <div className="flex h-40 items-center justify-center rounded-lg border border-gray-200/80 bg-white text-[13px] text-gray-500">
-          No charts selected
-        </div>
-      )}
+        <TrendSection
+          id="system"
+          title="Volume, latency & usage"
+          open={openSections.system}
+          onToggle={toggleSection}
+        >
+          <ChartGrid series={systemSeries} />
+        </TrendSection>
+
+        <TrendSection
+          id="quality"
+          title="Agent quality"
+          open={openSections.quality}
+          onToggle={toggleSection}
+        >
+          <ChartGrid series={qualitySeries} />
+        </TrendSection>
+      </div>
 
       {visibilityOpen ? (
         <>
