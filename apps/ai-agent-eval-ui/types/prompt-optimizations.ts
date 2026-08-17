@@ -50,6 +50,37 @@ export type PromptOptimizationReport = PromptOptimizationReportSummary & {
   prompts: Record<string, PromptJson>;
 };
 
+export type PromptOptimizationLiveTrial = {
+  candidateId: string;
+  score: number;
+  accepted: boolean;
+  bestId: string;
+  bestScore: number;
+  prompt: PromptJson | Record<string, unknown>;
+  iteration: number;
+  totalIterations: number;
+  percent: number;
+  metric: string;
+};
+
+export type PromptOptimizationLogLine = {
+  id: string;
+  level: "info" | "warn" | "error";
+  message: string;
+  at: string;
+};
+
+export type PromptOptimizationStreamEvent =
+  | { type: "heartbeat"; at?: string }
+  | { type: "log"; level: "info" | "warn" | "error"; message: string }
+  | ({ type: "trial" } & PromptOptimizationLiveTrial)
+  | {
+      type: "result";
+      report: PromptOptimizationReport;
+      promptStudio: { promptId: string; version: number } | null;
+    }
+  | { type: "error"; error: string };
+
 export type PromptOptimizationsWorkspaceData = {
   reports: PromptOptimizationReportSummary[];
   selected: PromptOptimizationReport | null;

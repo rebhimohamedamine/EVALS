@@ -47,14 +47,31 @@ async function requestJson(
   }
 }
 
-export async function completePromptOptimizationText(
+export type PromptOptimizationChatMessage = {
+  role: "system" | "user" | "assistant";
+  content: string;
+};
+
+export async function completePromptOptimizationChat(
   target: PromptOptimizationLlmTarget,
-  prompt: string,
+  messages: PromptOptimizationChatMessage[],
 ): Promise<string> {
   const { provider, config, credentials } = target;
   const model = config.model;
+  const safeMessages =
+    messages.length > 0 ? messages : [{ role: "user" as const, content: "" }];
 
   if (provider === "anthropic") {
+    const system = safeMessages
+      .filter((message) => message.role === "system")
+      .map((message) => message.content)
+      .join("\n\n");
+    const chatMessages = safeMessages
+      .filter((message) => message.role !== "system")
+      .map((message) => ({
+        role: message.role === "assistant" ? "assistant" : "user",
+        content: message.content,
+      }));
     const response = await requestJson("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
@@ -66,7 +83,11 @@ export async function completePromptOptimizationText(
         model,
         max_tokens: 1024,
         temperature: 0.2,
-        messages: [{ role: "user", content: prompt }],
+        ...(system ? { system } : {}),
+        messages:
+          chatMessages.length > 0
+            ? chatMessages
+            : [{ role: "user", content: system || "" }],
       }),
     });
     return (
@@ -79,6 +100,16 @@ export async function completePromptOptimizationText(
       provider === "vertex"
         ? `https://${config.location ?? "us-central1"}-aiplatform.googleapis.com/v1/projects/${config.googleProject}/locations/${config.location ?? "us-central1"}/publishers/google/models/${model}:generateContent`
         : `${(config.endpoint ?? "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, "")}/models/${model}:generateContent`;
+    const system = safeMessages
+      .filter((message) => message.role === "system")
+      .map((message) => message.content)
+      .join("\n\n");
+    const contents = safeMessages
+      .filter((message) => message.role !== "system")
+      .map((message) => ({
+        role: message.role === "assistant" ? "model" : "user",
+        parts: [{ text: message.content }],
+      }));
     const response = await requestJson(endpoint, {
       method: "POST",
       headers: {
@@ -86,7 +117,11 @@ export async function completePromptOptimizationText(
         "x-goog-api-key": credentials.apiKey ?? "",
       },
       body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        contents:
+          contents.length > 0
+            ? contents
+            : [{ role: "user", parts: [{ text: system || "" }] }],
+        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
         generationConfig: { temperature: 0.2 },
       }),
     });
@@ -128,7 +163,7 @@ export async function completePromptOptimizationText(
     },
     body: JSON.stringify({
       ...(provider === "azure_openai" ? {} : { model }),
-      messages: [{ role: "user", content: prompt }],
+      messages: safeMessages,
       temperature: 0.2,
       max_tokens: 1024,
       stream: false,
@@ -136,6 +171,13 @@ export async function completePromptOptimizationText(
   });
 
   return chatCompletionText(response).trim();
+}
+
+export async function completePromptOptimizationText(
+  target: PromptOptimizationLlmTarget,
+  prompt: string,
+): Promise<string> {
+  return completePromptOptimizationChat(target, [{ role: "user", content: prompt }]);
 }
 
 export async function completeViaEvalAgent(prompt: string): Promise<string> {

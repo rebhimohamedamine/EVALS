@@ -1,26 +1,31 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BookOpen,
   ChevronDown,
   Database,
+  FlaskConical,
   Folder,
   FolderKanban,
   GitBranch,
-  LayoutDashboard,
   Home,
+  LayoutDashboard,
+  LayoutGrid,
   LineChart,
+  ListChecks,
   LogOut,
   MessageSquareText,
   PanelLeftClose,
   PanelLeftOpen,
   PlugZap,
+  ScrollText,
   Settings,
   ShieldAlert,
   Sparkles,
+  UserRound,
 } from "lucide-react";
 
 import { fetchHomeProjects } from "@/lib/api/dashboard";
@@ -34,42 +39,140 @@ type NavItem = {
   icon: React.ComponentType<{ className?: string }>;
   href: string;
   exact?: boolean;
+  aliases?: string[];
+};
+
+type NavSection = {
+  label?: string;
+  items: NavItem[];
 };
 
 const ACTIVE_PROJECT_STORAGE_KEY = "evals-active-project-id";
 
-const primaryNav: NavItem[] = [
-  { label: "Home", icon: Home, href: "/dashboard", exact: true },
-];
-
-const secondaryNav: NavItem[] = [
-  { label: "Connectors", icon: PlugZap, href: "/dashboard/connectors" },
-  { label: "Pipelines", icon: GitBranch, href: "/dashboard/pipelines" },
-  { label: "Datasets", icon: Database, href: "/dashboard/datasets" },
-  { label: "Prompt Studio", icon: MessageSquareText, href: "/dashboard/prompts" },
-  { label: "Metrics", icon: LineChart, href: "/dashboard/metrics" },
+const orgSections: NavSection[] = [
+  {
+    items: [
+      { label: "Projects", icon: FolderKanban, href: "/dashboard", exact: true },
+      { label: "Dashboard", icon: LayoutDashboard, href: "/dashboard/dashboards" },
+    ],
+  },
 ];
 
 function isActive(pathname: string, item: NavItem) {
+  const path = item.href.split("?")[0] ?? item.href;
+  const candidates = [path, ...(item.aliases ?? [])];
+
   if (item.exact) {
-    return pathname === item.href;
+    return candidates.some((candidate) => pathname === candidate);
   }
 
-  return pathname.startsWith(item.href);
-}
-
-function formatProjectLabel(projectId: string) {
-  return projectId
-    .split(/[-_]/g)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
+  return candidates.some((candidate) => pathname === candidate || pathname.startsWith(`${candidate}/`));
 }
 
 function projectSwitchHref(pathname: string, projectId: string) {
   const match = pathname.match(/^\/dashboard\/projects\/[^/]+(\/.*)?$/);
-  const suffix = match?.[1] ?? "/test-runs";
+  const suffix = match?.[1] ?? "/overview";
   return `/dashboard/projects/${projectId}${suffix}`;
+}
+
+function projectSections(projectRoot: string): NavSection[] {
+  return [
+    {
+      items: [
+        {
+          label: "Home",
+          icon: Home,
+          href: `${projectRoot}/overview`,
+          exact: true,
+          aliases: [projectRoot],
+        },
+      ],
+    },
+    {
+      label: "Observability",
+      items: [
+        { label: "Logs", icon: ScrollText, href: `${projectRoot}/logs` },
+        { label: "Dashboards", icon: LayoutDashboard, href: `${projectRoot}/dashboard` },
+      ],
+    },
+    {
+      label: "Development",
+      items: [
+        { label: "Prompt Studio", icon: MessageSquareText, href: `${projectRoot}/prompts` },
+        { label: "Connectors", icon: PlugZap, href: `${projectRoot}/connectors` },
+        { label: "Pipelines", icon: GitBranch, href: `${projectRoot}/pipelines` },
+      ],
+    },
+    {
+      label: "Evaluation",
+      items: [
+        { label: "Test Runs", icon: ListChecks, href: `${projectRoot}/test-runs` },
+        { label: "Datasets", icon: Database, href: `${projectRoot}/datasets` },
+        { label: "Experiments", icon: FlaskConical, href: `${projectRoot}/experiments` },
+        { label: "Metrics", icon: LineChart, href: `${projectRoot}/metrics` },
+        { label: "Annotations", icon: UserRound, href: `${projectRoot}/annotations` },
+        { label: "Red Team", icon: ShieldAlert, href: `${projectRoot}/red-team` },
+      ],
+    },
+  ];
+}
+
+function NavLink({
+  item,
+  pathname,
+  collapsed,
+}: {
+  item: NavItem;
+  pathname: string;
+  collapsed: boolean;
+}) {
+  const Icon = item.icon;
+  const active = isActive(pathname, item);
+
+  return (
+    <Link
+      href={item.href}
+      prefetch
+      title={item.label}
+      className={cn(
+        "flex w-full items-center gap-2.5 rounded-md px-2.5 py-[7px] text-[13px] transition-colors",
+        collapsed && "justify-center px-2",
+        active
+          ? "bg-[#EEEBFF] font-medium text-[#5158E0]"
+          : "text-text-secondary hover:bg-black/[0.04] hover:text-text-primary",
+      )}
+    >
+      <Icon className="h-4 w-4 shrink-0" />
+      {collapsed ? null : <span className="truncate">{item.label}</span>}
+    </Link>
+  );
+}
+
+function SectionList({
+  sections,
+  pathname,
+  collapsed,
+}: {
+  sections: NavSection[];
+  pathname: string;
+  collapsed: boolean;
+}) {
+  return (
+    <div className="space-y-4">
+      {sections.map((section) => (
+        <section key={section.label ?? section.items.map((item) => item.label).join("-")} className="space-y-0.5">
+          {section.label && !collapsed ? (
+            <p className="px-2.5 pb-1 pt-1 text-[11px] font-medium uppercase tracking-[0.08em] text-text-tertiary">
+              {section.label}
+            </p>
+          ) : null}
+          {section.items.map((item) => (
+            <NavLink key={item.label} item={item} pathname={pathname} collapsed={collapsed} />
+          ))}
+        </section>
+      ))}
+    </div>
+  );
 }
 
 export function Sidebar() {
@@ -78,6 +181,7 @@ export function Sidebar() {
   const router = useRouter();
   const routePathname = usePathname();
   const matchedProjectId = routePathname.match(/^\/dashboard\/projects\/([^/]+)/)?.[1];
+  const inProject = Boolean(matchedProjectId);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -107,10 +211,6 @@ export function Sidebar() {
   }, []);
 
   async function handleLogout() {
-    // Otherwise a next sign-in on this browser (a different account) would
-    // start out with this account's last-visited project id still in
-    // localStorage — activeProjectId below guards against trusting an
-    // unvalidated one, but there's no reason to leave it lying around.
     window.localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY);
     await logout();
     setSession(null);
@@ -149,10 +249,6 @@ export function Sidebar() {
     };
   }, []);
 
-  // A stored project id can outlive the account it belonged to (a
-  // previous session on this browser, or a project that was since removed
-  // from the caller's own orgs) — never trust it as a fallback until it's
-  // confirmed present in this caller's own (server-scoped) project list.
   useEffect(() => {
     if (!projectsLoaded || !storedProjectId) return;
     if (!projects.some((project) => project.id === storedProjectId)) {
@@ -165,10 +261,7 @@ export function Sidebar() {
     if (!projectPickerOpen) return;
 
     function handlePointerDown(event: MouseEvent) {
-      if (
-        projectPickerRef.current &&
-        !projectPickerRef.current.contains(event.target as Node)
-      ) {
+      if (projectPickerRef.current && !projectPickerRef.current.contains(event.target as Node)) {
         setProjectPickerOpen(false);
       }
     }
@@ -181,154 +274,69 @@ export function Sidebar() {
     setProjectPickerOpen(false);
   }, [routePathname, collapsed]);
 
-  // storedProjectId is untrusted until it's confirmed to belong to one of
-  // this caller's own projects — see the validation effect above. Before
-  // projects has loaded this is indistinguishable from "no stored id",
-  // which is the correct, safe default (falls through to projects[0] once
-  // loaded, never to a stale foreign id).
-  const activeProjectId =
-    matchedProjectId ??
-    (storedProjectId && projects.some((project) => project.id === storedProjectId)
-      ? storedProjectId
-      : null);
-  const fallbackProject = useMemo<Project>(
-    () => ({
-      id: activeProjectId ?? projects[0]?.id ?? "project",
-      name:
-        (activeProjectId
-          ? formatProjectLabel(activeProjectId)
-          : projects[0]?.name) ?? "Project",
-      isSample: false,
-      logStreams: 0,
-      experiments: 0,
-      lastModified: "-",
-      created: "-",
-      owner: "Workspace",
-    }),
-    [activeProjectId, projects],
-  );
   const currentProject =
-    projects.find((project) => project.id === activeProjectId) ??
-    (!activeProjectId ? projects[0] : undefined) ??
-    fallbackProject;
+    projects.find((project) => project.id === matchedProjectId) ??
+    (matchedProjectId
+      ? {
+          id: matchedProjectId,
+          name: matchedProjectId,
+          isSample: false,
+          logStreams: 0,
+          experiments: 0,
+          lastModified: "-",
+          created: "-",
+          owner: "Workspace",
+        }
+      : null);
 
-  const projectRoot = `/dashboard/projects/${currentProject.id}`;
-  const projectNav: NavItem[] = [
-    { label: "Test Runs", icon: FolderKanban, href: `${projectRoot}/test-runs` },
-    { label: "Logs", icon: MessageSquareText, href: `${projectRoot}/logs` },
-    { label: "Dashboard", icon: LayoutDashboard, href: `${projectRoot}/dashboard` },
-    { label: "Experiments", icon: Sparkles, href: `${projectRoot}/experiments` },
-    { label: "Red Team", icon: ShieldAlert, href: `${projectRoot}/red-team` },
-    { label: "Annotations", icon: LineChart, href: `${projectRoot}/annotations` },
-  ];
+  const projectRoot = currentProject ? `/dashboard/projects/${currentProject.id}` : "";
+  const sections = inProject && currentProject ? projectSections(projectRoot) : orgSections;
 
   return (
     <aside
       className={cn(
-        "hidden h-screen shrink-0 border-r border-border bg-surface transition-[width] duration-200 lg:block",
-        collapsed ? "w-16" : "w-[200px]",
+        "hidden h-screen shrink-0 border-r border-border bg-[#F7F7F8] transition-[width] duration-200 lg:block",
+        collapsed ? "w-16" : "w-[232px]",
       )}
     >
       <div className="flex h-full flex-col">
-        <div className="flex h-14 items-center border-b border-border px-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-accent text-white">
-              <Sparkles className="h-4 w-4" />
-            </span>
-              {collapsed ? null : (
-                <span className="font-heading text-base font-semibold text-text-primary">Evals</span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setCollapsed((value) => !value)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-accent-soft hover:text-text-primary"
-              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            >
-              {collapsed ? (
-                <PanelLeftOpen className="h-4 w-4" />
-              ) : (
-                <PanelLeftClose className="h-4 w-4" />
-              )}
-            </button>
-          </div>
-        </div>
-
-        <div className="flex-1 space-y-5 overflow-y-auto px-2 py-5">
-          <section className="space-y-1">
-            <p className={cn("px-2 text-[10.5px] font-medium uppercase tracking-[0.08em] text-text-tertiary", collapsed && "sr-only")}>
-              Navigation
-            </p>
-            {primaryNav.map((item) => {
-              const Icon = item.icon;
-              const active = isActive(pathname, item);
-
-              return (
-                <Link
-                  key={item.label}
-                  href={item.href}
-                  prefetch
-                  className={cn(
-                    "relative flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm transition-colors",
-                    collapsed && "justify-center px-2",
-                    active
-                      ? "bg-accent-soft text-text-primary before:absolute before:left-0 before:h-4 before:w-0.5 before:rounded-full before:bg-accent"
-                      : "text-text-secondary hover:bg-accent-soft hover:text-text-primary",
-                  )}
-                >
-                  <Icon className="h-4 w-4" />
-                  {collapsed ? null : <span>{item.label}</span>}
-                </Link>
-              );
-            })}
-          </section>
-
-          <section className="space-y-1">
-            <p className={cn("px-2 text-[10.5px] font-medium uppercase tracking-[0.08em] text-text-tertiary", collapsed && "sr-only")}>
-              Project
-            </p>
+        <div className="border-b border-border px-3 py-3">
+          {inProject && currentProject ? (
             <div ref={projectPickerRef} className="relative">
-              <div
+              <button
+                type="button"
+                onClick={() => setProjectPickerOpen((open) => !open)}
                 className={cn(
-                  "flex w-full items-center rounded-md text-sm text-text-secondary transition-colors hover:bg-accent-soft hover:text-text-primary",
-                  collapsed && "justify-center px-2 py-[7px]",
+                  "flex w-full items-center gap-2 rounded-md px-1 py-1 text-left hover:bg-black/[0.04]",
+                  collapsed && "justify-center px-0",
                 )}
+                aria-expanded={projectPickerOpen}
+                aria-label="Switch project"
+                title={currentProject.name}
               >
-                <Link
-                  href={`${projectRoot}/test-runs`}
-                  prefetch
-                  className={cn(
-                    "flex min-w-0 flex-1 items-center gap-2 px-4 py-[7px]",
-                    collapsed && "justify-center px-2",
-                  )}
-                  title={currentProject.name}
-                >
-                  <Folder className="h-4 w-4 shrink-0" />
-                  {collapsed ? null : (
-                    <span className="truncate text-left">{currentProject.name}</span>
-                  )}
-                </Link>
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#7C3AED] text-white">
+                  <Sparkles className="h-4 w-4" />
+                </span>
                 {collapsed ? null : (
-                  <button
-                    type="button"
-                    onClick={() => setProjectPickerOpen((open) => !open)}
-                    className="mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary hover:bg-accent-soft hover:text-text-primary"
-                    aria-expanded={projectPickerOpen}
-                    aria-label="Switch project"
-                  >
+                  <>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11px] leading-none text-text-tertiary">Project</span>
+                      <span className="mt-0.5 block truncate text-[13px] font-medium text-text-primary">
+                        {currentProject.name}
+                      </span>
+                    </span>
                     <ChevronDown
                       className={cn(
-                        "h-4 w-4 transition-transform",
+                        "h-4 w-4 shrink-0 text-text-tertiary transition-transform",
                         projectPickerOpen && "rotate-180",
                       )}
                     />
-                  </button>
+                  </>
                 )}
-              </div>
+              </button>
 
               {projectPickerOpen && !collapsed ? (
-                <div className="absolute left-2 right-2 z-30 mt-1 max-h-52 overflow-auto rounded-lg border border-border bg-surface py-1 shadow-lg">
+                <div className="absolute left-0 right-0 z-30 mt-1 max-h-52 overflow-auto rounded-lg border border-border bg-white py-1 shadow-lg">
                   {projects.length === 0 ? (
                     <p className="px-3 py-2 text-sm text-text-secondary">No projects available</p>
                   ) : (
@@ -340,10 +348,7 @@ export function Sidebar() {
                           key={project.id}
                           type="button"
                           onClick={() => {
-                            window.localStorage.setItem(
-                              ACTIVE_PROJECT_STORAGE_KEY,
-                              project.id,
-                            );
+                            window.localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, project.id);
                             setStoredProjectId(project.id);
                             setProjectPickerOpen(false);
                             const href = projectSwitchHref(routePathname, project.id);
@@ -351,8 +356,8 @@ export function Sidebar() {
                             router.push(href);
                           }}
                           className={cn(
-                            "flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-accent-soft",
-                            isCurrent ? "bg-accent-soft font-medium text-text-primary" : "text-text-secondary",
+                            "flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-black/[0.04]",
+                            isCurrent ? "bg-[#EEEBFF] font-medium text-text-primary" : "text-text-secondary",
                           )}
                         >
                           <Folder className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
@@ -363,116 +368,63 @@ export function Sidebar() {
                   )}
                 </div>
               ) : null}
-
-              <div
-                className={cn(
-                  "mt-1 space-y-0.5 border-l border-border",
-                  collapsed ? "pl-0" : "ml-5 pl-2",
-                )}
-              >
-                {projectNav.map((item) => {
-                  const Icon = item.icon;
-                  const active = isActive(pathname, item);
-
-                  return (
-                    <Link
-                      key={item.label}
-                      href={item.href}
-                      prefetch
-                      className={cn(
-                        "relative flex w-full items-center gap-2 rounded-md py-[7px] text-sm transition-colors",
-                        collapsed ? "justify-center px-2" : "px-3",
-                        active
-                          ? "bg-accent-soft text-text-primary before:absolute before:-left-2 before:h-4 before:w-0.5 before:rounded-full before:bg-accent"
-                          : "text-text-secondary hover:bg-accent-soft hover:text-text-primary",
-                      )}
-                    >
-                      <Icon className="h-4 w-4" />
-                      {collapsed ? null : <span>{item.label}</span>}
-                    </Link>
-                  );
-                })}
-              </div>
             </div>
-          </section>
-
-          <section className="space-y-1">
-            <p className={cn("px-2 text-[10.5px] font-medium uppercase tracking-[0.08em] text-text-tertiary", collapsed && "sr-only")}>
-              Resources
-            </p>
-            {secondaryNav.map((item) => {
-              const Icon = item.icon;
-              const active = isActive(pathname, item);
-
-              return (
-                <Link
-                  key={item.label}
-                  href={item.href}
-                  prefetch
-                  className={cn(
-                    "relative flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm transition-colors",
-                    collapsed && "justify-center px-2",
-                    active
-                      ? "bg-accent-soft text-text-primary before:absolute before:left-0 before:h-4 before:w-0.5 before:rounded-full before:bg-accent"
-                      : "text-text-secondary hover:bg-accent-soft hover:text-text-primary",
-                  )}
-                >
-                  <Icon className="h-4 w-4" />
-                  {collapsed ? null : <span>{item.label}</span>}
-                </Link>
-              );
-            })}
-          </section>
+          ) : (
+            <div className="flex items-center gap-2 px-1">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#7C3AED] text-white">
+                <Sparkles className="h-4 w-4" />
+              </span>
+              {collapsed ? null : (
+                <span className="font-heading text-base font-semibold text-text-primary">Evals</span>
+              )}
+            </div>
+          )}
         </div>
 
-        <div className="space-y-3 border-t border-border px-2 py-3">
-          <Link
-            href="/dashboard/settings"
-            prefetch
-            className={cn(
-              "flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm text-text-secondary transition-colors hover:bg-accent-soft hover:text-text-primary",
-              collapsed && "justify-center px-2",
-            )}
-            title="Settings"
-          >
-            <Settings className="h-4 w-4" />
-            {collapsed ? null : <span>Settings</span>}
-          </Link>
+        <div className="flex-1 overflow-y-auto px-2 py-3">
+          <SectionList sections={sections} pathname={pathname} collapsed={collapsed} />
+        </div>
 
-          <Link
-            href="/dashboard/docs"
-            prefetch
-            className={cn(
-              "flex w-full items-center gap-2 rounded-md px-4 py-[7px] text-sm text-text-secondary transition-colors hover:bg-accent-soft hover:text-text-primary",
-              collapsed && "justify-center px-2",
-            )}
-            title="Docs"
-          >
-            <BookOpen className="h-4 w-4" />
-            {collapsed ? null : <span>Docs</span>}
-          </Link>
+        <div className="space-y-0.5 border-t border-border px-2 py-3">
+          {inProject ? (
+            <NavLink
+              item={{ label: "Workspace", icon: LayoutGrid, href: "/dashboard", exact: true }}
+              pathname={pathname}
+              collapsed={collapsed}
+            />
+          ) : null}
+          <NavLink
+            item={{ label: "Configuration", icon: Settings, href: "/dashboard/configuration" }}
+            pathname={pathname}
+            collapsed={collapsed}
+          />
+          <NavLink
+            item={{ label: "Docs", icon: BookOpen, href: "/dashboard/docs" }}
+            pathname={pathname}
+            collapsed={collapsed}
+          />
 
-          {session?.user ? (
-            <div className={cn("flex items-center gap-2 px-4", collapsed && "flex-col px-0")}>
-              {collapsed ? null : (
-                <span
-                  className="min-w-0 flex-1 truncate text-[12.5px] text-text-secondary"
-                  title={session.user.email}
-                >
-                  {session.user.email}
-                </span>
-              )}
+          <div className={cn("flex items-center justify-between gap-1 px-1 pt-2", collapsed && "flex-col")}>
+            <button
+              type="button"
+              onClick={() => setCollapsed((value) => !value)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-tertiary hover:bg-black/[0.04] hover:text-text-primary"
+              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+            </button>
+            {session?.user ? (
               <button
                 type="button"
                 onClick={() => void handleLogout()}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary hover:bg-accent-soft hover:text-text-primary"
-                title="Sign out"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-tertiary hover:bg-black/[0.04] hover:text-text-primary"
+                title={session.user.email}
                 aria-label="Sign out"
               >
                 <LogOut className="h-4 w-4" />
               </button>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
       </div>
     </aside>

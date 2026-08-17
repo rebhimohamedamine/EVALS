@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { usePathname, useRouter } from "next/navigation";
 import { describe, expect, it, vi, beforeEach } from "vitest";
@@ -70,29 +70,37 @@ beforeEach(() => {
 });
 
 describe("Sidebar", () => {
-  it("marks Home active for the exact /dashboard path and renders the resource nav", async () => {
+  it("shows only org navigation after sign-in", async () => {
     render(<Sidebar />);
 
-    expect(await screen.findByText("Alpha Project")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Home/ })).toHaveClass("bg-accent-soft");
-    expect(screen.getByRole("link", { name: /Connectors/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Pipelines/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Datasets/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Prompt Studio/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Metrics/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Projects/ })).toHaveClass("bg-[#EEEBFF]");
+    expect(screen.getByRole("link", { name: /^Dashboard$/ })).toHaveAttribute(
+      "href",
+      "/dashboard/dashboards",
+    );
+    expect(screen.getByRole("link", { name: /Configuration/ })).toHaveAttribute(
+      "href",
+      "/dashboard/configuration",
+    );
+    expect(screen.queryByRole("link", { name: /Test Runs/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Connectors/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Logs/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Alpha Project")).not.toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(fetchHomeProjects).toHaveBeenCalled();
+    });
   });
 
-  it("does not mark Home active on a nested dashboard route", async () => {
-    vi.mocked(usePathname).mockReturnValue("/dashboard/connectors");
+  it("does not mark Projects active on the org dashboard route", () => {
+    vi.mocked(usePathname).mockReturnValue("/dashboard/dashboards");
 
     render(<Sidebar />);
 
-    await screen.findByText("Alpha Project");
-    expect(screen.getByRole("link", { name: /Home/ })).not.toHaveClass("bg-accent-soft");
-    expect(screen.getByRole("link", { name: /Connectors/ })).toHaveClass("bg-accent-soft");
+    expect(screen.getByRole("link", { name: /Projects/ })).not.toHaveClass("bg-[#EEEBFF]");
+    expect(screen.getByRole("link", { name: /^Dashboard$/ })).toHaveClass("bg-[#EEEBFF]");
   });
 
-  it("shows the current project derived from the pathname and its workspace nav links", async () => {
+  it("shows project workspace links only after opening a project", async () => {
     vi.mocked(usePathname).mockReturnValue("/dashboard/projects/proj-b/logs");
 
     render(<Sidebar />);
@@ -102,10 +110,32 @@ describe("Sidebar", () => {
       "href",
       "/dashboard/projects/proj-b/test-runs",
     );
-    expect(screen.getByRole("link", { name: /Red Team/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Logs/ })).toHaveAttribute(
       "href",
-      "/dashboard/projects/proj-b/red-team",
+      "/dashboard/projects/proj-b/logs",
     );
+    expect(screen.getByRole("link", { name: /Connectors/ })).toHaveAttribute(
+      "href",
+      "/dashboard/projects/proj-b/connectors",
+    );
+    expect(screen.getByRole("link", { name: /Datasets/ })).toHaveAttribute(
+      "href",
+      "/dashboard/projects/proj-b/datasets",
+    );
+    expect(screen.getByRole("link", { name: /Dashboards/ })).toHaveAttribute(
+      "href",
+      "/dashboard/projects/proj-b/dashboard",
+    );
+    expect(screen.getByRole("link", { name: /^Home$/ })).toHaveAttribute(
+      "href",
+      "/dashboard/projects/proj-b/overview",
+    );
+    expect(screen.getByRole("link", { name: /^Workspace$/ })).toHaveAttribute("href", "/dashboard");
+    expect(screen.getByText("Observability")).toBeInTheDocument();
+    expect(screen.getByText("Development")).toBeInTheDocument();
+    expect(screen.getByText("Evaluation")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Dashboard$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Projects$/ })).not.toBeInTheDocument();
   });
 
   it("persists the active project id from the pathname to localStorage", async () => {
@@ -138,6 +168,7 @@ describe("Sidebar", () => {
   });
 
   it("shows 'No projects available' in the picker when fetching projects fails", async () => {
+    vi.mocked(usePathname).mockReturnValue("/dashboard/projects/proj-a/logs");
     vi.mocked(fetchHomeProjects).mockRejectedValue(new Error("network error"));
 
     render(<Sidebar />);
@@ -147,16 +178,11 @@ describe("Sidebar", () => {
     expect(await screen.findByText("No projects available")).toBeInTheDocument();
   });
 
-  it("ignores a stale/foreign project id left in localStorage and falls back to the caller's own first project", async () => {
-    // Simulates a browser previously used to sign in as a different
-    // account: nothing in the current session's own (server-scoped)
-    // project list matches this id.
+  it("clears a stale stored project id that is not in the caller's list", async () => {
     window.localStorage.setItem("evals-active-project-id", "proj-foreign");
 
     render(<Sidebar />);
 
-    expect(await screen.findByTitle("Alpha Project")).toBeInTheDocument();
-    expect(screen.queryByTitle("proj-foreign")).not.toBeInTheDocument();
     await vi.waitFor(() => {
       expect(window.localStorage.getItem("evals-active-project-id")).toBeNull();
     });
@@ -188,7 +214,6 @@ describe("Sidebar", () => {
 
   it("collapses the sidebar and hides text labels when the collapse toggle is clicked", async () => {
     const { container } = render(<Sidebar />);
-    await screen.findByText("Alpha Project");
 
     expect(screen.getByText("Evals")).toBeInTheDocument();
 
