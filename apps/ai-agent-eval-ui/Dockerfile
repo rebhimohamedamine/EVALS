@@ -22,7 +22,11 @@ RUN npm install --global pnpm@10.18.1
 # Manifests only first, so this layer only re-runs when dependencies change,
 # not on every source edit.
 COPY --from=pruner /app/out/json/ .
-RUN pnpm install --frozen-lockfile
+RUN pnpm config set fetch-retries 5 \
+  && pnpm config set fetch-retry-mintimeout 20000 \
+  && pnpm config set fetch-retry-maxtimeout 120000 \
+  && pnpm config set network-concurrency 4 \
+  && pnpm install --frozen-lockfile
 COPY --from=pruner /app/out/full/ .
 
 # Public (browser-facing) base URL, baked into the client bundle. Point this

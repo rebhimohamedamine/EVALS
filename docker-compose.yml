@@ -1,3 +1,5 @@
+name: qwery-eval
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -8,11 +10,11 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: password
-      POSTGRES_DB: evals
+      POSTGRES_DB: qwery_eval
     volumes:
-      - evals-postgres-data:/var/lib/postgresql/data
+      - qwery-postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d evals"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d qwery_eval"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -25,12 +27,12 @@ services:
       - "8124:8123"
       - "9001:9000"
     environment:
-      CLICKHOUSE_DB: evals
+      CLICKHOUSE_DB: qwery_eval
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: password
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     volumes:
-      - evals-clickhouse-data:/var/lib/clickhouse
+      - qwery-clickhouse-data:/var/lib/clickhouse
     healthcheck:
       # 127.0.0.1, not localhost — ClickHouse only binds IPv4 in this image,
       # and wget resolves "localhost" to the IPv6 loopback first, which then
@@ -59,9 +61,9 @@ services:
       - apps/ai-agent-eval/.env
     environment:
       PORT: 4097
-      DATABASE_URL: postgresql://postgres:password@postgres:5432/evals
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/qwery_eval
       CLICKHOUSE_URL: http://clickhouse:8123
-      CLICKHOUSE_DATABASE: evals
+      CLICKHOUSE_DATABASE: qwery_eval
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: password
       STORAGE_BACKEND: dual
@@ -82,9 +84,9 @@ services:
     env_file:
       - apps/ai-agent-eval/.env
     environment:
-      DATABASE_URL: postgresql://postgres:password@postgres:5432/evals
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/qwery_eval
       CLICKHOUSE_URL: http://clickhouse:8123
-      CLICKHOUSE_DATABASE: evals
+      CLICKHOUSE_DATABASE: qwery_eval
       CLICKHOUSE_USER: default
       CLICKHOUSE_PASSWORD: password
       STORAGE_BACKEND: dual
@@ -114,12 +116,21 @@ services:
       - "3001"
     env_file:
       - apps/ai-agent-eval-ui/.env.local
+    volumes:
+      # loadEvalFrameworkMetrics() (lib/server/eval-framework-metrics.ts)
+      # builds the full metric catalog by parsing the backend's own source
+      # at runtime (evaluation.ts + rubrics/index.ts) — it's not served over
+      # HTTP. The turbo-pruned image only contains ai-agent-eval-ui, so
+      # without this mount that parse always fails and the page silently
+      # falls back to the backend's much smaller static registry endpoint.
+      - ./apps/ai-agent-eval/src:/monorepo/apps/ai-agent-eval/src:ro
     environment:
       # Server-side rendering runs inside this container and reaches the
       # backend directly over the compose network — bypassing nginx is both
       # correct (localhost inside this container is NOT the nginx
       # container) and more efficient than an extra proxy hop.
       INTERNAL_EVALS_API_BASE_URL: http://backend:4097
+      EVALS_FRAMEWORK_ROOT: /monorepo
     depends_on:
       - backend
 
@@ -135,5 +146,5 @@ services:
       - frontend
 
 volumes:
-  evals-postgres-data:
-  evals-clickhouse-data:
+  qwery-postgres-data:
+  qwery-clickhouse-data:
