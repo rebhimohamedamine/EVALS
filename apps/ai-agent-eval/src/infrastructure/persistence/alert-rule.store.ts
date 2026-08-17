@@ -14,6 +14,7 @@ type AlertRuleRow = {
   webhook_url: string | null;
   score_threshold: number | null;
   conditions: AlertRule["conditions"];
+  last_fired_at: Date | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -31,6 +32,7 @@ function rowToRule(row: AlertRuleRow): AlertRule {
     webhookUrl: row.webhook_url ?? undefined,
     scoreThreshold: row.score_threshold ?? undefined,
     conditions: row.conditions ?? [],
+    lastFiredAt: row.last_fired_at?.toISOString(),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -128,6 +130,14 @@ export class AlertRuleStore {
       SELECT * FROM alert_rules WHERE id = ${id} LIMIT 1
     `;
     return row ? rowToRule(row) : null;
+  }
+
+  async markFired(id: string, firedAt: string): Promise<void> {
+    await this.sql`
+      UPDATE alert_rules
+      SET last_fired_at = ${firedAt}, updated_at = ${firedAt}
+      WHERE id = ${id}
+    `;
   }
 
   async delete(id: string): Promise<boolean> {

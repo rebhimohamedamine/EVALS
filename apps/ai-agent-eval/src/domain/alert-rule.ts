@@ -31,6 +31,7 @@ export type AlertRule = {
   webhookUrl?: string;
   scoreThreshold?: number;
   conditions: AlertCondition[];
+  lastFiredAt?: string;
   createdAt: string;
   updatedAt: string;
 };

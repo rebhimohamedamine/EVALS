@@ -33,11 +33,17 @@ function rowToEntry(row: AlertHistoryRow): AlertHistoryEntry {
 export class AlertHistoryStore {
   constructor(private readonly sql: postgres.Sql) {}
 
-  async list(projectId: string, limit = 50): Promise<AlertHistoryEntry[]> {
+  async list(
+    projectId: string,
+    options: { limit?: number; streamId?: string; ruleId?: string } = {},
+  ): Promise<AlertHistoryEntry[]> {
+    const limit = options.limit ?? 50;
     const rows = await this.sql<AlertHistoryRow[]>`
       SELECT *
       FROM alert_history
       WHERE project_id = ${projectId}
+        ${options.streamId ? this.sql`AND stream_id = ${options.streamId}` : this.sql``}
+        ${options.ruleId ? this.sql`AND rule_id = ${options.ruleId}` : this.sql``}
       ORDER BY fired_at DESC
       LIMIT ${limit}
     `;

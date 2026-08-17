@@ -3,6 +3,8 @@ import {
   createAlertRule,
   deleteAlertRule,
   fetchAlertConfiguration,
+  fetchAlertHistory,
+  testAlertRule,
   updateAlertRule,
 } from "@/lib/api/alerts";
 
@@ -172,6 +174,40 @@ describe("alerts", () => {
       const [url, init] = mockFetch.mock.calls[0];
       expect(url).toBe("http://localhost:4097/alerts/rules/rule-1");
       expect(init.method).toBe("DELETE");
+    });
+  });
+
+  describe("fetchAlertHistory", () => {
+    it("requests history with optional stream and rule filters", async () => {
+      const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
+      mockFetch.mockResolvedValue(jsonResponse({ history: [{ id: "h1" }] }));
+
+      const result = await fetchAlertHistory("proj-1", {
+        streamId: "stream-1",
+        ruleId: "rule-1",
+        limit: 20,
+      });
+
+      expect(mockFetch.mock.calls[0][0]).toBe(
+        "http://localhost:4097/alerts/history?projectId=proj-1&streamId=stream-1&ruleId=rule-1&limit=20",
+      );
+      expect(result).toEqual([{ id: "h1" }]);
+    });
+  });
+
+  describe("testAlertRule", () => {
+    it("posts to the test endpoint for the rule id", async () => {
+      const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
+      mockFetch.mockResolvedValue(
+        jsonResponse({ webhookStatus: "sent", history: { id: "h1" } }),
+      );
+
+      const result = await testAlertRule("rule-1");
+
+      const [url, init] = mockFetch.mock.calls[0];
+      expect(url).toBe("http://localhost:4097/alerts/rules/rule-1/test");
+      expect(init.method).toBe("POST");
+      expect(result.webhookStatus).toBe("sent");
     });
   });
 });

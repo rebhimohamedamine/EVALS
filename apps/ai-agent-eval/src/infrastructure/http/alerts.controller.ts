@@ -14,6 +14,12 @@ import type {
 } from "../persistence/observability-metric.store";
 import type { AuthVariables } from "./auth.middleware";
 import { requireProjectAccess } from "./project-auth";
+import { dispatchAlertWebhook } from "../../application/alerts/alert-dispatcher";
+import {
+  assertSafeWebhookUrl,
+  UnsafeWebhookUrlError,
+} from "../../application/alerts/webhook-url";
+import { publishDashboardEvent } from "../events/dashboard-event-bus";
 
 const levelSchema = z.enum(["span", "trace", "session"]);
 const aggregationSchema = z.enum([
@@ -174,6 +180,15 @@ export function createAlertRoutes(
     async (c) => {
       const input = c.req.valid("json");
       await requireProjectAccess(c, input.projectId);
+      try {
+        if (input.webhookUrl) await assertSafeWebhookUrl(input.webhookUrl);
+      } catch (error) {
+        const message =
+          error instanceof UnsafeWebhookUrlError
+            ? error.message
+            : "Webhook URL is not allowed.";
+        return c.json({ error: message }, 400);
+      }
       const now = new Date().toISOString();
       const rule: AlertRule = {
         ...input,
@@ -197,6 +212,15 @@ export function createAlertRoutes(
       const existing = await ruleStore.findById(c.req.param("id"));
       if (!existing) return c.json({ error: "Alert rule not found." }, 404);
       await requireProjectAccess(c, existing.projectId);
+      try {
+        if (input.webhookUrl) await assertSafeWebhookUrl(input.webhookUrl);
+      } catch (error) {
+        const message =
+          error instanceof UnsafeWebhookUrlError
+            ? error.message
+            : "Webhook URL is not allowed.";
+        return c.json({ error: message }, 400);
+      }
       const rule = await ruleStore.update(existing.id, {
         ...input,
         conditions: input.conditions?.map((condition) => ({
@@ -217,6 +241,42 @@ export function createAlertRoutes(
     return c.json({ deleted: true });
   });
 
+  app.post("/rules/:id/test", async (c) => {
+    const existing = await ruleStore.findById(c.req.param("id"));
+    if (!existing) return c.json({ error: "Alert rule not found." }, 404);
+    await requireProjectAccess(c, existing.projectId);
+    if (!existing.webhookUrl) {
+      return c.json({ error: "Alert rule has no webhook URL." }, 400);
+    }
+
+    const message = `Test alert "${existing.name}"`;
+    const result = await dispatchAlertWebhook({
+      webhookUrl: existing.webhookUrl,
+      rule: existing,
+      message,
+      payload: { test: true, projectId: existing.projectId },
+    });
+    const entry = await historyStore?.append({
+      id: crypto.randomUUID(),
+      ruleId: existing.id,
+      projectId: existing.projectId,
+      streamId: existing.streamId,
+      triggerType: existing.triggerType ?? "metric.threshold",
+      message,
+      payload: { test: true },
+      firedAt: new Date().toISOString(),
+      webhookStatus: result.status,
+      webhookError: result.error,
+    });
+    publishDashboardEvent({
+      type: "alert.fired",
+      projectId: existing.projectId,
+      ruleId: existing.id,
+      streamId: existing.streamId,
+    });
+    return c.json({ history: entry, webhookStatus: result.status, webhookError: result.error });
+  });
+
   app.get("/history", async (c) => {
     if (!historyStore) {
       return c.json({ error: "Alert history store is not configured." }, 503);
@@ -226,10 +286,11 @@ export function createAlertRoutes(
     await requireProjectAccess(c, projectId);
     const limit = Number(c.req.query("limit") ?? "50");
     return c.json({
-      history: await historyStore.list(
-        projectId,
-        Number.isFinite(limit) ? limit : 50,
-      ),
+      history: await historyStore.list(projectId, {
+        limit: Number.isFinite(limit) ? limit : 50,
+        streamId: c.req.query("streamId") || undefined,
+        ruleId: c.req.query("ruleId") || undefined,
+      }),
     });
   });
 

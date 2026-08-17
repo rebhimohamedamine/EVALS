@@ -31,6 +31,12 @@ export type AlertCondition = {
   threshold: number;
 };
 
+export type AlertTriggerType =
+  | "metric.threshold"
+  | "eval.score.below"
+  | "error.rate.above"
+  | "red_team.fail";
+
 export type AlertRule = {
   id: string;
   projectId: string;
@@ -39,6 +45,9 @@ export type AlertRule = {
   severity: "info" | "warning" | "critical";
   windowMinutes: number;
   enabled: boolean;
+  triggerType?: AlertTriggerType;
+  webhookUrl?: string;
+  scoreThreshold?: number;
   conditions: AlertCondition[];
   createdAt: string;
   updatedAt: string;
@@ -53,7 +62,24 @@ export type SaveAlertRuleInput = Pick<
   | "windowMinutes"
   | "enabled"
   | "conditions"
->;
+> & {
+  triggerType?: AlertTriggerType;
+  webhookUrl?: string;
+  scoreThreshold?: number;
+};
+
+export type AlertHistoryEntry = {
+  id: string;
+  ruleId: string;
+  projectId: string;
+  streamId: string;
+  triggerType: AlertTriggerType;
+  message: string;
+  payload: Record<string, unknown>;
+  firedAt: string;
+  webhookStatus?: "sent" | "failed" | "skipped";
+  webhookError?: string;
+};
 
 function buildAlertsUrl(
   path: string,
@@ -145,4 +171,32 @@ export async function deleteAlertRule(id: string) {
   await request<{ deleted: boolean }>(`/rules/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+export async function fetchAlertHistory(
+  projectId: string,
+  query?: { streamId?: string; ruleId?: string; limit?: number },
+) {
+  const response = await request<{ history: AlertHistoryEntry[] }>(
+    "/history",
+    undefined,
+    {
+      projectId,
+      streamId: query?.streamId,
+      ruleId: query?.ruleId,
+      limit: query?.limit ? String(query.limit) : undefined,
+    },
+  );
+  return response.history;
+}
+
+export async function testAlertRule(id: string) {
+  const response = await request<{
+    history?: AlertHistoryEntry;
+    webhookStatus: "sent" | "failed" | "skipped";
+    webhookError?: string;
+  }>(`/rules/${encodeURIComponent(id)}/test`, {
+    method: "POST",
+  });
+  return response;
 }

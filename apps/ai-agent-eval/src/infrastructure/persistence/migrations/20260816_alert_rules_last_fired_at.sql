@@ -1,0 +1,2 @@
+ALTER TABLE alert_rules
+  ADD COLUMN IF NOT EXISTS last_fired_at TIMESTAMPTZ;
