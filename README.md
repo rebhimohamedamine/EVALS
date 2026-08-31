@@ -44,7 +44,7 @@ docker compose exec backend bun run src/infrastructure/persistence/migrate.ts
 docker compose exec backend bun run src/infrastructure/clickhouse/migrate.ts
 ```
 
-Open **http://localhost:3000**. Health: `GET /health` and `GET /health/db`.
+Open **http://localhost:3080**. Health: `GET /health` and `GET /health/db`.
 
 Default API key is `local-dev`. To change it, set `DASHBOARD_API_KEY` in `apps/ai-agent-eval/.env` and the same value as `NEXT_PUBLIC_DASHBOARD_API_KEY` in `apps/ai-agent-eval-ui/.env.local` **before** building.
 
@@ -71,7 +71,7 @@ pnpm add @evals/tracing-sdk
 import { TracingSdk } from "@evals/tracing-sdk";
 
 const sdk = new TracingSdk({
-  baseUrl: "http://localhost:3000",
+  baseUrl: "http://localhost:3080",
   apiKey: "local-dev",
   failSilently: true,
 });
@@ -85,7 +85,7 @@ const session = await sdk.startTrace({
 await session.complete({ output: finalAnswer });
 ```
 
-OTLP ingest: `POST http://localhost:3000/v1/traces`.
+OTLP ingest: `POST http://localhost:3080/v1/traces`.
 
 Python: [`packages/tracing-sdk-python`](packages/tracing-sdk-python/README.md). Full SDK surface: [`packages/tracing-sdk`](packages/tracing-sdk/README.md).
 
