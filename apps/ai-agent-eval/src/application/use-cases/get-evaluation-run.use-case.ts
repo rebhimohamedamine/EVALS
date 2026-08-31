@@ -28,4 +28,13 @@ export class GetEvaluationRunUseCase {
     await this.evalRepo.updateRunStatus(id, "stopped", { completedAt });
     return { ...run, status: "stopped", completedAt };
   }
+
+  /** Marks a run "running" again when a client resumes scoring into it. */
+  async resume(id: EvaluationRunId): Promise<EvaluationRun> {
+    const run = await this.execute(id);
+    if (run.status === "running") return run;
+    const startedAt = new Date();
+    await this.evalRepo.updateRunStatus(id, "running", { startedAt });
+    return { ...run, status: "running", startedAt, completedAt: null };
+  }
 }

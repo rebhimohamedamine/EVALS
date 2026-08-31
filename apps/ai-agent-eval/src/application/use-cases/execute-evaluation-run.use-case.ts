@@ -16,6 +16,7 @@ import { publishDashboardEvent } from "../../infrastructure/events/dashboard-eve
 import { getClickHouseClient } from "../../infrastructure/clickhouse/client";
 import { writeEvalResultsToClickHouse } from "../../infrastructure/clickhouse/clickhouse-eval-results.writer";
 import { CaseMetricScorer } from "../case-metric-scorer";
+import { filterToCurrentVersion } from "../../domain/dataset-version";
 
 function contextToString(context: string | Record<string, unknown> | null): string | null {
   if (context === null) return null;
@@ -58,13 +59,16 @@ export class ExecuteEvaluationRunUseCase {
     // run's final status) always reflects the *whole* dataset, even when
     // `exampleIds` scopes this particular execution to a handful of cases
     // (e.g. rerunning cases that failed to produce output earlier).
-    const allExamples = await this.datasetRepo.listExamples(run.datasetId);
+    const dataset = await this.datasetRepo.findDatasetById(run.datasetId);
+    const projectId = dataset?.projectId ?? "default";
+    const allExamplesRaw = await this.datasetRepo.listExamples(run.datasetId);
+    const allExamples = dataset
+      ? filterToCurrentVersion(dataset, allExamplesRaw)
+      : allExamplesRaw;
     const examples =
       exampleIds && exampleIds.length > 0
         ? allExamples.filter((example) => exampleIds.includes(example.id))
         : allExamples;
-    const dataset = await this.datasetRepo.findDatasetById(run.datasetId);
-    const projectId = dataset?.projectId ?? "default";
     let completed = 0;
     let failed = 0;
     let firstResponseOutput: string | null = null;

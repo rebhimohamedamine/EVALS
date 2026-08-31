@@ -26,14 +26,17 @@ describe("resolveRunConfig", () => {
     const bird = resolveRunConfig({
       legacyMetrics: EMPTY_METRICS_CONFIG,
       benchmarkId: "bird",
+      metricPacks: ["sql-fine-grained"],
     });
-    expect(bird.metricConfig.sql).toEqual(["execution_accuracy"]);
-    expect(bird.metricConfig.trace).toEqual([
-      "bird_execution_accuracy",
-      "bird_valid_efficiency_score",
-      "bird_soft_f1",
-      "bird_success_rate",
+    expect(bird.metricConfig.sql).toEqual([
+      "execution_accuracy",
+      "table_retrieval_f1",
+      "column_mapping_f1",
+      "join_key_f1",
+      "predicate_f1",
+      "query_decomposition_score",
     ]);
+    expect(bird.metricConfig.trace).toEqual([]);
     expect(bird.extractors).toContain("sql");
 
     const spider2 = resolveRunConfig({
@@ -103,7 +106,7 @@ describe("resolveRunConfig", () => {
       goldenOutput: "SELECT 1",
       agentOutput: "SELECT 1",
       metrics: EMPTY_METRICS_CONFIG,
-      benchmarkId: "bird",
+      metricPacks: ["bird"],
     });
 
     expect(result.metrics.map((metric) => metric.metric)).toEqual(

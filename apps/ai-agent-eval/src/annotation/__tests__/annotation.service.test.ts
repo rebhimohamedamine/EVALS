@@ -96,8 +96,14 @@ class MemoryTraceRepository implements TraceRepository {
 
   async save(): Promise<void> {}
 
-  async findById(id: TraceId, apiKey: string): Promise<Trace | null> {
-    return id === this.trace.id && apiKey === this.trace.apiKey ? this.trace : null;
+  async findById(
+    id: TraceId,
+    apiKey: string,
+    options?: { projectScoped?: boolean },
+  ): Promise<Trace | null> {
+    if (id !== this.trace.id) return null;
+    if (!options?.projectScoped && apiKey !== this.trace.apiKey) return null;
+    return this.trace;
   }
 
   async list(_apiKey: string, _filter?: ListTracesFilter): Promise<Trace[]> {

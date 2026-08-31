@@ -14,6 +14,7 @@ import {
 import { assessDatasetQuality } from "../eval-dataset-quality";
 import { completeMetricsConfig } from "../benchmark-metric-config";
 import { resolveRunConfig } from "../config-resolver";
+import { filterToCurrentVersion } from "../../domain/dataset-version";
 
 export type StartEvaluationRunCommand = {
   datasetId: DatasetId;
@@ -45,7 +46,8 @@ export class StartEvaluationRunUseCase {
       profileId: command.profileId,
       benchmarkId,
     });
-    const examples = await this.datasetRepo.listExamples(command.datasetId);
+    const allExamples = await this.datasetRepo.listExamples(command.datasetId);
+    const examples = filterToCurrentVersion(dataset, allExamples);
     const qualityReport = assessDatasetQuality(examples, resolved.metricConfig);
     if (!qualityReport.ok) throw new DatasetQualityGateError(qualityReport);
 

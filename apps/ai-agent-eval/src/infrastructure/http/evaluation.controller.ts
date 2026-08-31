@@ -2,12 +2,15 @@ import { Hono, type Context } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import { benchmarkSeriesFingerprintParts } from "./benchmark-series";
 import type postgres from "postgres";
 import type { CreateDatasetUseCase } from "../../application/use-cases/create-dataset.use-case";
 import type { UpdateDatasetSourceMetadataUseCase } from "../../application/use-cases/update-dataset-source-metadata.use-case";
 import type { UploadExamplesUseCase } from "../../application/use-cases/upload-examples.use-case";
 import type { ListDatasetsUseCase } from "../../application/use-cases/list-datasets.use-case";
 import type { GetDatasetUseCase } from "../../application/use-cases/get-dataset.use-case";
+import type { ListDatasetVersionsUseCase } from "../../application/use-cases/list-dataset-versions.use-case";
+import type { SetCurrentDatasetVersionUseCase } from "../../application/use-cases/set-current-dataset-version.use-case";
 import type { StartEvaluationRunUseCase } from "../../application/use-cases/start-evaluation-run.use-case";
 import type { AssessDatasetQualityUseCase } from "../../application/use-cases/assess-dataset-quality.use-case";
 import type { ExecuteEvaluationRunUseCase } from "../../application/use-cases/execute-evaluation-run.use-case";
@@ -42,6 +45,11 @@ import {
   newEvaluationResultId,
 } from "../../domain/evaluation";
 import { computeRunCompleteness } from "../../domain/run-completeness";
+import {
+  filterConversationExamplesToCurrentVersion,
+  filterToCurrentVersion,
+} from "../../domain/dataset-version";
+import { publishDashboardEvent } from "../events/dashboard-event-bus";
 import type { CreateDatasetFromTracesUseCase } from "../../application/use-cases/create-dataset-from-traces.use-case";
 import type { EvaluateTracesDirectlyUseCase } from "../../application/use-cases/evaluate-traces-directly.use-case";
 import type { ExecuteEvaluationInlineUseCase } from "../../application/use-cases/execute-evaluation-inline.use-case";
@@ -50,6 +58,8 @@ import type { CreateConversationDatasetUseCase } from "../../application/use-cas
 import type { UploadConversationExamplesUseCase } from "../../application/use-cases/upload-conversation-examples.use-case";
 import type { ListConversationDatasetsUseCase } from "../../application/use-cases/list-conversation-datasets.use-case";
 import type { GetConversationDatasetUseCase } from "../../application/use-cases/get-conversation-dataset.use-case";
+import type { ListConversationDatasetVersionsUseCase } from "../../application/use-cases/list-conversation-dataset-versions.use-case";
+import type { SetCurrentConversationDatasetVersionUseCase } from "../../application/use-cases/set-current-conversation-dataset-version.use-case";
 import type { StartConversationEvalRunUseCase } from "../../application/use-cases/start-conversation-eval-run.use-case";
 import type { ExecuteConversationEvalInlineUseCase } from "../../application/use-cases/execute-conversation-eval-inline.use-case";
 import type { GetConversationEvalRunUseCase } from "../../application/use-cases/get-conversation-eval-run.use-case";
@@ -936,6 +946,8 @@ type EvalUseCases = {
   uploadExamples: UploadExamplesUseCase;
   listDatasets: ListDatasetsUseCase;
   getDataset: GetDatasetUseCase;
+  listDatasetVersions: ListDatasetVersionsUseCase;
+  setCurrentDatasetVersion: SetCurrentDatasetVersionUseCase;
   assessDatasetQuality: AssessDatasetQualityUseCase;
   startEvaluationRun: StartEvaluationRunUseCase;
   executeEvaluationRun: ExecuteEvaluationRunUseCase;
@@ -951,6 +963,8 @@ type EvalUseCases = {
   uploadConversationExamples?: UploadConversationExamplesUseCase;
   listConversationDatasets?: ListConversationDatasetsUseCase;
   getConversationDataset?: GetConversationDatasetUseCase;
+  listConversationDatasetVersions?: ListConversationDatasetVersionsUseCase;
+  setCurrentConversationDatasetVersion?: SetCurrentConversationDatasetVersionUseCase;
   startConversationEvalRun?: StartConversationEvalRunUseCase;
   executeConversationEvalInline?: ExecuteConversationEvalInlineUseCase;
   getConversationEvalRun?: GetConversationEvalRunUseCase;
@@ -990,6 +1004,8 @@ function hasConversationEvalUseCases(
   uploadConversationExamples: UploadConversationExamplesUseCase;
   listConversationDatasets: ListConversationDatasetsUseCase;
   getConversationDataset: GetConversationDatasetUseCase;
+  listConversationDatasetVersions: ListConversationDatasetVersionsUseCase;
+  setCurrentConversationDatasetVersion: SetCurrentConversationDatasetVersionUseCase;
   startConversationEvalRun: StartConversationEvalRunUseCase;
   executeConversationEvalInline: ExecuteConversationEvalInlineUseCase;
   getConversationEvalRun: GetConversationEvalRunUseCase;
@@ -1003,6 +1019,8 @@ function hasConversationEvalUseCases(
       useCases.uploadConversationExamples &&
       useCases.listConversationDatasets &&
       useCases.getConversationDataset &&
+      useCases.listConversationDatasetVersions &&
+      useCases.setCurrentConversationDatasetVersion &&
       useCases.startConversationEvalRun &&
       useCases.executeConversationEvalInline &&
       useCases.getConversationEvalRun &&
@@ -1688,6 +1706,12 @@ export function createEvaluationRoutes(
     const startedAt = performance.now();
     try {
       const result = await getAuthorizedConversationDataset(c, id);
+      if (c.req.query("scope") === "current") {
+        result.examples = filterConversationExamplesToCurrentVersion(
+          result.dataset,
+          result.examples,
+        );
+      }
       console.info("[evaluation] conversation dataset detail loaded", {
         datasetId: id,
         exampleCount: result.examples.length,
@@ -1706,6 +1730,64 @@ export function createEvaluationRoutes(
       return c.json({ error: mapped.error }, mapped.status);
     }
   });
+
+  conversations.get("/datasets/:datasetId/versions", async (c) => {
+    if (!hasConversationEvalUseCases(useCases)) {
+      return c.json(conversationEvalUnavailable(), 501);
+    }
+    const id = c.req.param("datasetId") as ConversationDatasetId;
+    try {
+      await authorizeConversationDataset(c, id);
+      const result = await useCases.listConversationDatasetVersions.execute(id);
+      return c.json({
+        datasetId: result.datasetId,
+        currentVersionId: result.currentVersionId,
+        versions: result.versions.map((version) => ({
+          id: version.id,
+          datasetId: version.datasetId,
+          versionNumber: version.versionNumber,
+          label: version.label,
+          exampleCount: version.exampleCount,
+          createdAt: version.createdAt.toISOString(),
+        })),
+      });
+    } catch (err) {
+      if (err instanceof ConversationDatasetNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      const mapped = toHttpError(err);
+      return c.json({ error: mapped.error }, mapped.status);
+    }
+  });
+
+  conversations.patch(
+    "/datasets/:datasetId/current-version",
+    zValidator("json", z.object({ versionId: z.string().min(1) })),
+    async (c) => {
+      if (!hasConversationEvalUseCases(useCases)) {
+        return c.json(conversationEvalUnavailable(), 501);
+      }
+      const id = c.req.param("datasetId") as ConversationDatasetId;
+      const { versionId } = c.req.valid("json");
+      try {
+        await authorizeConversationDataset(c, id);
+        const dataset = await useCases.setCurrentConversationDatasetVersion.execute(
+          id,
+          versionId,
+        );
+        return c.json(dataset);
+      } catch (err) {
+        if (err instanceof ConversationDatasetNotFoundError) {
+          return c.json({ error: err.message }, 404);
+        }
+        if (err instanceof Error && err.message.includes("Version not found")) {
+          return c.json({ error: err.message }, 404);
+        }
+        const mapped = toHttpError(err);
+        return c.json({ error: mapped.error }, mapped.status);
+      }
+    },
+  );
 
   conversations.post(
     "/datasets/:datasetId/examples",
@@ -2156,6 +2238,9 @@ export function createEvaluationRoutes(
     const startedAt = performance.now();
     try {
       const result = await getAuthorizedDataset(c, id);
+      if (c.req.query("scope") === "current") {
+        result.examples = filterToCurrentVersion(result.dataset, result.examples);
+      }
       console.info("[evaluation] dataset detail loaded", {
         datasetId: id,
         exampleCount: result.examples.length,
@@ -2172,6 +2257,53 @@ export function createEvaluationRoutes(
       throw err;
     }
   });
+
+  app.get("/datasets/:datasetId/versions", async (c) => {
+    const id = c.req.param("datasetId") as DatasetId;
+    try {
+      await authorizeDataset(c, id);
+      const result = await useCases.listDatasetVersions.execute(id);
+      return c.json({
+        datasetId: result.datasetId,
+        currentVersionId: result.currentVersionId,
+        versions: result.versions.map((version) => ({
+          id: version.id,
+          datasetId: version.datasetId,
+          versionNumber: version.versionNumber,
+          label: version.label,
+          exampleCount: version.exampleCount,
+          createdAt: version.createdAt.toISOString(),
+        })),
+      });
+    } catch (err) {
+      if (err instanceof DatasetNotFoundError) {
+        return c.json({ error: err.message }, 404);
+      }
+      throw err;
+    }
+  });
+
+  app.patch(
+    "/datasets/:datasetId/current-version",
+    zValidator("json", z.object({ versionId: z.string().min(1) })),
+    async (c) => {
+      const id = c.req.param("datasetId") as DatasetId;
+      const { versionId } = c.req.valid("json");
+      try {
+        await authorizeDataset(c, id);
+        const dataset = await useCases.setCurrentDatasetVersion.execute(id, versionId);
+        return c.json(dataset);
+      } catch (err) {
+        if (err instanceof DatasetNotFoundError) {
+          return c.json({ error: err.message }, 404);
+        }
+        if (err instanceof Error && err.message.includes("Version not found")) {
+          return c.json({ error: err.message }, 404);
+        }
+        throw err;
+      }
+    },
+  );
 
   app.patch(
     "/datasets/:datasetId/source-metadata",
@@ -2434,14 +2566,7 @@ export function createEvaluationRoutes(
         if (!dataset && !benchmark) continue;
         const fingerprint = testRunSeriesId(
           benchmark
-            ? [
-                projectId,
-                "benchmark",
-                benchmark.benchmarkId,
-                benchmark.title,
-                benchmark.variant,
-                benchmark.filters,
-              ]
+            ? benchmarkSeriesFingerprintParts(projectId, benchmark)
             : [
                 projectId,
                 "single-turn",
@@ -3372,6 +3497,30 @@ export function createEvaluationRoutes(
         return c.json({ error: err.message }, 404);
       if (err instanceof EvaluationRunNotStoppableError)
         return c.json({ error: err.message }, 409);
+      throw err;
+    }
+  });
+
+  // Marks a run "running" again when a client script resumes scoring into it
+  // (e.g. EVAL_RUN_ID + EVAL_CASE_IDS after a stop or partial completion).
+  app.post("/runs/:runId/resume", async (c) => {
+    const runId = c.req.param("runId") as EvaluationRunId;
+    try {
+      const existing = await getAuthorizedEvaluationRun(c, runId);
+      const dataset = await useCases.getDataset.executeDatasetOnly(
+        existing.datasetId,
+      );
+      const run = await useCases.getEvaluationRun.resume(runId);
+      publishDashboardEvent({
+        type: "eval.run.completed",
+        projectId: dataset.projectId,
+        runId,
+        status: "running",
+      });
+      return c.json({ run });
+    } catch (err) {
+      if (err instanceof EvaluationRunNotFoundError)
+        return c.json({ error: err.message }, 404);
       throw err;
     }
   });

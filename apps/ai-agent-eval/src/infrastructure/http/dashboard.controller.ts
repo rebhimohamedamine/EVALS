@@ -1074,6 +1074,7 @@ export function createDashboardRoutes(
   // ─── List traces ────────────────────────────────────────────────────────
   app.get('/api/traces', async (c) => {
     const limit = Math.min(Number(c.req.query('limit') ?? '50'), 10_000);
+    const offset = Math.max(Number(c.req.query('offset') ?? '0'), 0);
     const lookback = c.req.query('lookback') ?? '14d';
     const projectId = (c.req.query('projectId') ?? '').trim() || undefined;
     const lookbackMs = parseLookback(lookback);
@@ -1103,7 +1104,7 @@ export function createDashboardRoutes(
     const accessibleProjectIds = projectId
       ? null
       : await authService.listAccessibleProjectIds(identity);
-    const listCacheKey = `${apiKey}::${lookback}::${limit}::${projectId ?? 'all-projects'}::${
+    const listCacheKey = `${apiKey}::${lookback}::${limit}::${offset}::${projectId ?? 'all-projects'}::${
       accessibleProjectIds ? [...accessibleProjectIds].sort().join(',') : 'unrestricted'
     }`;
 
@@ -1120,12 +1121,21 @@ export function createDashboardRoutes(
           apiKey,
           filter:
             lookbackMs == null
-              ? { limit, projectId, projectIds: accessibleProjectIds ?? undefined, since: new Date(0) }
+              ? {
+                  limit,
+                  offset,
+                  projectId,
+                  projectIds: accessibleProjectIds ?? undefined,
+                  since: new Date(0),
+                  projectScoped: true,
+                }
               : {
                   limit,
+                  offset,
                   since: new Date(Date.now() - lookbackMs),
                   projectId,
                   projectIds: accessibleProjectIds ?? undefined,
+                  projectScoped: true,
                 },
         });
         const items = traces.map(toListItem);
@@ -1551,6 +1561,7 @@ export function createDashboardRoutes(
             client: clickhouse,
             projectId,
             apiKey,
+            projectScoped: true,
             since,
             until,
             limit,
@@ -1560,6 +1571,7 @@ export function createDashboardRoutes(
             client: clickhouse,
             projectId,
             apiKey,
+            projectScoped: true,
             since,
             until,
           }),
@@ -1592,8 +1604,7 @@ export function createDashboardRoutes(
         SELECT s.id, s.trace_id, s.sequence, s.name, s.latency_ms, s.error, s.started_at
         FROM trace_steps s
         INNER JOIN traces t ON t.id = s.trace_id
-        WHERE t.api_key = ${apiKey}
-          AND t.project_id IN ${sql(projectIds)}
+        WHERE t.project_id IN ${sql(projectIds)}
           ${lookbackFilter}
         ORDER BY s.started_at DESC
         LIMIT ${limit}
@@ -1603,8 +1614,7 @@ export function createDashboardRoutes(
         SELECT COUNT(*)::text AS total
         FROM trace_steps s
         INNER JOIN traces t ON t.id = s.trace_id
-        WHERE t.api_key = ${apiKey}
-          AND t.project_id IN ${sql(projectIds)}
+        WHERE t.project_id IN ${sql(projectIds)}
           ${lookbackFilter}
       `,
     ]);
@@ -1636,7 +1646,11 @@ export function createDashboardRoutes(
       // to a project the caller's own identity has access to. Fetched
       // fresh on every request, cache hit or not, so a cached lookup can
       // never skip this check for a different caller.
-      const trace = await useCases.getTrace.execute({ traceId, apiKey });
+      const trace = await useCases.getTrace.execute({
+        traceId,
+        apiKey,
+        projectScoped: true,
+      });
       await authService.requireProjectRole(identity, trace.projectId, 'viewer');
 
       const detailCacheKey = `${trace.projectId}::${traceId}`;

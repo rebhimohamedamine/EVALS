@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { resolveBirdSqliteDatabasePath } from "../infrastructure/benchmarks/bird-sqlite-path";
 import {
   PASS_THRESHOLD,
   computeAllMetrics,
@@ -176,6 +177,23 @@ export function resolveSubSqlSteps(context: EvaluationContext): string[] | null 
 
 export function resolveDatabasePath(context: EvaluationContext): string | null {
   const metadata = context.case.metadata ?? {};
+  const birdDbId = metadata["birdDbId"] ?? metadata["benchmarkTask"];
+  if (typeof birdDbId === "string" && birdDbId.length > 0) {
+    const rawPath = [metadata["sqlitePath"], metadata["datasourcePath"]].find(
+      (candidate): candidate is string =>
+        typeof candidate === "string" && candidate.trim().length > 0,
+    );
+    const birdSqlite = resolveBirdSqliteDatabasePath({
+      databaseId: birdDbId,
+      rawPath,
+      variantId:
+        typeof metadata["benchmarkId"] === "string"
+          ? metadata["benchmarkId"]
+          : null,
+    });
+    if (birdSqlite) return resolve(birdSqlite);
+  }
+
   const candidates = [
     metadata["sqlitePath"],
     metadata["datasourcePath"],

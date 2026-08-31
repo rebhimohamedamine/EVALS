@@ -12,6 +12,7 @@ export type TraceListQueryParams = {
   projectId: string;
   projectIds: string[];
   apiKey: string;
+  projectScoped: boolean;
   since: Date;
   until: Date;
   conversationId?: string;
@@ -44,6 +45,7 @@ export function resolveTraceListQueryParams(params: {
     projectId,
     projectIds: expandProjectIdsForQuery(projectId),
     apiKey: params.apiKey,
+    projectScoped: params.filter?.projectScoped === true,
     since,
     until,
     conversationId: params.filter?.conversationId,
@@ -88,7 +90,7 @@ export function buildTraceSummariesListQuery(): string {
       argMax(EndedAt, UpdatedAt) AS EndedAt
     FROM trace_summaries
     WHERE has({p_project_ids:Array(String)}, trace_summaries.ProjectId)
-      AND trace_summaries.ApiKey = {p_api_key:String}
+      AND ({p_project_scoped:UInt8} = 1 OR trace_summaries.ApiKey = {p_api_key:String})
       AND trace_summaries.StartedAt >= {p_since:DateTime64(3)}
       AND trace_summaries.StartedAt < {p_until:DateTime64(3)}
       AND ({p_conversation_id:String} = '' OR trace_summaries.ConversationId = {p_conversation_id:String})
@@ -124,7 +126,7 @@ export function buildTraceDetailQuery(): string {
       argMax(EndedAt, UpdatedAt) AS EndedAt
     FROM trace_summaries
     WHERE trace_summaries.ProjectId = {p_project_id:String}
-      AND trace_summaries.ApiKey = {p_api_key:String}
+      AND ({p_project_scoped:UInt8} = 1 OR trace_summaries.ApiKey = {p_api_key:String})
       AND trace_summaries.TraceId = {p_trace_id:String}
       AND trace_summaries.StartedAt >= {p_since:DateTime64(3)}
       AND trace_summaries.StartedAt < {p_until:DateTime64(3)}

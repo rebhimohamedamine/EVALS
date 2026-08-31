@@ -1,5 +1,6 @@
 import type {
   ListTracesFilter,
+  TraceReadOptions,
   TraceRepository,
 } from "../../domain/ports/trace-repository.port";
 import type { Trace, TraceId } from "../../domain/trace";
@@ -35,10 +36,21 @@ export class ClickHouseTraceRepository implements TraceRepository {
     });
   }
 
-  async findById(id: TraceId, apiKey: string): Promise<Trace | null> {
+  async findById(
+    id: TraceId,
+    apiKey: string,
+    options?: TraceReadOptions,
+  ): Promise<Trace | null> {
+    const projectScoped = options?.projectScoped === true;
     const until = new Date();
     const since = new Date(until.getTime() - DETAIL_LOOKBACK_MS);
-    const projectId = await this.lookupProjectId(id, apiKey, since, until);
+    const projectId = await this.lookupProjectId(
+      id,
+      apiKey,
+      since,
+      until,
+      projectScoped,
+    );
     if (!projectId) return null;
 
     const summaryRows = await this.client.query<ClickHouseSummaryRow>({
@@ -46,6 +58,7 @@ export class ClickHouseTraceRepository implements TraceRepository {
       queryParams: {
         p_project_id: projectId,
         p_api_key: apiKey,
+        p_project_scoped: projectScoped ? 1 : 0,
         p_trace_id: id,
         p_since: since,
         p_until: until,
@@ -75,6 +88,7 @@ export class ClickHouseTraceRepository implements TraceRepository {
       queryParams: {
         p_project_ids: queryParams.projectIds,
         p_api_key: queryParams.apiKey,
+        p_project_scoped: queryParams.projectScoped ? 1 : 0,
         p_since: queryParams.since,
         p_until: queryParams.until,
         p_conversation_id: queryParams.conversationId ?? "",
@@ -94,13 +108,14 @@ export class ClickHouseTraceRepository implements TraceRepository {
     apiKey: string,
     since: Date,
     until: Date,
+    projectScoped: boolean,
   ): Promise<string | null> {
     const rows = await this.client.query<{ ProjectId: string }>({
       query: `
         SELECT ProjectId
         FROM trace_summaries
         WHERE trace_summaries.TraceId = {p_trace_id:String}
-          AND trace_summaries.ApiKey = {p_api_key:String}
+          AND ({p_project_scoped:UInt8} = 1 OR trace_summaries.ApiKey = {p_api_key:String})
           AND trace_summaries.StartedAt >= {p_since:DateTime64(3)}
           AND trace_summaries.StartedAt < {p_until:DateTime64(3)}
         ORDER BY UpdatedAt DESC
@@ -109,6 +124,7 @@ export class ClickHouseTraceRepository implements TraceRepository {
       queryParams: {
         p_trace_id: traceId,
         p_api_key: apiKey,
+        p_project_scoped: projectScoped ? 1 : 0,
         p_since: since,
         p_until: until,
       },

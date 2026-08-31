@@ -1,6 +1,7 @@
 import type {
   TraceRepository,
   ListTracesFilter,
+  TraceReadOptions,
 } from "../../domain/ports/trace-repository.port";
 import type { Trace, TraceId } from "../../domain/trace";
 
@@ -15,14 +16,22 @@ export class InMemoryTraceRepository implements TraceRepository {
     this.store.set(trace.id, trace);
   }
 
-  async findById(id: TraceId, apiKey: string): Promise<Trace | null> {
+  async findById(
+    id: TraceId,
+    apiKey: string,
+    options?: TraceReadOptions,
+  ): Promise<Trace | null> {
     const trace = this.store.get(id);
-    if (!trace || trace.apiKey !== apiKey) return null;
+    if (!trace) return null;
+    if (!options?.projectScoped && trace.apiKey !== apiKey) return null;
     return trace;
   }
 
   async list(apiKey: string, filter?: ListTracesFilter): Promise<Trace[]> {
-    let results = [...this.store.values()].filter((t) => t.apiKey === apiKey);
+    const projectScoped = filter?.projectScoped === true;
+    let results = projectScoped
+      ? [...this.store.values()]
+      : [...this.store.values()].filter((t) => t.apiKey === apiKey);
 
     if (filter?.projectId) {
       results = results.filter((t) => t.projectId === filter.projectId);

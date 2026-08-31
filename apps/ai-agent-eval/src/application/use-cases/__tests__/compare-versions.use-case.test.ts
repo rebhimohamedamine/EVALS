@@ -91,6 +91,10 @@ function buildFixture(scoresA: number[], scoresB: (number | null)[]) {
     listExamples: async () => examples,
     listExampleIds: async () => examples.map((e) => e.id),
     findExampleById: async (id) => examples.find((e) => e.id === id) ?? null,
+    deleteExamplesByVersionId: async () => 0,
+    saveVersion: async () => {},
+    listVersions: async () => [],
+    countExamplesByVersionId: async () => 0,
   };
   const runsById = new Map([
     [runA.id, runA],

@@ -10,8 +10,11 @@ logger.info(
   "[ai-agent-eval] Starting AI Agent Evaluation microservice",
 );
 
+const BENCHMARK_IMPORT_IDLE_TIMEOUT_SECONDS = 255;
+
 export default {
   port,
-  idleTimeout: Number(process.env["IDLE_TIMEOUT_SECONDS"] ?? 30),
+  // Bun caps idleTimeout at 255s; bird imports stream NDJSON heartbeats to stay alive.
+  idleTimeout: BENCHMARK_IMPORT_IDLE_TIMEOUT_SECONDS,
   fetch: app.fetch,
 };

@@ -15,12 +15,14 @@ export type ProjectSpanListItem = {
 function spanListQueryParams(params: {
   projectId: string;
   apiKey: string;
+  projectScoped?: boolean;
   since: Date;
   until: Date;
 }) {
   return {
     p_project_ids: expandProjectIdsForQuery(params.projectId),
     p_api_key: params.apiKey,
+    p_project_scoped: params.projectScoped ? 1 : 0,
     p_since: params.since,
     p_until: params.until,
   };
@@ -30,6 +32,7 @@ export async function countProjectSpansFromClickHouse(params: {
   client: ClickHouseClient;
   projectId: string;
   apiKey: string;
+  projectScoped?: boolean;
   since: Date;
   until: Date;
 }): Promise<number> {
@@ -46,7 +49,7 @@ export async function countProjectSpansFromClickHouse(params: {
             SELECT TraceId
             FROM trace_summaries
             WHERE has({p_project_ids:Array(String)}, trace_summaries.ProjectId)
-              AND trace_summaries.ApiKey = {p_api_key:String}
+              AND ({p_project_scoped:UInt8} = 1 OR trace_summaries.ApiKey = {p_api_key:String})
               AND trace_summaries.StartedAt >= {p_since:DateTime64(3)}
               AND trace_summaries.StartedAt < {p_until:DateTime64(3)}
             GROUP BY ProjectId, TraceId
@@ -64,6 +67,7 @@ export async function listProjectSpansFromClickHouse(params: {
   client: ClickHouseClient;
   projectId: string;
   apiKey: string;
+  projectScoped?: boolean;
   since: Date;
   until: Date;
   limit: number;
@@ -89,7 +93,7 @@ export async function listProjectSpansFromClickHouse(params: {
           SELECT TraceId
           FROM trace_summaries
           WHERE has({p_project_ids:Array(String)}, trace_summaries.ProjectId)
-            AND trace_summaries.ApiKey = {p_api_key:String}
+            AND ({p_project_scoped:UInt8} = 1 OR trace_summaries.ApiKey = {p_api_key:String})
             AND trace_summaries.StartedAt >= {p_since:DateTime64(3)}
             AND trace_summaries.StartedAt < {p_until:DateTime64(3)}
           GROUP BY ProjectId, TraceId

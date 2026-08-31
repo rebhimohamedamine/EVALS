@@ -2,6 +2,7 @@ import { asProjectId, type ProjectId } from "../../domain/project";
 import { assertProjectAccess, ProjectAccessDeniedError } from "../persistence/project-scope";
 import type { AuthVariables } from "./auth.middleware";
 import type { AuthService } from "../../application/auth.service";
+import { ForbiddenError } from "../../application/auth.service";
 
 type ProjectAuthContext = {
   get: <K extends keyof AuthVariables>(key: K) => AuthVariables[K];
@@ -15,6 +16,13 @@ let authServiceRef: AuthService | undefined;
 // for this — the same tradeoff getContainer() already makes for DI here.
 export function setAuthServiceForProjectAuth(authService: AuthService): void {
   authServiceRef = authService;
+}
+
+export function actorIdFromContext(c: ProjectAuthContext): string {
+  const identity = c.get("identity");
+  if (identity?.userId) return identity.userId;
+  if (identity?.apiKeyId) return `api-key:${identity.apiKeyId}`;
+  return "system";
 }
 
 export async function requireProjectAccess(
@@ -34,6 +42,21 @@ export async function requireProjectAccess(
   // done, keyed off the legacy env-var key model.
   return assertProjectAccess({ apiKey: c.get("apiKey"), projectId });
 }
+
+export async function requireProjectAdmin(
+  c: ProjectAuthContext,
+  projectId: string,
+): Promise<ProjectId> {
+  const id = asProjectId(projectId);
+  const identity = c.get("identity");
+  if (identity && authServiceRef) {
+    await authServiceRef.requireProjectRole(identity, id, "admin");
+    return id;
+  }
+  return assertProjectAccess({ apiKey: c.get("apiKey"), projectId });
+}
+
+export { ForbiddenError, ProjectAccessDeniedError };
 
 export async function requireOptionalProjectAccess(
   c: ProjectAuthContext,

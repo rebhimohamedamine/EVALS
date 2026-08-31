@@ -53,6 +53,9 @@ function makeRepos(params: {
     listExamples: vi.fn(async () => [params.example]),
     saveExamples: vi.fn(),
     findExampleById: vi.fn(async () => params.example),
+    saveVersion: vi.fn(),
+    listVersions: vi.fn(async () => []),
+    countExamplesByVersionId: vi.fn(async () => 0),
   };
   const evalRepo: ConversationEvalRepository = {
     saveRun: vi.fn(),

@@ -7,18 +7,12 @@ import {
   listMetricFeedbackFilterSchema,
 } from "../../domain/metric-feedback";
 import type { AuthVariables } from "./auth.middleware";
-import { requireProjectAccess } from "./project-auth";
+import { actorIdFromContext, requireProjectAccess } from "./project-auth";
 
 const summaryQuerySchema = z.object({
   projectId: z.string().min(1),
   metricName: z.string().min(1),
 });
-
-function reviewerFromRequest(c: {
-  req: { header: (name: string) => string | undefined };
-}): string {
-  return c.req.header("x-user-id")?.trim() || "anonymous-reviewer";
-}
 
 export function createMetricFeedbackRoutes(service: MetricFeedbackService) {
   const app = new Hono<{ Variables: AuthVariables }>();
@@ -31,7 +25,7 @@ export function createMetricFeedbackRoutes(service: MetricFeedbackService) {
       await requireProjectAccess(c, body.projectId);
       const feedback = await service.submit({
         ...body,
-        reviewerId: reviewerFromRequest(c),
+        reviewerId: actorIdFromContext(c),
       });
       return c.json({ feedback }, 201);
     },

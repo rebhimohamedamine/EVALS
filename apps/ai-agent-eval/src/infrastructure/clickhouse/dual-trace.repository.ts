@@ -1,5 +1,6 @@
 import type {
   ListTracesFilter,
+  TraceReadOptions,
   TraceRepository,
 } from "../../domain/ports/trace-repository.port";
 import type { Trace, TraceId } from "../../domain/trace";
@@ -19,14 +20,18 @@ export class DualTraceRepository implements TraceRepository {
     ]);
   }
 
-  async findById(id: TraceId, apiKey: string): Promise<Trace | null> {
+  async findById(
+    id: TraceId,
+    apiKey: string,
+    options?: TraceReadOptions,
+  ): Promise<Trace | null> {
     try {
-      const trace = await this.clickhouse.findById(id, apiKey);
+      const trace = await this.clickhouse.findById(id, apiKey, options);
       if (trace) return trace;
     } catch {
       // Fall through to postgres/json.
     }
-    return this.fallback.findById(id, apiKey);
+    return this.fallback.findById(id, apiKey, options);
   }
 
   async list(apiKey: string, filter?: ListTracesFilter): Promise<Trace[]> {
@@ -53,14 +58,18 @@ export class ClickHousePreferredTraceRepository implements TraceRepository {
     await this.clickhouse.save(trace);
   }
 
-  async findById(id: TraceId, apiKey: string): Promise<Trace | null> {
+  async findById(
+    id: TraceId,
+    apiKey: string,
+    options?: TraceReadOptions,
+  ): Promise<Trace | null> {
     try {
-      const trace = await this.clickhouse.findById(id, apiKey);
+      const trace = await this.clickhouse.findById(id, apiKey, options);
       if (trace) return trace;
     } catch {
       // Fall through.
     }
-    return this.fallback.findById(id, apiKey);
+    return this.fallback.findById(id, apiKey, options);
   }
 
   async list(apiKey: string, filter?: ListTracesFilter): Promise<Trace[]> {

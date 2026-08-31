@@ -16,9 +16,11 @@ import type {
 import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 import type { EvaluationRepository } from "../../domain/ports/evaluation-repository.port";
 import { EvaluationRunNotFoundError } from "../evaluation-errors";
+import { publishDashboardEvent } from "../../infrastructure/events/dashboard-event-bus";
 import type { PostgresPromptRepository } from "../../infrastructure/persistence/postgres-prompt.repository";
 import type { EvaluationArtifacts } from "../../domain/eval-architecture";
 import { CaseMetricScorer } from "../case-metric-scorer";
+import { filterToCurrentVersion } from "../../domain/dataset-version";
 
 type PromptRepo = PostgresPromptRepository;
 
@@ -118,8 +120,21 @@ export class ExecuteEvaluationInlineUseCase {
     const run = await this.evalRepo.findRunById(runId);
     if (!run) throw new EvaluationRunNotFoundError(runId);
 
-    // Fetch all examples upfront for golden output lookup
-    const examples = await this.datasetRepo.listExamples(run.datasetId);
+    const dataset = await this.datasetRepo.findDatasetById(run.datasetId);
+    const projectId = dataset?.projectId ?? "default";
+
+    const notifyRunUpdate = (status: string) => {
+      publishDashboardEvent({
+        type: "eval.run.completed",
+        projectId,
+        runId,
+        status,
+      });
+    };
+
+    // Fetch current-version examples upfront for golden output lookup
+    const allExamples = await this.datasetRepo.listExamples(run.datasetId);
+    const examples = dataset ? filterToCurrentVersion(dataset, allExamples) : allExamples;
     const exampleMap = new Map(examples.map((e) => [e.id as string, e]));
     const goldenMap = new Map<string, string>(
       examples.map((e) => [e.id, e.goldenOutput]),
@@ -128,6 +143,7 @@ export class ExecuteEvaluationInlineUseCase {
     await this.evalRepo.updateRunStatus(runId, "running", {
       startedAt: new Date(),
     });
+    notifyRunUpdate("running");
 
     let passedCount = 0;
     let totalScore = 0;
@@ -225,6 +241,7 @@ export class ExecuteEvaluationInlineUseCase {
       hasScoredAllExamples ? "completed" : "running",
       hasScoredAllExamples ? { completedAt: new Date() } : {},
     );
+    notifyRunUpdate(hasScoredAllExamples ? "completed" : "running");
 
     // Write prompt attribution rows if provided
     if (command.prompts && command.prompts.length > 0 && this.promptRepo) {

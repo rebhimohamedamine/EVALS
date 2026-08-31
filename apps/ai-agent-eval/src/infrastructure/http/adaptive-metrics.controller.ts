@@ -18,7 +18,11 @@ import { apiKeyIdForSecret } from "../queue/api-key-reference";
 import { enqueueJob } from "../queue/queue.client";
 import { JOB_NAMES } from "../queue/queue.types";
 import type { AuthVariables } from "./auth.middleware";
-import { requireProjectAccess } from "./project-auth";
+import {
+  actorIdFromContext,
+  requireProjectAccess,
+  requireProjectAdmin,
+} from "./project-auth";
 
 const projectQuerySchema = z.object({
   projectId: z.string().min(1),
@@ -56,19 +60,6 @@ const activateQuerySchema = z.object({
     .transform((value) => value === "true"),
 });
 
-function actorFromRequest(c: {
-  req: { header: (name: string) => string | undefined };
-}): string {
-  return c.req.header("x-user-id")?.trim() || "system";
-}
-
-function isMetricAdmin(c: {
-  req: { header: (name: string) => string | undefined };
-}): boolean {
-  const role = c.req.header("x-user-role")?.trim().toLowerCase();
-  return role === "admin" || role === "owner";
-}
-
 export function createAdaptiveMetricRoutes(
   service: AdaptiveMetricService,
   retuneAdaptiveMetric: RetuneAdaptiveMetricUseCase,
@@ -101,7 +92,7 @@ export function createAdaptiveMetricRoutes(
       const { metricName } = c.req.valid("param");
       const { projectId, async: runAsync } = c.req.valid("query");
       await requireProjectAccess(c, projectId);
-      const createdBy = actorFromRequest(c);
+      const createdBy = actorIdFromContext(c);
 
       if (runAsync) {
         const jobId = await enqueueJob({
@@ -143,7 +134,7 @@ export function createAdaptiveMetricRoutes(
       const { metricName } = c.req.valid("param");
       const { projectId, async: runAsync } = c.req.valid("query");
       await requireProjectAccess(c, projectId);
-      const createdBy = actorFromRequest(c);
+      const createdBy = actorIdFromContext(c);
       const apiKey = c.get("apiKey");
 
       if (runAsync) {
@@ -213,7 +204,7 @@ export function createAdaptiveMetricRoutes(
       const result = await importAdaptiveMetric.execute({
         projectId,
         input: body,
-        createdBy: actorFromRequest(c),
+        createdBy: actorIdFromContext(c),
       });
       return c.json(result, 201);
     },
@@ -230,7 +221,7 @@ export function createAdaptiveMetricRoutes(
       const metric = await service.getOrCreate(
         projectId,
         metricName,
-        actorFromRequest(c),
+        actorIdFromContext(c),
       );
       return c.json({ metric });
     },
@@ -257,7 +248,7 @@ export function createAdaptiveMetricRoutes(
       const metric = await authorizeMetricId(c, metricId);
       if (!metric) return c.json({ error: "Metric not found." }, 404);
       const body = c.req.valid("json");
-      const version = await service.createVersion(metricId, body, actorFromRequest(c));
+      const version = await service.createVersion(metricId, body, actorIdFromContext(c));
       return c.json({ version }, 201);
     },
   );
@@ -267,15 +258,13 @@ export function createAdaptiveMetricRoutes(
     zValidator("param", versionParamsSchema),
     zValidator("query", activateQuerySchema),
     async (c) => {
-      if (!isMetricAdmin(c)) {
-        return c.json({ error: "Admin role required to activate metric versions." }, 403);
-      }
       const { metricId, versionId } = c.req.valid("param");
       const { projectId, recalculate, async: runAsync } = c.req.valid("query");
       const metric = await authorizeMetricId(c, metricId);
       if (!metric) return c.json({ error: "Metric not found." }, 404);
+      await requireProjectAdmin(c, metric.projectId);
       if (projectId) await requireProjectAccess(c, projectId);
-      const createdBy = actorFromRequest(c);
+      const createdBy = actorIdFromContext(c);
       const version = await service.activateVersion(metricId, versionId);
 
       if (!recalculate || !projectId) {

@@ -2,6 +2,7 @@ import postgres from "postgres";
 import type {
   TraceRepository,
   ListTracesFilter,
+  TraceReadOptions,
 } from "../../domain/ports/trace-repository.port";
 import type { Trace, TraceId, TraceStep, TokenUsage } from "../../domain/trace";
 import { isTraceOrigin, resolveTraceOrigin } from "../../domain/trace";
@@ -310,11 +311,19 @@ export class PostgresTraceRepository implements TraceRepository {
     });
   }
 
-  async findById(id: TraceId, apiKey: string): Promise<Trace | null> {
+  async findById(
+    id: TraceId,
+    apiKey: string,
+    options?: TraceReadOptions,
+  ): Promise<Trace | null> {
     return withDbRetry("loading trace detail", async () => {
       await ensureTraceSchema(this.sql);
+      const projectScoped = options?.projectScoped === true;
       const rows = await this.sql<TraceRow[]>`
-        SELECT * FROM traces WHERE id = ${id} AND api_key = ${apiKey} LIMIT 1
+        SELECT * FROM traces
+        WHERE id = ${id}
+          ${projectScoped ? this.sql`` : this.sql`AND api_key = ${apiKey}`}
+        LIMIT 1
       `;
       const row = rows[0];
       if (!row) return null;
@@ -341,6 +350,7 @@ export class PostgresTraceRepository implements TraceRepository {
 
     return withDbRetry("listing traces", async () => {
       await ensureTraceSchema(this.sql);
+      const projectScoped = filter?.projectScoped === true;
       const rows = await this.sql<ListRow[]>`
         SELECT
           t.*,
@@ -353,7 +363,7 @@ export class PostgresTraceRepository implements TraceRepository {
           ) AS step_summaries
         FROM traces t
         LEFT JOIN trace_steps s ON s.trace_id = t.id
-        WHERE t.api_key = ${apiKey}
+        WHERE ${projectScoped ? this.sql`TRUE` : this.sql`t.api_key = ${apiKey}`}
           ${filter?.projectId ? this.sql`AND t.project_id IN ${this.sql(expandProjectIdsForQuery(filter.projectId))}` : this.sql``}
           ${filter?.projectIds ? this.sql`AND t.project_id = ANY(${filter.projectIds})` : this.sql``}
           ${filter?.conversationId ? this.sql`AND t.conversation_id = ${filter.conversationId}` : this.sql``}

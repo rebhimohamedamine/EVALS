@@ -33,6 +33,8 @@ import {
   UploadExamplesUseCase,
   ListDatasetsUseCase,
   GetDatasetUseCase,
+  ListDatasetVersionsUseCase,
+  SetCurrentDatasetVersionUseCase,
   StartEvaluationRunUseCase,
   AssessDatasetQualityUseCase,
   ExecuteEvaluationRunUseCase,
@@ -49,6 +51,8 @@ import {
   UploadConversationExamplesUseCase,
   ListConversationDatasetsUseCase,
   GetConversationDatasetUseCase,
+  ListConversationDatasetVersionsUseCase,
+  SetCurrentConversationDatasetVersionUseCase,
   StartConversationEvalRunUseCase,
   ExecuteConversationEvalInlineUseCase,
   GetConversationEvalRunUseCase,
@@ -289,6 +293,8 @@ function buildContainer() {
       uploadExamples: new UploadExamplesUseCase(datasetRepository),
       listDatasets: new ListDatasetsUseCase(datasetRepository),
       getDataset: new GetDatasetUseCase(datasetRepository),
+      listDatasetVersions: new ListDatasetVersionsUseCase(datasetRepository),
+      setCurrentDatasetVersion: new SetCurrentDatasetVersionUseCase(datasetRepository),
       assessDatasetQuality: new AssessDatasetQualityUseCase(datasetRepository),
       startEvaluationRun: new StartEvaluationRunUseCase(datasetRepository, evaluationRepository),
       executeEvaluationRun: new ExecuteEvaluationRunUseCase(
@@ -324,6 +330,12 @@ function buildContainer() {
         conversationDatasetRepository,
       ),
       getConversationDataset: new GetConversationDatasetUseCase(
+        conversationDatasetRepository,
+      ),
+      listConversationDatasetVersions: new ListConversationDatasetVersionsUseCase(
+        conversationDatasetRepository,
+      ),
+      setCurrentConversationDatasetVersion: new SetCurrentConversationDatasetVersionUseCase(
         conversationDatasetRepository,
       ),
       startConversationEvalRun: new StartConversationEvalRunUseCase(
@@ -395,6 +407,8 @@ function buildContainer() {
     traceEvalStore,
     metricFeedbackService,
     promptOptimizationStore,
+    agentExecutor,
+    caseMetricScorer,
     adaptiveMetricService,
     adaptiveMetricStore,
     retuneAdaptiveMetric,

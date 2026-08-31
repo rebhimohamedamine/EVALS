@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import postgres from "postgres";
 import type { Hono } from "hono";
 import { stopPgBoss } from "../../queue/pg-boss-queue";
 import {
@@ -93,5 +94,51 @@ describe("trace ingest integration", () => {
       { headers: { Authorization: "Bearer key-a" } },
     );
     expect(response.status).toBe(403);
+  });
+
+  it("lists traces ingested with a platform key on the dashboard for the same project", async () => {
+    const ingestHeaders = {
+      Authorization: "Bearer local-dev",
+      "Content-Type": "application/json",
+    };
+
+    const createResponse = await app.request("/traces", {
+      method: "POST",
+      headers: ingestHeaders,
+      body: JSON.stringify({
+        projectId: "demo",
+        agentVersion: "1.0.0",
+        modelName: "gpt-5-mini",
+        input: "platform key ingest",
+      }),
+    });
+    expect(createResponse.status).toBe(201);
+    const created = (await createResponse.json()) as { id: string };
+
+    await app.request(`/traces/${created.id}/complete`, {
+      method: "POST",
+      headers: ingestHeaders,
+      body: JSON.stringify({ output: "done" }),
+    });
+
+    const sql = postgres(process.env.DATABASE_URL!);
+    await sql`
+      UPDATE traces
+      SET api_key = ${"platform-org-key"}
+      WHERE id = ${created.id}
+    `;
+    await sql.end({ timeout: 5 });
+
+    const listResponse = await app.request(
+      "/dashboard/api/traces?projectId=demo&lookback=all",
+      { headers: { Authorization: "Bearer local-dev" } },
+    );
+    expect(listResponse.status).toBe(200);
+    const payload = (await listResponse.json()) as {
+      traces: Array<{ traceId: string; inputValue: string }>;
+    };
+    expect(payload.traces.some((trace) => trace.traceId === created.id)).toBe(
+      true,
+    );
   });
 });

@@ -37,6 +37,7 @@ import {
   DatabaseConnectivityError,
   isTransientDbError,
 } from "./infrastructure/persistence/db-retry";
+import { ForbiddenError } from "./application/auth.service";
 import { getClickHouseClient } from "./infrastructure/clickhouse/client";
 import { resolveStorageBackend } from "./infrastructure/clickhouse/storage-backend";
 
@@ -92,7 +93,7 @@ export function createApp() {
     }),
   );
   app.onError((err, c) => {
-    if (err instanceof ProjectAccessDeniedError) {
+    if (err instanceof ProjectAccessDeniedError || err instanceof ForbiddenError) {
       return c.json({ error: "Forbidden" }, 403);
     }
     if (err instanceof DatabaseConnectivityError || isTransientDbError(err)) {
@@ -132,6 +133,8 @@ export function createApp() {
     traceEvalStore,
     metricFeedbackService,
     promptOptimizationStore,
+    agentExecutor,
+    caseMetricScorer,
     adaptiveMetricService,
     retuneAdaptiveMetric,
     recalculateAdaptiveMetric,
@@ -418,6 +421,8 @@ export function createApp() {
       getDataset: useCases.getDataset,
       llmJudgeIntegrationStore,
       pushPrompt: useCases.pushPrompt,
+      agentExecutor,
+      caseMetricScorer,
     }),
   );
 

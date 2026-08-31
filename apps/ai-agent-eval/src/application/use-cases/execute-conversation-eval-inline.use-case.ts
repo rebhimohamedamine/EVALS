@@ -28,6 +28,7 @@ import { ConversationEvalRunNotFoundError } from "../evaluation-errors";
 import type { LLMJudgeClient } from "./judge-interaction.use-case";
 import { scoreLlmJudgedMetrics } from "./score-llm-metrics";
 import { CaseMetricScorer } from "../case-metric-scorer";
+import { filterConversationExamplesToCurrentVersion } from "../../domain/dataset-version";
 import {
   analyzeConversationTrajectory,
   detectConversationTurnFailures,
@@ -133,7 +134,11 @@ export class ExecuteConversationEvalInlineUseCase {
     const run = await this.evalRepo.findRunById(runId);
     if (!run) throw new ConversationEvalRunNotFoundError(runId);
 
-    const examples = await this.datasetRepo.listExamples(run.datasetId);
+    const dataset = await this.datasetRepo.findDatasetById(run.datasetId);
+    const allExamples = await this.datasetRepo.listExamples(run.datasetId);
+    const examples = dataset
+      ? filterConversationExamplesToCurrentVersion(dataset, allExamples)
+      : allExamples;
     const exampleMap = new Map(
       examples.map((e) => [e.id as string, e] as const),
     );

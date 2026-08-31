@@ -28,7 +28,22 @@ describe("ClickHouse query builder", () => {
     expect(params.projectId).toBe("demo");
     expect(params.projectIds).toContain("demo");
     expect(params.apiKey).toBe("local-dev");
+    expect(params.projectScoped).toBe(false);
     expect(params.limit).toBe(25);
+  });
+
+  it("marks projectScoped reads for dashboard trace listing", () => {
+    const params = resolveTraceListQueryParams({
+      apiKey: "local-dev",
+      filter: {
+        projectId: "demo",
+        projectScoped: true,
+        since: new Date("2026-01-01T00:00:00.000Z"),
+        until: new Date("2026-02-01T00:00:00.000Z"),
+      },
+    });
+
+    expect(params.projectScoped).toBe(true);
   });
 
   it("logs a warning in dev when time range is omitted", () => {
