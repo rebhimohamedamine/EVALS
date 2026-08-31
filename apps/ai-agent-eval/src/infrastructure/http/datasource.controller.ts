@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
@@ -9,16 +9,34 @@ import type { CreateDatasetUseCase } from "../../application/use-cases/create-da
 import type { GetDatasetUseCase } from "../../application/use-cases/get-dataset.use-case";
 import type { DatasetSummary, ListDatasetsUseCase } from "../../application/use-cases/list-datasets.use-case";
 import type { UploadExamplesUseCase } from "../../application/use-cases/upload-examples.use-case";
-import type { Dataset, DatasetId } from "../../domain/evaluation";
+import type { Dataset, DatasetExample, DatasetId } from "../../domain/evaluation";
+import {
+  BIRD_BENCHMARK_VARIANT_IDS,
+  BIRD_BENCHMARK_VARIANTS,
+  getBirdBenchmarkVariant,
+  type BirdBenchmarkVariant,
+} from "../benchmarks/bird-benchmark.config";
+import {
+  normalizeBirdDatabaseLayout,
+  birdDescriptionRelativePath,
+  birdSqliteRelativePath,
+  hasNormalizedBirdDatabasesSync,
+} from "../benchmarks/bird-database-normalize";
+import {
+  resolveBirdDataDir,
+  type BirdArchiveDatabaseDir,
+} from "../benchmarks/bird-datasource-layout";
+import { ensureBirdDuckDbDatabases } from "../benchmarks/bird-duckdb";
+import { streamDownloadToFile } from "../benchmarks/benchmark-download";
 import { duckdbSiblingPathFromSqlite } from "../duckdb/sqlite-to-duckdb";
 import { getBenchmarkDataDir } from "../persistence/benchmark-data-dir";
+import {
+  createBenchmarkImportStreamResponse,
+  type BenchmarkProgressEvent,
+} from "./benchmark-import-stream";
 
 const HF_ROWS_URL = "https://datasets-server.huggingface.co/rows";
 const HF_SPLITS_URL = "https://datasets-server.huggingface.co/splits";
-const BIRD_DATASET = "birdsql/bird_mini_dev";
-const BIRD_MINIDEV_DRIVE_FILE_ID = "13VLWIwpw5E3d5DUkMvzw7hvHE67a4XkG";
-const BIRD_MINIDEV_DOWNLOAD_URL = `https://drive.google.com/uc?export=download&id=${BIRD_MINIDEV_DRIVE_FILE_ID}&confirm=t`;
-const DEFAULT_BIRD_SPLIT = "mini_dev_sqlite";
 const WIKISQL_DATASET = "salesforce/WikiSQL";
 const WIKISQL_DOWNLOAD_URL =
   "https://github.com/salesforce/WikiSQL/raw/master/data.tar.bz2";
@@ -38,14 +56,7 @@ const DEFAULT_RELBENCH_DATASET = "rel-f1";
 const DEFAULT_RELBENCH_TASK = "driver-position";
 const DEFAULT_RELBENCH_SPLIT = "test";
 const PAGE_SIZE = 100;
-const DEFAULT_BIRD_DATASOURCE_ROOT = resolve(
-  getBenchmarkDataDir(),
-  "bird",
-  "datasources",
-  "bird-mini-dev",
-  "minidev",
-  "MINIDEV",
-);
+const BIRD_UPLOAD_BATCH_SIZE = 250;
 
 const birdTasks = [
   "california_schools",
@@ -191,10 +202,10 @@ function nlToSqlBenchmarkResponse(params: NlToSqlBenchmarkResponseParams) {
 const importBirdSchema = z.object({
   projectId: z.string().min(1).optional(),
   datasetName: z.string().min(1).optional(),
-  split: z.string().min(1).optional().default(DEFAULT_BIRD_SPLIT),
+  split: z.string().min(1).optional(),
   config: z.string().min(1).optional(),
-  task: z.enum(birdTasks).optional(),
-  tasks: z.array(z.enum(birdTasks)).optional(),
+  task: z.string().min(1).optional(),
+  tasks: z.array(z.string().min(1)).optional(),
   difficulty: z
     .union([z.enum(birdDifficulties), z.array(z.enum(birdDifficulties))])
     .optional(),
@@ -207,6 +218,7 @@ const importBirdSchema = z.object({
   // otherwise reuses existing rows, since every example upload used to be a
   // blind, unbounded append.
   forceReimport: z.boolean().optional().default(false),
+  phase: z.enum(["download", "import", "full"]).optional().default("full"),
 });
 
 type ImportBirdCommand = z.infer<typeof importBirdSchema>;
@@ -466,15 +478,6 @@ type RelBenchExport = {
   tasks: RelBenchExportTask[];
 };
 
-type BenchmarkProgressEvent = {
-  benchmark: string;
-  label: string;
-  current: number;
-  total: number;
-  percent: number;
-  timestamp: string;
-};
-
 class BenchmarkProgress {
   private current = 0;
   private lastRenderedKey = "";
@@ -483,6 +486,7 @@ class BenchmarkProgress {
   constructor(
     private readonly benchmark: string,
     private readonly totalSteps: number,
+    private readonly onEvent?: (event: BenchmarkProgressEvent) => void,
   ) {}
 
   step(label: string) {
@@ -515,6 +519,7 @@ class BenchmarkProgress {
       percent,
       timestamp: new Date().toISOString(),
     });
+    this.onEvent?.(this.events[this.events.length - 1]!);
   }
 }
 
@@ -542,13 +547,17 @@ async function fetchJson<T>(url: string, label: string, attempt = 0): Promise<T>
   }
 }
 
-async function resolveBirdConfig(split: string, configured?: string): Promise<string> {
+async function resolveBirdConfig(
+  hfDataset: string,
+  split: string,
+  configured?: string,
+): Promise<string> {
   if (configured) return configured;
 
   const payload = await fetchJson<{
     splits?: Array<{ split?: string; config?: string }>;
   }>(
-    `${HF_SPLITS_URL}?dataset=${encodeURIComponent(BIRD_DATASET)}`,
+    `${HF_SPLITS_URL}?dataset=${encodeURIComponent(hfDataset)}`,
     "HuggingFace splits API",
   );
   const splits = Array.isArray(payload.splits) ? payload.splits : [];
@@ -570,25 +579,44 @@ function normalizeDifficulties(
   return values.length > 0 ? new Set(values) : null;
 }
 
-function normalizeTasks(command: ImportBirdCommand): Set<BirdTask> | null {
+function normalizeTasks(command: ImportBirdCommand): Set<string> | null {
   const values = command.tasks ?? (command.task ? [command.task] : []);
   return values.length > 0 ? new Set(values) : null;
 }
 
-function resolveDatasourceRoot(command: ImportBirdCommand): string | null {
+function birdImportVersionKey(params: {
+  variantId: string;
+  split: string;
+  body: ImportBirdCommand;
+}): { versionId: string; tasks: string[]; difficulties: string[] } {
+  const taskFilter = normalizeTasks(params.body);
+  const difficultyFilter = normalizeDifficulties(params.body.difficulty);
+  const tasks = taskFilter ? Array.from(taskFilter) : ["all"];
+  const difficulties = difficultyFilter ? Array.from(difficultyFilter) : ["all"];
+  return {
+    versionId: `benchmark:${params.variantId}:${params.split}:${tasks.join(",")}:${difficulties.join(",")}`,
+    tasks,
+    difficulties,
+  };
+}
+
+function resolveDatasourceRoot(
+  command: ImportBirdCommand,
+  variant: BirdBenchmarkVariant,
+): string | null {
   return (
     command.sqliteRoot ??
     command.datasourceRoot ??
     process.env["BIRD_SQLITE_ROOT"] ??
     process.env["BIRD_DATASET_ROOT"] ??
     process.env["BIRD_DB_ROOT"] ??
-    DEFAULT_BIRD_DATASOURCE_ROOT
+    variant.dataDir
   );
 }
 
 function sqlitePathForDb(dbId: string, datasourceRoot: string | null) {
-  const relativeSqlitePath = `dev_databases/${dbId}/${dbId}.sqlite`;
-  const relativeDescriptionPath = `dev_databases/${dbId}/database_description`;
+  const relativeSqlitePath = birdSqliteRelativePath(dbId);
+  const relativeDescriptionPath = birdDescriptionRelativePath(dbId);
 
   if (!datasourceRoot) {
     return {
@@ -615,36 +643,61 @@ function sqlitePathForDb(dbId: string, datasourceRoot: string | null) {
   };
 }
 
-function datasourcePackageRoot(datasourceRoot: string): string {
-  return resolve(datasourceRoot, "..", "..");
-}
+function findFilesByName(
+  searchRoot: string,
+  fileName: string,
+  maxDepth = 4,
+): string[] {
+  if (!existsSync(searchRoot) || maxDepth < 0) return [];
 
-function hasBirdDatasource(datasourceRoot: string, tasks: Iterable<string>): boolean {
-  for (const task of tasks) {
-    if (!existsSync(sqlitePathForDb(task, datasourceRoot).sqlitePath)) {
-      return false;
+  const matches: string[] = [];
+  let entries;
+  try {
+    entries = readdirSync(searchRoot, { withFileTypes: true });
+  } catch {
+    return matches;
+  }
+
+  for (const entry of entries) {
+    const entryPath = resolve(searchRoot, entry.name);
+    if (entry.isFile() && entry.name === fileName) {
+      matches.push(entryPath);
+      continue;
+    }
+    if (entry.isDirectory()) {
+      matches.push(...findFilesByName(entryPath, fileName, maxDepth - 1));
     }
   }
-  return true;
+
+  return matches;
 }
 
-function googleDriveConfirmUrl(html: string): string | null {
-  const href = html.match(/href="([^"]*\/uc\?export=download[^"]*)"/)?.[1];
-  if (href) {
-    const decoded = href.replace(/&amp;/g, "&");
-    return decoded.startsWith("http") ? decoded : `https://drive.google.com${decoded}`;
+async function ensureBirdNestedDatabaseArchives(
+  packageRoot: string,
+  archiveDatabaseDir: BirdArchiveDatabaseDir,
+): Promise<void> {
+  const zipName = `${archiveDatabaseDir}.zip`;
+  for (const zipPath of findFilesByName(packageRoot, zipName)) {
+    const destination = dirname(zipPath);
+    const extractedDir = resolve(destination, archiveDatabaseDir);
+    if (existsSync(extractedDir)) {
+      try {
+        if (statSync(extractedDir).isDirectory()) {
+          continue;
+        }
+      } catch {
+        // fall through and try extracting again
+      }
+    }
+    await extractZip(zipPath, destination);
   }
+}
 
-  const action = html.match(/<form[^>]*id="download-form"[^>]*action="([^"]+)"/)?.[1];
-  if (!action) return null;
-
-  const url = new URL(action.replace(/&amp;/g, "&"));
-  for (const match of html.matchAll(
-    /<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"/g,
-  )) {
-    url.searchParams.set(match[1], match[2].replace(/&amp;/g, "&"));
-  }
-  return url.toString();
+function hasBirdDatasource(
+  dataDir: string,
+  tasks: Iterable<string>,
+): boolean {
+  return hasNormalizedBirdDatabasesSync(dataDir, tasks);
 }
 
 async function downloadFile(
@@ -655,47 +708,12 @@ async function downloadFile(
     progress?: BenchmarkProgress;
   } = {},
 ): Promise<void> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(
-      `${options.label ?? "Benchmark datasource"} download returned ${response.status}`,
-    );
-  }
-
-  const contentType = response.headers.get("content-type") ?? "";
-  if (contentType.includes("text/html")) {
-    const html = await response.text();
-    const confirmed = googleDriveConfirmUrl(html);
-    if (confirmed && confirmed !== url) {
-      return downloadFile(confirmed, path, options);
-    }
-    throw new Error(
-      `${options.label ?? "Benchmark datasource"} download returned an HTML page instead of an archive.`,
-    );
-  }
-
-  await mkdir(dirname(path), { recursive: true });
-  const contentLength = Number(response.headers.get("content-length"));
-  if (!response.body || !Number.isFinite(contentLength) || contentLength <= 0) {
-    await writeFile(path, Buffer.from(await response.arrayBuffer()));
-    options.progress?.tick(`downloaded ${options.label ?? "benchmark datasource"}`, 1, 1);
-    return;
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let received = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    chunks.push(value);
-    received += value.byteLength;
-    options.progress?.tick(`downloading ${options.label ?? "benchmark datasource"}`, received, contentLength);
-  }
-
-  await writeFile(path, Buffer.concat(chunks));
+  await streamDownloadToFile(url, path, {
+    label: options.label,
+    onProgress: options.progress
+      ? (label, current, total) => options.progress?.tick(label, current, total)
+      : undefined,
+  });
 }
 
 async function extractZip(zipPath: string, destination: string): Promise<void> {
@@ -768,32 +786,73 @@ async function extractTarBz2(archivePath: string, destination: string): Promise<
   });
 }
 
+async function cleanupBirdExtractArtifacts(dataDir: string): Promise<void> {
+  for (const name of ["minidev", "__MACOSX"]) {
+    await rm(resolve(dataDir, name), { recursive: true, force: true });
+  }
+}
+
 async function ensureBirdDatasource(params: {
+  variant: BirdBenchmarkVariant;
   datasourceRoot: string | null;
   tasks: Iterable<string>;
+  progress?: BenchmarkProgress;
 }): Promise<{ datasourceRoot: string | null; downloaded: boolean }> {
-  if (!params.datasourceRoot) {
-    return { datasourceRoot: null, downloaded: false };
-  }
-  if (hasBirdDatasource(params.datasourceRoot, params.tasks)) {
-    return { datasourceRoot: params.datasourceRoot, downloaded: false };
+  const dataDir = resolveBirdDataDir(
+    params.variant,
+    params.datasourceRoot,
+    params.tasks,
+  );
+
+  if (hasBirdDatasource(dataDir, params.tasks)) {
+    params.progress?.step("found existing BIRD database files");
+    return { datasourceRoot: dataDir, downloaded: false };
   }
 
-  const packageRoot = datasourcePackageRoot(params.datasourceRoot);
-  const zipPath = resolve(packageRoot, `minidev_0703-${Date.now()}.zip`);
-  await downloadFile(BIRD_MINIDEV_DOWNLOAD_URL, zipPath, {
-    label: "BIRD datasource",
+  params.progress?.step("checking nested database archives");
+  await ensureBirdNestedDatabaseArchives(dataDir, params.variant.archiveDatabaseDir);
+  await normalizeBirdDatabaseLayout({
+    dataDir,
+    archiveDatabaseDir: params.variant.archiveDatabaseDir,
   });
-  await extractZip(zipPath, packageRoot);
-  await rm(zipPath, { force: true });
+  await cleanupBirdExtractArtifacts(dataDir);
 
-  if (!hasBirdDatasource(params.datasourceRoot, params.tasks)) {
+  if (hasBirdDatasource(dataDir, params.tasks)) {
+    params.progress?.step("found existing BIRD database files");
+    return { datasourceRoot: dataDir, downloaded: false };
+  }
+
+  const downloadUrl = params.variant.downloadUrl;
+  if (!downloadUrl) {
+    return { datasourceRoot: dataDir, downloaded: false };
+  }
+
+  const zipPath = resolve(dataDir, `${params.variant.id}-${Date.now()}.zip`);
+  params.progress?.step(`downloading ${params.variant.title} datasource archive`);
+  await downloadFile(downloadUrl, zipPath, {
+    label: `${params.variant.title} datasource`,
+    progress: params.progress,
+  });
+  params.progress?.step("extracting BIRD datasource archive");
+  await extractZip(zipPath, dataDir);
+  await rm(zipPath, { force: true });
+  await ensureBirdNestedDatabaseArchives(dataDir, params.variant.archiveDatabaseDir);
+  params.progress?.step("normalizing BIRD database layout");
+  await normalizeBirdDatabaseLayout({
+    dataDir,
+    archiveDatabaseDir: params.variant.archiveDatabaseDir,
+  });
+  await cleanupBirdExtractArtifacts(dataDir);
+
+  if (!hasBirdDatasource(dataDir, params.tasks)) {
     throw new Error(
-      `BIRD SQLite files were downloaded, but not found under ${params.datasourceRoot}.`,
+      `${params.variant.title} SQLite files were downloaded, but not found under ${dataDir}/database. ` +
+        `Expected per-database folders inside the extracted archive.`,
     );
   }
 
-  return { datasourceRoot: params.datasourceRoot, downloaded: true };
+  params.progress?.step("BIRD datasource archive ready");
+  return { datasourceRoot: dataDir, downloaded: true };
 }
 
 function isBirdDifficulty(value: unknown): value is BirdDifficulty {
@@ -804,22 +863,23 @@ function isBirdDifficulty(value: unknown): value is BirdDifficulty {
 
 function parseBirdRow(params: {
   raw: DatasetServerRow;
+  variant: BirdBenchmarkVariant;
   split: string;
   config: string;
   datasourceRoot: string | null;
+  rowIndex: number;
 }): BenchmarkImportRow | null {
   const row = params.raw.row;
   if (!row) return null;
   if (typeof row.db_id !== "string") return null;
   if (typeof row.question !== "string") return null;
   if (typeof row.SQL !== "string") return null;
-  if (!isBirdDifficulty(row.difficulty)) return null;
 
   const questionId =
     typeof row.question_id === "number" || typeof row.question_id === "string"
       ? String(row.question_id)
-      : null;
-  if (!questionId) return null;
+      : `${params.rowIndex}`;
+  const difficulty = isBirdDifficulty(row.difficulty) ? row.difficulty : null;
 
   const datasource = sqlitePathForDb(row.db_id, params.datasourceRoot);
   const duckdbPath = datasource.sqlitePath
@@ -832,19 +892,19 @@ function parseBirdRow(params: {
     groundTruth: row.SQL,
     metadata: {
       caseId: `${row.db_id}__${questionId}`,
-      benchmarkId: "bird",
-      benchmarkName: "bird",
-      benchmarkTitle: "BIRD mini dev",
-      benchmarkDataset: BIRD_DATASET,
+      benchmarkId: params.variant.id,
+      benchmarkName: params.variant.id,
+      benchmarkTitle: params.variant.title,
+      benchmarkDataset: params.variant.hfDataset,
       benchmarkSplit: params.split,
       benchmarkConfig: params.config,
       benchmarkTask: row.db_id,
       datasourceKind: "benchmark",
-      datasourceBenchmark: "bird",
+      datasourceBenchmark: params.variant.id,
       datasourcePath: datasource.sqlitePath,
       datasourceRoot: datasource.datasourceRoot,
       sqlitePath: datasource.sqlitePath,
-      ...(duckdbPath && existsSync(duckdbPath) ? { duckdbPath } : {}),
+      ...(duckdbPath ? { duckdbPath } : {}),
       duckdbExists: Boolean(duckdbPath && existsSync(duckdbPath)),
       sqliteExists: datasource.sqliteExists,
       databaseDescriptionPath: datasource.databaseDescriptionPath,
@@ -855,15 +915,19 @@ function parseBirdRow(params: {
       birdQuestionId: questionId,
       birdQuestion: row.question,
       birdEvidence: typeof row.evidence === "string" ? row.evidence : "",
-      birdDifficulty: row.difficulty,
-      complexity: row.difficulty,
+      ...(difficulty ? { birdDifficulty: difficulty, complexity: difficulty } : {}),
       birdGroundTruthSql: row.SQL,
       rawBenchmarkRow: row,
     },
   };
 }
 
-async function loadBirdRows(command: ImportBirdCommand): Promise<{
+async function loadBirdRows(
+  command: ImportBirdCommand,
+  variant: BirdBenchmarkVariant,
+  progress?: BenchmarkProgress,
+  options: { skipDownload?: boolean } = {},
+): Promise<{
   rows: BenchmarkImportRow[];
   split: string;
   config: string;
@@ -872,21 +936,50 @@ async function loadBirdRows(command: ImportBirdCommand): Promise<{
   datasourceRoot: string | null;
   datasourceDownloaded: boolean;
 }> {
-  const split = command.split ?? DEFAULT_BIRD_SPLIT;
-  const config = await resolveBirdConfig(split, command.config);
+  const split = command.split ?? variant.defaultSplit;
+  progress?.step("resolving HuggingFace dataset config");
+  const config = await resolveBirdConfig(variant.hfDataset, split, command.config);
   const taskFilter = normalizeTasks(command);
   const difficultyFilter = normalizeDifficulties(command.difficulty);
-  const requestedTasks = taskFilter ? Array.from(taskFilter) : [...birdTasks];
-  const datasource = await ensureBirdDatasource({
-    datasourceRoot: resolveDatasourceRoot(command),
-    tasks: requestedTasks,
-  });
-  const datasourceRoot = datasource.datasourceRoot;
+  const datasourceCheckTasks =
+    taskFilter != null
+      ? Array.from(taskFilter)
+      : variant.id === "bird-mini"
+        ? [...birdTasks]
+        : [];
+
+  let datasourceRoot: string | null;
+  let datasourceDownloaded = false;
+  if (options.skipDownload) {
+    const dataDir = resolveBirdDataDir(
+      variant,
+      resolveDatasourceRoot(command, variant),
+      datasourceCheckTasks,
+    );
+    if (!hasBirdDatasource(dataDir, datasourceCheckTasks)) {
+      throw new Error(
+        `${variant.title} databases are not on disk under ${dataDir}/database. ` +
+          `Run the download phase first.`,
+      );
+    }
+    progress?.step("using existing on-disk BIRD databases");
+    datasourceRoot = dataDir;
+  } else {
+    const datasource = await ensureBirdDatasource({
+      variant,
+      datasourceRoot: resolveDatasourceRoot(command, variant),
+      tasks: datasourceCheckTasks,
+      progress,
+    });
+    datasourceRoot = datasource.datasourceRoot;
+    datasourceDownloaded = datasource.downloaded;
+  }
 
   const rows: BenchmarkImportRow[] = [];
   let offset = 0;
   let totalRows: number | null = null;
 
+  progress?.step("loading BIRD questions from HuggingFace");
   while (true) {
     if (command.limit != null && rows.length >= command.limit) break;
     if (totalRows != null && offset >= totalRows) break;
@@ -897,14 +990,14 @@ async function loadBirdRows(command: ImportBirdCommand): Promise<{
         ? Math.min(PAGE_SIZE, command.limit - rows.length)
         : PAGE_SIZE;
     const url =
-      `${HF_ROWS_URL}?dataset=${encodeURIComponent(BIRD_DATASET)}` +
+      `${HF_ROWS_URL}?dataset=${encodeURIComponent(variant.hfDataset)}` +
       `&config=${encodeURIComponent(config)}` +
       `&split=${encodeURIComponent(split)}` +
       `&offset=${offset}` +
       `&length=${length}`;
 
     const page = await fetchJson<{
-      rows?: DatasetServerRow[];
+      rows?: Array<DatasetServerRow & { row_idx?: number }>;
       num_rows_total?: number;
     }>(url, "HuggingFace rows API");
     const pageRows = Array.isArray(page.rows) ? page.rows : [];
@@ -912,10 +1005,22 @@ async function loadBirdRows(command: ImportBirdCommand): Promise<{
       typeof page.num_rows_total === "number" ? page.num_rows_total : totalRows;
     if (pageRows.length === 0) break;
 
+    const rowTotal = totalRows ?? offset + pageRows.length;
+    progress?.tick("loading BIRD questions from HuggingFace", offset + pageRows.length, rowTotal);
+
     for (const raw of pageRows) {
-      const row = parseBirdRow({ raw, split, config, datasourceRoot });
+      const rowIndex =
+        typeof raw.row_idx === "number" ? raw.row_idx : offset + rows.length;
+      const row = parseBirdRow({
+        raw,
+        variant,
+        split,
+        config,
+        datasourceRoot,
+        rowIndex,
+      });
       if (!row) continue;
-      if (taskFilter && !taskFilter.has(row.metadata.birdDbId as BirdTask)) {
+      if (taskFilter && !taskFilter.has(row.metadata.birdDbId as string)) {
         continue;
       }
       if (
@@ -932,7 +1037,44 @@ async function loadBirdRows(command: ImportBirdCommand): Promise<{
   }
 
   if (rows.length === 0) {
-    throw new Error("No BIRD rows matched the requested import filters.");
+    throw new Error(
+      `No ${variant.title} rows matched the requested import filters.`,
+    );
+  }
+
+  if (datasourceRoot) {
+    const databaseIds = [
+      ...new Set(
+        rows
+          .map((row) => row.metadata.birdDbId)
+          .filter((databaseId): databaseId is string => typeof databaseId === "string"),
+      ),
+    ];
+    progress?.step("ensuring BIRD SQLite databases have DuckDB copies");
+    await ensureBirdDuckDbDatabases({
+      datasourceRoot,
+      databaseIds,
+      onProgress: (current, total, databaseId, action) => {
+        progress?.tick(
+          action === "skip"
+            ? `DuckDB already exists for ${databaseId}`
+            : `converting ${databaseId} to DuckDB`,
+          current,
+          total,
+        );
+      },
+    });
+    progress?.step("DuckDB conversion complete");
+
+    for (const row of rows) {
+      const databaseId = row.metadata.birdDbId;
+      if (typeof databaseId !== "string") continue;
+      const sqlite = sqlitePathForDb(databaseId, datasourceRoot);
+      if (!sqlite.sqlitePath) continue;
+      const duckdbPath = duckdbSiblingPathFromSqlite(sqlite.sqlitePath);
+      row.metadata.duckdbPath = duckdbPath;
+      row.metadata.duckdbExists = existsSync(duckdbPath);
+    }
   }
 
   return {
@@ -942,7 +1084,7 @@ async function loadBirdRows(command: ImportBirdCommand): Promise<{
     tasks: taskFilter ? Array.from(taskFilter) : ["all"],
     difficulties: difficultyFilter ? Array.from(difficultyFilter) : ["all"],
     datasourceRoot,
-    datasourceDownloaded: datasource.downloaded,
+    datasourceDownloaded,
   };
 }
 
@@ -2214,6 +2356,30 @@ function rowKey(row: BenchmarkImportRow): string {
   return typeof caseId === "string" ? caseId : `${row.input}\u0000${row.groundTruth}`;
 }
 
+function storedExampleRowKey(example: {
+  input: string;
+  versionId?: string | null;
+  metadata?: Record<string, unknown>;
+}): string {
+  const caseId = example.metadata?.["caseId"];
+  if (typeof caseId === "string" && caseId.length > 0) {
+    return caseId;
+  }
+  return `${example.versionId ?? "legacy"}\u0000${example.input}`;
+}
+
+function dedupeStoredExamples<T extends DatasetExample>(examples: T[]): T[] {
+  const byKey = new Map<string, T>();
+  for (const example of examples) {
+    const key = storedExampleRowKey(example);
+    const existing = byKey.get(key);
+    if (!existing || example.createdAt.getTime() < existing.createdAt.getTime()) {
+      byKey.set(key, example);
+    }
+  }
+  return Array.from(byKey.values());
+}
+
 async function readBenchmarkJson(path: string): Promise<BenchmarkJsonArtifact | null> {
   if (!existsSync(path)) return null;
   try {
@@ -2288,32 +2454,49 @@ async function writeBenchmarkTaskFiles(
 }
 
 function benchmarkFilters(id: string): BenchmarkFilterDefinition[] {
-  if (id === "bird") {
+  const variant = getBirdBenchmarkVariant(id);
+  if (variant) {
     return [
       {
         id: "split",
         label: "Split",
         type: "select",
         requestKey: "split",
-        options: [DEFAULT_BIRD_SPLIT],
-        defaultValue: DEFAULT_BIRD_SPLIT,
+        options: [...variant.splits],
+        defaultValue: variant.defaultSplit,
       },
-      {
-        id: "task",
-        label: "Database",
-        type: "select",
-        requestKey: "tasks",
-        options: birdTasks,
-        placeholder: "All databases",
-      },
-      {
-        id: "difficulty",
-        label: "Difficulty",
-        type: "select",
-        requestKey: "difficulty",
-        options: birdDifficulties,
-        placeholder: "All difficulties",
-      },
+      ...(variant.id === "bird-mini"
+        ? [
+            {
+              id: "task",
+              label: "Database",
+              type: "select" as const,
+              requestKey: "tasks",
+              options: [...birdTasks],
+              placeholder: "All databases",
+            },
+          ]
+        : [
+            {
+              id: "task",
+              label: "Database ID",
+              type: "text" as const,
+              requestKey: "tasks",
+              placeholder: "Optional comma-separated database IDs",
+            },
+          ]),
+      ...(variant.id !== "bird-train"
+        ? [
+            {
+              id: "difficulty",
+              label: "Difficulty",
+              type: "select" as const,
+              requestKey: "difficulty",
+              options: [...birdDifficulties],
+              placeholder: "All difficulties",
+            },
+          ]
+        : []),
       {
         id: "limit",
         label: "Limit",
@@ -2322,6 +2505,10 @@ function benchmarkFilters(id: string): BenchmarkFilterDefinition[] {
         placeholder: "Optional row limit",
       },
     ];
+  }
+
+  if (id === "bird") {
+    return benchmarkFilters("bird-mini");
   }
 
   if (id === "wikisql") {
@@ -2457,21 +2644,310 @@ function benchmarkFilters(id: string): BenchmarkFilterDefinition[] {
   return [];
 }
 
+function birdBenchmarkDefinition(variant: BirdBenchmarkVariant) {
+  return {
+    id: variant.id,
+    name: variant.title,
+    dataset: variant.hfDataset,
+    defaultSplit: variant.defaultSplit,
+    splits: [...variant.splits],
+    exampleCount: variant.exampleCount,
+    tasks: variant.id === "bird-mini" ? [...birdTasks] : [],
+    difficulty: variant.id === "bird-train" ? [] : [...birdDifficulties],
+    filters: benchmarkFilters(variant.id),
+  };
+}
+
+async function uploadBirdExamplesInBatches(params: {
+  useCases: DatasourceUseCases;
+  datasetId: DatasetId;
+  versionId: string;
+  datasetName: string;
+  rows: BenchmarkImportRow[];
+  progress?: BenchmarkProgress;
+}): Promise<Awaited<ReturnType<UploadExamplesUseCase["execute"]>>> {
+  const uploaded: Awaited<ReturnType<UploadExamplesUseCase["execute"]>> = [];
+  const totalBatches = Math.ceil(params.rows.length / BIRD_UPLOAD_BATCH_SIZE);
+
+  for (let index = 0; index < params.rows.length; index += BIRD_UPLOAD_BATCH_SIZE) {
+    const batch = params.rows.slice(index, index + BIRD_UPLOAD_BATCH_SIZE);
+    const batchNumber = Math.floor(index / BIRD_UPLOAD_BATCH_SIZE) + 1;
+    params.progress?.tick(
+      "uploading BIRD examples to Postgres",
+      batchNumber,
+      totalBatches,
+    );
+
+    const batchUploaded = await params.useCases.uploadExamples.execute({
+      datasetId: params.datasetId,
+      examples: batch.map((row) => ({
+        versionId: params.versionId,
+        input: row.input,
+        output: null,
+        goldenOutput: row.groundTruth,
+        metadata: {
+          ...row.metadata,
+          datasetName: params.datasetName,
+          datasetSourceType: "benchmark",
+          datasetVersionId: params.versionId,
+        },
+      })),
+    });
+    uploaded.push(...batchUploaded);
+  }
+
+  return uploaded;
+}
+
+async function importBirdBenchmarkVariant(
+  useCases: DatasourceUseCases,
+  variant: BirdBenchmarkVariant,
+  body: ImportBirdCommand,
+  options?: { onProgressEvent?: (event: BenchmarkProgressEvent) => void },
+) {
+  const progress = new BenchmarkProgress(variant.id, 10, options?.onProgressEvent);
+  const phase = body.phase ?? "full";
+  const split = body.split ?? variant.defaultSplit;
+  const datasetName =
+    body.datasetName ??
+    `benchmark-${variant.id}-${split}-${phase === "download" ? "download" : "all"}`;
+
+  if (phase === "download") {
+    const taskFilter = normalizeTasks(body);
+    const datasourceCheckTasks =
+      taskFilter != null
+        ? Array.from(taskFilter)
+        : variant.id === "bird-mini"
+          ? [...birdTasks]
+          : [];
+    const datasource = await ensureBirdDatasource({
+      variant,
+      datasourceRoot: resolveDatasourceRoot(body, variant),
+      tasks: datasourceCheckTasks,
+      progress,
+    });
+
+    if (datasource.datasourceRoot) {
+      progress.step("ensuring BIRD SQLite databases have DuckDB copies");
+      await ensureBirdDuckDbDatabases({
+        datasourceRoot: datasource.datasourceRoot,
+        databaseIds: datasourceCheckTasks,
+        onProgress: (current, total, databaseId, action) => {
+          progress.tick(
+            action === "skip"
+              ? `DuckDB already exists for ${databaseId}`
+              : `converting ${databaseId} to DuckDB`,
+            current,
+            total,
+          );
+        },
+      });
+    }
+
+    const sourceMetadata = {
+      benchmarkId: variant.id,
+      benchmarkName: variant.id,
+      benchmarkTitle: variant.title,
+      benchmarkDataset: variant.hfDataset,
+      benchmarkSplit: split,
+      benchmarkPhase: "download",
+      datasourceRoot: datasource.datasourceRoot,
+      datasourceDownloaded: datasource.downloaded,
+      rowCount: 0,
+    };
+    const dataset = await findOrCreateBenchmarkDataset({
+      useCases,
+      projectId: body.projectId,
+      datasetName,
+      sourceMetadata,
+    });
+
+    progress.done("BIRD datasource download complete");
+    return nlToSqlBenchmarkResponse({
+      benchmarkId: variant.id,
+      benchmarkTitle: variant.title,
+      benchmarkDataset: variant.hfDataset,
+      split,
+      dataset,
+      versionId: `benchmark:${variant.id}:${split}:download`,
+      imported: 0,
+      benchmarkFiles: [],
+      sourceMetadata,
+      examples: [],
+      progress: progress.events,
+      assets: {
+        datasourceRoot: datasource.datasourceRoot,
+        downloaded: datasource.downloaded,
+      },
+    });
+  }
+
+  const { versionId, tasks, difficulties } = birdImportVersionKey({
+    variantId: variant.id,
+    split,
+    body,
+  });
+  const resolvedDatasetName =
+    body.datasetName ??
+    `benchmark-${variant.id}-${split}-${tasks.join("-")}`;
+  const expectedCount = body.limit ?? variant.exampleCount;
+
+  if (!body.forceReimport) {
+    const datasets = await useCases.listDatasets.execute(body.projectId, {
+      includeExampleCounts: true,
+    });
+    const existingDataset = datasets.find(
+      (dataset) => dataset.name === resolvedDatasetName,
+    );
+    if (existingDataset) {
+      const { examples: cachedExamples } = await useCases.getDataset.execute(
+        existingDataset.id as DatasetId,
+      );
+      const cachedForVersion = cachedExamples.filter(
+        (example) => example.versionId === versionId,
+      );
+      const dedupedCached = dedupeStoredExamples(cachedForVersion);
+      const reusableExamples = body.limit
+        ? dedupedCached.slice(0, body.limit)
+        : dedupedCached;
+      if (reusableExamples.length === expectedCount) {
+        progress.step("reusing previously imported BIRD examples");
+        progress.done(
+          `imported ${reusableExamples.length} ${variant.title} examples`,
+        );
+        const cachedMetadata = {
+          ...(existingDataset.sourceMetadata ?? {}),
+          benchmarkId: variant.id,
+          benchmarkName: variant.id,
+          benchmarkTitle: variant.title,
+          benchmarkDataset: variant.hfDataset,
+          benchmarkSplit: split,
+          benchmarkTasks: tasks,
+          benchmarkDifficulty: difficulties,
+          rowCount: reusableExamples.length,
+          benchmarkPhase: phase,
+        };
+        const datasourceRoot =
+          typeof cachedMetadata["datasourceRoot"] === "string"
+            ? cachedMetadata["datasourceRoot"]
+            : variant.dataDir;
+        return nlToSqlBenchmarkResponse({
+          benchmarkId: variant.id,
+          benchmarkTitle: variant.title,
+          benchmarkDataset: variant.hfDataset,
+          split,
+          dataset: existingDataset,
+          versionId,
+          imported: reusableExamples.length,
+          benchmarkFiles: [],
+          sourceMetadata: cachedMetadata,
+          examples: reusableExamples,
+          progress: progress.events,
+          assets: {
+            datasourceRoot,
+            downloaded: false,
+          },
+        });
+      }
+    }
+  }
+
+  const loaded = await loadBirdRows(body, variant, progress, {
+    skipDownload: phase === "import",
+  });
+  const sourceMetadata = {
+    benchmarkId: variant.id,
+    benchmarkName: variant.id,
+    benchmarkTitle: variant.title,
+    benchmarkDataset: variant.hfDataset,
+    benchmarkSplit: loaded.split,
+    benchmarkConfig: loaded.config,
+    benchmarkTasks: loaded.tasks,
+    benchmarkDifficulty: loaded.difficulties,
+    datasourceRoot: loaded.datasourceRoot,
+    datasourceDownloaded: loaded.datasourceDownloaded,
+    rowCount: loaded.rows.length,
+    benchmarkPhase: phase,
+  };
+  const dataset = await findOrCreateBenchmarkDataset({
+    useCases,
+    projectId: body.projectId,
+    datasetName: resolvedDatasetName,
+    sourceMetadata,
+  });
+
+  const { examples: existingExamples } = await useCases.getDataset.execute(
+    dataset.id as DatasetId,
+  );
+  const existingForVersion = existingExamples.filter(
+    (example) => example.versionId === versionId,
+  );
+  const dedupedExisting = dedupeStoredExamples(existingForVersion);
+  const alreadyImported =
+    !body.forceReimport &&
+    dedupedExisting.length === loaded.rows.length &&
+    dedupedExisting.length > 0;
+
+  let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
+  let benchmarkFiles: string[];
+  if (alreadyImported) {
+    progress.step("reusing previously imported BIRD examples");
+    examples = body.limit
+      ? dedupedExisting.slice(0, body.limit)
+      : dedupedExisting;
+    benchmarkFiles = [];
+  } else {
+    progress.step("uploading BIRD examples to Postgres");
+    examples = await uploadBirdExamplesInBatches({
+      useCases,
+      datasetId: dataset.id as DatasetId,
+      versionId,
+      datasetName: resolvedDatasetName,
+      rows: loaded.rows,
+      progress,
+    });
+    progress.step("writing BIRD benchmark task files");
+    benchmarkFiles = await writeBenchmarkTaskFiles({
+      name: variant.id,
+      loadedAt: new Date().toISOString(),
+      datasetName: resolvedDatasetName,
+      datasetId: dataset.id,
+      versionId,
+      sourceMetadata,
+      examples: loaded.rows,
+    }, { append: body.appendBenchmarkFile });
+  }
+
+  progress.done(`imported ${examples.length} ${variant.title} examples`);
+
+  return nlToSqlBenchmarkResponse({
+    benchmarkId: variant.id,
+    benchmarkTitle: variant.title,
+    benchmarkDataset: variant.hfDataset,
+    split: loaded.split,
+    dataset,
+    versionId,
+    imported: examples.length,
+    benchmarkFiles,
+    sourceMetadata,
+    examples,
+    progress: progress.events,
+    assets: {
+      datasourceRoot: loaded.datasourceRoot,
+      downloaded: loaded.datasourceDownloaded,
+    },
+  });
+}
+
 export function createDatasourceRoutes(useCases: DatasourceUseCases) {
   const app = new Hono();
 
   app.get("/benchmark", (c) =>
     c.json({
       benchmarks: [
-        {
-          id: "bird",
-          name: "BIRD mini dev",
-          dataset: BIRD_DATASET,
-          defaultSplit: DEFAULT_BIRD_SPLIT,
-          tasks: birdTasks,
-          difficulty: birdDifficulties,
-          filters: benchmarkFilters("bird"),
-        },
+        ...BIRD_BENCHMARK_VARIANT_IDS.map((id) =>
+          birdBenchmarkDefinition(BIRD_BENCHMARK_VARIANTS[id]),
+        ),
         {
           id: "wikisql",
           name: "WikiSQL",
@@ -2527,21 +3003,55 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
     }),
   );
 
+  for (const variantId of BIRD_BENCHMARK_VARIANT_IDS) {
+    const variant = BIRD_BENCHMARK_VARIANTS[variantId];
+    app.get(`/benchmark/${variantId}`, (c) =>
+      c.json({
+        benchmark: {
+          ...birdBenchmarkDefinition(variant),
+          importPath: `/datasource/benchmark/${variantId}`,
+          method: "POST",
+        },
+      }),
+    );
+
+    app.post(
+      `/benchmark/${variantId}`,
+      zValidator("json", importBirdSchema),
+      async (c) => {
+        const body = c.req.valid("json");
+        return createBenchmarkImportStreamResponse((onProgress) =>
+          importBirdBenchmarkVariant(useCases, variant, body, {
+            onProgressEvent: onProgress,
+          }),
+        );
+      },
+    );
+  }
+
   app.get("/benchmark/bird", (c) =>
     c.json({
       benchmark: {
-        id: "bird",
-        name: "BIRD mini dev",
-        dataset: BIRD_DATASET,
-        defaultSplit: DEFAULT_BIRD_SPLIT,
-        tasks: birdTasks,
-        difficulty: birdDifficulties,
-        filters: benchmarkFilters("bird"),
+        ...birdBenchmarkDefinition(BIRD_BENCHMARK_VARIANTS["bird-mini"]),
         importPath: "/datasource/benchmark/bird",
         method: "POST",
+        deprecated: true,
+        aliasOf: "bird-mini",
       },
     }),
   );
+
+  app.post("/benchmark/bird", zValidator("json", importBirdSchema), async (c) => {
+    const body = c.req.valid("json");
+    return createBenchmarkImportStreamResponse((onProgress) =>
+      importBirdBenchmarkVariant(
+        useCases,
+        BIRD_BENCHMARK_VARIANTS["bird-mini"],
+        body,
+        { onProgressEvent: onProgress },
+      ),
+    );
+  });
 
   app.get("/benchmark/wikisql", (c) =>
     c.json({
@@ -2676,104 +3186,6 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
       },
     }),
   );
-
-  app.post("/benchmark/bird", zValidator("json", importBirdSchema), async (c) => {
-    const body = c.req.valid("json");
-    try {
-      const loaded = await loadBirdRows(body);
-      const datasetName =
-        body.datasetName ??
-        `benchmark-bird-${loaded.split}-${loaded.tasks.join("-")}`;
-      const sourceMetadata = {
-        benchmarkId: "bird",
-        benchmarkName: "bird",
-        benchmarkTitle: "BIRD mini dev",
-        benchmarkDataset: BIRD_DATASET,
-        benchmarkSplit: loaded.split,
-        benchmarkConfig: loaded.config,
-        benchmarkTasks: loaded.tasks,
-        benchmarkDifficulty: loaded.difficulties,
-        datasourceRoot: loaded.datasourceRoot,
-        datasourceDownloaded: loaded.datasourceDownloaded,
-        rowCount: loaded.rows.length,
-      };
-      const dataset = await findOrCreateBenchmarkDataset({
-        useCases,
-        projectId: body.projectId,
-        datasetName,
-        sourceMetadata,
-      });
-      const versionId = `benchmark:bird:${loaded.split}:${loaded.tasks.join(",")}:${loaded.difficulties.join(",")}`;
-
-      // Re-importing the same split used to blindly append another full copy
-      // of every example on top of whatever was already there (no dedup),
-      // silently growing the dataset (and the task JSON file below) without
-      // bound on every repeated run. If this dataset already has examples
-      // and the caller didn't ask for a fresh re-upload, just reuse them.
-      const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
-
-      let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
-      let benchmarkFiles: string[];
-      if (alreadyImported) {
-        const { examples: existingExamples } = await useCases.getDataset.execute(
-          dataset.id as DatasetId,
-        );
-        examples = existingExamples.filter((example) => example.versionId === versionId);
-        benchmarkFiles = [];
-      } else {
-        examples = await useCases.uploadExamples.execute({
-          datasetId: dataset.id as DatasetId,
-          skipExistingLookup: true,
-          examples: loaded.rows.map((row) => ({
-            versionId,
-            input: row.input,
-            output: null,
-            goldenOutput: row.groundTruth,
-            metadata: {
-              ...row.metadata,
-              datasetName,
-              datasetSourceType: "benchmark",
-              datasetVersionId: versionId,
-            },
-          })),
-        });
-        benchmarkFiles = await writeBenchmarkTaskFiles({
-          name: "bird",
-          loadedAt: new Date().toISOString(),
-          datasetName,
-          datasetId: dataset.id,
-          versionId,
-          sourceMetadata,
-          examples: loaded.rows,
-        }, { append: body.appendBenchmarkFile });
-      }
-
-      return c.json(
-        nlToSqlBenchmarkResponse({
-          benchmarkId: "bird",
-          benchmarkTitle: "BIRD mini dev",
-          benchmarkDataset: BIRD_DATASET,
-          split: loaded.split,
-          dataset,
-          versionId,
-          imported: examples.length,
-          benchmarkFiles,
-          sourceMetadata,
-          examples,
-          assets: {
-            datasourceRoot: loaded.datasourceRoot,
-            downloaded: loaded.datasourceDownloaded,
-          },
-        }),
-        201,
-      );
-    } catch (error) {
-      return c.json(
-        { error: error instanceof Error ? error.message : "Internal error" },
-        500,
-      );
-    }
-  });
 
   app.post("/benchmark/wikisql", zValidator("json", importWikiSqlSchema), async (c) => {
     const body = c.req.valid("json");

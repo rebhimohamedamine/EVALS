@@ -6,8 +6,23 @@ export type BenchmarkDefinition = {
 
 const benchmarks: BenchmarkDefinition[] = [
   {
+    id: "bird-mini",
+    metricPacks: [],
+    extractors: ["sql", "finalAnswer"],
+  },
+  {
+    id: "bird-dev",
+    metricPacks: [],
+    extractors: ["sql", "finalAnswer"],
+  },
+  {
+    id: "bird-train",
+    metricPacks: [],
+    extractors: ["sql", "finalAnswer"],
+  },
+  {
     id: "bird",
-    metricPacks: ["bird"],
+    metricPacks: [],
     extractors: ["sql", "finalAnswer"],
   },
   {
