@@ -2,12 +2,23 @@ import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  BIRD_BENCHMARK_VARIANT_IDS,
+  type BirdBenchmarkVariantId,
+} from "../apps/ai-agent-eval/src/infrastructure/benchmarks/bird-benchmark.config";
+import { resolveBirdDatabaseDirPath } from "../apps/ai-agent-eval/src/infrastructure/benchmarks/bird-datasource-layout";
+import {
   buildDuckDbFromCsv,
   buildDuckDbFromSQLite,
   duckdbSiblingPathFromSqlite,
 } from "../apps/ai-agent-eval/src/infrastructure/duckdb/sqlite-to-duckdb";
 
-type BenchmarkId = "bird" | "wikisql" | "spider" | "spider2-lite" | "beaver";
+type BenchmarkId =
+  | BirdBenchmarkVariantId
+  | "bird"
+  | "wikisql"
+  | "spider"
+  | "spider2-lite"
+  | "beaver";
 
 type ConversionTarget = {
   benchmark: BenchmarkId;
@@ -17,7 +28,14 @@ type ConversionTarget = {
   csvDir?: string;
 };
 
-const benchmarkIds: BenchmarkId[] = ["bird", "wikisql", "spider", "spider2-lite", "beaver"];
+const benchmarkIds: BenchmarkId[] = [
+  ...BIRD_BENCHMARK_VARIANT_IDS,
+  "bird",
+  "wikisql",
+  "spider",
+  "spider2-lite",
+  "beaver",
+];
 
 function dataRoot(): string {
   const appDataRoot = resolve(
@@ -81,21 +99,26 @@ function targetFromPath(
   };
 }
 
-async function discoverBirdTargets(): Promise<ConversionTarget[]> {
-  const root = resolve(
-    dataRoot(),
-    "bird",
-    "datasources",
-    "bird-mini-dev",
-    "minidev",
-    "MINIDEV",
-    "dev_databases",
-  );
+async function discoverBirdTargets(
+  variantId: BirdBenchmarkVariantId | "bird",
+): Promise<ConversionTarget[]> {
+  const benchmark: BenchmarkId =
+    variantId === "bird" ? "bird-mini" : variantId;
+  const root = resolveBirdDatabaseDirPath(variantId);
+  if (!root) return [];
+
   const files = await listFiles(root);
   return files
     .filter((path) => /\.sqlite$/i.test(path))
-    .map((path) => targetFromPath("bird", path))
+    .map((path) => targetFromPath(benchmark, path))
     .sort((left, right) => left.databaseId.localeCompare(right.databaseId));
+}
+
+async function discoverAllBirdTargets(): Promise<ConversionTarget[]> {
+  const groups = await Promise.all(
+    BIRD_BENCHMARK_VARIANT_IDS.map((variantId) => discoverBirdTargets(variantId)),
+  );
+  return groups.flat();
 }
 
 async function discoverWikiSqlTargets(): Promise<ConversionTarget[]> {
@@ -152,7 +175,14 @@ async function discoverTargets(
 ): Promise<ConversionTarget[]> {
   const targetGroups = await Promise.all(
     benchmarks.map(async (benchmark) => {
-      if (benchmark === "bird") return discoverBirdTargets();
+      if (benchmark === "bird") return discoverAllBirdTargets();
+      if (
+        benchmark === "bird-mini" ||
+        benchmark === "bird-dev" ||
+        benchmark === "bird-train"
+      ) {
+        return discoverBirdTargets(benchmark);
+      }
       if (benchmark === "wikisql") return discoverWikiSqlTargets();
       if (benchmark === "spider") return discoverSpiderTargets();
       if (benchmark === "spider2-lite") return discoverSpider2LiteTargets();
@@ -192,17 +222,23 @@ async function convertTarget(target: ConversionTarget) {
   try {
     return await buildDuckDbFromSQLite(baseParams);
   } catch (error) {
-    if (target.benchmark !== "spider") throw error;
+    const isBirdBenchmark =
+      target.benchmark === "bird" ||
+      target.benchmark === "bird-mini" ||
+      target.benchmark === "bird-dev" ||
+      target.benchmark === "bird-train";
+
+    if (!isBirdBenchmark && target.benchmark !== "spider") throw error;
 
     console.warn(
-      `[benchmark-duckdb] retrying  spider:${target.databaseId} with VARCHAR-safe import: ${
+      `[benchmark-duckdb] retrying  ${target.benchmark}:${target.databaseId} with VARCHAR-safe import: ${
         error instanceof Error ? error.message : String(error)
       }`,
     );
     return buildDuckDbFromSQLite({
       ...baseParams,
       allVarchar: true,
-      allowEmpty: true,
+      allowEmpty: target.benchmark === "spider",
     });
   }
 }

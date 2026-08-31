@@ -2,10 +2,15 @@ import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  BIRD_BENCHMARK_VARIANT_IDS,
+  type BirdBenchmarkVariantId,
+  getBirdBenchmarkVariant,
+} from "../apps/ai-agent-eval/src/infrastructure/benchmarks/bird-benchmark.config";
+import { resolveBirdDatabaseDirPath } from "../apps/ai-agent-eval/src/infrastructure/benchmarks/bird-datasource-layout";
+import {
   buildDuckDbFromSQLite,
   duckdbSiblingPathFromSqlite,
 } from "../apps/ai-agent-eval/src/infrastructure/duckdb/sqlite-to-duckdb";
-import { getBenchmarkDataDir } from "../apps/ai-agent-eval/src/infrastructure/persistence/benchmark-data-dir";
 
 type ConversionTarget = {
   databaseId: string;
@@ -13,30 +18,25 @@ type ConversionTarget = {
   duckdbPath: string;
 };
 
-function defaultBirdDatasourceRoot(): string {
-  const appDataRoot = resolve(
-    process.cwd(),
-    "apps",
-    "ai-agent-eval",
-    "data",
-    "benchmark",
-    "bird",
-    "datasources",
-    "bird-mini-dev",
-    "minidev",
-    "MINIDEV",
-    "dev_databases",
-  );
-  if (existsSync(appDataRoot)) return appDataRoot;
+function defaultBirdDatasourceRoot(variantId: BirdBenchmarkVariantId = "bird-mini"): string {
+  const resolved = resolveBirdDatabaseDirPath(variantId);
+  if (resolved) return resolved;
 
-  return resolve(
-    getBenchmarkDataDir(),
-    "bird",
-    "datasources",
-    "bird-mini-dev",
-    "minidev",
-    "MINIDEV",
-    "dev_databases",
+  const variant = getBirdBenchmarkVariant(variantId);
+  if (!variant) {
+    throw new Error(`[bird-duckdb] unsupported variant "${variantId}"`);
+  }
+  return resolve(variant.dataDir, "database");
+}
+
+function readVariantFlag(): BirdBenchmarkVariantId {
+  const value = readFlag("--variant") ?? "bird-mini";
+  if (value === "bird") return "bird-mini";
+  if (BIRD_BENCHMARK_VARIANT_IDS.includes(value as BirdBenchmarkVariantId)) {
+    return value as BirdBenchmarkVariantId;
+  }
+  throw new Error(
+    `[bird-duckdb] unsupported variant "${value}". Use one of: ${BIRD_BENCHMARK_VARIANT_IDS.join(", ")}, bird`,
   );
 }
 
@@ -79,8 +79,9 @@ async function discoverTargets(
 
 async function main(): Promise<void> {
   const databaseId = readFlag("--database");
+  const variantId = readVariantFlag();
   const datasourceRoot = resolve(
-    readFlag("--root") ?? defaultBirdDatasourceRoot(),
+    readFlag("--root") ?? defaultBirdDatasourceRoot(variantId),
   );
   const force = hasFlag("--force");
 
@@ -141,6 +142,7 @@ async function main(): Promise<void> {
     JSON.stringify(
       {
         datasourceRoot,
+        variant: variantId,
         requestedDatabaseId: databaseId ?? null,
         total: targets.length,
         converted,

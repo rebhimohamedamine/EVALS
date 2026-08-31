@@ -202,8 +202,13 @@ In `apps/server/.env`:
 
 ```env
 TRACING_BASE_URL=http://localhost:4097
-TRACING_API_KEY=local-dev
+TRACING_API_KEY=<your-platform-api-key>
+TRACING_PROJECT_ID=qwery-core
 ```
+
+Get the API key from the evals dashboard: **Project → Integrations → API keys** (mint an org- or project-scoped key). Use that exact secret as `TRACING_API_KEY` / `QWERY_TRACING_API_KEY`. The `projectId` in every trace payload must match the project the key belongs to (e.g. `qwery-core`).
+
+Legacy local dev only: `TRACING_API_KEY=local-dev` works when the evals backend has `DASHBOARD_API_KEY=local-dev` and no DB-backed keys are in use. Production and org-scoped keys are the supported path.
 
 If these are absent, `getTracingSdk()` returns `null` and tracing is completely skipped — zero performance impact on any request.
 
