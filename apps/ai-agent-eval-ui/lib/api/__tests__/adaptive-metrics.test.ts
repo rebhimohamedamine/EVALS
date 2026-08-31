@@ -58,10 +58,7 @@ describe("adaptive-metrics", () => {
       );
       expect(init.method).toBe("POST");
       expect(init.cache).toBe("no-store");
-      expect(init.headers).toEqual({
-        "x-user-id": "local-user",
-        "x-user-role": "annotator",
-      });
+      expect(init.headers).toEqual({});
       expect(result).toEqual({ queued: true, jobId: "job-1" });
     });
 
@@ -108,7 +105,7 @@ describe("adaptive-metrics", () => {
   });
 
   describe("activateAdaptiveMetricVersion", () => {
-    it("posts to the activate endpoint with admin headers", async () => {
+    it("posts to the activate endpoint", async () => {
       const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
       const version = { id: "v2" };
       mockFetch.mockResolvedValue(jsonResponse({ version }));
@@ -125,10 +122,7 @@ describe("adaptive-metrics", () => {
         "http://localhost:4097/metrics/adaptive/metric-1/versions/v2/activate?projectId=proj-1&recalculate=true",
       );
       expect(init.method).toBe("POST");
-      expect(init.headers).toEqual({
-        "x-user-id": "local-user",
-        "x-user-role": "admin",
-      });
+      expect(init.headers).toEqual({});
       expect(result).toEqual({ version });
     });
   });
@@ -153,7 +147,7 @@ describe("adaptive-metrics", () => {
   });
 
   describe("exportAdaptiveMetric", () => {
-    it("returns the export payload for admins", async () => {
+    it("returns the export payload", async () => {
       const exportPayload = { metricName: "accuracy", versions: [] };
       const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
       mockFetch.mockResolvedValue(jsonResponse({ export: exportPayload }));
@@ -167,10 +161,7 @@ describe("adaptive-metrics", () => {
       expect(url).toBe(
         "http://localhost:4097/metrics/adaptive/by-name/accuracy/export?projectId=proj-1",
       );
-      expect(init.headers).toEqual({
-        "x-user-id": "local-user",
-        "x-user-role": "admin",
-      });
+      expect(init.headers).toEqual({});
       expect(result).toEqual(exportPayload);
     });
   });
@@ -190,8 +181,6 @@ describe("adaptive-metrics", () => {
       expect(init.method).toBe("POST");
       expect(init.headers).toEqual({
         "content-type": "application/json",
-        "x-user-id": "local-user",
-        "x-user-role": "admin",
       });
       expect(JSON.parse(init.body as string)).toEqual({
         export: exportPayload,

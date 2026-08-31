@@ -2,8 +2,9 @@
 
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { Maximize2, Minimize2, Moon, Settings2, Sun, X } from "lucide-react";
+import { Settings2 } from "lucide-react";
 
 import { MetricConfigurationDrawer } from "@/components/integrations/MetricConfigurationDrawer";
 import { PageLoadingSkeleton } from "@/components/progress/PageLoadingSkeleton";
@@ -26,14 +27,34 @@ import {
   type SpanExecutionRow,
 } from "@/components/observability/SpanExecutionsTable";
 import { TraceTable } from "@/components/observability/TraceTable";
-import { TrendsView } from "@/components/observability/TrendsView";
-import { AgentGraphView } from "@/components/observability/AgentGraphView";
-import { AlertsView } from "@/components/observability/AlertsView";
+const TrendsView = dynamic(
+  () => import("@/components/observability/TrendsView").then((module) => module.TrendsView),
+  { ssr: false },
+);
+const AgentGraphView = dynamic(
+  () => import("@/components/observability/AgentGraphView").then((module) => module.AgentGraphView),
+  { ssr: false },
+);
+const AlertsView = dynamic(
+  () => import("@/components/observability/AlertsView").then((module) => module.AlertsView),
+  { ssr: false },
+);
+const SessionSidePanel = dynamic(
+  () => import("@/components/observability/SessionSidePanel").then((module) => module.SessionSidePanel),
+  { ssr: false },
+);
+const TraceSessionInspector = dynamic(
+  () =>
+    import("@/components/observability/TraceSessionInspector").then(
+      (module) => module.TraceSessionInspector,
+    ),
+  { ssr: false },
+);
 import {
   buildObservabilityStreams,
   extractToolNamesFromDetail,
-  fetchDashboardProjectSpans,
-  fetchProjectObservabilityTraces,
+  fetchAllDashboardProjectSpans,
+  fetchAllProjectObservabilityTraces,
   fetchTraceDetailsAndMetricsForTraces,
   filterTracesByStream,
   getProjectNameFromId,
@@ -53,7 +74,6 @@ import {
   type LLMJudgeIntegration,
   type LLMMetricRunInput,
 } from "@/lib/api/evaluation";
-import { TraceSessionInspector } from "@/components/observability/TraceSessionInspector";
 import { DashboardSpan, TraceDetailMetrics, type DashboardTraceDetail } from "@/types/observability";
 import type { EvalDataset } from "@/types/evaluation";
 
@@ -71,18 +91,29 @@ type InspectorSelection = {
   spanId?: string | null;
   eventKey?: string | null;
   view: InspectorView;
+  layout?: "conversation" | "full";
 };
+
+const CONVERSATION_PANEL_WIDTH_RATIO = 0.75;
+
+function getConversationPanelWidth(viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280) {
+  return Math.round(viewportWidth * CONVERSATION_PANEL_WIDTH_RATIO);
+}
 
 const observabilityTraceRequests = new Map<
   string,
-  ReturnType<typeof fetchProjectObservabilityTraces>
+  ReturnType<typeof fetchAllProjectObservabilityTraces>
 >();
+
+const DETAIL_ENRICHMENT_LIMIT = 100;
+const MAX_METRIC_COMPUTE_TARGETS = 100;
+const SSE_REFETCH_DEBOUNCE_MS = 3_000;
 
 function fetchProjectObservabilityTracesOnce(projectId: string) {
   const existing = observabilityTraceRequests.get(projectId);
   if (existing) return existing;
 
-  const request = fetchProjectObservabilityTraces(projectId);
+  const request = fetchAllProjectObservabilityTraces(projectId);
   observabilityTraceRequests.set(projectId, request);
   const clearRequest = () => {
     if (observabilityTraceRequests.get(projectId) === request) {
@@ -141,8 +172,6 @@ const rangeMsMap: Record<Exclude<TimeRange, "all">, number> = {
   "7d": 7 * 24 * 60 * 60 * 1000,
   "30d": 30 * 24 * 60 * 60 * 1000,
 };
-
-const SPAN_LIST_LIMIT = 20_000;
 
 const TOOL_KEY_PATTERN = /(tool|function|invoke|call|arg|input|output|name|error)/i;
 
@@ -382,7 +411,7 @@ export default function ObservabilityLogsPage() {
   const presetTraceSessionFilter = searchParams.get("traceSession")?.trim() ?? "";
   const presetTraceIdFilter = searchParams.get("traceId")?.trim() ?? "";
   const presetSpanTraceFilter = searchParams.get("spanTrace")?.trim() ?? "";
-  const [traces, setTraces] = useState<Awaited<ReturnType<typeof fetchProjectObservabilityTraces>>>(
+  const [traces, setTraces] = useState<Awaited<ReturnType<typeof fetchAllProjectObservabilityTraces>>>(
     [],
   );
   const [detailMetricsByTraceId, setDetailMetricsByTraceId] = useState<Record<string, TraceDetailMetrics>>({});
@@ -414,7 +443,7 @@ export default function ObservabilityLogsPage() {
         setTraces(data);
         finishOperation(operationId);
 
-        void fetchDashboardProjectSpans(params.id, { lookback: "all", limit: SPAN_LIST_LIMIT })
+        void fetchAllDashboardProjectSpans(params.id, { lookback: "all" })
           .then((result) => {
             if (!subscribed) return;
             setProjectSpans(result.spans);
@@ -424,7 +453,7 @@ export default function ObservabilityLogsPage() {
             // Keep the toolbar on the uncapped trace/API totals.
           });
 
-        void fetchTraceDetailsAndMetricsForTraces(data)
+        void fetchTraceDetailsAndMetricsForTraces(data.slice(0, DETAIL_ENRICHMENT_LIMIT))
           .then(
             ({
               detailMetricsByTraceId: detailMetrics,
@@ -469,25 +498,37 @@ export default function ObservabilityLogsPage() {
   ]);
 
   useEffect(() => {
+    const sseRefetchTimer = { current: 0 as ReturnType<typeof window.setTimeout> | 0 };
+
     const unsubscribe = subscribeDashboardStream({
       projectId: params.id,
       onEvent: (event) => {
         if (event.type !== "trace.completed") return;
-        observabilityTraceRequests.delete(params.id);
-        void fetchProjectObservabilityTraces(params.id).then((data) => {
-          setTraces(data);
-        });
-        void fetchDashboardProjectSpans(params.id, { lookback: "all", limit: SPAN_LIST_LIMIT })
-          .then((result) => {
-            setProjectSpans(result.spans);
-            setProjectSpanTotal(result.total);
-          })
-          .catch(() => {
-            // Trace counts still refresh; leave the last successful span page in place.
+        if (sseRefetchTimer.current) {
+          window.clearTimeout(sseRefetchTimer.current);
+        }
+        sseRefetchTimer.current = window.setTimeout(() => {
+          observabilityTraceRequests.delete(params.id);
+          void fetchAllProjectObservabilityTraces(params.id).then((data) => {
+            setTraces(data);
           });
+          void fetchAllDashboardProjectSpans(params.id, { lookback: "all" })
+            .then((result) => {
+              setProjectSpans(result.spans);
+              setProjectSpanTotal(result.total);
+            })
+            .catch(() => {
+              // Trace counts still refresh; leave the last successful span page in place.
+            });
+        }, SSE_REFETCH_DEBOUNCE_MS);
       },
     });
-    return unsubscribe;
+    return () => {
+      if (sseRefetchTimer.current) {
+        window.clearTimeout(sseRefetchTimer.current);
+      }
+      unsubscribe();
+    };
   }, [params.id]);
 
   const streams = useMemo(() => buildObservabilityStreams(traces), [traces]);
@@ -516,6 +557,7 @@ export default function ObservabilityLogsPage() {
   const [viewMode, setViewMode] = useState<ViewMode>(viewModeParam);
   const [timeRange, setTimeRange] = useState<TimeRange>("all");
   const [searchQuery, setSearchQuery] = useState(searchQueryParam);
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [searchColumn, setSearchColumn] = useState<LogsSearchColumn>(
     normalizeSearchColumnForView(searchColumnParam, logsViewParam),
   );
@@ -527,7 +569,7 @@ export default function ObservabilityLogsPage() {
     useState<Record<SpanColumnKey, boolean>>(DEFAULT_SPAN_COLUMNS);
   const [inspectorSelection, setInspectorSelection] = useState<InspectorSelection | null>(null);
   const [inspectorExpanded, setInspectorExpanded] = useState(false);
-  const [inspectorWidth, setInspectorWidth] = useState(1240);
+  const [inspectorWidth, setInspectorWidth] = useState(() => getConversationPanelWidth());
   const [inspectorTheme, setInspectorTheme] = useState<InspectorTheme>("light");
   const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(new Set());
   const [selectedTraceIds, setSelectedTraceIds] = useState<Set<string>>(new Set());
@@ -729,9 +771,9 @@ export default function ObservabilityLogsPage() {
         details: "",
       };
 
-      return matchesSearch(searchableByColumn[searchColumn], searchQuery);
+      return matchesSearch(searchableByColumn[searchColumn], deferredSearchQuery);
     });
-  }, [detailMetricsByTraceId, orderedTracesBase, searchColumn, searchQuery]);
+  }, [deferredSearchQuery, detailMetricsByTraceId, orderedTracesBase, searchColumn]);
 
   const sessionRowsBase = useMemo(() => {
     const grouped = new Map<
@@ -822,9 +864,9 @@ export default function ObservabilityLogsPage() {
         details: "",
       };
 
-      return matchesSearch(searchableByColumn[searchColumn], searchQuery);
+      return matchesSearch(searchableByColumn[searchColumn], deferredSearchQuery);
     });
-  }, [searchColumn, searchQuery, sessionRowsBase]);
+  }, [deferredSearchQuery, searchColumn, sessionRowsBase]);
 
   const spanRowsBase = useMemo<SpanExecutionRow[]>(() => {
     const visibleTraceIds = new Set(orderedTracesBase.map((trace) => trace.traceId));
@@ -921,25 +963,63 @@ export default function ObservabilityLogsPage() {
   }, [detailMetricsByTraceId, inspectorSelection, selectedInspectorSessionId, selectedInspectorTrace, traces]);
 
   function openTraceInspector(traceId: string, sessionId?: string, view: InspectorView = "messages") {
-    const query = new URLSearchParams({
+    const trace = traces.find((candidate) => candidate.traceId === traceId);
+    const resolvedSessionId =
+      sessionId ??
+      (trace ? detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId : undefined);
+    setInspectorSelection({
+      traceId,
+      sessionId: resolvedSessionId,
       focus: "trace",
+      spanId: null,
+      eventKey: null,
       view,
+      layout: "full",
     });
-    if (sessionId) query.set("sessionId", sessionId);
-    router.push(
-      `/dashboard/projects/${encodeURIComponent(params.id)}/traces/${encodeURIComponent(traceId)}?${query.toString()}`,
-    );
+    setInspectorWidth(getConversationPanelWidth());
   }
 
   function openSessionInspector(traceId: string, sessionId: string) {
-    const query = new URLSearchParams({
+    setInspectorSelection({
+      traceId,
       sessionId,
       focus: "session",
+      spanId: null,
+      eventKey: null,
       view: "messages",
+      layout: "conversation",
     });
-    router.push(
-      `/dashboard/projects/${encodeURIComponent(params.id)}/traces/${encodeURIComponent(traceId)}?${query.toString()}`,
-    );
+    setInspectorWidth(getConversationPanelWidth());
+  }
+
+  function openSessionInspectorByRow(sessionId: string, representativeTraceId: string) {
+    setInspectorSelection({
+      traceId: representativeTraceId,
+      sessionId,
+      focus: "session",
+      spanId: null,
+      eventKey: null,
+      view: "messages",
+      layout: "conversation",
+    });
+    setInspectorWidth(getConversationPanelWidth());
+  }
+
+  function openFullTraceInspector(traceId: string, sessionId?: string) {
+    const trace = traces.find((candidate) => candidate.traceId === traceId);
+    const resolvedSessionId =
+      sessionId ??
+      (trace ? detailMetricsByTraceId[trace.traceId]?.sessionId ?? trace.sessionId : undefined);
+    setInspectorSelection({
+      traceId,
+      sessionId: resolvedSessionId,
+      focus: "trace",
+      spanId: null,
+      eventKey: null,
+      view: "messages",
+      layout: "full",
+    });
+    setInspectorWidth(getConversationPanelWidth());
   }
 
   function openSpanInspector(traceId: string, spanId: string) {
@@ -954,7 +1034,9 @@ export default function ObservabilityLogsPage() {
       spanId,
       eventKey: null,
       view: "timeline",
+      layout: "full",
     });
+    setInspectorWidth(1240);
   }
 
   function updateInspectorSelection(next: {
@@ -974,8 +1056,20 @@ export default function ObservabilityLogsPage() {
       spanId: next.spanId ?? null,
       eventKey: next.eventKey ?? null,
       view: next.view ?? current?.view ?? "messages",
+      layout: current?.layout ?? "full",
     }));
   }
+
+  const isConversationPanelOpen =
+    inspectorSelection !== null &&
+    inspectorSelection.layout === "conversation" &&
+    inspectorSelection.focus !== "span" &&
+    inspectorSelection.view !== "timeline";
+
+  const activeInspectorSessionId = isConversationPanelOpen ? selectedInspectorSessionId : null;
+
+  const showInspectorBackdrop =
+    inspectorSelection !== null && selectedInspectorTrace !== null && !inspectorExpanded;
 
   function startInspectorResize(event: ReactPointerEvent<HTMLDivElement>) {
     if (inspectorExpanded) {
@@ -989,7 +1083,8 @@ export default function ObservabilityLogsPage() {
     function handleMove(moveEvent: PointerEvent) {
       const viewportWidth = window.innerWidth;
       const nextWidth = viewportWidth - moveEvent.clientX;
-      const minWidth = Math.min(760, viewportWidth - 24);
+      const isConversation = inspectorSelection?.layout === "conversation";
+      const minWidth = Math.min(isConversation ? Math.round(viewportWidth * 0.4) : 760, viewportWidth - 24);
       const maxWidth = Math.max(minWidth, viewportWidth - 48);
       setInspectorWidth(Math.min(maxWidth, Math.max(minWidth, nextWidth)));
     }
@@ -1037,9 +1132,9 @@ export default function ObservabilityLogsPage() {
         tools: "",
       };
 
-      return matchesSearch(searchableByColumn[searchColumn], searchQuery);
+      return matchesSearch(searchableByColumn[searchColumn], deferredSearchQuery);
     });
-  }, [searchColumn, searchQuery, spanRowsBase]);
+  }, [deferredSearchQuery, searchColumn, spanRowsBase]);
 
   const selectedRows = useMemo(() => {
     if (activeLogsView === "sessions") {
@@ -1428,6 +1523,12 @@ export default function ObservabilityLogsPage() {
           : spanTargets.length;
     if (targetCount === 0) {
       setSelectionMessage(`No ${activeLogsView} are available to evaluate.`);
+      return;
+    }
+    if (targetCount > MAX_METRIC_COMPUTE_TARGETS) {
+      setSelectionMessage(
+        `Select at most ${MAX_METRIC_COMPUTE_TARGETS} ${activeLogsView} before computing metrics.`,
+      );
       return;
     }
 
@@ -1939,6 +2040,7 @@ export default function ObservabilityLogsPage() {
               metricValues={metricValuesByView.sessions}
               expandCells={expandCells}
               onSelectSession={(row) => openSessionInspector(row.representativeTraceId, row.sessionId)}
+              activeSessionId={activeInspectorSessionId}
             />
           ) : null}
 
@@ -1979,7 +2081,16 @@ export default function ObservabilityLogsPage() {
       )}
 
       {inspectorSelection && selectedInspectorTrace ? (
-        <div className={inspectorExpanded ? "pointer-events-none fixed inset-0 z-50" : "pointer-events-none fixed inset-y-0 right-0 z-50"}>
+        <>
+          {showInspectorBackdrop ? (
+            <div
+              className="fixed inset-0 z-40 bg-slate-900/20 transition-colors"
+              aria-hidden="true"
+              onClick={() => setInspectorSelection(null)}
+            />
+          ) : null}
+
+          <div className={inspectorExpanded ? "pointer-events-none fixed inset-0 z-50" : "pointer-events-none fixed inset-y-0 right-0 z-50"}>
           <aside
             className={
               inspectorExpanded
@@ -1987,10 +2098,14 @@ export default function ObservabilityLogsPage() {
                   ? "pointer-events-auto absolute inset-0 bg-[#0d0d0e]"
                   : "pointer-events-auto absolute inset-0 bg-gray-50"
                 : inspectorTheme === "dark"
-                  ? "pointer-events-auto absolute inset-y-0 right-0 border-l border-neutral-800 bg-[#0d0d0e]"
-                  : "pointer-events-auto absolute inset-y-0 right-0 border-l border-gray-200 bg-gray-50"
+                  ? "pointer-events-auto absolute inset-y-0 right-0 border-l border-neutral-800 bg-[#0d0d0e] shadow-2xl"
+                  : "pointer-events-auto absolute inset-y-0 right-0 border-l border-gray-200 bg-gray-50 shadow-2xl"
             }
-            style={inspectorExpanded ? undefined : { width: `${inspectorWidth}px`, maxWidth: "calc(100vw - 24px)" }}
+            style={
+              inspectorExpanded
+                ? undefined
+                : { width: `${inspectorWidth}px`, maxWidth: "calc(100vw - 24px)" }
+            }
             onClick={(event) => event.stopPropagation()}
           >
             {!inspectorExpanded ? (
@@ -2007,85 +2122,60 @@ export default function ObservabilityLogsPage() {
               />
             ) : null}
 
-            <div
-              className={
-                inspectorTheme === "dark"
-                  ? "flex min-h-14 items-center justify-between border-b border-neutral-800 bg-[#101113] px-4 py-2 pl-5"
-                  : "flex min-h-14 items-center justify-between border-b border-gray-200 bg-white px-4 py-2 pl-5"
-              }
-            >
-              <div className="min-w-0">
-                <p className={inspectorTheme === "dark" ? "text-[10px] font-semibold uppercase tracking-[0.18em] text-neutral-500" : "text-[10px] font-semibold uppercase tracking-[0.18em] text-gray-500"}>
-                  {inspectorSelection.focus === "session" ? "Session inspector" : "Trace inspector"}
-                </p>
-                <p className={inspectorTheme === "dark" ? "truncate text-sm font-semibold text-neutral-100" : "truncate text-sm font-semibold text-gray-900"}>
-                  {inspectorSelection.focus === "session" ? selectedInspectorSessionId : inspectorSelection.traceId}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className={
-                    inspectorTheme === "dark"
-                      ? "h-8 rounded-md border-neutral-700 bg-neutral-900 px-3 text-neutral-200 hover:bg-neutral-800"
-                      : "h-8 rounded-md border-gray-200 bg-white px-3 text-gray-700 hover:bg-gray-50"
-                  }
-                  onClick={() => setInspectorTheme((current) => (current === "dark" ? "light" : "dark"))}
-                >
-                  {inspectorTheme === "dark" ? <Sun className="mr-2 h-4 w-4" /> : <Moon className="mr-2 h-4 w-4" />}
-                  {inspectorTheme === "dark" ? "Light" : "Dark"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className={
-                    inspectorTheme === "dark"
-                      ? "h-8 rounded-md border-neutral-700 bg-neutral-900 px-3 text-neutral-200 hover:bg-neutral-800"
-                      : "h-8 rounded-md border-gray-200 bg-white px-3 text-gray-700 hover:bg-gray-50"
-                  }
-                  onClick={() => setInspectorExpanded((current) => !current)}
-                >
-                  {inspectorExpanded ? <Minimize2 className="mr-2 h-4 w-4" /> : <Maximize2 className="mr-2 h-4 w-4" />}
-                  {inspectorExpanded ? "Collapse" : "Expand"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className={
-                    inspectorTheme === "dark"
-                      ? "h-8 w-8 rounded-md text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100"
-                      : "h-8 w-8 rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900"
-                  }
-                  onClick={() => setInspectorSelection(null)}
-                  aria-label="Close inspector"
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-
-            <TraceSessionInspector
-              projectId={params.id}
-              projectName={getProjectNameFromId(params.id)}
-              sessionId={selectedInspectorSessionId}
-              traces={selectedInspectorTraces}
-              traceDetailsByTraceId={traceDetailsByTraceId}
-              activeTraceId={inspectorSelection.traceId}
-              activeSpanId={inspectorSelection.spanId}
-              activeEventKey={inspectorSelection.eventKey}
-              focus={inspectorSelection.focus}
-              view={inspectorSelection.view}
-              embedded
-              theme={inspectorTheme}
-              metricValuesByView={metricValuesByView}
-              onSelectionChange={updateInspectorSelection}
-            />
+            {inspectorSelection.layout === "full" ||
+            inspectorSelection.focus === "span" ||
+            inspectorSelection.view === "timeline" ? (
+              <TraceSessionInspector
+                projectId={params.id}
+                projectName={getProjectNameFromId(params.id)}
+                sessionId={selectedInspectorSessionId}
+                traces={selectedInspectorTraces}
+                traceDetailsByTraceId={traceDetailsByTraceId}
+                activeTraceId={inspectorSelection.traceId}
+                activeSpanId={inspectorSelection.spanId}
+                activeEventKey={inspectorSelection.eventKey}
+                focus={inspectorSelection.focus}
+                view={inspectorSelection.view}
+                embedded
+                theme={inspectorTheme}
+                metricValuesByView={metricValuesByView}
+                onSelectionChange={updateInspectorSelection}
+                onClose={() => setInspectorSelection(null)}
+                onToggleTheme={() => setInspectorTheme((current) => (current === "dark" ? "light" : "dark"))}
+              />
+            ) : (
+              <SessionSidePanel
+                sessionId={selectedInspectorSessionId}
+                traces={selectedInspectorTraces}
+                traceDetailsByTraceId={traceDetailsByTraceId}
+                activeTraceId={inspectorSelection.traceId}
+                focus={inspectorSelection.focus === "trace" ? "trace" : "session"}
+                theme={inspectorTheme}
+                sessionMetrics={metricValuesByView.sessions[selectedInspectorSessionId]}
+                traceMetricsByTraceId={metricValuesByView.traces}
+                sessionNavigation={filteredSessionRows.map((row) => ({
+                  sessionId: row.sessionId,
+                  representativeTraceId: row.representativeTraceId,
+                }))}
+                onClose={() => setInspectorSelection(null)}
+                onToggleTheme={() => setInspectorTheme((current) => (current === "dark" ? "light" : "dark"))}
+                onNavigateToTrace={(traceId) => openFullTraceInspector(traceId, selectedInspectorSessionId)}
+                onNavigateToSession={openSessionInspectorByRow}
+                onOpenFullPage={(traceId) => {
+                  const query = new URLSearchParams({
+                    sessionId: selectedInspectorSessionId,
+                    focus: inspectorSelection.focus,
+                    view: "messages",
+                  });
+                  router.push(
+                    `/dashboard/projects/${encodeURIComponent(params.id)}/traces/${encodeURIComponent(traceId)}?${query.toString()}`,
+                  );
+                }}
+              />
+            )}
           </aside>
         </div>
+        </>
       ) : null}
 
       {deferredTab === "trends" && (

@@ -78,8 +78,6 @@ async function fetchMetricFeedbackJson<T>(
     credentials: "include",
     headers: withAuthHeaders({
       "content-type": "application/json",
-      "x-user-id": "local-user",
-      "x-user-role": "annotator",
       ...(init?.headers ?? {}),
     }),
   });

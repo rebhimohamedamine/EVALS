@@ -3,14 +3,17 @@
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Check, ChevronRight, Copy, Maximize2, Minimize2 } from "lucide-react";
+import { Check, ChevronRight, Copy, Maximize2, Minimize2, Moon, Sun, X } from "lucide-react";
 
 import {
   EvaluationHierarchyPanel,
   type HierarchyAccent,
   type HierarchyNode,
 } from "@/components/observability/EvaluationHierarchyPanel";
+import { AnnotationDrawer } from "@/components/annotations/AnnotationDrawer";
 import { AnnotationPanel } from "@/components/annotations/AnnotationPanel";
+import { MetricDrawer } from "@/components/observability/MetricDrawer";
+import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { DashboardSpan, DashboardTraceDetail, ObservabilityTrace } from "@/types/observability";
@@ -21,6 +24,7 @@ type InspectorView = "messages" | "timeline";
 type InspectorTheme = "light" | "dark";
 type InspectorPane = "navigation" | "details" | "annotations";
 type InspectorDetailTab = "params" | "metrics" | "annotations";
+type InspectContentTab = "details" | "feedback";
 
 type TraceSessionInspectorProps = {
   projectId: string;
@@ -47,6 +51,8 @@ type TraceSessionInspectorProps = {
     eventKey?: string | null;
     view?: InspectorView;
   }) => void;
+  onClose?: () => void;
+  onToggleTheme?: () => void;
 };
 
 type TraceConversation = {
@@ -110,6 +116,41 @@ function formatDuration(durationMs: number) {
   }
 
   return `${(durationMs / 1000).toFixed(2)} s`;
+}
+
+function formatDurationCompact(durationMs: number) {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) {
+    return "0s";
+  }
+
+  if (durationMs < 1000) {
+    return `${Math.round(durationMs)}ms`;
+  }
+
+  const seconds = durationMs / 1000;
+  return seconds >= 10 ? `${Math.round(seconds)}s` : `${seconds.toFixed(1)}s`;
+}
+
+function formatCostUsd(costUsd: number | null | undefined) {
+  if (costUsd === null || costUsd === undefined || !Number.isFinite(costUsd)) {
+    return null;
+  }
+
+  if (costUsd < 0.01) {
+    return "<$0.01";
+  }
+
+  return `$${costUsd.toFixed(2)}`;
+}
+
+function getSpanSequenceNumber(detail: DashboardTraceDetail | null, spanId: string | undefined) {
+  if (!detail || !spanId) {
+    return null;
+  }
+
+  const sorted = [...detail.spans].sort((left, right) => left.startTimeUs - right.startTimeUs);
+  const index = sorted.findIndex((span) => span.spanId === spanId);
+  return index >= 0 ? index + 1 : null;
 }
 
 function formatTimestamp(value: string) {
@@ -1173,6 +1214,134 @@ function PayloadSection({
   );
 }
 
+function MetadataSection({ entries }: { entries: Array<[string, string]> }) {
+  if (entries.length === 0) {
+    return null;
+  }
+
+  return (
+    <DetailSection title="Metadata">
+      <ScalarList entries={entries} />
+    </DetailSection>
+  );
+}
+
+function getSpanMetadataEntries(span: DashboardSpan) {
+  return Object.entries(span.attributes)
+    .filter(([key]) => key !== "input.value" && key !== "output.value")
+    .map(([key, value]) => [formatLabel(key), value] as [string, string]);
+}
+
+function InspectContentTabs({
+  activeTab,
+  onTabChange,
+}: {
+  activeTab: InspectContentTab;
+  onTabChange: (tab: InspectContentTab) => void;
+}) {
+  return (
+    <div className="flex gap-6 border-b border-gray-200/80">
+      {(["details", "feedback"] as const).map((tab) => (
+        <button
+          key={tab}
+          type="button"
+          onClick={() => onTabChange(tab)}
+          className={cn(
+            "-mb-px border-b-2 pb-2 text-sm font-medium transition",
+            activeTab === tab
+              ? "border-violet-600 text-gray-900"
+              : "border-transparent text-gray-500 hover:text-gray-700",
+          )}
+        >
+          {tab === "details" ? "Details" : "Feedback scores"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function FeedbackScoresPanel({ metrics }: { metrics: Record<string, MetricResultValue> }) {
+  const entries = Object.entries(metrics);
+
+  if (entries.length === 0) {
+    return <p className="text-sm text-gray-500">No feedback scores for this selection.</p>;
+  }
+
+  return (
+    <div className="space-y-3">
+      {entries.map(([key, value]) => (
+        <div key={key} className="rounded-xl border border-gray-200 bg-white px-4 py-3">
+          <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+            {value.metricLabel ?? key}
+          </p>
+          <p className="mt-1 text-lg font-semibold text-gray-900">
+            {typeof value.display === "number" ? value.display.toFixed(3) : String(value.display)}
+          </p>
+          {value.detail ? <p className="mt-2 text-sm text-gray-600">{value.detail}</p> : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function InspectDetailsBody({
+  selectedFocus,
+  activeTrace,
+  activeDetail,
+  activeSpan,
+  activeEvent,
+}: {
+  selectedFocus: InspectorFocus;
+  activeTrace: ObservabilityTrace | null;
+  activeDetail: DashboardTraceDetail | null;
+  activeSpan: DashboardSpan | null;
+  activeEvent: { name: string; timestamp: string } | null;
+}) {
+  if (selectedFocus === "event" && activeEvent) {
+    return <EventView event={activeEvent} parentSpan={activeSpan} />;
+  }
+
+  if (activeSpan) {
+    const rawInput = activeSpan.attributes["input.value"];
+    const rawOutput = activeSpan.attributes["output.value"];
+    const inputValue = rawInput ? safeParseJson(rawInput) ?? rawInput : null;
+    const outputValue = rawOutput ? safeParseJson(rawOutput) ?? rawOutput : null;
+    const inputMatchesOutput =
+      inputValue !== null &&
+      outputValue !== null &&
+      JSON.stringify(inputValue) === JSON.stringify(outputValue);
+
+    return (
+      <div className="overflow-hidden bg-white">
+        {!inputMatchesOutput && inputValue !== null ? <PayloadSection title="Input" value={inputValue} /> : null}
+        <PayloadSection title="Output" value={outputValue} />
+        <MetadataSection entries={getSpanMetadataEntries(activeSpan)} />
+        {activeTrace && activeTrace.totalTokens > 0 ? (
+          <DetailSection title="Token usage">
+            <ScalarList entries={[["Total tokens", activeTrace.totalTokens.toLocaleString()]]} />
+          </DetailSection>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (activeTrace) {
+    return (
+      <div className="overflow-hidden bg-white">
+        <PayloadSection title="Input" value={activeTrace.input.prompt} />
+        <PayloadSection title="Output" value={activeTrace.output || "No output captured."} />
+        {activeTrace.totalTokens > 0 ? (
+          <DetailSection title="Token usage">
+            <ScalarList entries={[["Total tokens", activeTrace.totalTokens.toLocaleString()]]} />
+          </DetailSection>
+        ) : null}
+      </div>
+    );
+  }
+
+  return <p className="text-sm text-gray-500">Select a span to inspect it.</p>;
+}
+
 function extractArtifacts(span: DashboardSpan): ArtifactItem[] {
   const artifacts: ArtifactItem[] = [];
   const rawInput = span.attributes["input.value"];
@@ -1757,6 +1926,8 @@ export function TraceSessionInspector({
   theme = "light",
   metricValuesByView = { sessions: {}, traces: {}, spans: {} },
   onSelectionChange,
+  onClose,
+  onToggleTheme,
 }: TraceSessionInspectorProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -1791,6 +1962,9 @@ export function TraceSessionInspector({
   const totalTokens = orderedTraces.reduce((total, trace) => total + trace.totalTokens, 0);
   const [focusedPane, setFocusedPane] = useState<InspectorPane | null>(null);
   const [detailTab, setDetailTab] = useState<InspectorDetailTab>("params");
+  const [inspectTab, setInspectTab] = useState<InspectContentTab>("details");
+  const [annotationDrawerOpen, setAnnotationDrawerOpen] = useState(false);
+  const [metricDrawerOpen, setMetricDrawerOpen] = useState(false);
 
   useEffect(() => {
     setLocalView(view === "timeline" ? "timeline" : "messages");
@@ -1830,6 +2004,30 @@ export function TraceSessionInspector({
 
     return [];
   }, [activeSpan, activeTrace, orderedTraces, projectId, selectedFocus, sessionId]);
+
+  const currentInspectMetrics = useMemo(() => {
+    if (activeSpan && activeTrace) {
+      return (
+        resolveMetricValues(metricValuesByView.spans, [
+          `${activeTrace.traceId}-${activeSpan.spanId}`,
+          activeSpan.spanId,
+          activeTrace.traceId,
+        ]) ?? {}
+      );
+    }
+
+    if (activeTrace) {
+      return resolveMetricValues(metricValuesByView.traces, [activeTrace.traceId, activeTrace.sessionId]) ?? {};
+    }
+
+    return {};
+  }, [activeSpan, activeTrace, metricValuesByView]);
+
+  const inspectLabel = activeSpan
+    ? getSpanLabel(activeSpan)
+    : activeTrace
+      ? activeTrace.traceId
+      : "Trace";
 
   function pushToSelection(
     nextTraceId: string,
@@ -1908,6 +2106,131 @@ export function TraceSessionInspector({
 
   function toggleFocusedPane(pane: InspectorPane) {
     setFocusedPane((current) => (current === pane ? null : pane));
+  }
+
+  if (embedded) {
+    const spanCount = activeDetail?.spans.length ?? 0;
+    const inspectTimestamp = activeSpan
+      ? formatTimestamp(getDateFromStartTimeUs(activeSpan.startTimeUs))
+      : activeTrace
+        ? formatTimestamp(activeTrace.createdAt)
+        : "—";
+    const inspectDurationMs = activeSpan?.durationMs ?? activeTrace?.durationMs ?? 0;
+    const inspectDuration = formatDurationCompact(inspectDurationMs);
+    const spanSequence = getSpanSequenceNumber(activeDetail, activeSpan?.spanId);
+    const inspectCost = formatCostUsd(activeTrace?.costUsd);
+
+    return (
+      <>
+        <div
+          className={cn(
+            "flex h-full max-h-screen min-h-0 flex-col overflow-hidden pl-5",
+            theme === "light" && "bg-gray-50 text-gray-900",
+            theme === "dark" &&
+              "bg-[#0d0d0e] text-neutral-100 [&_.bg-white]:bg-[#111214] [&_.border-gray-200]:border-neutral-800 [&_.text-gray-900]:text-neutral-100 [&_.text-gray-600]:text-neutral-400 [&_.text-gray-500]:text-neutral-500",
+          )}
+        >
+          <div className="grid min-h-0 flex-1 grid-cols-[minmax(260px,38%)_minmax(0,1fr)]">
+            <section className="flex min-h-0 flex-col border-r border-gray-200/80 bg-white">
+              <header className="border-b border-gray-200/80 px-4 py-3">
+                <h2 className="text-sm font-semibold text-gray-900">Spans ({spanCount})</h2>
+              </header>
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <EvaluationHierarchyPanel
+                  tree={hierarchyTree}
+                  selectedNodeId={selectedNodeId}
+                  selectedTraceId={activeTraceId}
+                  selectedSpanId={activeSpanId}
+                  metricOptions={metricOptions}
+                  onSelectNode={handleNodeSelect}
+                />
+              </div>
+            </section>
+
+            <section className="flex min-h-0 flex-col bg-white">
+              <header className="flex items-center justify-between gap-3 border-b border-gray-200/80 px-4 py-3">
+                <h2 className="min-w-0 truncate text-sm font-semibold text-gray-900">
+                  Inspect: {inspectLabel}
+                </h2>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button type="button" variant="outline" size="sm" className="h-8" onClick={() => setMetricDrawerOpen(true)}>
+                    Metrics
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8"
+                    onClick={() => setAnnotationDrawerOpen(true)}
+                    disabled={!activeTrace}
+                  >
+                    Annotate
+                  </Button>
+                  {onToggleTheme ? (
+                    <Button type="button" variant="ghost" size="icon" className="h-8 w-8" onClick={onToggleTheme}>
+                      {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                    </Button>
+                  ) : null}
+                  {onClose ? (
+                    <Button type="button" variant="ghost" size="icon" className="h-8 w-8" onClick={onClose}>
+                      <X className="h-4 w-4" />
+                    </Button>
+                  ) : null}
+                </div>
+              </header>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-gray-200/80 px-4 py-2 text-xs text-gray-600">
+                <span>{inspectTimestamp}</span>
+                <span>{inspectDuration}</span>
+                {spanSequence !== null ? <span>#{spanSequence}</span> : null}
+                {inspectCost ? <span>{inspectCost}</span> : null}
+              </div>
+
+              <div className="shrink-0 px-4 pt-3">
+                <InspectContentTabs activeTab={inspectTab} onTabChange={setInspectTab} />
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {inspectTab === "details" ? (
+                  <InspectDetailsBody
+                    selectedFocus={selectedFocus}
+                    activeTrace={activeTrace}
+                    activeDetail={activeDetail}
+                    activeSpan={activeSpan}
+                    activeEvent={activeEvent}
+                  />
+                ) : (
+                  <div className="p-4">
+                    <FeedbackScoresPanel metrics={currentInspectMetrics} />
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        </div>
+
+        {activeTrace ? (
+          <>
+            <AnnotationDrawer
+              open={annotationDrawerOpen}
+              traceId={activeTrace.traceId}
+              spanId={activeSpan?.spanId}
+              title="Annotate"
+              theme={theme}
+              onClose={() => setAnnotationDrawerOpen(false)}
+            />
+            <MetricDrawer
+              open={metricDrawerOpen}
+              title="Metrics"
+              subtitle={inspectLabel}
+              metrics={currentInspectMetrics}
+              theme={theme}
+              onClose={() => setMetricDrawerOpen(false)}
+            />
+          </>
+        ) : null}
+      </>
+    );
   }
 
   return (

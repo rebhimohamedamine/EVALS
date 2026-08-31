@@ -171,10 +171,7 @@ export async function recalculateAdaptiveMetric(params: {
       method: "POST",
       cache: "no-store",
       credentials: "include",
-      headers: withAuthHeaders({
-        "x-user-id": "local-user",
-        "x-user-role": "annotator",
-      }),
+      headers: withAuthHeaders(),
     },
   );
 
@@ -200,10 +197,7 @@ export async function fetchMetricRecalculations(params: {
     {
       cache: "no-store",
       credentials: "include",
-      headers: withAuthHeaders({
-        "x-user-id": "local-user",
-        "x-user-role": "annotator",
-      }),
+      headers: withAuthHeaders(),
     },
   );
 
@@ -241,10 +235,7 @@ export async function activateAdaptiveMetricVersion(params: {
       method: "POST",
       cache: "no-store",
       credentials: "include",
-      headers: withAuthHeaders({
-        "x-user-id": "local-user",
-        "x-user-role": "admin",
-      }),
+      headers: withAuthHeaders(),
     },
   );
 
@@ -278,10 +269,7 @@ export async function retuneAdaptiveMetric(params: {
       method: "POST",
       cache: "no-store",
       credentials: "include",
-      headers: withAuthHeaders({
-        "x-user-id": "local-user",
-        "x-user-role": "annotator",
-      }),
+      headers: withAuthHeaders(),
     },
   );
 
@@ -323,10 +311,7 @@ export async function exportAdaptiveMetric(params: {
     {
       cache: "no-store",
       credentials: "include",
-      headers: withAuthHeaders({
-        "x-user-id": "local-user",
-        "x-user-role": "admin",
-      }),
+      headers: withAuthHeaders(),
     },
   );
   if (!response.ok) {
@@ -352,8 +337,6 @@ export async function importAdaptiveMetric(params: {
       credentials: "include",
       headers: withAuthHeaders({
         "content-type": "application/json",
-        "x-user-id": "local-user",
-        "x-user-role": "admin",
       }),
       body: JSON.stringify({
         export: params.export,
@@ -386,10 +369,7 @@ export async function fetchAdaptiveMetricByName(params: {
     {
       cache: "no-store",
       credentials: "include",
-      headers: withAuthHeaders({
-        "x-user-id": "local-user",
-        "x-user-role": "annotator",
-      }),
+      headers: withAuthHeaders(),
     },
   );
   if (!response.ok) {
@@ -415,10 +395,7 @@ export async function fetchAdaptiveMetricVersions(params: {
     {
       cache: "no-store",
       credentials: "include",
-      headers: withAuthHeaders({
-        "x-user-id": "local-user",
-        "x-user-role": "annotator",
-      }),
+      headers: withAuthHeaders(),
     },
   );
   if (!response.ok) {
@@ -450,8 +427,6 @@ export async function createAdaptiveMetricVersion(params: {
       credentials: "include",
       headers: withAuthHeaders({
         "content-type": "application/json",
-        "x-user-id": "local-user",
-        "x-user-role": "admin",
       }),
       body: JSON.stringify({
         systemPrompt: params.systemPrompt,

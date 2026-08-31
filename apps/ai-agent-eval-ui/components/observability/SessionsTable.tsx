@@ -37,6 +37,7 @@ type SessionsTableProps = {
   metricColumns?: MetricResultColumn[];
   metricValues?: MetricResultValues;
   onSelectSession?: (row: SessionTableRow) => void;
+  activeSessionId?: string | null;
   expandCells?: boolean;
 };
 
@@ -134,6 +135,7 @@ export function SessionsTable({
   metricColumns = [],
   metricValues = {},
   onSelectSession,
+  activeSessionId = null,
   expandCells = false,
 }: SessionsTableProps) {
   const [pageIndex, setPageIndex] = useState(0);
@@ -239,7 +241,13 @@ export function SessionsTable({
               pageRows.map((row) => (
                 <TableRow
                   key={row.sessionId}
-                  className={`group h-11 cursor-pointer border-gray-200/30 hover:bg-gray-50/80 ${selectedRowIds.has(row.sessionId) ? "bg-gray-50" : ""}`}
+                  className={`group h-11 cursor-pointer border-gray-200/30 hover:bg-gray-50/80 ${
+                    activeSessionId === row.sessionId
+                      ? "bg-violet-50/90 hover:bg-violet-50"
+                      : selectedRowIds.has(row.sessionId)
+                        ? "bg-gray-50"
+                        : ""
+                  }`}
                   onClick={() => onSelectSession?.(row)}
                 >
                   <TableCell onClick={(event) => event.stopPropagation()}>

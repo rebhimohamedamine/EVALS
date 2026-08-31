@@ -25,7 +25,7 @@ describe("metric-feedback", () => {
   });
 
   describe("submitMetricFeedback", () => {
-    it("POSTs the input as JSON with auth + annotator headers and unwraps the feedback envelope", async () => {
+    it("POSTs the input as JSON with auth headers and unwraps the feedback envelope", async () => {
       vi.stubEnv("NEXT_PUBLIC_EVALS_API_BASE_URL", "https://api.example.com");
       vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "my-key");
 
@@ -70,8 +70,6 @@ describe("metric-feedback", () => {
         body: JSON.stringify(input),
         headers: {
           "content-type": "application/json",
-          "x-user-id": "local-user",
-          "x-user-role": "annotator",
         },
       });
     });

@@ -56,10 +56,7 @@ describe("metric-calibration", () => {
       expect(options).toMatchObject({
         cache: "no-store",
         credentials: "include",
-        headers: {
-          "x-user-id": "local-user",
-          "x-user-role": "admin",
-        },
+        headers: {},
       });
     });
 

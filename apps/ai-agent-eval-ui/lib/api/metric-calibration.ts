@@ -65,10 +65,7 @@ async function fetchCalibrationJson<T>(path: string): Promise<T> {
   const response = await fetch(buildApiUrl(path), {
     cache: "no-store",
     credentials: "include",
-    headers: withAuthHeaders({
-      "x-user-id": "local-user",
-      "x-user-role": "admin",
-    }),
+    headers: withAuthHeaders(),
   });
   if (!response.ok) {
     const message = await response.text();
