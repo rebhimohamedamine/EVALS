@@ -4,6 +4,7 @@ import type {
   DatasetExample,
   DatasetExampleId,
 } from "../evaluation";
+import type { DatasetVersionRecord } from "../dataset-version-record";
 
 export interface DatasetRepository {
   saveDataset(dataset: Dataset): Promise<void>;
@@ -25,4 +26,11 @@ export interface DatasetRepository {
    *  work (and, for datasets with heavy per-example metadata, slow). */
   listExampleIds(datasetId: DatasetId): Promise<DatasetExampleId[]>;
   findExampleById(id: DatasetExampleId): Promise<DatasetExample | null>;
+  deleteExamplesByVersionId(
+    datasetId: DatasetId,
+    versionId: string,
+  ): Promise<number>;
+  saveVersion(version: DatasetVersionRecord): Promise<void>;
+  listVersions(datasetId: DatasetId): Promise<DatasetVersionRecord[]>;
+  countExamplesByVersionId(datasetId: DatasetId, versionId: string): Promise<number>;
 }

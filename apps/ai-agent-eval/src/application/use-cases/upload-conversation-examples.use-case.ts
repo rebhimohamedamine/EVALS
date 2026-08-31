@@ -5,6 +5,7 @@ import type {
   ConversationTurn,
 } from "../../domain/conversation-eval";
 import type { ConversationDatasetRepository } from "../../domain/ports/conversation-dataset-repository.port";
+import { syncConversationVersionsAfterUpload } from "../conversation-dataset-version-sync";
 import { ConversationDatasetNotFoundError } from "../evaluation-errors";
 
 export type UploadConversationExamplesCommand = {
@@ -65,6 +66,11 @@ export class UploadConversationExamplesUseCase {
     });
 
     await this.repository.saveExamples(examples);
+    await syncConversationVersionsAfterUpload(
+      this.repository,
+      command.datasetId,
+      examples,
+    );
     return examples;
   }
 }

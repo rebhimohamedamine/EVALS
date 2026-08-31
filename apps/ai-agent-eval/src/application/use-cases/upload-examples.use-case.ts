@@ -2,6 +2,7 @@ import { createDatasetExample } from "../../domain/evaluation";
 import type { DatasetExample, DatasetId } from "../../domain/evaluation";
 import type { DatasetRepository } from "../../domain/ports/dataset-repository.port";
 import { DatasetNotFoundError } from "../evaluation-errors";
+import { syncDatasetVersionsAfterUpload } from "../dataset-version-sync";
 
 export type UploadExamplesCommand = {
   datasetId: DatasetId;
@@ -65,7 +66,16 @@ export class UploadExamplesUseCase {
     } else {
       await this.repository.saveExamples(examples);
     }
+
+    await syncDatasetVersionsAfterUpload(this.repository, command.datasetId, examples);
     return examples;
+  }
+
+  async deleteByVersionId(
+    datasetId: DatasetId,
+    versionId: string,
+  ): Promise<number> {
+    return this.repository.deleteExamplesByVersionId(datasetId, versionId);
   }
 }
 

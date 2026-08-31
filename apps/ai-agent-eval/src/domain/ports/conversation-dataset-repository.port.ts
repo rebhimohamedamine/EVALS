@@ -4,6 +4,7 @@ import type {
   ConversationExample,
   ConversationExampleId,
 } from "../conversation-eval";
+import type { ConversationDatasetVersionRecord } from "../dataset-version-record";
 
 export interface ConversationDatasetRepository {
   saveDataset(dataset: ConversationDataset): Promise<void>;
@@ -17,4 +18,10 @@ export interface ConversationDatasetRepository {
   saveExamples(examples: ConversationExample[]): Promise<void>;
   listExamples(datasetId: ConversationDatasetId): Promise<ConversationExample[]>;
   findExampleById(id: ConversationExampleId): Promise<ConversationExample | null>;
+  saveVersion(version: ConversationDatasetVersionRecord): Promise<void>;
+  listVersions(datasetId: ConversationDatasetId): Promise<ConversationDatasetVersionRecord[]>;
+  countExamplesByVersionId(
+    datasetId: ConversationDatasetId,
+    versionId: string,
+  ): Promise<number>;
 }

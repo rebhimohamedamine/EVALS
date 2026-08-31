@@ -10,6 +10,7 @@ import {
 } from "../eval-dataset-quality";
 import { completeMetricsConfig } from "../benchmark-metric-config";
 import { resolveRunConfig } from "../config-resolver";
+import { filterToCurrentVersion } from "../../domain/dataset-version";
 
 export type AssessDatasetQualityCommand = {
   datasetId: DatasetId;
@@ -37,7 +38,8 @@ export class AssessDatasetQualityUseCase {
       ...(command.profileId ? { profileId: command.profileId } : {}),
       ...(benchmarkId ? { benchmarkId } : {}),
     });
-    const examples = await this.datasetRepo.listExamples(command.datasetId);
+    const allExamples = await this.datasetRepo.listExamples(command.datasetId);
+    const examples = filterToCurrentVersion(dataset, allExamples);
     return assessDatasetQuality(examples, resolved.metricConfig);
   }
 }

@@ -89,6 +89,7 @@ export type ConversationDataset = {
   readonly description: string;
   readonly sourceType: DatasetSourceType;
   readonly sourceMetadata: Record<string, unknown>;
+  readonly currentVersionId: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 };
@@ -162,6 +163,7 @@ export function createConversationDataset(params: {
     description: params.description ?? "",
     sourceType: params.sourceType ?? "manual",
     sourceMetadata: params.sourceMetadata ?? {},
+    currentVersionId: null,
     createdAt: now,
     updatedAt: now,
   };

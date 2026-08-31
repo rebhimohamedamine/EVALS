@@ -6,6 +6,7 @@ import type {
   DatasetExample,
   DatasetExampleId,
 } from "../../domain/evaluation";
+import type { DatasetVersionRecord } from "../../domain/dataset-version-record";
 import { withDbRetry } from "./db-retry";
 
 function toJsonValue(value: unknown): postgres.JSONValue {
@@ -39,6 +40,15 @@ type ExampleRow = {
 type ExampleCountRow = {
   dataset_id: string;
   example_count: number;
+};
+
+type VersionRow = {
+  id: string;
+  dataset_id: string;
+  version_number: number;
+  label: string;
+  example_count: number;
+  created_at: Date;
 };
 
 function rowToDataset(row: DatasetRow): Dataset {
@@ -279,12 +289,82 @@ export class PostgresDatasetRepository implements DatasetRepository {
     });
   }
 
+  async deleteExamplesByVersionId(
+    datasetId: DatasetId,
+    versionId: string,
+  ): Promise<number> {
+    return withDbRetry("deleting dataset examples by version", async () => {
+      if (!(await this.hasExampleVersionColumns())) {
+        return 0;
+      }
+      const rows = await this.sql<{ id: string }[]>`
+        DELETE FROM eval_dataset_examples
+        WHERE dataset_id = ${datasetId} AND version_id = ${versionId}
+        RETURNING id
+      `;
+      return rows.length;
+    });
+  }
+
   async findExampleById(id: DatasetExampleId): Promise<DatasetExample | null> {
     return withDbRetry("loading dataset example", async () => {
       const rows = await this.sql<ExampleRow[]>`
         SELECT * FROM eval_dataset_examples WHERE id = ${id}
       `;
       return rows[0] ? rowToExample(rows[0]) : null;
+    });
+  }
+
+  async saveVersion(version: DatasetVersionRecord): Promise<void> {
+    await withDbRetry("saving dataset version", async () => {
+      await this.sql`
+        INSERT INTO eval_dataset_versions (
+          id, dataset_id, version_number, label, example_count, created_at
+        )
+        VALUES (
+          ${version.id},
+          ${version.datasetId},
+          ${version.versionNumber},
+          ${version.label},
+          ${version.exampleCount},
+          ${version.createdAt}
+        )
+        ON CONFLICT (id) DO UPDATE SET
+          label = EXCLUDED.label,
+          example_count = EXCLUDED.example_count
+      `;
+    });
+  }
+
+  async listVersions(datasetId: DatasetId): Promise<DatasetVersionRecord[]> {
+    return withDbRetry("listing dataset versions", async () => {
+      const rows = await this.sql<VersionRow[]>`
+        SELECT * FROM eval_dataset_versions
+        WHERE dataset_id = ${datasetId}
+        ORDER BY version_number ASC
+      `;
+      return rows.map((row) => ({
+        id: row.id,
+        datasetId: row.dataset_id as DatasetId,
+        versionNumber: row.version_number,
+        label: row.label,
+        exampleCount: row.example_count,
+        createdAt: row.created_at,
+      }));
+    });
+  }
+
+  async countExamplesByVersionId(datasetId: DatasetId, versionId: string): Promise<number> {
+    return withDbRetry("counting dataset examples by version", async () => {
+      if (!(await this.hasExampleVersionColumns())) {
+        return 0;
+      }
+      const rows = await this.sql<{ count: number }[]>`
+        SELECT COUNT(*)::int AS count
+        FROM eval_dataset_examples
+        WHERE dataset_id = ${datasetId} AND version_id = ${versionId}
+      `;
+      return rows[0]?.count ?? 0;
     });
   }
 }

@@ -5,10 +5,12 @@ import type {
   DatasetExample,
   DatasetExampleId,
 } from "../../domain/evaluation";
+import type { DatasetVersionRecord } from "../../domain/dataset-version-record";
 
 export class InMemoryDatasetRepository implements DatasetRepository {
   private readonly datasets = new Map<string, Dataset>();
   private readonly examples = new Map<string, DatasetExample>();
+  private readonly versions = new Map<string, DatasetVersionRecord>();
 
   async saveDataset(dataset: Dataset): Promise<void> {
     this.datasets.set(dataset.id, dataset);
@@ -62,5 +64,35 @@ export class InMemoryDatasetRepository implements DatasetRepository {
 
   async findExampleById(id: DatasetExampleId): Promise<DatasetExample | null> {
     return this.examples.get(id) ?? null;
+  }
+
+  async deleteExamplesByVersionId(
+    datasetId: DatasetId,
+    versionId: string,
+  ): Promise<number> {
+    let deleted = 0;
+    for (const [id, example] of this.examples.entries()) {
+      if (example.datasetId === datasetId && example.versionId === versionId) {
+        this.examples.delete(id);
+        deleted += 1;
+      }
+    }
+    return deleted;
+  }
+
+  async saveVersion(version: DatasetVersionRecord): Promise<void> {
+    this.versions.set(version.id, version);
+  }
+
+  async listVersions(datasetId: DatasetId): Promise<DatasetVersionRecord[]> {
+    return Array.from(this.versions.values())
+      .filter((version) => version.datasetId === datasetId)
+      .sort((left, right) => left.versionNumber - right.versionNumber);
+  }
+
+  async countExamplesByVersionId(datasetId: DatasetId, versionId: string): Promise<number> {
+    return Array.from(this.examples.values()).filter(
+      (example) => example.datasetId === datasetId && example.versionId === versionId,
+    ).length;
   }
 }
