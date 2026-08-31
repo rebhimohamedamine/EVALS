@@ -56,7 +56,11 @@ type DashboardTracesOptions = {
   projectId?: string;
   limit?: number;
   lookback?: string;
+  offset?: number;
 };
+
+export const TRACE_LIST_PAGE_SIZE = 5_000;
+export const SPAN_LIST_PAGE_SIZE = 10_000;
 
 function buildDashboardApiUrl(
   path: string,
@@ -978,6 +982,7 @@ export async function fetchDashboardTraces(
       limit: options.limit ?? 500,
       lookback: options.lookback ?? "all",
       projectId: options.projectId,
+      offset: options.offset ?? 0,
     },
     extraHeaders,
   );
@@ -1073,7 +1078,7 @@ export async function fetchHomeProjects(
 
 export async function fetchProjectObservabilityTraces(
   projectId: string,
-  options: { lookback?: string; limit?: number } = {},
+  options: { lookback?: string; limit?: number; offset?: number } = {},
   extraHeaders?: HeadersInit,
 ) {
   const traces = await fetchDashboardTraces(
@@ -1081,11 +1086,68 @@ export async function fetchProjectObservabilityTraces(
       projectId,
       lookback: options.lookback ?? "all",
       limit: options.limit ?? 10_000,
+      offset: options.offset ?? 0,
     },
     extraHeaders,
   );
 
   return traces.map(toObservabilityTrace);
+}
+
+export async function fetchAllProjectObservabilityTraces(
+  projectId: string,
+  options: { lookback?: string } = {},
+  extraHeaders?: HeadersInit,
+) {
+  const lookback = options.lookback ?? "all";
+  const allTraces: DashboardTraceListItem[] = [];
+  let offset = 0;
+
+  while (true) {
+    const batch = await fetchDashboardTraces(
+      {
+        projectId,
+        lookback,
+        limit: TRACE_LIST_PAGE_SIZE,
+        offset,
+      },
+      extraHeaders,
+    );
+    allTraces.push(...batch);
+    if (batch.length < TRACE_LIST_PAGE_SIZE) {
+      break;
+    }
+    offset += batch.length;
+  }
+
+  return allTraces.map(toObservabilityTrace);
+}
+
+export async function fetchAllDashboardProjectSpans(
+  projectId: string,
+  options: { lookback?: string } = {},
+  extraHeaders?: HeadersInit,
+): Promise<{ spans: DashboardProjectSpanListItem[]; total: number }> {
+  const lookback = options.lookback ?? "all";
+  const allSpans: DashboardProjectSpanListItem[] = [];
+  let offset = 0;
+  let total = 0;
+
+  while (true) {
+    const result = await fetchDashboardProjectSpans(
+      projectId,
+      { lookback, limit: SPAN_LIST_PAGE_SIZE, offset },
+      extraHeaders,
+    );
+    allSpans.push(...result.spans);
+    total = result.total;
+    if (result.spans.length < SPAN_LIST_PAGE_SIZE || allSpans.length >= total) {
+      break;
+    }
+    offset += result.spans.length;
+  }
+
+  return { spans: allSpans, total };
 }
 
 export async function fetchTraceDetailsAndMetricsForTraces(

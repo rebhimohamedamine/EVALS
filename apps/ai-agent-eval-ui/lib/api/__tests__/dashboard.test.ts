@@ -4,6 +4,8 @@ import {
   buildObservabilityStreams,
   buildTraceDatasetStats,
   createDashboardProject,
+  fetchAllDashboardProjectSpans,
+  fetchAllProjectObservabilityTraces,
   fetchDashboardMetricDetail,
   fetchDashboardMetrics,
   fetchDashboardProjectSpans,
@@ -179,7 +181,7 @@ describe("dashboard", () => {
       const result = await fetchDashboardTraces();
 
       const [url] = mockFetch.mock.calls[0];
-      expect(url).toBe("http://localhost:4097/dashboard/api/traces?limit=500&lookback=all");
+      expect(url).toBe("http://localhost:4097/dashboard/api/traces?limit=500&lookback=all&offset=0");
       expect(result).toEqual(traces);
     });
 
@@ -191,7 +193,7 @@ describe("dashboard", () => {
 
       const [url] = mockFetch.mock.calls[0];
       expect(url).toBe(
-        "http://localhost:4097/dashboard/api/traces?limit=20&lookback=all&projectId=proj-1",
+        "http://localhost:4097/dashboard/api/traces?limit=20&lookback=all&projectId=proj-1&offset=0",
       );
     });
   });
@@ -374,7 +376,7 @@ describe("dashboard", () => {
 
       const [url] = mockFetch.mock.calls[0];
       expect(url).toBe(
-        "http://localhost:4097/dashboard/api/traces?limit=10000&lookback=all&projectId=proj-1",
+        "http://localhost:4097/dashboard/api/traces?limit=10000&lookback=all&projectId=proj-1&offset=0",
       );
 
       expect(result[0].input).toEqual({ role: "user", prompt: "What is 2+2?", context: "math" });
@@ -389,6 +391,52 @@ describe("dashboard", () => {
       expect(result[1].agentDecision).toBe(false);
       expect(result[1].toolErrorRate).toBe(1);
       expect(result[1].toolSelectionQuality).toBe(false);
+    });
+  });
+
+  describe("fetchAllProjectObservabilityTraces", () => {
+    it("paginates until a page returns fewer rows than the page size", async () => {
+      const page1 = Array.from({ length: 5000 }, (_, index) =>
+        makeTrace({ traceId: `t-${index}` }),
+      );
+      const page2 = [makeTrace({ traceId: "t-last" })];
+      const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
+      mockFetch
+        .mockResolvedValueOnce(jsonResponse({ traces: page1 }))
+        .mockResolvedValueOnce(jsonResponse({ traces: page2 }));
+
+      const result = await fetchAllProjectObservabilityTraces("proj-1");
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(result.length).toBe(5001);
+      expect(result[0].traceId).toBe("t-0");
+      expect(result[5000].traceId).toBe("t-last");
+    });
+  });
+
+  describe("fetchAllDashboardProjectSpans", () => {
+    it("paginates until all spans are loaded", async () => {
+      const span = {
+        traceId: "t1",
+        spanId: "s1",
+        sequence: 1,
+        operationName: "llm",
+        durationMs: 1,
+        status: "ok" as const,
+        startedAt: "2026-01-01T00:00:00.000Z",
+      };
+      const page1 = Array.from({ length: 10000 }, () => span);
+      const page2 = [span];
+      const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
+      mockFetch
+        .mockResolvedValueOnce(jsonResponse({ spans: page1, total: 10001 }))
+        .mockResolvedValueOnce(jsonResponse({ spans: page2, total: 10001 }));
+
+      const result = await fetchAllDashboardProjectSpans("proj-1");
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(result.spans.length).toBe(10001);
+      expect(result.total).toBe(10001);
     });
   });
 
