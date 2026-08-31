@@ -29,6 +29,7 @@ export type ConversationDataset = {
   projectId: string;
   name: string;
   description: string;
+  currentVersionId?: string | null;
   exampleCount?: number;
   createdAt: string;
   updatedAt: string;

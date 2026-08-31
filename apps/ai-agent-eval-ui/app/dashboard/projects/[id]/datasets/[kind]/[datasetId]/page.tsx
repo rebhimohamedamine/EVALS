@@ -3,13 +3,17 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 
 import { BirdBenchmarkTable } from "@/components/datasets/BirdBenchmarkTable";
-import { DatasetVersionHistory } from "@/components/datasets/DatasetVersionHistory";
+import { DatasetVersionHistoryPanel } from "@/components/datasets/DatasetVersionHistoryPanel";
 import {
   ConversationExamplesList,
   SingleTurnExamplesTable,
 } from "@/components/datasets/DatasetExamples";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  fetchConversationDatasetVersions,
+  fetchEvalDatasetVersions,
+} from "@/lib/api/dataset-versions";
 import {
   fetchConversationDatasetWithExamples,
   fetchEvalDatasetWithExamples,
@@ -76,7 +80,16 @@ export default async function ProjectDatasetDetailPage({ params }: DatasetDetail
   const listBasePath = `/dashboard/projects/${params.id}/datasets`;
 
   if (kind === "single-turn") {
-    const { dataset, examples } = await fetchEvalDatasetWithExamples(
+    const versionsResponse = await fetchEvalDatasetVersions(
+      params.datasetId,
+      forwardedCookieHeader(),
+    );
+    const { dataset, examples: currentExamples } = await fetchEvalDatasetWithExamples(
+      params.datasetId,
+      forwardedCookieHeader(),
+      { scope: "current" },
+    );
+    const { examples: allExamples } = await fetchEvalDatasetWithExamples(
       params.datasetId,
       forwardedCookieHeader(),
     );
@@ -107,10 +120,16 @@ export default async function ProjectDatasetDetailPage({ params }: DatasetDetail
             <TabsTrigger value="versions">Version history</TabsTrigger>
           </TabsList>
           <TabsContent value="data">
-            <SingleTurnExamplesTable title="Examples" examples={examples} />
+            <SingleTurnExamplesTable title="Examples" examples={currentExamples} />
           </TabsContent>
           <TabsContent value="versions">
-            <DatasetVersionHistory examples={examples} />
+            <DatasetVersionHistoryPanel
+              datasetId={params.datasetId}
+              datasetKind="single-turn"
+              versions={versionsResponse.versions}
+              currentVersionId={versionsResponse.currentVersionId}
+              examples={allExamples}
+            />
           </TabsContent>
         </Tabs>
       </div>
@@ -118,7 +137,16 @@ export default async function ProjectDatasetDetailPage({ params }: DatasetDetail
   }
 
   if (kind === "multi-turn") {
-    const { dataset, examples } = await fetchConversationDatasetWithExamples(
+    const versionsResponse = await fetchConversationDatasetVersions(
+      params.datasetId,
+      forwardedCookieHeader(),
+    );
+    const { dataset, examples: currentExamples } = await fetchConversationDatasetWithExamples(
+      params.datasetId,
+      forwardedCookieHeader(),
+      { scope: "current" },
+    );
+    const { examples: allExamples } = await fetchConversationDatasetWithExamples(
       params.datasetId,
       forwardedCookieHeader(),
     );
@@ -158,10 +186,16 @@ export default async function ProjectDatasetDetailPage({ params }: DatasetDetail
             <TabsTrigger value="versions">Version history</TabsTrigger>
           </TabsList>
           <TabsContent value="data">
-            <ConversationExamplesList title="Examples" examples={examples} />
+            <ConversationExamplesList title="Examples" examples={currentExamples} />
           </TabsContent>
           <TabsContent value="versions">
-            <DatasetVersionHistory examples={examples} />
+            <DatasetVersionHistoryPanel
+              datasetId={params.datasetId}
+              datasetKind="multi-turn"
+              versions={versionsResponse.versions}
+              currentVersionId={versionsResponse.currentVersionId}
+              examples={allExamples}
+            />
           </TabsContent>
         </Tabs>
       </div>

@@ -4,19 +4,18 @@ import { describe, expect, it, vi } from "vitest";
 import { DatasetsOverview } from "../DatasetsOverview";
 import type { DatasetManagerRow } from "../DatasetsManagementTable";
 
-const { pushMock, replaceMock, beginNavigationMock } = vi.hoisted(() => ({
-  pushMock: vi.fn(),
+const { replaceMock, refreshMock } = vi.hoisted(() => ({
   replaceMock: vi.fn(),
-  beginNavigationMock: vi.fn(),
+  refreshMock: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: pushMock, replace: replaceMock }),
+  useRouter: () => ({ replace: replaceMock, refresh: refreshMock }),
 }));
 
 vi.mock("@/components/progress/DashboardNavigationFeedback", () => ({
   useDashboardNavigationFeedback: () => ({
-    beginNavigation: beginNavigationMock,
+    beginNavigation: vi.fn(),
     pendingPathname: null,
   }),
 }));
@@ -46,6 +45,7 @@ describe("DatasetsOverview", () => {
   it("renders single-turn rows by default", () => {
     render(
       <DatasetsOverview
+        projectId="proj-1"
         initialKind="single-turn"
         singleTurnRows={singleTurnRows}
         multiTurnRows={multiTurnRows}
@@ -62,6 +62,7 @@ describe("DatasetsOverview", () => {
   it("falls back to single-turn when initialKind is unrecognized", () => {
     render(
       <DatasetsOverview
+        projectId="proj-1"
         initialKind="not-a-real-kind"
         singleTurnRows={singleTurnRows}
         multiTurnRows={multiTurnRows}
@@ -76,6 +77,7 @@ describe("DatasetsOverview", () => {
   it("switches to the benchmark tab, shows its rows, and updates the route", async () => {
     render(
       <DatasetsOverview
+        projectId="proj-1"
         initialKind="single-turn"
         singleTurnRows={singleTurnRows}
         multiTurnRows={multiTurnRows}
@@ -94,6 +96,7 @@ describe("DatasetsOverview", () => {
   it("shows the multi-turn empty message when switching tabs with no rows", async () => {
     render(
       <DatasetsOverview
+        projectId="proj-1"
         initialKind="single-turn"
         singleTurnRows={singleTurnRows}
         multiTurnRows={[]}
@@ -110,6 +113,7 @@ describe("DatasetsOverview", () => {
   it("renders the load error banner when loadError is provided", () => {
     render(
       <DatasetsOverview
+        projectId="proj-1"
         initialKind="single-turn"
         singleTurnRows={singleTurnRows}
         multiTurnRows={multiTurnRows}
@@ -125,6 +129,7 @@ describe("DatasetsOverview", () => {
   it("does not render the load error banner when loadError is null", () => {
     render(
       <DatasetsOverview
+        projectId="proj-1"
         initialKind="single-turn"
         singleTurnRows={singleTurnRows}
         multiTurnRows={multiTurnRows}
@@ -134,5 +139,36 @@ describe("DatasetsOverview", () => {
     );
 
     expect(screen.queryByText("Datasets could not be loaded.")).not.toBeInTheDocument();
+  });
+
+  it("opens the create dataset modal for single-turn datasets", async () => {
+    render(
+      <DatasetsOverview
+        projectId="proj-1"
+        initialKind="single-turn"
+        singleTurnRows={singleTurnRows}
+        multiTurnRows={multiTurnRows}
+        benchmarkRows={benchmarkRows}
+        loadError={null}
+      />,
+    );
+
+    await userEvent.click(screen.getByTestId("create-dataset-open"));
+    expect(screen.getByTestId("create-dataset-modal")).toBeInTheDocument();
+  });
+
+  it("shows create button on benchmark tab too", () => {
+    render(
+      <DatasetsOverview
+        projectId="proj-1"
+        initialKind="benchmark"
+        singleTurnRows={singleTurnRows}
+        multiTurnRows={multiTurnRows}
+        benchmarkRows={benchmarkRows}
+        loadError={null}
+      />,
+    );
+
+    expect(screen.getByTestId("create-dataset-open")).toBeInTheDocument();
   });
 });

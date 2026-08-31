@@ -36,6 +36,7 @@ export default async function ProjectDatasetsPage({ params, searchParams }: Data
 
   return (
     <DatasetsOverview
+      projectId={params.id}
       initialKind={initialKind}
       singleTurnRows={singleTurnRows}
       multiTurnRows={multiTurnRows}

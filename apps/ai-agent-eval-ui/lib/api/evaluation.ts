@@ -589,10 +589,47 @@ export async function createEvalDataset(input: {
   projectId?: string;
   name: string;
   description?: string;
+  sourceType?: "manual" | "synthetic" | "benchmark";
+  sourceMetadata?: Record<string, unknown>;
 }) {
   return sendEvaluationJson<EvalDataset>("/datasets", {
     method: "POST",
     body: input,
+  });
+}
+
+export async function createConversationDataset(input: {
+  projectId?: string;
+  name: string;
+  description?: string;
+  sourceType?: "manual" | "synthetic" | "benchmark";
+  sourceMetadata?: Record<string, unknown>;
+}) {
+  return sendEvaluationJson<ConversationDataset>("/conversations/datasets", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function addConversationExamplesToDataset(
+  datasetId: string,
+  examples: Array<{
+    versionId?: string | null;
+    turns: Array<{
+      input: string;
+      groundTruth: string;
+      output?: unknown;
+      metadata?: Record<string, unknown>;
+    }>;
+    metadata?: Record<string, unknown>;
+  }>,
+) {
+  return sendEvaluationJson<{
+    count: number;
+    examples: ConversationExample[];
+  }>(`/conversations/datasets/${encodeURIComponent(datasetId)}/examples`, {
+    method: "POST",
+    body: { examples },
   });
 }
 
@@ -729,11 +766,17 @@ export async function fetchObservabilityMetricResults(
   return data.results;
 }
 
-export async function fetchEvalDatasetWithExamples(id: string, extraHeaders?: HeadersInit) {
+export async function fetchEvalDatasetWithExamples(
+  id: string,
+  extraHeaders?: HeadersInit,
+  options?: { scope?: "current" | "all" },
+) {
+  const query =
+    options?.scope === "current" ? { scope: "current" } : undefined;
   const data = await fetchEvaluationJson<{
     dataset: EvalDataset;
     examples: unknown[];
-  }>(`/datasets/${encodeURIComponent(id)}`, undefined, extraHeaders);
+  }>(`/datasets/${encodeURIComponent(id)}`, query, extraHeaders);
 
   return {
     dataset: data.dataset,
@@ -755,11 +798,17 @@ export async function fetchConversationDatasets(projectId?: string, extraHeaders
   return data.datasets;
 }
 
-export async function fetchConversationDatasetWithExamples(id: string, extraHeaders?: HeadersInit) {
+export async function fetchConversationDatasetWithExamples(
+  id: string,
+  extraHeaders?: HeadersInit,
+  options?: { scope?: "current" | "all" },
+) {
+  const query =
+    options?.scope === "current" ? { scope: "current" } : undefined;
   const data = await fetchEvaluationJson<{
     dataset: ConversationDataset;
     examples: unknown[];
-  }>(`/conversations/datasets/${encodeURIComponent(id)}`, undefined, extraHeaders);
+  }>(`/conversations/datasets/${encodeURIComponent(id)}`, query, extraHeaders);
 
   return {
     dataset: data.dataset,

@@ -1,4 +1,8 @@
+"use client";
+
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import type { DatasetVersionRecord } from "@/lib/api/dataset-versions";
 import type { ConversationExample, DatasetExample } from "@/types/evaluation";
 
 type VersionedExample = DatasetExample | ConversationExample;
@@ -103,6 +107,41 @@ function groupByVersion(examples: VersionedExample[]) {
   return byVersion;
 }
 
+function computeDeltas(
+  currentRows: VersionedExample[],
+  previousRows: VersionedExample[] | null,
+) {
+  const currentById = new Map(
+    currentRows.map((row) => [stableExampleKey(row), row]),
+  );
+  const previousById = previousRows
+    ? new Map(previousRows.map((row) => [stableExampleKey(row), row]))
+    : new Map<string, VersionedExample>();
+
+  let deltaAdded = 0;
+  let deltaRemoved = 0;
+  let deltaChanged = 0;
+
+  for (const [id, row] of currentById.entries()) {
+    if (!previousById.has(id)) {
+      deltaAdded += 1;
+      continue;
+    }
+    const prev = previousById.get(id)!;
+    if (stableExampleFingerprint(prev) !== stableExampleFingerprint(row)) {
+      deltaChanged += 1;
+    }
+  }
+
+  for (const id of previousById.keys()) {
+    if (!currentById.has(id)) {
+      deltaRemoved += 1;
+    }
+  }
+
+  return { deltaAdded, deltaRemoved, deltaChanged };
+}
+
 function buildVersionSummaries(examples: VersionedExample[]): VersionSummary[] {
   const byVersion = groupByVersion(examples);
 
@@ -135,44 +174,53 @@ function buildVersionSummaries(examples: VersionedExample[]): VersionSummary[] {
   for (let index = 0; index < versions.length; index += 1) {
     const current = versions[index]!;
     const previous = index > 0 ? versions[index - 1]! : null;
-
-    const currentById = new Map(
-      current.rows.map((row) => [stableExampleKey(row), row]),
-    );
-    const previousById = previous
-      ? new Map(previous.rows.map((row) => [stableExampleKey(row), row]))
-      : new Map<string, VersionedExample>();
-
-    let deltaAdded = 0;
-    let deltaRemoved = 0;
-    let deltaChanged = 0;
-
-    for (const [id, row] of currentById.entries()) {
-      if (!previousById.has(id)) {
-        deltaAdded += 1;
-        continue;
-      }
-      const prev = previousById.get(id)!;
-      if (stableExampleFingerprint(prev) !== stableExampleFingerprint(row)) {
-        deltaChanged += 1;
-      }
-    }
-
-    for (const id of previousById.keys()) {
-      if (!currentById.has(id)) {
-        deltaRemoved += 1;
-      }
-    }
+    const deltas = computeDeltas(current.rows, previous?.rows ?? null);
 
     summaries.push({
       id: current.versionId,
       label: current.label,
       createdAt: current.createdAt,
       rowCount: current.rows.length,
-      deltaAdded,
-      deltaRemoved,
-      deltaChanged,
+      ...deltas,
       isLatest: index === versions.length - 1,
+    });
+  }
+
+  return summaries.reverse();
+}
+
+function buildVersionSummariesFromRecords(
+  versionRecords: DatasetVersionRecord[],
+  examples: VersionedExample[],
+  currentVersionId?: string | null,
+): VersionSummary[] {
+  const byVersion = groupByVersion(examples);
+  const sorted = [...versionRecords].sort((left, right) => {
+    if (left.versionNumber !== right.versionNumber) {
+      return left.versionNumber - right.versionNumber;
+    }
+    return Date.parse(left.createdAt) - Date.parse(right.createdAt);
+  });
+
+  const summaries: VersionSummary[] = [];
+  for (let index = 0; index < sorted.length; index += 1) {
+    const record = sorted[index]!;
+    const rows = byVersion.get(record.id) ?? [];
+    const previousRecord = index > 0 ? sorted[index - 1]! : null;
+    const previousRows = previousRecord
+      ? (byVersion.get(previousRecord.id) ?? [])
+      : null;
+    const deltas = computeDeltas(rows, previousRows);
+
+    summaries.push({
+      id: record.id,
+      label: record.label,
+      createdAt: record.createdAt,
+      rowCount: record.exampleCount,
+      ...deltas,
+      isLatest: currentVersionId
+        ? record.id === currentVersionId
+        : index === sorted.length - 1,
     });
   }
 
@@ -198,10 +246,21 @@ function ChangeBadge({
 
 export function DatasetVersionHistory({
   examples,
+  versionRecords,
+  currentVersionId,
+  pendingVersionId,
+  onSetLatest,
 }: {
   examples: VersionedExample[];
+  versionRecords?: DatasetVersionRecord[];
+  currentVersionId?: string | null;
+  pendingVersionId?: string | null;
+  onSetLatest?: (versionId: string) => void | Promise<void>;
 }) {
-  const versions = buildVersionSummaries(examples);
+  const versions =
+    versionRecords && versionRecords.length > 0
+      ? buildVersionSummariesFromRecords(versionRecords, examples, currentVersionId)
+      : buildVersionSummaries(examples);
 
   if (versions.length === 0) {
     return (
@@ -274,6 +333,17 @@ export function DatasetVersionHistory({
                   />
                   Latest
                 </span>
+              ) : onSetLatest ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={pendingVersionId === version.id}
+                  onClick={() => onSetLatest(version.id)}
+                  data-test="set-dataset-version-latest"
+                >
+                  {pendingVersionId === version.id ? "Setting…" : "Set as latest"}
+                </Button>
               ) : null}
               <span className="whitespace-nowrap">
                 {formatTimestamp(version.createdAt)}
