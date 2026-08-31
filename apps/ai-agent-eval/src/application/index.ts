@@ -12,6 +12,8 @@ export { UpdateDatasetSourceMetadataUseCase } from "./use-cases/update-dataset-s
 export { UploadExamplesUseCase } from "./use-cases/upload-examples.use-case";
 export { ListDatasetsUseCase } from "./use-cases/list-datasets.use-case";
 export { GetDatasetUseCase } from "./use-cases/get-dataset.use-case";
+export { ListDatasetVersionsUseCase } from "./use-cases/list-dataset-versions.use-case";
+export { SetCurrentDatasetVersionUseCase } from "./use-cases/set-current-dataset-version.use-case";
 export { StartEvaluationRunUseCase } from "./use-cases/start-evaluation-run.use-case";
 export { ExecuteEvaluationRunUseCase } from "./use-cases/execute-evaluation-run.use-case";
 export { ExecuteEvaluationInlineUseCase } from "./use-cases/execute-evaluation-inline.use-case";
@@ -31,6 +33,8 @@ export { CreateConversationDatasetUseCase } from "./use-cases/create-conversatio
 export { UploadConversationExamplesUseCase } from "./use-cases/upload-conversation-examples.use-case";
 export { ListConversationDatasetsUseCase } from "./use-cases/list-conversation-datasets.use-case";
 export { GetConversationDatasetUseCase } from "./use-cases/get-conversation-dataset.use-case";
+export { ListConversationDatasetVersionsUseCase } from "./use-cases/list-conversation-dataset-versions.use-case";
+export { SetCurrentConversationDatasetVersionUseCase } from "./use-cases/set-current-conversation-dataset-version.use-case";
 export { StartConversationEvalRunUseCase } from "./use-cases/start-conversation-eval-run.use-case";
 export { ExecuteConversationEvalInlineUseCase } from "./use-cases/execute-conversation-eval-inline.use-case";
 export { GetConversationEvalRunUseCase } from "./use-cases/get-conversation-eval-run.use-case";

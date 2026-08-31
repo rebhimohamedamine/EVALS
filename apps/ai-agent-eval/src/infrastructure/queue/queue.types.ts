@@ -1,3 +1,11 @@
+import type {
+  GepaConfig,
+  Miprov2Config,
+  PromptOptimizationMetricsConfig,
+  PromptOptimizationRunConfig,
+  PromptOptimizationTarget,
+} from "../../domain/prompt-optimization";
+
 export const JOB_NAMES = {
   JUDGE_INTERACTION: "judge.interaction",
   EVAL_RUN_EXECUTE: "eval.run.execute",
@@ -7,6 +15,7 @@ export const JOB_NAMES = {
   MONITOR_EVAL: "monitor.eval",
   METRIC_RETUNE: "metric.retune",
   METRIC_RECALCULATE: "metric.recalculate",
+  PROMPT_OPTIMIZATION_RUN: "prompt.optimization.run",
 } as const;
 
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
@@ -61,6 +70,35 @@ export type MetricRecalculateJobPayload = {
   versionId?: string;
 };
 
+export type PromptOptimizationRunJobPayload = {
+  projectId: string;
+  datasetId: string;
+  promptTemplate?: string;
+  messages?: Array<{ role: "system" | "user" | "assistant"; content: string }>;
+  algorithm: "GEPA" | "MIPROv2";
+  label?: string;
+  iterations?: number;
+  maxExamples?: number;
+  metric?: "equals" | "json_schema" | "geval" | "levenshtein";
+  metricParams?: {
+    caseSensitive?: boolean;
+    jsonSchema?: string;
+    taskIntroduction?: string;
+    evaluationCriteria?: string;
+    referenceKey?: string;
+  };
+  metrics?: PromptOptimizationMetricsConfig;
+  metricPacks?: string[];
+  target?: PromptOptimizationTarget;
+  gepa?: Partial<GepaConfig>;
+  miprov2?: Partial<Miprov2Config>;
+  runConfig?: Partial<PromptOptimizationRunConfig>;
+  engine?: "legacy" | "sdk";
+  integrationId?: string;
+  saveToPromptStudio?: boolean;
+  promptId?: string;
+};
+
 export type JobPayloadByName = {
   [JOB_NAMES.JUDGE_INTERACTION]: JudgeInteractionJobPayload;
   [JOB_NAMES.EVAL_RUN_EXECUTE]: EvalRunExecuteJobPayload;
@@ -70,6 +108,7 @@ export type JobPayloadByName = {
   [JOB_NAMES.MONITOR_EVAL]: MonitorEvalJobPayload;
   [JOB_NAMES.METRIC_RETUNE]: MetricRetuneJobPayload;
   [JOB_NAMES.METRIC_RECALCULATE]: MetricRecalculateJobPayload;
+  [JOB_NAMES.PROMPT_OPTIMIZATION_RUN]: PromptOptimizationRunJobPayload;
 };
 
 export type QueueJobRecord = {

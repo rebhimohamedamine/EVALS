@@ -38,7 +38,9 @@ async function requestJson(
   const response = await globalThis.fetch(url, init);
   const text = await response.text();
   if (!response.ok) {
-    throw new Error(`LLM request failed (${response.status}): ${text.slice(0, 400)}`);
+    throw new Error(
+      `LLM request failed (${response.status}): ${text.slice(0, 400)}`,
+    );
   }
   try {
     return JSON.parse(text) as Record<string, unknown>;
@@ -72,26 +74,30 @@ export async function completePromptOptimizationChat(
         role: message.role === "assistant" ? "assistant" : "user",
         content: message.content,
       }));
-    const response = await requestJson("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": credentials.apiKey ?? "",
-        "anthropic-version": "2023-06-01",
+    const response = await requestJson(
+      "https://api.anthropic.com/v1/messages",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": credentials.apiKey ?? "",
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: 1024,
+          temperature: 0.2,
+          ...(system ? { system } : {}),
+          messages:
+            chatMessages.length > 0
+              ? chatMessages
+              : [{ role: "user", content: system || "" }],
+        }),
       },
-      body: JSON.stringify({
-        model,
-        max_tokens: 1024,
-        temperature: 0.2,
-        ...(system ? { system } : {}),
-        messages:
-          chatMessages.length > 0
-            ? chatMessages
-            : [{ role: "user", content: system || "" }],
-      }),
-    });
+    );
     return (
-      (response.content as Array<{ text?: string }> | undefined)?.[0]?.text ?? ""
+      (response.content as Array<{ text?: string }> | undefined)?.[0]?.text ??
+      ""
     ).trim();
   }
 
@@ -177,7 +183,9 @@ export async function completePromptOptimizationText(
   target: PromptOptimizationLlmTarget,
   prompt: string,
 ): Promise<string> {
-  return completePromptOptimizationChat(target, [{ role: "user", content: prompt }]);
+  return completePromptOptimizationChat(target, [
+    { role: "user", content: prompt },
+  ]);
 }
 
 export async function completeViaEvalAgent(prompt: string): Promise<string> {
@@ -188,16 +196,23 @@ export async function completeViaEvalAgent(prompt: string): Promise<string> {
   const response = await globalThis.fetch(
     new globalThis.URL("/api/chat", `${base.replace(/\/$/, "")}/`),
     {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message: prompt }),
-  });
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: prompt }),
+    },
+  );
   const text = await response.text();
   if (!response.ok) {
-    throw new Error(`Agent run failed (${response.status}): ${text.slice(0, 400)}`);
+    throw new Error(
+      `Agent run failed (${response.status}): ${text.slice(0, 400)}`,
+    );
   }
   try {
-    const parsed = JSON.parse(text) as { reply?: string; output?: string; message?: string };
+    const parsed = JSON.parse(text) as {
+      reply?: string;
+      output?: string;
+      message?: string;
+    };
     return (parsed.reply ?? parsed.output ?? parsed.message ?? text).trim();
   } catch {
     return text.trim();

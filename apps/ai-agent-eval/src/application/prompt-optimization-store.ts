@@ -11,7 +11,9 @@ function mean(values: number[]): number | null {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
-function toSummary(report: StoredPromptOptimizationReport): PromptOptimizationReportSummary {
+function toSummary(
+  report: StoredPromptOptimizationReport,
+): PromptOptimizationReportSummary {
   return {
     id: report.id,
     projectId: report.projectId,
@@ -31,7 +33,9 @@ export class PromptOptimizationStore {
 
   constructor(private readonly sql?: postgres.Sql) {}
 
-  private clone(report: StoredPromptOptimizationReport): StoredPromptOptimizationReport {
+  private clone(
+    report: StoredPromptOptimizationReport,
+  ): StoredPromptOptimizationReport {
     return structuredClone(report);
   }
 
@@ -39,11 +43,13 @@ export class PromptOptimizationStore {
     input: CreatePromptOptimizationReportInput,
   ): Promise<StoredPromptOptimizationReport> {
     this.counter += 1;
-    const id = input.optimizationId || `prompt-opt-${Date.now()}-${this.counter}`;
+    const id =
+      input.optimizationId || `prompt-opt-${Date.now()}-${this.counter}`;
     const projectId = input.projectId?.trim() || "default";
     const label = input.label?.trim() || `${input.algorithm} run`;
 
-    const goldenCount = input.scores[Object.keys(input.scores)[0] ?? ""]?.length ?? 0;
+    const goldenCount =
+      input.scores[Object.keys(input.scores)[0] ?? ""]?.length ?? 0;
     const baselineScore = input.scores["candidate-0"]
       ? mean(input.scores["candidate-0"].map((score) => score.aggregate))
       : null;
@@ -94,10 +100,14 @@ export class PromptOptimizationStore {
       return [...this.reports.values()]
         .filter((report) => {
           if (projectId) return report.projectId === projectId;
-          if (accessibleProjectIds) return accessibleProjectIds.includes(report.projectId);
+          if (accessibleProjectIds)
+            return accessibleProjectIds.includes(report.projectId);
           return true;
         })
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+        )
         .map(toSummary);
     }
 
@@ -114,7 +124,10 @@ export class PromptOptimizationStore {
       ${projectId ? this.sql`WHERE project_id = ${projectId}` : accessibleProjectIds ? this.sql`WHERE project_id = ANY(${accessibleProjectIds})` : this.sql``}
       ORDER BY created_at DESC
     `;
-    return rows.map((row) => ({ ...row, createdAt: new Date(row.createdAt).toISOString() }));
+    return rows.map((row) => ({
+      ...row,
+      createdAt: new Date(row.createdAt).toISOString(),
+    }));
   }
 
   async get(id: string): Promise<StoredPromptOptimizationReport | undefined> {

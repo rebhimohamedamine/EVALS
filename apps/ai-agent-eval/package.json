@@ -29,6 +29,7 @@
     "mcp:inspect": "npx @modelcontextprotocol/inspector"
   },
   "dependencies": {
+    "@evals/tracing-sdk": "workspace:*",
     "@hono/zod-validator": "^0.4.2",
     "@modelcontextprotocol/sdk": "^1.12.0",
     "@opentelemetry/otlp-transformer": "0.55.0",

@@ -21,8 +21,10 @@ import {
   type MetricRetuneJobPayload,
   type MonitorEvalJobPayload,
   type OtlpIngestJobPayload,
+  type PromptOptimizationRunJobPayload,
 } from "./queue.types";
 import type { EvaluationRunId } from "../../domain/evaluation";
+import { executePromptOptimizationStudioRun } from "../../application/prompt-optimization-service";
 
 type LegacyApiKeyPayload = {
   apiKey?: string;
@@ -41,7 +43,8 @@ export async function handleJudgeInteractionJob(
   const logger = await getLogger();
   const databaseUrl = process.env["DATABASE_URL"];
   if (!databaseUrl) throw new Error("DATABASE_URL is required.");
-  const batchSize = payload.limit ?? Number(process.env["JUDGE_BATCH_SIZE"] ?? "10");
+  const batchSize =
+    payload.limit ?? Number(process.env["JUDGE_BATCH_SIZE"] ?? "10");
 
   const sql = postgres(databaseUrl);
   const selector = new SelectInteractionsForEvalUseCase(sql);
@@ -93,8 +96,11 @@ export async function handleLlmJudgeMetricRunJob(
   payload: LlmJudgeMetricRunJobPayload,
 ): Promise<void> {
   const logger = await getLogger();
-  const { llmJudgeIntegrationStore, observabilityMetricStore, adaptiveMetricStore } =
-    getContainer();
+  const {
+    llmJudgeIntegrationStore,
+    observabilityMetricStore,
+    adaptiveMetricStore,
+  } = getContainer();
   const run = await llmJudgeIntegrationStore.getRun(payload.runId);
   if (!run) {
     throw new Error(`LLM judge metric run not found: ${payload.runId}`);
@@ -181,6 +187,62 @@ export async function handleMetricRecalculateJob(
   });
 }
 
+export async function handlePromptOptimizationRunJob(
+  payload: PromptOptimizationRunJobPayload,
+): Promise<void> {
+  const logger = await getLogger();
+  const {
+    promptOptimizationStore,
+    useCases,
+    llmJudgeIntegrationStore,
+    agentExecutor,
+    caseMetricScorer,
+  } = getContainer();
+
+  const result = await executePromptOptimizationStudioRun(
+    {
+      store: promptOptimizationStore,
+      getDataset: useCases.getDataset,
+      llmJudgeIntegrationStore,
+      pushPrompt: useCases.pushPrompt,
+      agentExecutor,
+      caseMetricScorer,
+    },
+    {
+      projectId: payload.projectId,
+      datasetId: payload.datasetId,
+      promptTemplate: payload.promptTemplate,
+      messages: payload.messages,
+      algorithm: payload.algorithm,
+      label: payload.label,
+      iterations: payload.iterations,
+      maxExamples: payload.maxExamples,
+      metric: payload.metric,
+      metricParams: payload.metricParams,
+      metrics: payload.metrics,
+      metricPacks: payload.metricPacks,
+      target: payload.target,
+      gepa: payload.gepa,
+      miprov2: payload.miprov2,
+      runConfig: payload.runConfig,
+      engine: payload.engine,
+      integrationId: payload.integrationId,
+      saveToPromptStudio: payload.saveToPromptStudio,
+      promptId: payload.promptId,
+    },
+  );
+
+  logger.info(
+    {
+      reportId: result.report.id,
+      algorithm: result.report.algorithm,
+      bestId: result.report.bestId,
+      promptStudio: result.promptStudio,
+    },
+    "[queue-worker] Prompt optimization completed",
+  );
+}
+
 export const JOB_HANDLERS = {
   [JOB_NAMES.JUDGE_INTERACTION]: handleJudgeInteractionJob,
   [JOB_NAMES.EVAL_RUN_EXECUTE]: handleEvalRunExecuteJob,
@@ -190,4 +252,5 @@ export const JOB_HANDLERS = {
   [JOB_NAMES.MONITOR_EVAL]: handleMonitorEvalJob,
   [JOB_NAMES.METRIC_RETUNE]: handleMetricRetuneJob,
   [JOB_NAMES.METRIC_RECALCULATE]: handleMetricRecalculateJob,
+  [JOB_NAMES.PROMPT_OPTIMIZATION_RUN]: handlePromptOptimizationRunJob,
 } as const;
