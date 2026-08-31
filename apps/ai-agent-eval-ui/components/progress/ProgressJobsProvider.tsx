@@ -19,6 +19,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
 } from "react";
 
 import { cn } from "@/lib/utils";
@@ -133,12 +136,282 @@ function JobStatusIcon({ status }: { status: ProgressJobStatus }) {
   );
 }
 
-export function ProgressJobsProvider({ children }: { children: React.ReactNode }) {
-  const [jobs, setJobs] = useState<ProgressJob[]>([]);
+function ProgressJobsOverlay({
+  jobs,
+  setJobs,
+  cancelledBatches,
+  retryCallbacks,
+}: {
+  jobs: ProgressJob[];
+  setJobs: Dispatch<SetStateAction<ProgressJob[]>>;
+  cancelledBatches: MutableRefObject<Set<string>>;
+  retryCallbacks: MutableRefObject<Map<string, () => void>>;
+}) {
   const [collapsed, setCollapsed] = useState(false);
   const [closing, setClosing] = useState(false);
   const [interacted, setInteracted] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const previousJobCount = useRef(jobs.length);
+
+  const activeJobs = jobs.filter((job) => job.status === "waiting" || job.status === "running");
+  const finishedJobs = jobs.filter((job) => job.status === "done" || job.status === "error");
+  const errorJobs = jobs.filter((job) => job.status === "error");
+  const allFinished = jobs.length > 0 && activeJobs.length === 0;
+  const allSuccessful = allFinished && errorJobs.length === 0;
+  const percentage = jobs.length === 0 ? 0 : Math.round((finishedJobs.length / jobs.length) * 100);
+  const totalElapsed =
+    jobs.length === 0
+      ? 0
+      : Math.max(...jobs.map((job) => job.finishedAt ?? now)) -
+        Math.min(...jobs.map((job) => job.startedAt));
+
+  useEffect(() => {
+    if (jobs.length > previousJobCount.current) {
+      setCollapsed(false);
+      setClosing(false);
+    }
+    previousJobCount.current = jobs.length;
+  }, [jobs.length]);
+
+  useEffect(() => {
+    if (activeJobs.length === 0) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeJobs.length]);
+
+  const dismiss = useCallback(() => {
+    setClosing(true);
+    window.setTimeout(() => {
+      setJobs([]);
+      setClosing(false);
+      setCollapsed(false);
+      setInteracted(false);
+      retryCallbacks.current.clear();
+      window.sessionStorage.removeItem(STORAGE_KEY);
+    }, 200);
+  }, [retryCallbacks, setJobs]);
+
+  useEffect(() => {
+    if (!allSuccessful || interacted) return;
+    const timer = window.setTimeout(dismiss, 4000);
+    return () => window.clearTimeout(timer);
+  }, [allSuccessful, dismiss, interacted]);
+
+  if (jobs.length === 0) {
+    return null;
+  }
+
+  const titleSource = activeJobs.length > 0 ? activeJobs : errorJobs.length > 0 ? errorJobs : jobs;
+  const titleKey =
+    activeJobs.length > 0
+      ? "activeTitle"
+      : errorJobs.length > 0
+        ? "errorTitle"
+        : "successTitle";
+  const titles = [...new Set(titleSource.map((job) => job[titleKey]))];
+  const title =
+    titles.length === 1
+      ? titles[0]
+      : activeJobs.length > 0
+        ? "Working"
+        : errorJobs.length > 0
+          ? "Completed with errors"
+          : "Completed";
+  const resultsHref = [...jobs].reverse().find((job) => job.resultsHref)?.resultsHref;
+  const HeaderIcon =
+    activeJobs.length > 0 ? Cpu : errorJobs.length > 0 ? AlertTriangle : CheckCircle2;
+
+  function cancelActive() {
+    const activeBatchIds = new Set(activeJobs.map((job) => job.batchId));
+    activeBatchIds.forEach((batchId) => cancelledBatches.current.add(batchId));
+    setJobs((current) =>
+      current.map((job) =>
+        activeBatchIds.has(job.batchId) &&
+        (job.status === "waiting" || job.status === "running")
+          ? {
+              ...job,
+              status: "error",
+              error: "Cancelled",
+              finishedAt: Date.now(),
+            }
+          : job,
+      ),
+    );
+  }
+
+  function retryFailed() {
+    const failedBatchIds = [...new Set(errorJobs.map((job) => job.batchId))];
+    const callbacks = failedBatchIds
+      .map((batchId) => retryCallbacks.current.get(batchId))
+      .filter((callback): callback is () => void => Boolean(callback));
+    if (callbacks.length === 0) return;
+    setJobs((current) => current.filter((job) => !failedBatchIds.includes(job.batchId)));
+    callbacks.forEach((callback) => callback());
+  }
+
+  return (
+    <aside
+      className={cn(
+        "fixed bottom-5 right-5 z-[80] w-[320px] overflow-hidden rounded-lg border border-gray-200/80 bg-white transition duration-200 ease-in",
+        closing && "translate-x-[340px] opacity-0",
+      )}
+      onMouseEnter={() => setInteracted(true)}
+      onClick={() => setInteracted(true)}
+    >
+      <div
+        className="flex h-11 cursor-pointer items-center gap-2 border-b border-gray-200/60 px-3"
+        onClick={() => setCollapsed((current) => !current)}
+      >
+        <HeaderIcon
+          className={cn(
+            "h-4 w-4 shrink-0",
+            activeJobs.length > 0
+              ? "text-[#534AB7]"
+              : errorJobs.length > 0
+                ? "text-amber-600"
+                : "text-teal-600",
+          )}
+        />
+        <span className="shrink-0 text-[13px] font-medium text-gray-900">{title}</span>
+        {collapsed ? (
+          <>
+            <span className="ml-auto h-[3px] min-w-10 flex-1 overflow-hidden rounded-full bg-gray-100">
+              <span
+                className={cn(
+                  "block h-full rounded-full transition-[width]",
+                  errorJobs.length > 0
+                    ? "bg-amber-500"
+                    : allSuccessful
+                      ? "bg-teal-500"
+                      : "bg-[#534AB7]",
+                )}
+                style={{ width: `${percentage}%` }}
+              />
+            </span>
+            <span className="text-[11px] text-gray-500">
+              {finishedJobs.length}/{jobs.length}
+            </span>
+          </>
+        ) : (
+          <span className="ml-auto" />
+        )}
+        {allFinished ? (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              dismiss();
+            }}
+            className="flex h-5 w-5 items-center justify-center text-gray-400 hover:text-gray-900"
+            aria-label="Close progress panel"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        ) : null}
+      </div>
+
+      {!collapsed ? (
+        <>
+          <div className={cn("overflow-y-auto", jobs.length > 5 && "max-h-60")}>
+            {jobs.map((job) => (
+              <div
+                key={job.id}
+                className="flex h-10 items-center gap-2 border-b border-gray-200/50 px-3.5"
+              >
+                <JobStatusIcon status={job.status} />
+                <div className="min-w-0 flex-1">
+                  <p
+                    className={cn(
+                      "truncate text-[13px] text-gray-800",
+                      !job.displayLabel && "font-mono",
+                    )}
+                    title={job.displayLabel ?? job.entityId}
+                  >
+                    {job.displayLabel ?? compactId(job.entityId)}
+                  </p>
+                  {job.detail || job.metrics.length > 0 ? (
+                    <p className="truncate text-[11px] text-gray-500">
+                      {job.detail ?? formatMetricNames(job.metrics)}
+                    </p>
+                  ) : null}
+                </div>
+                <span className="shrink-0 text-[11px] text-gray-400">
+                  {formatElapsed((job.finishedAt ?? now) - job.startedAt)}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="px-3 py-2.5">
+            <div className="h-[3px] overflow-hidden rounded-full bg-gray-100">
+              <div
+                className={cn(
+                  "h-full rounded-full transition-[width]",
+                  errorJobs.length > 0
+                    ? "bg-amber-500"
+                    : allSuccessful
+                      ? "bg-teal-500"
+                      : "bg-[#534AB7]",
+                )}
+                style={{ width: `${percentage}%` }}
+              />
+            </div>
+            <div className="mt-1.5 flex items-center justify-between text-xs">
+              <span className="text-gray-500">
+                {finishedJobs.length} of {jobs.length} completed
+              </span>
+              <span className="text-[#534AB7]">{percentage}%</span>
+            </div>
+          </div>
+
+          <footer className="flex h-9 items-center border-t border-gray-200/60 px-3">
+            {activeJobs.length > 0 ? (
+              <button
+                type="button"
+                onClick={cancelActive}
+                className="ml-auto text-xs text-gray-500 hover:text-gray-900"
+              >
+                Cancel
+              </button>
+            ) : errorJobs.length > 0 ? (
+              <>
+                <button
+                  type="button"
+                  onClick={retryFailed}
+                  disabled={errorJobs.every(
+                    (job) => !retryCallbacks.current.has(job.batchId),
+                  )}
+                  className="text-xs text-red-600 disabled:opacity-40"
+                >
+                  Retry failed
+                </button>
+                {resultsHref ? (
+                  <Link href={resultsHref} className="ml-auto text-xs text-[#534AB7]">
+                    View results →
+                  </Link>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {resultsHref ? (
+                  <Link href={resultsHref} className="text-xs text-[#534AB7]">
+                    View results →
+                  </Link>
+                ) : null}
+                <span className="ml-auto text-xs text-gray-500">
+                  {formatElapsed(totalElapsed)}
+                </span>
+              </>
+            )}
+          </footer>
+        </>
+      ) : null}
+    </aside>
+  );
+}
+
+export function ProgressJobsProvider({ children }: { children: React.ReactNode }) {
+  const [jobs, setJobs] = useState<ProgressJob[]>([]);
   const cancelledBatches = useRef(new Set<string>());
   const retryCallbacks = useRef(new Map<string, () => void>());
   const activeOperationJobs = useRef(new Map<string, string>());
@@ -171,51 +444,11 @@ export function ProgressJobsProvider({ children }: { children: React.ReactNode }
   }, []);
 
   useEffect(() => {
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ jobs }));
-  }, [jobs]);
-
-  const activeJobs = jobs.filter((job) => job.status === "waiting" || job.status === "running");
-  const finishedJobs = jobs.filter((job) => job.status === "done" || job.status === "error");
-  const errorJobs = jobs.filter((job) => job.status === "error");
-  const allFinished = jobs.length > 0 && activeJobs.length === 0;
-  const allSuccessful = allFinished && errorJobs.length === 0;
-  const percentage = jobs.length === 0 ? 0 : Math.round((finishedJobs.length / jobs.length) * 100);
-  const totalElapsed =
-    jobs.length === 0
-      ? 0
-      : Math.max(...jobs.map((job) => job.finishedAt ?? now)) -
-        Math.min(...jobs.map((job) => job.startedAt));
-
-  useEffect(() => {
-    if (activeJobs.length === 0) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [activeJobs.length]);
-
-  const dismiss = useCallback(() => {
-    setClosing(true);
-    window.setTimeout(() => {
-      setJobs([]);
-      setClosing(false);
-      setCollapsed(false);
-      setInteracted(false);
-      retryCallbacks.current.clear();
-      activeOperationJobs.current.clear();
-      operationKeysByJob.current.clear();
-      operationRefCounts.current.clear();
-      operationFinishTimers.current.forEach((timer) =>
-        window.clearTimeout(timer),
-      );
-      operationFinishTimers.current.clear();
-      window.sessionStorage.removeItem(STORAGE_KEY);
-    }, 200);
-  }, []);
-
-  useEffect(() => {
-    if (!allSuccessful || interacted) return;
-    const timer = window.setTimeout(dismiss, 4000);
+    const timer = window.setTimeout(() => {
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ jobs }));
+    }, 400);
     return () => window.clearTimeout(timer);
-  }, [allSuccessful, dismiss, interacted]);
+  }, [jobs]);
 
   const enqueueJobs = useCallback(
     (input: {
@@ -250,8 +483,6 @@ export function ProgressJobsProvider({ children }: { children: React.ReactNode }
       cancelledBatches.current.delete(batchId);
       if (input.retry) retryCallbacks.current.set(batchId, input.retry);
       setJobs((current) => [...current, ...nextJobs]);
-      setClosing(false);
-      setCollapsed(false);
       return { batchId, jobIds };
     },
     [],
@@ -402,216 +633,15 @@ export function ProgressJobsProvider({ children }: { children: React.ReactNode }
     ],
   );
 
-  const titleSource = activeJobs.length > 0 ? activeJobs : errorJobs.length > 0 ? errorJobs : jobs;
-  const titleKey =
-    activeJobs.length > 0
-      ? "activeTitle"
-      : errorJobs.length > 0
-        ? "errorTitle"
-        : "successTitle";
-  const titles = [...new Set(titleSource.map((job) => job[titleKey]))];
-  const title =
-    titles.length === 1
-      ? titles[0]
-      : activeJobs.length > 0
-        ? "Working"
-        : errorJobs.length > 0
-          ? "Completed with errors"
-          : "Completed";
-  const resultsHref = [...jobs].reverse().find((job) => job.resultsHref)?.resultsHref;
-  const HeaderIcon =
-    activeJobs.length > 0 ? Cpu : errorJobs.length > 0 ? AlertTriangle : CheckCircle2;
-
-  function cancelActive() {
-    const activeBatchIds = new Set(activeJobs.map((job) => job.batchId));
-    activeBatchIds.forEach((batchId) => cancelledBatches.current.add(batchId));
-    setJobs((current) =>
-      current.map((job) =>
-        activeBatchIds.has(job.batchId) &&
-        (job.status === "waiting" || job.status === "running")
-          ? {
-              ...job,
-              status: "error",
-              error: "Cancelled",
-              finishedAt: Date.now(),
-            }
-          : job,
-      ),
-    );
-  }
-
-  function retryFailed() {
-    const failedBatchIds = [...new Set(errorJobs.map((job) => job.batchId))];
-    const callbacks = failedBatchIds
-      .map((batchId) => retryCallbacks.current.get(batchId))
-      .filter((callback): callback is () => void => Boolean(callback));
-    if (callbacks.length === 0) return;
-    setJobs((current) => current.filter((job) => !failedBatchIds.includes(job.batchId)));
-    callbacks.forEach((callback) => callback());
-  }
-
   return (
     <ProgressJobsContext.Provider value={value}>
       {children}
-      {jobs.length > 0 ? (
-        <aside
-          className={cn(
-            "fixed bottom-5 right-5 z-[80] w-[320px] overflow-hidden rounded-lg border border-gray-200/80 bg-white transition duration-200 ease-in",
-            closing && "translate-x-[340px] opacity-0",
-          )}
-          onMouseEnter={() => setInteracted(true)}
-          onClick={() => setInteracted(true)}
-        >
-          <div
-            className="flex h-11 cursor-pointer items-center gap-2 border-b border-gray-200/60 px-3"
-            onClick={() => setCollapsed((current) => !current)}
-          >
-            <HeaderIcon
-              className={cn(
-                "h-4 w-4 shrink-0",
-                activeJobs.length > 0
-                  ? "text-[#534AB7]"
-                  : errorJobs.length > 0
-                    ? "text-amber-600"
-                    : "text-teal-600",
-              )}
-            />
-            <span className="shrink-0 text-[13px] font-medium text-gray-900">{title}</span>
-            {collapsed ? (
-              <>
-                <span className="ml-auto h-[3px] min-w-10 flex-1 overflow-hidden rounded-full bg-gray-100">
-                  <span
-                    className={cn(
-                      "block h-full rounded-full transition-[width]",
-                      errorJobs.length > 0
-                        ? "bg-amber-500"
-                        : allSuccessful
-                          ? "bg-teal-500"
-                          : "bg-[#534AB7]",
-                    )}
-                    style={{ width: `${percentage}%` }}
-                  />
-                </span>
-                <span className="text-[11px] text-gray-500">
-                  {finishedJobs.length}/{jobs.length}
-                </span>
-              </>
-            ) : (
-              <span className="ml-auto" />
-            )}
-            {allFinished ? (
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  dismiss();
-                }}
-                className="flex h-5 w-5 items-center justify-center text-gray-400 hover:text-gray-900"
-                aria-label="Close progress panel"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            ) : null}
-          </div>
-
-          {!collapsed ? (
-            <>
-              <div className={cn("overflow-y-auto", jobs.length > 5 && "max-h-60")}>
-                {jobs.map((job) => (
-                  <div
-                    key={job.id}
-                    className="flex h-10 items-center gap-2 border-b border-gray-200/50 px-3.5"
-                  >
-                    <JobStatusIcon status={job.status} />
-                    <div className="min-w-0 flex-1">
-                      <p
-                        className={cn(
-                          "truncate text-[13px] text-gray-800",
-                          !job.displayLabel && "font-mono",
-                        )}
-                        title={job.displayLabel ?? job.entityId}
-                      >
-                        {job.displayLabel ?? compactId(job.entityId)}
-                      </p>
-                      {job.detail || job.metrics.length > 0 ? (
-                        <p className="truncate text-[11px] text-gray-500">
-                          {job.detail ?? formatMetricNames(job.metrics)}
-                        </p>
-                      ) : null}
-                    </div>
-                    <span className="shrink-0 text-[11px] text-gray-400">
-                      {formatElapsed((job.finishedAt ?? now) - job.startedAt)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="px-3 py-2.5">
-                <div className="h-[3px] overflow-hidden rounded-full bg-gray-100">
-                  <div
-                    className={cn(
-                      "h-full rounded-full transition-[width]",
-                      errorJobs.length > 0
-                        ? "bg-amber-500"
-                        : allSuccessful
-                          ? "bg-teal-500"
-                          : "bg-[#534AB7]",
-                    )}
-                    style={{ width: `${percentage}%` }}
-                  />
-                </div>
-                <div className="mt-1.5 flex items-center justify-between text-xs">
-                  <span className="text-gray-500">
-                    {finishedJobs.length} of {jobs.length} completed
-                  </span>
-                  <span className="text-[#534AB7]">{percentage}%</span>
-                </div>
-              </div>
-
-              <footer className="flex h-9 items-center border-t border-gray-200/60 px-3">
-                {activeJobs.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={cancelActive}
-                    className="ml-auto text-xs text-gray-500 hover:text-gray-900"
-                  >
-                    Cancel
-                  </button>
-                ) : errorJobs.length > 0 ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={retryFailed}
-                      disabled={errorJobs.every(
-                        (job) => !retryCallbacks.current.has(job.batchId),
-                      )}
-                      className="text-xs text-red-600 disabled:opacity-40"
-                    >
-                      Retry failed
-                    </button>
-                    {resultsHref ? (
-                      <Link href={resultsHref} className="ml-auto text-xs text-[#534AB7]">
-                        View results →
-                      </Link>
-                    ) : null}
-                  </>
-                ) : (
-                  <>
-                    {resultsHref ? (
-                      <Link href={resultsHref} className="text-xs text-[#534AB7]">
-                        View results →
-                      </Link>
-                    ) : null}
-                    <span className="ml-auto text-xs text-gray-500">
-                      {formatElapsed(totalElapsed)}
-                    </span>
-                  </>
-                )}
-              </footer>
-            </>
-          ) : null}
-        </aside>
-      ) : null}
+      <ProgressJobsOverlay
+        jobs={jobs}
+        setJobs={setJobs}
+        cancelledBatches={cancelledBatches}
+        retryCallbacks={retryCallbacks}
+      />
     </ProgressJobsContext.Provider>
   );
 }

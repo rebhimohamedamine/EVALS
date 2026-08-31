@@ -1,3 +1,61 @@
+export type PromptOptimizationAlgorithm = "GEPA" | "MIPROv2";
+
+export type PromptOptimizationLegacyMetric =
+  | "equals"
+  | "json_schema"
+  | "geval"
+  | "levenshtein";
+
+export type PromptOptimizationTargetType =
+  | "connector"
+  | "agentUrl"
+  | "llm_integration"
+  | "eval_agent";
+
+export type PromptOptimizationTarget = {
+  type: PromptOptimizationTargetType;
+  id?: string;
+  url?: string;
+};
+
+export type GepaConfig = {
+  iterations?: number;
+  paretoSize?: number;
+  minibatchSize?: number;
+  patience?: number;
+  seed?: number;
+  tieBreaker?: "prefer_child" | "prefer_root" | "random";
+};
+
+export type Miprov2Config = {
+  numCandidates?: number;
+  numTrials?: number;
+  minibatchSize?: number;
+  minibatchFullEvalSteps?: number;
+  maxBootstrappedDemos?: number;
+  maxLabeledDemos?: number;
+  numDemonstrationSets?: number;
+  seed?: number;
+  searchStrategy?: "tpe" | "epsilon_greedy";
+  epsilon?: number;
+};
+
+export type PromptOptimizationRunConfig = {
+  maxConcurrent?: number;
+  maxGenerationCalls?: number;
+  maxRewriteCalls?: number;
+};
+
+export type PromptOptimizationMetricsConfig = {
+  sql?: string[];
+  chart?: string[];
+  tool?: string[];
+  overall?: string[];
+  span?: string[];
+  trace?: string[];
+  session?: string[];
+};
+
 export type PromptOptimizationReportSummary = {
   id: string;
   projectId: string;
@@ -47,7 +105,22 @@ export type PromptOptimizationReport = PromptOptimizationReportSummary & {
   acceptedIterations: PromptOptimizationAcceptedIteration[];
   parents: Record<string, string | null>;
   scores: Record<string, PromptOptimizationCandidateScore[]>;
+  /** DeepEval-shaped archive: candidateId → per-golden aggregates. */
+  paretoScores?: Record<string, number[]>;
   prompts: Record<string, PromptJson>;
+  target?: PromptOptimizationTarget;
+  gepa?: GepaConfig;
+  miprov2?: Miprov2Config;
+  metricPacks?: string[];
+  metricsConfig?: PromptOptimizationMetricsConfig;
+  engine?: "legacy" | "sdk";
+  runConfig?: PromptOptimizationRunConfig;
+  usage?: {
+    generationCalls: number;
+    rewriteCalls: number;
+    charsIn: number;
+    charsOut: number;
+  };
 };
 
 export type PromptOptimizationLiveTrial = {

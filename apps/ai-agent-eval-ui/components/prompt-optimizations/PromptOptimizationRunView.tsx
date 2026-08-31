@@ -187,6 +187,12 @@ export function PromptOptimizationRunView({
         <div>
           <p className="text-xs text-gray-500">Prompt Studio / Run</p>
           <h1 className="text-lg font-semibold text-gray-950">{title}</h1>
+          {report?.usage ? (
+            <p className="mt-1 text-xs text-gray-500">
+              Usage · {report.usage.generationCalls} gens · {report.usage.rewriteCalls}{" "}
+              rewrites · ~{report.usage.charsIn + report.usage.charsOut} chars
+            </p>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
           {running ? (

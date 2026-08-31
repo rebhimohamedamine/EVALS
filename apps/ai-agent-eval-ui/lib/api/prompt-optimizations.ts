@@ -4,9 +4,15 @@ import {
   withForwardedSessionHeaders,
 } from "@/lib/api/auth-headers";
 import type {
+  GepaConfig,
+  Miprov2Config,
+  PromptOptimizationLegacyMetric,
+  PromptOptimizationMetricsConfig,
   PromptOptimizationReport,
   PromptOptimizationReportSummary,
+  PromptOptimizationRunConfig,
   PromptOptimizationStreamEvent,
+  PromptOptimizationTarget,
   PromptOptimizationsWorkspaceData,
 } from "@/types/prompt-optimizations";
 
@@ -17,9 +23,11 @@ export type RunPromptOptimizationInput = {
   messages?: Array<{ role: "system" | "user" | "assistant"; content: string }>;
   algorithm: "GEPA" | "MIPROv2";
   label?: string;
+  /** @deprecated Prefer gepa.iterations / miprov2.numTrials. */
   iterations?: number;
   maxExamples?: number;
-  metric?: "equals" | "json_schema" | "geval" | "levenshtein";
+  /** @deprecated Prefer metrics + metricPacks (Phase 2). */
+  metric?: PromptOptimizationLegacyMetric;
   metricParams?: {
     caseSensitive?: boolean;
     jsonSchema?: string;
@@ -27,6 +35,13 @@ export type RunPromptOptimizationInput = {
     evaluationCriteria?: string;
     referenceKey?: string;
   };
+  metrics?: PromptOptimizationMetricsConfig;
+  metricPacks?: string[];
+  target?: PromptOptimizationTarget;
+  gepa?: GepaConfig;
+  miprov2?: Miprov2Config;
+  runConfig?: PromptOptimizationRunConfig;
+  engine?: "legacy" | "sdk";
   integrationId?: string;
   saveToPromptStudio?: boolean;
   promptId?: string;

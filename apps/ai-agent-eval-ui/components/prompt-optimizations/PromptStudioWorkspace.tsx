@@ -23,6 +23,7 @@ import {
 import {
   addExamplesToDataset,
   createEvalDataset,
+  fetchEvalConnectors,
   fetchEvalDatasetWithExamples,
   fetchEvalDatasets,
   fetchLLMJudgeIntegrations,
@@ -32,10 +33,12 @@ import { Input } from "@/components/ui/input";
 import { PromptOptimizationRunView } from "@/components/prompt-optimizations/PromptOptimizationRunView";
 import type { DatasetExample, EvalDataset } from "@/types/evaluation";
 import type { LLMJudgeIntegration } from "@/lib/api/evaluation";
+import type { EvalConnector } from "@/types/nocode-pipeline";
 import type {
   PromptOptimizationLiveTrial,
   PromptOptimizationLogLine,
   PromptOptimizationReport,
+  PromptOptimizationTargetType,
   PromptOptimizationsWorkspaceData,
 } from "@/types/prompt-optimizations";
 
@@ -64,45 +67,29 @@ type ChatMessage = {
 const ALGORITHM_OPTIONS: Array<{
   value: AlgorithmType;
   label: string;
-  description: string;
 }> = [
-  {
-    value: "GEPA",
-    label: "GEPA",
-    description: "Tries many prompt variations and keeps the best ones.",
-  },
-  {
-    value: "MIPROv2",
-    label: "MIPROv2",
-    description: "Proposes instruction variants and trials combinations.",
-  },
+  { value: "GEPA", label: "GEPA" },
+  { value: "MIPROv2", label: "MIPROv2" },
+];
+
+const TARGET_OPTIONS: Array<{
+  value: PromptOptimizationTargetType;
+  label: string;
+}> = [
+  { value: "llm_integration", label: "LLM integration" },
+  { value: "connector", label: "Project connector" },
+  { value: "agentUrl", label: "Agent URL" },
+  { value: "eval_agent", label: "EVAL_AGENT_URL" },
 ];
 
 const METRIC_OPTIONS: Array<{
   value: MetricType;
   label: string;
-  description: string;
 }> = [
-  {
-    value: "equals",
-    label: "Equals",
-    description: "Checks for an exact match with the expected output.",
-  },
-  {
-    value: "json_schema",
-    label: "JSON Schema Validator",
-    description: "Validates output structure against a JSON schema.",
-  },
-  {
-    value: "geval",
-    label: "Custom (G-Eval)",
-    description: "Uses an LLM to score outputs with custom criteria.",
-  },
-  {
-    value: "levenshtein",
-    label: "Levenshtein",
-    description: "Measures edit distance between output and expected text.",
-  },
+  { value: "equals", label: "Equals" },
+  { value: "json_schema", label: "JSON Schema Validator" },
+  { value: "geval", label: "Custom (G-Eval)" },
+  { value: "levenshtein", label: "Levenshtein" },
 ];
 
 function newMessage(role: ChatRole, content: string): ChatMessage {
@@ -158,6 +145,17 @@ type RunFormState = {
   iterations: number;
   maxExamples: number;
   integrationId: string;
+  targetType: PromptOptimizationTargetType;
+  connectorId: string;
+  agentUrl: string;
+  gepaParetoSize: number;
+  gepaMinibatchSize: number;
+  gepaPatience: number;
+  miprov2NumCandidates: number;
+  miprov2NumTrials: number;
+  miprov2MinibatchSize: number;
+  miprov2SearchStrategy: "tpe" | "epsilon_greedy";
+  maxConcurrent: number;
   messages: ChatMessage[];
   saveToPromptStudio: boolean;
   caseSensitive: boolean;
@@ -178,6 +176,7 @@ export function PromptStudioWorkspace({
   const [selected, setSelected] = useState<PromptOptimizationReport | null>(initialData.selected);
   const [datasets, setDatasets] = useState<EvalDataset[]>([]);
   const [integrations, setIntegrations] = useState<LLMJudgeIntegration[]>([]);
+  const [connectors, setConnectors] = useState<EvalConnector[]>([]);
   const [datasetSample, setDatasetSample] = useState<Record<string, unknown> | null>(null);
   const [sampleExpanded, setSampleExpanded] = useState(false);
   const [sampleLoading, setSampleLoading] = useState(false);
@@ -202,9 +201,20 @@ export function PromptStudioWorkspace({
     algorithm: "GEPA",
     metric: "geval",
     label: "",
-    iterations: 3,
+    iterations: 5,
     maxExamples: 8,
     integrationId: "",
+    targetType: "llm_integration",
+    connectorId: "",
+    agentUrl: "",
+    gepaParetoSize: 3,
+    gepaMinibatchSize: 8,
+    gepaPatience: 3,
+    miprov2NumCandidates: 10,
+    miprov2NumTrials: 30,
+    miprov2MinibatchSize: 25,
+    miprov2SearchStrategy: "tpe",
+    maxConcurrent: 1,
     messages: createDefaultMessages(),
     saveToPromptStudio: true,
     caseSensitive: false,
@@ -231,10 +241,12 @@ export function PromptStudioWorkspace({
     void Promise.all([
       fetchEvalDatasets(form.projectId).catch(() => []),
       fetchLLMJudgeIntegrations(form.projectId).catch(() => []),
-    ]).then(([nextDatasets, nextIntegrations]) => {
+      fetchEvalConnectors(form.projectId).catch(() => []),
+    ]).then(([nextDatasets, nextIntegrations, nextConnectors]) => {
       if (cancelled) return;
       setDatasets(nextDatasets);
       setIntegrations(nextIntegrations.filter((item) => item.enabled));
+      setConnectors(nextConnectors);
       setForm((current) => ({
         ...current,
         datasetId: current.datasetId || nextDatasets[0]?.id || "",
@@ -243,6 +255,7 @@ export function PromptStudioWorkspace({
           nextIntegrations.find((item) => item.isDefault)?.id ||
           nextIntegrations[0]?.id ||
           "",
+        connectorId: current.connectorId || nextConnectors[0]?.id || "",
       }));
     });
     return () => {
@@ -278,14 +291,19 @@ export function PromptStudioWorkspace({
     () => datasetVariablesFromSample(datasetSample),
     [datasetSample],
   );
-  const selectedAlgorithm = ALGORITHM_OPTIONS.find((item) => item.value === form.algorithm);
   const selectedMetric = METRIC_OPTIONS.find((item) => item.value === form.metric);
   const selectedIntegration =
     integrations.find((item) => item.id === form.integrationId) ?? null;
+  const targetReady =
+    form.targetType === "llm_integration" ||
+    form.targetType === "eval_agent" ||
+    (form.targetType === "connector" && Boolean(form.connectorId)) ||
+    (form.targetType === "agentUrl" && Boolean(form.agentUrl.trim()));
   const canRun =
     Boolean(form.projectId) &&
     Boolean(form.datasetId) &&
     form.messages.some((message) => message.content.trim().length > 0) &&
+    targetReady &&
     !running;
 
   async function handleSelectReport(id: string) {
@@ -392,14 +410,29 @@ export function PromptStudioWorkspace({
     setLiveReport(null);
     setLiveConfig({
       Algorithm: form.algorithm,
+      Target: form.targetType,
       Metric: form.metric,
       Dataset: datasets.find((item) => item.id === form.datasetId)?.name ?? form.datasetId,
-      Iterations: String(form.iterations),
+      Iterations: String(
+        form.algorithm === "MIPROv2" ? form.miprov2NumTrials : form.iterations,
+      ),
       "Max examples": String(form.maxExamples),
     });
     setTab("run");
 
     try {
+      const target =
+        form.targetType === "connector"
+          ? { type: "connector" as const, id: form.connectorId }
+          : form.targetType === "agentUrl"
+            ? { type: "agentUrl" as const, url: form.agentUrl.trim() }
+            : form.targetType === "eval_agent"
+              ? { type: "eval_agent" as const }
+              : {
+                  type: "llm_integration" as const,
+                  id: form.integrationId || undefined,
+                };
+
       const { report, promptStudio } = await runPromptOptimizationStream(
         {
           projectId: form.projectId,
@@ -407,7 +440,7 @@ export function PromptStudioWorkspace({
           messages: form.messages.map(({ role, content }) => ({ role, content })),
           algorithm: form.algorithm,
           label: form.label.trim() || form.name.trim() || undefined,
-          iterations: form.iterations,
+          iterations: form.algorithm === "GEPA" ? form.iterations : form.miprov2NumTrials,
           maxExamples: form.maxExamples,
           metric: form.metric,
           metricParams: {
@@ -416,6 +449,28 @@ export function PromptStudioWorkspace({
             taskIntroduction: form.metric === "geval" ? form.taskIntroduction : undefined,
             evaluationCriteria: form.metric === "geval" ? form.evaluationCriteria : undefined,
             referenceKey: "goldenOutput",
+          },
+          target,
+          gepa:
+            form.algorithm === "GEPA"
+              ? {
+                  iterations: form.iterations,
+                  paretoSize: form.gepaParetoSize,
+                  minibatchSize: form.gepaMinibatchSize,
+                  patience: form.gepaPatience,
+                }
+              : undefined,
+          miprov2:
+            form.algorithm === "MIPROv2"
+              ? {
+                  numCandidates: form.miprov2NumCandidates,
+                  numTrials: form.miprov2NumTrials,
+                  minibatchSize: form.miprov2MinibatchSize,
+                  searchStrategy: form.miprov2SearchStrategy,
+                }
+              : undefined,
+          runConfig: {
+            maxConcurrent: form.maxConcurrent,
           },
           integrationId: form.integrationId || undefined,
           saveToPromptStudio: form.saveToPromptStudio,
@@ -774,8 +829,58 @@ export function PromptStudioWorkspace({
                   </option>
                 ))}
               </select>
-              {selectedAlgorithm ? (
-                <p className="mt-1.5 text-xs text-gray-500">{selectedAlgorithm.description}</p>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-gray-900">
+                Execution target
+              </label>
+              <select
+                className="h-9 w-full rounded-md border border-gray-200 bg-white px-3 text-sm"
+                value={form.targetType}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    targetType: event.target.value as PromptOptimizationTargetType,
+                  }))
+                }
+                data-test="prompt-studio-target-type"
+              >
+                {TARGET_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+
+              {form.targetType === "connector" ? (
+                <select
+                  className="mt-2 h-9 w-full rounded-md border border-gray-200 bg-white px-3 text-sm"
+                  value={form.connectorId}
+                  onChange={(event) =>
+                    setForm((current) => ({ ...current, connectorId: event.target.value }))
+                  }
+                  data-test="prompt-studio-connector"
+                >
+                  <option value="">Select connector</option>
+                  {connectors.map((connector) => (
+                    <option key={connector.id} value={connector.id}>
+                      {connector.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+
+              {form.targetType === "agentUrl" ? (
+                <Input
+                  className="mt-2 h-9"
+                  value={form.agentUrl}
+                  onChange={(event) =>
+                    setForm((current) => ({ ...current, agentUrl: event.target.value }))
+                  }
+                  placeholder="https://agent.example.com/run"
+                  data-test="prompt-studio-agent-url"
+                />
               ) : null}
             </div>
 
@@ -886,7 +991,7 @@ export function PromptStudioWorkspace({
                       <button
                         key={option.value}
                         type="button"
-                        className={`flex w-full items-start gap-2 px-3 py-2.5 text-left hover:bg-violet-50 ${
+                        className={`flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-violet-50 ${
                           active ? "bg-violet-50" : ""
                         }`}
                         onClick={() => {
@@ -894,22 +999,14 @@ export function PromptStudioWorkspace({
                           setMetricMenuOpen(false);
                         }}
                       >
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-medium text-gray-900">
-                            {option.label}
-                          </span>
-                          <span className="mt-0.5 block text-xs text-gray-500">
-                            {option.description}
-                          </span>
+                        <span className="min-w-0 flex-1 text-sm font-medium text-gray-900">
+                          {option.label}
                         </span>
-                        {active ? <Check className="mt-0.5 h-4 w-4 text-[#534AB7]" /> : null}
+                        {active ? <Check className="h-4 w-4 text-[#534AB7]" /> : null}
                       </button>
                     );
                   })}
                 </div>
-              ) : null}
-              {selectedMetric ? (
-                <p className="mt-1.5 text-xs text-gray-500">{selectedMetric.description}</p>
               ) : null}
             </div>
 
@@ -995,24 +1092,160 @@ export function PromptStudioWorkspace({
             ) : null}
 
             <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.08em] text-gray-500">
-                  Iterations
-                </label>
-                <Input
-                  type="number"
-                  min={1}
-                  max={12}
-                  value={form.iterations}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      iterations: Number(event.target.value) || 1,
-                    }))
-                  }
-                  className="h-9"
-                />
-              </div>
+              {form.algorithm === "GEPA" ? (
+                <>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.08em] text-gray-500">
+                      Iterations
+                    </label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={form.iterations}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          iterations: Number(event.target.value) || 1,
+                        }))
+                      }
+                      className="h-9"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.08em] text-gray-500">
+                      Pareto size
+                    </label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={form.gepaParetoSize}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          gepaParetoSize: Number(event.target.value) || 1,
+                        }))
+                      }
+                      className="h-9"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.08em] text-gray-500">
+                      Minibatch
+                    </label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={form.gepaMinibatchSize}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          gepaMinibatchSize: Number(event.target.value) || 1,
+                        }))
+                      }
+                      className="h-9"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.08em] text-gray-500">
+                      Patience
+                    </label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={form.gepaPatience}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          gepaPatience: Number(event.target.value) || 1,
+                        }))
+                      }
+                      className="h-9"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.08em] text-gray-500">
+                      Trials
+                    </label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={form.miprov2NumTrials}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          miprov2NumTrials: Number(event.target.value) || 1,
+                        }))
+                      }
+                      className="h-9"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.08em] text-gray-500">
+                      Candidates
+                    </label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={form.miprov2NumCandidates}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          miprov2NumCandidates: Number(event.target.value) || 1,
+                        }))
+                      }
+                      className="h-9"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.08em] text-gray-500">
+                      Minibatch
+                    </label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={form.miprov2MinibatchSize}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          miprov2MinibatchSize: Number(event.target.value) || 1,
+                        }))
+                      }
+                      className="h-9"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.08em] text-gray-500">
+                      Search
+                    </label>
+                    <select
+                      className="h-9 w-full rounded-md border border-gray-200 bg-white px-3 text-sm"
+                      value={form.miprov2SearchStrategy}
+                      onChange={(event) =>
+                        setForm((current) => ({
+                          ...current,
+                          miprov2SearchStrategy: event.target.value as
+                            | "tpe"
+                            | "epsilon_greedy",
+                        }))
+                      }
+                      data-test="prompt-studio-search-strategy"
+                    >
+                      <option value="tpe">TPE (default)</option>
+                      <option value="epsilon_greedy">Epsilon-greedy</option>
+                    </select>
+                  </div>
+                </>
+              )}
               <div>
                 <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.08em] text-gray-500">
                   Max examples
@@ -1029,6 +1262,25 @@ export function PromptStudioWorkspace({
                     }))
                   }
                   className="h-9"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.08em] text-gray-500">
+                  Concurrency
+                </label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={16}
+                  value={form.maxConcurrent}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      maxConcurrent: Number(event.target.value) || 1,
+                    }))
+                  }
+                  className="h-9"
+                  data-test="prompt-studio-max-concurrent"
                 />
               </div>
             </div>
