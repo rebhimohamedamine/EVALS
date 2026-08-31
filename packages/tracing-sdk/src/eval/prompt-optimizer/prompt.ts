@@ -24,6 +24,10 @@ export class Prompt {
       : undefined;
   }
 
+  static fromJSON(input: PromptInput): Prompt {
+    return new Prompt(input);
+  }
+
   interpolate(vars: Record<string, unknown>): Prompt {
     const interpolateText = (text: string) =>
       text.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (match, key: string) => {

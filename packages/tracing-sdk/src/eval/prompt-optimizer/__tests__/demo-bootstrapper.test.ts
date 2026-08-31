@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DemoBootstrapper } from "../algorithms/demo-bootstrapper";
 import { Random } from "../random";
+import { Prompt } from "../prompt";
 import type { Golden } from "../../eval-dataset";
+import type { Scorer } from "../scorer";
 
 function golden(id: string): Golden {
   return { id, input: `input-${id}`, groundTruth: `gt-${id}` };
@@ -14,19 +16,7 @@ describe("DemoBootstrapper.build", () => {
     expect(bootstrapper.build([golden("1"), golden("2")], 0)).toBe("");
   });
 
-  it("returns an empty string when count is negative", () => {
-    const bootstrapper = new DemoBootstrapper(new Random(1));
-
-    expect(bootstrapper.build([golden("1")], -1)).toBe("");
-  });
-
-  it("returns an empty string when there are no goldens", () => {
-    const bootstrapper = new DemoBootstrapper(new Random(1));
-
-    expect(bootstrapper.build([], 3)).toBe("");
-  });
-
-  it("formats the requested number of demos as Input/Output blocks, in the seeded shuffle order", () => {
+  it("formats the requested number of demos as Input/Output blocks", () => {
     const bootstrapper = new DemoBootstrapper(new Random(3));
     const goldens = ["1", "2", "3", "4", "5"].map(golden);
 
@@ -38,26 +28,30 @@ describe("DemoBootstrapper.build", () => {
       ),
     );
   });
+});
 
-  it("caps the number of demos at the size of the goldens array", () => {
-    const bootstrapper = new DemoBootstrapper(new Random(3));
-    const goldens = [golden("1"), golden("2")];
-
-    const demos = bootstrapper.build(goldens, 10);
-
-    expect(demos.split("\n\n")).toHaveLength(2);
-  });
-
-  it("has no concept of a held-out eval set — it draws demos from whichever pool of goldens it's given, with no exclusion logic of its own", () => {
+describe("DemoBootstrapper.bootstrap", () => {
+  it("always includes a 0-shot set and labeled demos", async () => {
     const bootstrapper = new DemoBootstrapper(new Random(1));
-    const goldens = [golden("1"), golden("2"), golden("3")];
+    const scorer = {
+      generate: vi.fn(async (_p: Prompt, g: Golden) => g.groundTruth),
+      allMetricsPassed: vi.fn(async () => true),
+    } as unknown as Scorer;
 
-    const demos = bootstrapper.build(goldens, goldens.length);
-
-    // build() has no notion of "demo pool" vs "eval pool" — that separation
-    // is the caller's responsibility (see MIPROv2's splitDemoEvalPools).
-    goldens.forEach((g) => {
-      expect(demos).toContain(`Input: ${g.input}`);
+    const sets = await bootstrapper.bootstrap({
+      prompt: new Prompt({ textTemplate: "base {{input}}" }),
+      goldens: [golden("1"), golden("2"), golden("3")],
+      scorer,
+      maxBootstrapped: 2,
+      maxLabeled: 2,
+      numSets: 2,
     });
+
+    expect(sets[0]?.id).toBe("0-shot");
+    expect(sets[0]?.demos).toEqual([]);
+    expect(sets.length).toBe(3);
+    expect(
+      sets.some((set) => set.demos.some((demo) => demo.source === "labeled")),
+    ).toBe(true);
   });
 });

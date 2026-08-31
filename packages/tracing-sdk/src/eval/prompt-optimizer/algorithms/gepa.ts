@@ -1,5 +1,26 @@
+import { randomUUID } from "node:crypto";
 import { Prompt } from "../prompt";
 import { Random } from "../random";
+import {
+  createPromptConfiguration,
+  DEFAULT_MODULE_ID,
+  type PromptConfiguration,
+  type PromptConfigurationId,
+  type ScoreTable,
+} from "../prompt-configuration";
+import {
+  GEPA_MIN_DELTA,
+  isDominated,
+  pickBestWithTies,
+  selectPromptConfigurationPareto,
+  type TieBreaker,
+} from "../policies";
+import {
+  drawMinibatch,
+  meanOfAll,
+  promptsEquivalent,
+  splitGoldens,
+} from "../utils";
 import type {
   AlgorithmExecuteResult,
   AlgorithmRunner,
@@ -13,17 +34,14 @@ import type { Rewriter } from "../rewriter";
 
 export type GEPAConfig = {
   iterations?: number;
-  poolSize?: number;
+  paretoSize?: number;
+  minibatchSize?: number;
+  patience?: number;
   seed?: number;
-  improvementThreshold?: number;
+  tieBreaker?: TieBreaker;
 };
 
-export type PoolItem = {
-  id: string;
-  prompt: Prompt;
-  aggregate: number;
-  scores: CandidateEvalScore[];
-};
+const GEPA_TIE_TOLERANCE = 1e-9;
 
 export class GEPA implements AlgorithmRunner {
   readonly name = "GEPA";
@@ -32,168 +50,314 @@ export class GEPA implements AlgorithmRunner {
   _rewriter!: Rewriter;
   statusCallback?: (event: RunnerStatusEvent) => void;
 
-  private readonly config: Required<GEPAConfig>;
+  private readonly config: Required<Omit<GEPAConfig, "seed" | "tieBreaker">> & {
+    seed: number;
+    tieBreaker: TieBreaker;
+  };
 
   constructor(config: GEPAConfig = {}) {
     this.config = {
-      iterations: config.iterations ?? 8,
-      poolSize: config.poolSize ?? 3,
+      iterations: config.iterations ?? 5,
+      paretoSize: config.paretoSize ?? 3,
+      minibatchSize: config.minibatchSize ?? 8,
+      patience: config.patience ?? 3,
       seed: config.seed ?? 1,
-      improvementThreshold: config.improvementThreshold ?? 0.0001,
+      tieBreaker: config.tieBreaker ?? "prefer_child",
     };
+    if (this.config.iterations < 1) throw new Error("iterations must be >= 1");
+    if (this.config.minibatchSize < 1)
+      throw new Error("minibatchSize must be >= 1");
+    if (this.config.paretoSize < 1) throw new Error("paretoSize must be >= 1");
     this.random = new Random(this.config.seed);
   }
 
-  async execute(prompt: Prompt, goldens: Golden[]): Promise<AlgorithmExecuteResult> {
-    const optimizationId = makeId("opt");
-    const report = createReport(optimizationId, this.name, prompt);
-    this.emit({ type: "start", algorithm: this.name, optimizationId });
-
-    const initial = await this.evaluate("candidate-0", prompt, goldens, report);
-    let pool: PoolItem[] = [initial];
-    let best = initial;
-
-    for (let iteration = 1; iteration <= this.config.iterations; iteration += 1) {
-      const parent = this.random.pick(pool);
-      const candidateId = `candidate-${iteration}`;
-      const candidatePrompt = await this._rewriter.rewrite(
-        parent.prompt,
-        `Mutate candidate ${parent.id}. Focus on examples where score is weakest and keep the output format strict.`,
-      );
-
-      report.parents[candidateId] = parent.id;
-      report.prompts[candidateId] = candidatePrompt.toJSON();
-
-      const candidate = await this.evaluate(
-        candidateId,
-        candidatePrompt,
-        goldens,
-        report,
-      );
-
-      const delta = candidate.aggregate - best.aggregate;
-      if (delta > this.config.improvementThreshold) {
-        report.acceptedIterations.push({
-          iteration,
-          beforeId: best.id,
-          afterId: candidate.id,
-          beforeScore: best.aggregate,
-          afterScore: candidate.aggregate,
-          delta,
-        });
-        this.emit({
-          type: "accepted",
-          beforeId: best.id,
-          afterId: candidate.id,
-          delta,
-        });
-        best = candidate;
-      } else if (Math.abs(delta) <= this.config.improvementThreshold) {
-        this.emit({ type: "tie", candidateId, score: candidate.aggregate });
-      } else {
-        this.emit({ type: "rejected", candidateId, bestId: best.id, delta });
-      }
-
-      pool = keepParetoLikeTopK([...pool, candidate], this.config.poolSize);
-    }
-
-    report.bestId = best.id;
-    this.emit({ type: "done", bestId: best.id, bestScore: best.aggregate });
-    return { bestPrompt: best.prompt, report };
-  }
-
-  private async evaluate(
-    candidateId: string,
+  async execute(
     prompt: Prompt,
     goldens: Golden[],
-    report: OptimizationReport,
-  ): Promise<PoolItem> {
-    try {
-      const result = await this.scorer.scorePrompt(candidateId, prompt, goldens);
-      report.scores[candidateId] = result.scores;
-      report.prompts[candidateId] = prompt.toJSON();
+  ): Promise<AlgorithmExecuteResult> {
+    if (goldens.length < 2) {
+      throw new Error(
+        `GEPA requires at least 2 goldens, received ${goldens.length}.`,
+      );
+    }
+    if (!this.scorer) throw new Error("GEPA requires a scorer.");
+    if (!this._rewriter) throw new Error("GEPA requires a rewriter.");
+
+    const optimizationId = randomUUID();
+    this.emit({ type: "start", algorithm: this.name, optimizationId });
+
+    const { dFeedback, dPareto } = splitGoldens(
+      goldens,
+      this.config.paretoSize,
+      this.random,
+    );
+
+    const root = createPromptConfiguration({
+      prompts: { [DEFAULT_MODULE_ID]: prompt },
+      id: "candidate-0",
+    });
+
+    const configs = new Map<PromptConfigurationId, PromptConfiguration>([
+      [root.id, root],
+    ]);
+    const parentsById: Record<
+      PromptConfigurationId,
+      PromptConfigurationId | null
+    > = {
+      [root.id]: null,
+    };
+    const paretoScoreTable: ScoreTable = {};
+    const richScores: Record<string, CandidateEvalScore[]> = {};
+    const promptsJson: OptimizationReport["prompts"] = {
+      [root.id]: prompt.toJSON(),
+    };
+    const acceptedIterations: OptimizationReport["acceptedIterations"] = [];
+
+    const rootPareto = await this.scoreAndStore(
+      root,
+      dPareto,
+      paretoScoreTable,
+      richScores,
+    );
+    this.emit({
+      type: "score",
+      candidateId: root.id,
+      aggregate: meanOfAll(rootPareto),
+    });
+
+    let consecutiveRejections = 0;
+    let candidateCounter = 0;
+
+    for (
+      let iteration = 1;
+      iteration <= this.config.iterations;
+      iteration += 1
+    ) {
+      this.emit({
+        type: "progress",
+        algorithm: this.name,
+        stepIndex: iteration,
+        totalSteps: this.config.iterations,
+        detail: `GEPA iteration ${iteration}/${this.config.iterations}`,
+      });
+
+      if (dFeedback.length === 0) break;
+
+      const parentId = selectPromptConfigurationPareto(
+        paretoScoreTable,
+        this.random,
+      );
+      const parent = configs.get(parentId)!;
+      const minibatch = drawMinibatch(
+        dFeedback,
+        this.config.minibatchSize,
+        this.random,
+      );
+
+      const diagnosis = await this.scorer.getMinibatchFeedback(
+        parent,
+        DEFAULT_MODULE_ID,
+        minibatch,
+      );
+      const parentMb = await this.scorer.scoreMinibatch(parent, minibatch);
+
+      const childPrompt = await this._rewriter.rewriteFromDiagnosis(
+        parent.prompts[DEFAULT_MODULE_ID]!,
+        diagnosis,
+      );
+      if (promptsEquivalent(parent.prompts[DEFAULT_MODULE_ID]!, childPrompt)) {
+        this.emit({
+          type: "skipped",
+          candidateId: parent.id,
+          reason: "Child prompt unchanged after rewrite",
+        });
+        continue;
+      }
+
+      candidateCounter += 1;
+      const childId = `candidate-${candidateCounter}`;
+      const child = createPromptConfiguration({
+        id: childId,
+        parent: parent.id,
+        prompts: { ...parent.prompts, [DEFAULT_MODULE_ID]: childPrompt },
+      });
+      promptsJson[childId] = childPrompt.toJSON();
+      parentsById[childId] = parent.id;
+
+      const childMb = await this.scorer.scoreMinibatch(child, minibatch);
+      if (childMb <= parentMb) {
+        this.emit({
+          type: "skipped",
+          candidateId: childId,
+          reason: "Minibatch score did not improve",
+        });
+        continue;
+      }
+
+      const childPareto = await this.scoreAndStore(
+        child,
+        dPareto,
+        paretoScoreTable,
+        richScores,
+        /* dry */ true,
+      );
+      const parentPareto = paretoScoreTable[parent.id]!;
+      const accepted = this.shouldAcceptChild(
+        childPareto,
+        parentPareto,
+        paretoScoreTable,
+      );
+
+      if (!accepted) {
+        consecutiveRejections += 1;
+        this.emit({
+          type: "rejected",
+          candidateId: childId,
+          bestId: parent.id,
+          delta: meanOfAll(childPareto) - meanOfAll(parentPareto),
+        });
+        if (consecutiveRejections >= this.config.patience) {
+          this.emit({
+            type: "phase",
+            algorithm: this.name,
+            phase: "early_stop",
+            message: `patience=${this.config.patience}`,
+          });
+          break;
+        }
+        continue;
+      }
+
+      consecutiveRejections = 0;
+      configs.set(childId, child);
+      paretoScoreTable[childId] = childPareto;
+      // prune dominated archive members
+      for (const [configId, scores] of Object.entries(paretoScoreTable)) {
+        if (configId === childId) continue;
+        if (isDominated(scores, childPareto, GEPA_MIN_DELTA)) {
+          delete paretoScoreTable[configId];
+        }
+      }
+
+      const before = meanOfAll(parentPareto);
+      const after = meanOfAll(childPareto);
+      acceptedIterations.push({
+        iteration,
+        beforeId: parent.id,
+        afterId: childId,
+        beforeScore: before,
+        afterScore: after,
+        delta: after - before,
+      });
       this.emit({
         type: "score",
-        candidateId,
-        aggregate: result.aggregate,
+        candidateId: childId,
+        aggregate: after,
       });
-      return {
-        id: candidateId,
-        prompt,
-        aggregate: result.aggregate,
-        scores: result.scores,
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.emit({ type: "error", candidateId, message });
-      throw error;
+      this.emit({
+        type: "accepted",
+        beforeId: parent.id,
+        afterId: childId,
+        delta: after - before,
+      });
     }
+
+    if (Object.keys(paretoScoreTable).length === 0) {
+      throw new Error("GEPA finished without Pareto scores.");
+    }
+
+    const totals = Object.fromEntries(
+      Object.entries(paretoScoreTable).map(([id, vector]) => [
+        id,
+        meanOfAll(vector),
+      ]),
+    );
+    const { chosenId, tiedIds, maxScore } = pickBestWithTies({
+      totals,
+      parentsById,
+      random: this.random,
+      tieTolerance: GEPA_TIE_TOLERANCE,
+      policy: this.config.tieBreaker,
+    });
+    if (tiedIds.length > 1) {
+      this.emit({
+        type: "tie",
+        candidateId: chosenId,
+        score: maxScore,
+        detail: `tie among ${tiedIds.length} configs; policy=${this.config.tieBreaker}`,
+      });
+    }
+
+    const bestConfig = configs.get(chosenId) ?? root;
+    // Ensure rich scores exist for archive members scored only as vectors
+    for (const [id, vector] of Object.entries(paretoScoreTable)) {
+      if (!richScores[id]) {
+        richScores[id] = vector.map((aggregate, index) => ({
+          goldenId: dPareto[index]?.id ?? `pareto-${index}`,
+          goldenIndex: index,
+          input: dPareto[index]?.input ?? "",
+          expectedOutput: dPareto[index]?.groundTruth,
+          actualOutput: "",
+          scoresByMetric: { aggregate },
+          aggregate,
+          metrics: [],
+        }));
+      }
+    }
+
+    const report: OptimizationReport = {
+      optimizationId,
+      algorithm: this.name,
+      bestId: chosenId,
+      acceptedIterations,
+      parents: parentsById,
+      scores: richScores,
+      paretoScores: { ...paretoScoreTable },
+      prompts: promptsJson,
+    };
+
+    this.emit({ type: "done", bestId: chosenId, bestScore: maxScore });
+    return {
+      bestPrompt: bestConfig.prompts[DEFAULT_MODULE_ID]!,
+      report,
+    };
+  }
+
+  private shouldAcceptChild(
+    childScores: number[],
+    parentScores: number[],
+    archive: ScoreTable,
+  ): boolean {
+    if (isDominated(childScores, parentScores, GEPA_MIN_DELTA)) return false;
+    for (const existing of Object.values(archive)) {
+      if (isDominated(childScores, existing, GEPA_MIN_DELTA)) return false;
+    }
+    return true;
+  }
+
+  private async scoreAndStore(
+    configuration: PromptConfiguration,
+    dPareto: Golden[],
+    paretoScoreTable: ScoreTable,
+    richScores: Record<string, CandidateEvalScore[]>,
+    dry = false,
+  ): Promise<number[]> {
+    const prompt = configuration.prompts[DEFAULT_MODULE_ID]!;
+    const scored = await this.scorer.scorePrompt(
+      configuration.id,
+      prompt,
+      dPareto,
+    );
+    richScores[configuration.id] = scored.scores;
+    if (!dry) {
+      paretoScoreTable[configuration.id] = scored.scores.map(
+        (row) => row.aggregate,
+      );
+    }
+    return scored.scores.map((row) => row.aggregate);
   }
 
   private emit(event: RunnerStatusEvent): void {
     this.statusCallback?.(event);
   }
-}
-
-/**
- * Keeps the genuine Pareto frontier (candidates not dominated on every golden
- * by any single other candidate) so a per-golden specialist with a mediocre
- * average can still survive as a future mutation parent. Falls back to
- * aggregate ranking to fill remaining slots, or to cut the frontier down,
- * so the pool never exceeds `topK`.
- */
-export function keepParetoLikeTopK(items: PoolItem[], topK: number): PoolItem[] {
-  const cap = Math.max(1, topK);
-  const byAggregateDesc = (a: PoolItem, b: PoolItem) => b.aggregate - a.aggregate;
-  const frontier = paretoFrontier(items);
-
-  if (frontier.length > cap) {
-    return [...frontier].sort(byAggregateDesc).slice(0, cap);
-  }
-
-  const frontierIds = new Set(frontier.map((item) => item.id));
-  const rest = items.filter((item) => !frontierIds.has(item.id)).sort(byAggregateDesc);
-  return [...frontier, ...rest].slice(0, cap).sort(byAggregateDesc);
-}
-
-/** Candidates with no other candidate dominating them across every golden index. */
-function paretoFrontier(items: PoolItem[]): PoolItem[] {
-  return items.filter((item) => !items.some((other) => dominates(other, item)));
-}
-
-/** True when `a` scores at least as well as `b` on every golden and strictly better on at least one. */
-function dominates(a: PoolItem, b: PoolItem): boolean {
-  if (a === b) return false;
-  let strictlyBetterSomewhere = false;
-
-  for (let index = 0; index < b.scores.length; index += 1) {
-    const aScore = a.scores[index]?.aggregate ?? Number.NEGATIVE_INFINITY;
-    const bScore = b.scores[index]?.aggregate ?? Number.NEGATIVE_INFINITY;
-    if (aScore < bScore) return false;
-    if (aScore > bScore) strictlyBetterSomewhere = true;
-  }
-
-  return strictlyBetterSomewhere;
-}
-
-function createReport(
-  optimizationId: string,
-  algorithm: string,
-  prompt: Prompt,
-): OptimizationReport {
-  return {
-    optimizationId,
-    algorithm,
-    bestId: "candidate-0",
-    acceptedIterations: [],
-    parents: { "candidate-0": null },
-    scores: {},
-    prompts: { "candidate-0": prompt.toJSON() },
-  };
-}
-
-function makeId(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random()
-    .toString(36)
-    .slice(2, 8)}`;
 }

@@ -99,7 +99,11 @@ const gepaOptimizer = new PromptOptimizer({
   ],
   modelCallback,
   optimizerModel,
-  algorithm: new GEPA({ iterations: 4, poolSize: 3 }),
+  algorithm: new GEPA({
+    iterations: 4,
+    paretoSize: 3,
+    minibatchSize: 4,
+  }),
 });
 
 const gepaPrompt = await gepaOptimizer.optimize(basePrompt);
@@ -123,9 +127,10 @@ const miproOptimizer = new PromptOptimizer({
   modelCallback,
   optimizerModel,
   algorithm: new MIPROv2({
-    numInstructions: 3,
+    numCandidates: 3,
     numTrials: 4,
-    demosPerCandidate: 1,
+    maxBootstrappedDemos: 1,
+    maxLabeledDemos: 1,
   }),
 });
 
@@ -138,9 +143,12 @@ async function fakeClassifier(prompt: string, input: string): Promise<string> {
   const text = input.toLowerCase();
   const strict = /only one label|exactly one label|nothing else/i.test(prompt);
 
-  if (/promotion|finally got|wanted/.test(text)) return strict ? "happy" : "happy.";
+  if (/promotion|finally got|wanted/.test(text))
+    return strict ? "happy" : "happy.";
   if (/miss|alone/.test(text)) return strict ? "sad" : "sad.";
-  if (/ridiculous|nobody listened/.test(text)) return strict ? "angry" : "angry.";
-  if (/wrong|cannot stop thinking/.test(text)) return strict ? "anxious" : "anxious.";
+  if (/ridiculous|nobody listened/.test(text))
+    return strict ? "angry" : "angry.";
+  if (/wrong|cannot stop thinking/.test(text))
+    return strict ? "anxious" : "anxious.";
   return strict ? "neutral" : "neutral.";
 }

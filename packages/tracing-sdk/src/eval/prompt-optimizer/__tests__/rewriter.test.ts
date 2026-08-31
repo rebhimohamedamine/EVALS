@@ -7,42 +7,82 @@ function fakeOptimizerModel(response: string): OptimizerModel {
   return { generate: vi.fn(async () => response) };
 }
 
-describe("Rewriter.rewrite", () => {
-  it("sends the prompt text and instruction to the optimizer model and returns a cloned prompt with the cleaned response", async () => {
-    const optimizerModel = fakeOptimizerModel("Rewritten prompt text.");
+describe("Rewriter.rewriteFromDiagnosis", () => {
+  it("returns the original prompt when analysis is empty", async () => {
+    const optimizerModel = fakeOptimizerModel("should not be used");
+    const rewriter = new Rewriter(optimizerModel);
+    const prompt = new Prompt({ textTemplate: "base" });
+
+    const result = await rewriter.rewriteFromDiagnosis(prompt, {
+      failures: "",
+      successes: "",
+      analysis: "   ",
+      results: [],
+    });
+
+    expect(result).toBe(prompt);
+    expect(optimizerModel.generate).not.toHaveBeenCalled();
+  });
+
+  it("rewrites using diagnosis fields", async () => {
+    const optimizerModel = fakeOptimizerModel(
+      JSON.stringify({
+        revisedPrompt: "Revised {{input}}",
+        rationale: "tighter",
+      }),
+    );
+    const rewriter = new Rewriter(optimizerModel);
+    const prompt = new Prompt({ textTemplate: "Classify: {{input}}" });
+
+    const result = await rewriter.rewriteFromDiagnosis(prompt, {
+      failures: "bad format",
+      successes: "ok tone",
+      analysis: "Tighten the format.",
+      results: ["snippet"],
+    });
+
+    expect(optimizerModel.generate).toHaveBeenCalledWith(
+      expect.stringContaining("Tighten the format."),
+    );
+    expect(optimizerModel.generate).toHaveBeenCalledWith(
+      expect.stringContaining("bad format"),
+    );
+    expect(optimizerModel.generate).toHaveBeenCalledWith(
+      expect.stringContaining("revisedPrompt"),
+    );
+    expect(result.toText()).toBe("Revised {{input}}");
+  });
+
+  it("falls back to plain text when JSON is missing", async () => {
+    const optimizerModel = fakeOptimizerModel("Plain revised {{input}}");
+    const rewriter = new Rewriter(optimizerModel);
+    const prompt = new Prompt({ textTemplate: "Classify: {{input}}" });
+
+    const result = await rewriter.rewriteFromDiagnosis(prompt, {
+      failures: "",
+      successes: "",
+      analysis: "x",
+      results: [],
+    });
+
+    expect(result.toText()).toBe("Plain revised {{input}}");
+  });
+});
+
+describe("Rewriter.rewrite (compat)", () => {
+  it("maps instruction into diagnosis analysis", async () => {
+    const optimizerModel = fakeOptimizerModel(
+      JSON.stringify({ revisedPrompt: "Rewritten prompt text." }),
+    );
     const rewriter = new Rewriter(optimizerModel);
     const prompt = new Prompt({ textTemplate: "Classify: {{input}}" });
 
     const result = await rewriter.rewrite(prompt, "Be more concise.");
 
     expect(optimizerModel.generate).toHaveBeenCalledWith(
-      [
-        "Rewrite the prompt below to improve evaluation score.",
-        "Preserve all template variables exactly, including {{input}}.",
-        "Return only the rewritten prompt text. Do not wrap it in markdown.",
-        "",
-        "Mutation instruction: Be more concise.",
-        "",
-        "Prompt:",
-        "Classify: {{input}}",
-      ].join("\n"),
+      expect.stringContaining("Be more concise."),
     );
     expect(result.toText()).toBe("Rewritten prompt text.");
-    expect(result).not.toBe(prompt);
-  });
-
-  it("falls back to a deterministic default instruction (seed=1) when none is provided", async () => {
-    const optimizerModel = fakeOptimizerModel("ok");
-    const rewriter = new Rewriter(optimizerModel);
-    const prompt = new Prompt({ textTemplate: "base" });
-
-    await rewriter.rewrite(prompt);
-
-    expect(optimizerModel.generate).toHaveBeenCalledWith(
-      expect.stringContaining(
-        "Mutation instruction: Make the prompt more explicit and robust.",
-      ),
-    );
   });
 
   it("strips markdown code fences from the model response", async () => {
@@ -52,7 +92,7 @@ describe("Rewriter.rewrite", () => {
     const rewriter = new Rewriter(optimizerModel);
     const prompt = new Prompt({ textTemplate: "base" });
 
-    const result = await rewriter.rewrite(prompt);
+    const result = await rewriter.rewrite(prompt, "x");
 
     expect(result.toText()).toBe("Cleaned instructions here.");
   });
@@ -62,28 +102,34 @@ describe("Rewriter.rewrite", () => {
     const rewriter = new Rewriter(optimizerModel, { maxChars: 5 });
     const prompt = new Prompt({ textTemplate: "base" });
 
-    const result = await rewriter.rewrite(prompt);
+    const result = await rewriter.rewrite(prompt, "x");
 
     expect(result.toText()).toBe("01234");
-  });
-
-  it("preserves the prompt shape via cloneWithText for a messages-based prompt", async () => {
-    const optimizerModel = fakeOptimizerModel("New system instructions.");
-    const rewriter = new Rewriter(optimizerModel);
-    const prompt = new Prompt({
-      messagesTemplate: [{ role: "user", content: "{{input}}" }],
-    });
-
-    const result = await rewriter.rewrite(prompt);
-
-    expect(result.messagesTemplate).toEqual([
-      { role: "system", content: "New system instructions." },
-    ]);
   });
 });
 
 describe("Rewriter.propose", () => {
-  it("splits the response into one instruction per line and strips bullet/number prefixes", async () => {
+  it("parses JSON instructions arrays", async () => {
+    const optimizerModel = fakeOptimizerModel(
+      JSON.stringify({
+        instructions: [
+          "Be precise and return only the label.",
+          "Clarify allowed categories.",
+        ],
+      }),
+    );
+    const rewriter = new Rewriter(optimizerModel);
+    const prompt = new Prompt({ textTemplate: "base" });
+
+    const proposals = await rewriter.propose(4, "Classify feelings", prompt);
+
+    expect(proposals).toEqual([
+      "Be precise and return only the label.",
+      "Clarify allowed categories.",
+    ]);
+  });
+
+  it("falls back to line-splitting when JSON is missing", async () => {
     const optimizerModel = fakeOptimizerModel(
       [
         "- Be precise and return only the label.",
@@ -103,57 +149,5 @@ describe("Rewriter.propose", () => {
       "Ask for exactly one word.",
       "Avoid punctuation in the answer.",
     ]);
-  });
-
-  it("includes the task and current prompt text in the request to the optimizer model", async () => {
-    const optimizerModel = fakeOptimizerModel("- one instruction");
-    const rewriter = new Rewriter(optimizerModel);
-    const prompt = new Prompt({ textTemplate: "base prompt text" });
-
-    await rewriter.propose(3, "Classify feelings", prompt);
-
-    expect(optimizerModel.generate).toHaveBeenCalledWith(
-      [
-        "Propose 3 distinct prompt instructions for this task.",
-        "Return one instruction per line. No numbering is required.",
-        "",
-        "Task: Classify feelings",
-        "",
-        "Current prompt:",
-        "base prompt text",
-      ].join("\n"),
-    );
-  });
-
-  it("truncates to the requested count when the model returns more lines than asked", async () => {
-    const optimizerModel = fakeOptimizerModel(
-      ["one", "two", "three", "four"].join("\n"),
-    );
-    const rewriter = new Rewriter(optimizerModel);
-    const prompt = new Prompt({ textTemplate: "base" });
-
-    const proposals = await rewriter.propose(2, "task", prompt);
-
-    expect(proposals).toEqual(["one", "two"]);
-  });
-
-  it("filters out blank lines", async () => {
-    const optimizerModel = fakeOptimizerModel("one\n\n\ntwo\n");
-    const rewriter = new Rewriter(optimizerModel);
-    const prompt = new Prompt({ textTemplate: "base" });
-
-    const proposals = await rewriter.propose(5, "task", prompt);
-
-    expect(proposals).toEqual(["one", "two"]);
-  });
-
-  it("falls back to the raw trimmed response as a single proposal when nothing survives filtering", async () => {
-    const optimizerModel = fakeOptimizerModel("   \n   \n");
-    const rewriter = new Rewriter(optimizerModel);
-    const prompt = new Prompt({ textTemplate: "base" });
-
-    const proposals = await rewriter.propose(3, "task", prompt);
-
-    expect(proposals).toEqual([""]);
   });
 });

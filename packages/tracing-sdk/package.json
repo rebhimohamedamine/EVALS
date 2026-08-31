@@ -12,6 +12,10 @@
       "import": "./src/eval/index.ts",
       "types": "./src/eval/index.ts"
     },
+    "./eval/prompt-optimizer": {
+      "import": "./src/eval/prompt-optimizer/index.ts",
+      "types": "./src/eval/prompt-optimizer/index.ts"
+    },
     "./otel": {
       "import": "./src/otel/index.ts",
       "types": "./src/otel/index.ts"

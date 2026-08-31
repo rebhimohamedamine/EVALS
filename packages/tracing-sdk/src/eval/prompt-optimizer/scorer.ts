@@ -12,9 +12,14 @@ import type {
   EvalConfig,
   Metric,
   ModelCallback,
+  OptimizerModel,
   ScorePromptResult,
+  ScorerDiagnosis,
 } from "./types";
 import type { Prompt } from "./prompt";
+import type { ModuleId, PromptConfiguration } from "./prompt-configuration";
+import { DEFAULT_MODULE_ID } from "./prompt-configuration";
+import { meanOfAll } from "./utils";
 
 type ScorerOptions = {
   dataset?: EvalDataset;
@@ -25,6 +30,7 @@ type ScorerOptions = {
   modelCallback: ModelCallback;
   asyncConfig?: AsyncConfig;
   evalConfig?: EvalConfig;
+  optimizerModel?: OptimizerModel;
 };
 
 type PreparedDataset = {
@@ -34,8 +40,11 @@ type PreparedDataset = {
 
 export class Scorer {
   private prepared?: PreparedDataset;
+  optimizerModel?: OptimizerModel;
 
-  constructor(private readonly options: ScorerOptions) {}
+  constructor(private readonly options: ScorerOptions) {
+    this.optimizerModel = options.optimizerModel;
+  }
 
   async resolveGoldens(): Promise<Golden[]> {
     if (this.options.dataset) {
@@ -92,7 +101,10 @@ export class Scorer {
       const scoresByMetric = Object.fromEntries(
         metrics.map((metric) => [metric.name, clampScore(metric.score)]),
       );
-      const aggregate = mean(Object.values(scoresByMetric));
+      const aggregate =
+        Object.keys(scoresByMetric).length > 0
+          ? meanOfAll(Object.values(scoresByMetric))
+          : 0;
 
       return {
         goldenId: local.golden.id,
@@ -109,12 +121,119 @@ export class Scorer {
     return {
       candidateId,
       scores,
-      aggregate: mean(scores.map((score) => score.aggregate)),
+      aggregate: meanOfAll(scores.map((score) => score.aggregate)),
     };
   }
 
+  async scorePareto(
+    configuration: PromptConfiguration,
+    dPareto: Golden[],
+  ): Promise<number[]> {
+    const prompt = pickPrompt(configuration);
+    const result = await this.scorePrompt(configuration.id, prompt, dPareto);
+    return result.scores.map((score) => score.aggregate);
+  }
+
+  async scoreMinibatch(
+    configuration: PromptConfiguration,
+    minibatch: Golden[],
+  ): Promise<number> {
+    if (minibatch.length === 0) return 0;
+    const prompt = pickPrompt(configuration);
+    const result = await this.scorePrompt(configuration.id, prompt, minibatch);
+    return result.aggregate;
+  }
+
+  async getMinibatchFeedback(
+    configuration: PromptConfiguration,
+    _module: ModuleId,
+    minibatch: Golden[],
+  ): Promise<ScorerDiagnosis> {
+    const prompt = pickPrompt(configuration);
+    const result = await this.scorePrompt(configuration.id, prompt, minibatch);
+    const blocks = result.scores.map((score) => {
+      const metricLines = score.metrics
+        .map(
+          (metric) =>
+            `- ${metric.name}: ${metric.score.toFixed(3)}${
+              metric.passed === false
+                ? " (fail)"
+                : metric.passed
+                  ? " (pass)"
+                  : ""
+            }${metric.detail ? ` — ${metric.detail}` : ""}`,
+        )
+        .join("\n");
+      return [
+        `Input: ${score.input}`,
+        `Expected: ${score.expectedOutput ?? ""}`,
+        `Actual: ${score.actualOutput}`,
+        `Aggregate: ${score.aggregate.toFixed(3)}`,
+        metricLines || "- (no metrics)",
+      ].join("\n");
+    });
+
+    const evaluationResults = blocks.join("\n\n---\n\n");
+    if (!this.optimizerModel) {
+      const failures = result.scores
+        .filter((score) => score.aggregate < 0.999)
+        .map(
+          (score) =>
+            `Weak on "${score.input}" (score=${score.aggregate.toFixed(3)})`,
+        )
+        .join("; ");
+      const successes = result.scores
+        .filter((score) => score.aggregate >= 0.999)
+        .map((score) => `Strong on "${score.input}"`)
+        .join("; ");
+      return {
+        failures: failures || "No clear failures.",
+        successes: successes || "No clear successes.",
+        analysis:
+          failures ||
+          "Improve clarity and keep template variables like {{input}} unchanged.",
+        results: blocks,
+      };
+    }
+
+    const diagnosisRaw = await this.optimizerModel.generate(
+      [
+        "Diagnose this prompt's evaluation results.",
+        "Return JSON only with keys: failures, successes, analysis (all strings).",
+        "",
+        "Current prompt:",
+        prompt.toText(),
+        "",
+        "Evaluation results:",
+        evaluationResults,
+      ].join("\n"),
+    );
+
+    const parsed = parseDiagnosisJson(diagnosisRaw);
+    return {
+      failures: parsed.failures,
+      successes: parsed.successes,
+      analysis: parsed.analysis,
+      results: blocks,
+    };
+  }
+
+  async generate(prompt: Prompt, golden: Golden): Promise<string> {
+    return this.options.modelCallback(prompt, golden);
+  }
+
+  async allMetricsPassed(prompt: Prompt, golden: Golden): Promise<boolean> {
+    const result = await this.scorePrompt("bootstrap", prompt, [golden]);
+    const row = result.scores[0];
+    if (!row || row.metrics.length === 0)
+      return row ? row.aggregate >= 0.8 : false;
+    return row.metrics.every(
+      (metric) => metric.passed !== false && metric.score >= 0.8,
+    );
+  }
+
   aggregate(scores: CandidateEvalScore[]): number {
-    return mean(scores.map((score) => score.aggregate));
+    return meanOfAll(scores.map((score) => score.aggregate));
   }
 
   private async scoreLocalMetrics(
@@ -227,7 +346,9 @@ export class Scorer {
         passed: metric.passed,
         ...(metric.detail !== undefined ? { detail: metric.detail } : {}),
         ...(metric.level !== undefined ? { level: metric.level } : {}),
-        ...(metric.component !== undefined ? { component: metric.component } : {}),
+        ...(metric.component !== undefined
+          ? { component: metric.component }
+          : {}),
         ...(metric.kind !== undefined ? { kind: metric.kind } : {}),
         ...(metric.value !== undefined ? { value: metric.value } : {}),
         ...(metric.unit !== undefined ? { unit: metric.unit } : {}),
@@ -236,7 +357,9 @@ export class Scorer {
     );
   }
 
-  private async prepareBackendDataset(goldens: Golden[]): Promise<PreparedDataset> {
+  private async prepareBackendDataset(
+    goldens: Golden[],
+  ): Promise<PreparedDataset> {
     if (this.prepared) return this.prepared;
 
     const datasetName =
@@ -272,6 +395,38 @@ export class Scorer {
   }
 }
 
+function pickPrompt(configuration: PromptConfiguration): Prompt {
+  return (
+    configuration.prompts[DEFAULT_MODULE_ID] ??
+    Object.values(configuration.prompts)[0]!
+  );
+}
+
+function parseDiagnosisJson(raw: string): {
+  failures: string;
+  successes: string;
+  analysis: string;
+} {
+  const match = raw.match(/\{[\s\S]*\}/);
+  if (match) {
+    try {
+      const parsed = JSON.parse(match[0]) as Record<string, unknown>;
+      return {
+        failures: String(parsed.failures ?? ""),
+        successes: String(parsed.successes ?? ""),
+        analysis: String(parsed.analysis ?? raw.trim()),
+      };
+    } catch {
+      // fall through
+    }
+  }
+  return {
+    failures: "",
+    successes: "",
+    analysis: raw.trim() || "Improve the prompt based on weak examples.",
+  };
+}
+
 function hasBuiltInMetrics(metrics: BuiltInMetricsConfig): boolean {
   return [
     metrics.sql,
@@ -287,11 +442,6 @@ function hasBuiltInMetrics(metrics: BuiltInMetricsConfig): boolean {
 function clampScore(score: number): number {
   if (!Number.isFinite(score)) return 0;
   return Math.max(0, Math.min(1, score));
-}
-
-function mean(values: number[]): number {
-  if (values.length === 0) return 0;
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
 function sleep(ms: number): Promise<void> {

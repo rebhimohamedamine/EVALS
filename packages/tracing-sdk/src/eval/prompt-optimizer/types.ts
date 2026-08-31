@@ -30,6 +30,13 @@ export interface OptimizerModel {
   generate(text: string): Promise<string>;
 }
 
+export type ScorerDiagnosis = {
+  failures: string;
+  successes: string;
+  analysis: string;
+  results: string[];
+};
+
 export type RunnerStatusEvent =
   | {
       type: "start";
@@ -43,6 +50,13 @@ export type RunnerStatusEvent =
       message?: string;
     }
   | {
+      type: "progress";
+      algorithm: string;
+      stepIndex: number;
+      totalSteps: number;
+      detail: string;
+    }
+  | {
       type: "score";
       candidateId: string;
       aggregate: number;
@@ -54,9 +68,15 @@ export type RunnerStatusEvent =
       delta: number;
     }
   | {
+      type: "skipped";
+      candidateId: string;
+      reason: string;
+    }
+  | {
       type: "tie";
       candidateId: string;
       score: number;
+      detail?: string;
     }
   | {
       type: "rejected";
@@ -86,6 +106,18 @@ export type CandidateEvalScore = {
   metrics: MetricScore[];
 };
 
+export type OptimizationUsage = {
+  generationCalls: number;
+  rewriteCalls: number;
+  charsIn: number;
+  charsOut: number;
+};
+
+export type OptimizationBudget = {
+  maxGenerationCalls?: number;
+  maxRewriteCalls?: number;
+};
+
 export type OptimizationReport = {
   optimizationId: string;
   algorithm: string;
@@ -100,7 +132,11 @@ export type OptimizationReport = {
   }>;
   parents: Record<string, string | null>;
   scores: Record<string, CandidateEvalScore[]>;
+  /** DeepEval-shaped archive: candidateId → per-golden aggregates. */
+  paretoScores?: Record<string, number[]>;
   prompts: Record<string, ReturnType<Prompt["toJSON"]>>;
+  /** Model call accounting for cost UX. */
+  usage?: OptimizationUsage;
 };
 
 export type AsyncConfig = {
@@ -141,6 +177,8 @@ export type PromptOptimizerOptions = {
   evalConfig?: EvalConfig;
   displayConfig?: DisplayConfig;
   mutationConfig?: MutationConfig;
+  /** Soft budgets — throws BudgetExceededError when exceeded. */
+  budget?: OptimizationBudget;
 };
 
 export type ScorePromptResult = {

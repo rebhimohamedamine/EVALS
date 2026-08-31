@@ -5,17 +5,13 @@ import type { Golden } from "../../eval-dataset";
 import type { Metric, ModelCallback } from "../types";
 import type { CustomMetric } from "../../types";
 
-const {
-  findOrCreateDataset,
-  uploadExamples,
-  startRun,
-  executeInline,
-} = vi.hoisted(() => ({
-  findOrCreateDataset: vi.fn(),
-  uploadExamples: vi.fn(),
-  startRun: vi.fn(),
-  executeInline: vi.fn(),
-}));
+const { findOrCreateDataset, uploadExamples, startRun, executeInline } =
+  vi.hoisted(() => ({
+    findOrCreateDataset: vi.fn(),
+    uploadExamples: vi.fn(),
+    startRun: vi.fn(),
+    executeInline: vi.fn(),
+  }));
 
 vi.mock("../../eval-client", () => ({
   EvalClient: class {
@@ -53,7 +49,10 @@ describe("Scorer.resolveGoldens", () => {
   it("pushes then pulls remotely when a dataset is provided and useBackend is not disabled", async () => {
     const push = vi.fn().mockResolvedValue(undefined);
     const pull = vi.fn().mockResolvedValue([golden("1")]);
-    const dataset = { push, pull } as unknown as import("../../eval-dataset").EvalDataset;
+    const dataset = {
+      push,
+      pull,
+    } as unknown as import("../../eval-dataset").EvalDataset;
 
     const scorer = new Scorer({
       dataset,
@@ -77,7 +76,10 @@ describe("Scorer.resolveGoldens", () => {
   it("skips push and pulls locally when evalConfig.useBackend is false", async () => {
     const push = vi.fn().mockResolvedValue(undefined);
     const pull = vi.fn().mockResolvedValue([golden("1")]);
-    const dataset = { push, pull } as unknown as import("../../eval-dataset").EvalDataset;
+    const dataset = {
+      push,
+      pull,
+    } as unknown as import("../../eval-dataset").EvalDataset;
 
     const scorer = new Scorer({
       dataset,
@@ -95,7 +97,9 @@ describe("Scorer.resolveGoldens", () => {
 describe("Scorer.scorePrompt — local metrics", () => {
   it("calls modelCallback for every golden and aggregates local metric scores", async () => {
     const goldens = [golden("1"), golden("2")];
-    const modelCallback: ModelCallback = vi.fn(async (_p, g) => `output-for-${g.id}`);
+    const modelCallback: ModelCallback = vi.fn(
+      async (_p, g) => `output-for-${g.id}`,
+    );
     const exactMatch: Metric = {
       name: "exact_match",
       async score({ expected, actual }) {
@@ -103,7 +107,11 @@ describe("Scorer.scorePrompt — local metrics", () => {
       },
     };
 
-    const scorer = new Scorer({ goldens, modelCallback, localMetrics: [exactMatch] });
+    const scorer = new Scorer({
+      goldens,
+      modelCallback,
+      localMetrics: [exactMatch],
+    });
     const result = await scorer.scorePrompt("candidate-0", prompt, goldens);
 
     expect(modelCallback).toHaveBeenCalledTimes(2);
@@ -123,8 +131,18 @@ describe("Scorer.scorePrompt — local metrics", () => {
 
   it("clamps out-of-range scores into [0, 1]", async () => {
     const goldens = [golden("1")];
-    const overShoot: Metric = { name: "overshoot", async score() { return 1.5; } };
-    const underShoot: Metric = { name: "undershoot", async score() { return -0.5; } };
+    const overShoot: Metric = {
+      name: "overshoot",
+      async score() {
+        return 1.5;
+      },
+    };
+    const underShoot: Metric = {
+      name: "undershoot",
+      async score() {
+        return -0.5;
+      },
+    };
 
     const scorer = new Scorer({
       goldens,
@@ -183,7 +201,9 @@ describe("Scorer.scorePrompt — local metrics", () => {
       score: 0.9,
       passed: true,
     });
-    expect(metrics.find((m) => m.name === "numeric")).not.toHaveProperty("detail");
+    expect(metrics.find((m) => m.name === "numeric")).not.toHaveProperty(
+      "detail",
+    );
     expect(metrics.find((m) => m.name === "detailed")).toMatchObject({
       score: 0.4,
       passed: false,
@@ -216,7 +236,10 @@ describe("Scorer.scorePrompt — local metrics", () => {
 
   it("returns aggregate 0 when there are no metrics configured at all", async () => {
     const goldens = [golden("1")];
-    const scorer = new Scorer({ goldens, modelCallback: vi.fn(async () => "output") });
+    const scorer = new Scorer({
+      goldens,
+      modelCallback: vi.fn(async () => "output"),
+    });
 
     const result = await scorer.scorePrompt("candidate-0", prompt, goldens);
 
@@ -271,7 +294,10 @@ describe("Scorer.scorePrompt — concurrency", () => {
 describe("Scorer.aggregate", () => {
   it("returns the mean aggregate across candidate scores", async () => {
     const goldens = [golden("1"), golden("2")];
-    const scorer = new Scorer({ goldens, modelCallback: vi.fn(async () => "output") });
+    const scorer = new Scorer({
+      goldens,
+      modelCallback: vi.fn(async () => "output"),
+    });
     const result = await scorer.scorePrompt("candidate-0", prompt, goldens);
 
     expect(scorer.aggregate(result.scores)).toBe(result.aggregate);
@@ -287,7 +313,10 @@ describe("Scorer.aggregate", () => {
 describe("Scorer — backend metrics", () => {
   it("never constructs a backend call when no builtInMetrics are configured", async () => {
     const goldens = [golden("1")];
-    const scorer = new Scorer({ goldens, modelCallback: vi.fn(async () => "output") });
+    const scorer = new Scorer({
+      goldens,
+      modelCallback: vi.fn(async () => "output"),
+    });
 
     await scorer.scorePrompt("candidate-0", prompt, goldens);
 
@@ -349,8 +378,28 @@ describe("Scorer — backend metrics", () => {
       failed: 0,
       avgScore: 1,
       results: [
-        { exampleId: "ex-1", metrics: [{ name: "exact_match", category: "backend", score: 1, passed: true }] },
-        { exampleId: "ex-2", metrics: [{ metric: "exact_match", category: "backend", score: 0, passed: false }] },
+        {
+          exampleId: "ex-1",
+          metrics: [
+            {
+              name: "exact_match",
+              category: "backend",
+              score: 1,
+              passed: true,
+            },
+          ],
+        },
+        {
+          exampleId: "ex-2",
+          metrics: [
+            {
+              metric: "exact_match",
+              category: "backend",
+              score: 0,
+              passed: false,
+            },
+          ],
+        },
       ],
     });
 
@@ -358,7 +407,10 @@ describe("Scorer — backend metrics", () => {
       goldens,
       modelCallback: vi.fn(async (_p, g) => `output-${g.id}`),
       builtInMetrics: { overall: ["exact_match"] },
-      evalConfig: { datasetName: "feelings", baseUrl: "http://backend.example" },
+      evalConfig: {
+        datasetName: "feelings",
+        baseUrl: "http://backend.example",
+      },
     });
 
     const result = await scorer.scorePrompt("candidate-0", prompt, goldens);
@@ -409,7 +461,12 @@ describe("Scorer — backend metrics", () => {
       passed: 1,
       failed: 0,
       avgScore: 1,
-      results: [{ exampleId: "ex-1", metrics: [{ category: "backend", score: 1, passed: true }] }],
+      results: [
+        {
+          exampleId: "ex-1",
+          metrics: [{ category: "backend", score: 1, passed: true }],
+        },
+      ],
     });
 
     const scorer = new Scorer({

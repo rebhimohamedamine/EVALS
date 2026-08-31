@@ -2,7 +2,12 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { PromptOptimizer, optimizePrompt } from "../prompt-optimizer";
 import { Prompt } from "../prompt";
 import { Random } from "../random";
-import type { AlgorithmExecuteResult, AlgorithmRunner, Golden, RunnerStatusEvent } from "../types";
+import type {
+  AlgorithmExecuteResult,
+  AlgorithmRunner,
+  Golden,
+  RunnerStatusEvent,
+} from "../types";
 import type { Scorer } from "../scorer";
 import type { Rewriter } from "../rewriter";
 
@@ -37,7 +42,10 @@ beforeEach(() => {
 
 describe("PromptOptimizer construction", () => {
   it("wires a Scorer and Rewriter into the algorithm instance during construction, before optimize() is ever called", () => {
-    const algorithm = fakeAlgorithm({ bestPrompt: prompt, report: fakeReport() });
+    const algorithm = fakeAlgorithm({
+      bestPrompt: prompt,
+      report: fakeReport(),
+    });
 
     new PromptOptimizer({
       goldens,
@@ -52,7 +60,10 @@ describe("PromptOptimizer construction", () => {
   });
 
   it("forwards status events from the algorithm to displayConfig.statusCallback", () => {
-    const algorithm = fakeAlgorithm({ bestPrompt: prompt, report: fakeReport() });
+    const algorithm = fakeAlgorithm({
+      bestPrompt: prompt,
+      report: fakeReport(),
+    });
     const statusCallback = vi.fn();
 
     new PromptOptimizer({
@@ -63,7 +74,11 @@ describe("PromptOptimizer construction", () => {
       displayConfig: { statusCallback },
     });
 
-    const event: RunnerStatusEvent = { type: "start", algorithm: "FakeAlgorithm", optimizationId: "opt-1" };
+    const event: RunnerStatusEvent = {
+      type: "start",
+      algorithm: "FakeAlgorithm",
+      optimizationId: "opt-1",
+    };
     algorithm.statusCallback!(event);
 
     expect(statusCallback).toHaveBeenCalledWith(event);
@@ -71,7 +86,10 @@ describe("PromptOptimizer construction", () => {
 
   it("logs status events to the console only when displayConfig.verbose is true", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-    const algorithm = fakeAlgorithm({ bestPrompt: prompt, report: fakeReport() });
+    const algorithm = fakeAlgorithm({
+      bestPrompt: prompt,
+      report: fakeReport(),
+    });
 
     new PromptOptimizer({
       goldens,
@@ -80,7 +98,11 @@ describe("PromptOptimizer construction", () => {
       algorithm,
       displayConfig: { verbose: true },
     });
-    const event: RunnerStatusEvent = { type: "start", algorithm: "FakeAlgorithm", optimizationId: "opt-1" };
+    const event: RunnerStatusEvent = {
+      type: "start",
+      algorithm: "FakeAlgorithm",
+      optimizationId: "opt-1",
+    };
     algorithm.statusCallback!(event);
 
     expect(logSpy).toHaveBeenCalledWith("[prompt-optimizer]", event);
@@ -88,7 +110,10 @@ describe("PromptOptimizer construction", () => {
 
   it("does not log to the console when displayConfig.verbose is false or unset", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-    const algorithm = fakeAlgorithm({ bestPrompt: prompt, report: fakeReport() });
+    const algorithm = fakeAlgorithm({
+      bestPrompt: prompt,
+      report: fakeReport(),
+    });
 
     new PromptOptimizer({
       goldens,
@@ -96,7 +121,11 @@ describe("PromptOptimizer construction", () => {
       optimizerModel: { generate: vi.fn() },
       algorithm,
     });
-    algorithm.statusCallback!({ type: "start", algorithm: "FakeAlgorithm", optimizationId: "opt-1" });
+    algorithm.statusCallback!({
+      type: "start",
+      algorithm: "FakeAlgorithm",
+      optimizationId: "opt-1",
+    });
 
     expect(logSpy).not.toHaveBeenCalled();
   });
@@ -117,18 +146,31 @@ describe("PromptOptimizer.optimize", () => {
 
     expect(algorithm.execute).toHaveBeenCalledWith(prompt, goldens);
     expect(best).toBe(prompt);
-    expect(optimizer.optimizationReport).toBe(report);
+    expect(optimizer.optimizationReport).toEqual({
+      ...report,
+      usage: {
+        generationCalls: 0,
+        rewriteCalls: 0,
+        charsIn: 0,
+        charsOut: 0,
+      },
+    });
   });
 
   it("uses explicitly passed goldens instead of resolving them from the scorer/dataset", async () => {
-    const algorithm = fakeAlgorithm({ bestPrompt: prompt, report: fakeReport() });
+    const algorithm = fakeAlgorithm({
+      bestPrompt: prompt,
+      report: fakeReport(),
+    });
     const optimizer = new PromptOptimizer({
       goldens: [{ id: "configured", input: "x", groundTruth: "y" }],
       modelCallback: vi.fn(),
       optimizerModel: { generate: vi.fn() },
       algorithm,
     });
-    const explicitGoldens: Golden[] = [{ id: "explicit", input: "a", groundTruth: "b" }];
+    const explicitGoldens: Golden[] = [
+      { id: "explicit", input: "a", groundTruth: "b" },
+    ];
 
     await optimizer.optimize(prompt, explicitGoldens);
 
@@ -136,7 +178,10 @@ describe("PromptOptimizer.optimize", () => {
   });
 
   it("throws when the resolved goldens list is empty, without ever calling algorithm.execute", async () => {
-    const algorithm = fakeAlgorithm({ bestPrompt: prompt, report: fakeReport() });
+    const algorithm = fakeAlgorithm({
+      bestPrompt: prompt,
+      report: fakeReport(),
+    });
     const optimizer = new PromptOptimizer({
       goldens: [],
       modelCallback: vi.fn(),
@@ -151,7 +196,10 @@ describe("PromptOptimizer.optimize", () => {
   });
 
   it("throws when an explicitly passed empty goldens array is given, even if the optimizer was configured with a non-empty dataset", async () => {
-    const algorithm = fakeAlgorithm({ bestPrompt: prompt, report: fakeReport() });
+    const algorithm = fakeAlgorithm({
+      bestPrompt: prompt,
+      report: fakeReport(),
+    });
     const optimizer = new PromptOptimizer({
       goldens,
       modelCallback: vi.fn(),
@@ -179,7 +227,15 @@ describe("PromptOptimizer.optimizeWithReport", () => {
     const result = await optimizer.optimizeWithReport(prompt);
 
     expect(result.bestPrompt).toBe(prompt);
-    expect(result.report).toBe(report);
+    expect(result.report).toEqual({
+      ...report,
+      usage: {
+        generationCalls: 0,
+        rewriteCalls: 0,
+        charsIn: 0,
+        charsOut: 0,
+      },
+    });
     expect(result.report.bestId).toBe("candidate-2");
   });
 });
@@ -199,6 +255,14 @@ describe("optimizePrompt (free function)", () => {
 
     expect(algorithm.execute).toHaveBeenCalledWith(prompt, goldens);
     expect(result.bestPrompt).toBe(prompt);
-    expect(result.report).toBe(report);
+    expect(result.report).toEqual({
+      ...report,
+      usage: {
+        generationCalls: 0,
+        rewriteCalls: 0,
+        charsIn: 0,
+        charsOut: 0,
+      },
+    });
   });
 });
