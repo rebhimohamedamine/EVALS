@@ -24,10 +24,10 @@ import {
   ScrollText,
   Settings,
   ShieldAlert,
-  Sparkles,
   UserRound,
 } from "lucide-react";
 
+import { EvalsMark } from "@/components/brand/EvalsMark";
 import { fetchHomeProjects } from "@/lib/api/dashboard";
 import { getMe, logout, type CurrentSession } from "@/lib/api/auth";
 import { useNavigationPathname, useDashboardNavigationFeedback } from "@/components/progress/DashboardNavigationFeedback";
@@ -91,7 +91,7 @@ function projectSections(projectRoot: string): NavSection[] {
     {
       label: "Observability",
       items: [
-        { label: "Logs", icon: ScrollText, href: `${projectRoot}/logs` },
+        { label: "Logs", icon: ScrollText, href: `${projectRoot}/observability/all-traces` },
         { label: "Dashboards", icon: LayoutDashboard, href: `${projectRoot}/dashboard` },
       ],
     },
@@ -138,7 +138,7 @@ function NavLink({
         "flex w-full items-center gap-2.5 rounded-md px-2.5 py-[7px] text-[13px] transition-colors",
         collapsed && "justify-center px-2",
         active
-          ? "bg-[#EEEBFF] font-medium text-[#5158E0]"
+          ? "bg-accent-soft font-medium text-accent"
           : "text-text-secondary hover:bg-black/[0.04] hover:text-text-primary",
       )}
     >
@@ -314,9 +314,7 @@ export function Sidebar() {
                 aria-label="Switch project"
                 title={currentProject.name}
               >
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#7C3AED] text-white">
-                  <Sparkles className="h-4 w-4" />
-                </span>
+                <EvalsMark />
                 {collapsed ? null : (
                   <>
                     <span className="min-w-0 flex-1">
@@ -357,7 +355,7 @@ export function Sidebar() {
                           }}
                           className={cn(
                             "flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-black/[0.04]",
-                            isCurrent ? "bg-[#EEEBFF] font-medium text-text-primary" : "text-text-secondary",
+                            isCurrent ? "bg-accent-soft font-medium text-text-primary" : "text-text-secondary",
                           )}
                         >
                           <Folder className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
@@ -371,9 +369,7 @@ export function Sidebar() {
             </div>
           ) : (
             <div className="flex items-center gap-2 px-1">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#7C3AED] text-white">
-                <Sparkles className="h-4 w-4" />
-              </span>
+              <EvalsMark />
               {collapsed ? null : (
                 <span className="font-heading text-base font-semibold text-text-primary">Evals</span>
               )}

@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Sparkles } from "lucide-react";
 
+import { EvalsMark } from "@/components/brand/EvalsMark";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AuthApiError, createOrganization } from "@/lib/api/auth";
@@ -42,9 +42,7 @@ export default function CreateOrganizationPage() {
     <div className="flex min-h-screen items-center justify-center bg-[#F7F7F8] px-4">
       <div className="w-full max-w-sm rounded-card border border-border bg-surface p-8 shadow-sm">
         <div className="mb-6 flex items-center gap-2">
-          <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-gray-900 text-white">
-            <Sparkles className="h-4 w-4" />
-          </span>
+          <EvalsMark />
           <span className="font-heading text-lg font-semibold text-text-primary">Evals</span>
         </div>
 

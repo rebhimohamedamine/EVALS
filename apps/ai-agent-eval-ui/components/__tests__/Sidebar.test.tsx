@@ -73,7 +73,7 @@ describe("Sidebar", () => {
   it("shows only org navigation after sign-in", async () => {
     render(<Sidebar />);
 
-    expect(screen.getByRole("link", { name: /Projects/ })).toHaveClass("bg-[#EEEBFF]");
+    expect(screen.getByRole("link", { name: /Projects/ })).toHaveClass("bg-accent-soft");
     expect(screen.getByRole("link", { name: /^Dashboard$/ })).toHaveAttribute(
       "href",
       "/dashboard/dashboards",
@@ -96,8 +96,8 @@ describe("Sidebar", () => {
 
     render(<Sidebar />);
 
-    expect(screen.getByRole("link", { name: /Projects/ })).not.toHaveClass("bg-[#EEEBFF]");
-    expect(screen.getByRole("link", { name: /^Dashboard$/ })).toHaveClass("bg-[#EEEBFF]");
+    expect(screen.getByRole("link", { name: /Projects/ })).not.toHaveClass("bg-accent-soft");
+    expect(screen.getByRole("link", { name: /^Dashboard$/ })).toHaveClass("bg-accent-soft");
   });
 
   it("shows project workspace links only after opening a project", async () => {
