@@ -1,10 +1,9 @@
 "use client";
 
-import { useState } from "react";
 import type { ReactNode } from "react";
-import { Copy } from "lucide-react";
 
 import type { BenchmarkRunDetail } from "@/types/evaluation-run-series";
+import { CopyableId } from "./CopyableId";
 import { formatLatency } from "./format";
 
 function Row({ label, value }: { label: string; value: ReactNode }) {
@@ -24,23 +23,12 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
  */
 export function MetadataCard({
   item,
-  detail,
+  seriesVersion,
 }: {
   item: BenchmarkRunDetail["cases"][number];
-  detail: BenchmarkRunDetail;
+  /** UI version number from the test-runs series (detail.run.version is often null). */
+  seriesVersion?: number | null;
 }) {
-  const [copied, setCopied] = useState(false);
-
-  async function copyRunId() {
-    try {
-      await navigator.clipboard.writeText(detail.run.id);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard permission denied/unavailable — no-op.
-    }
-  }
-
   return (
     <div className="overflow-hidden rounded-card border border-border">
       <div className="border-b border-border px-5 py-3 sm:px-6">
@@ -64,20 +52,17 @@ export function MetadataCard({
       />
       <Row label="Database" value={item.connector} />
       <Row label="Runtime" value={formatLatency(item.latencyMs)} />
-      <Row label="Benchmark Version" value={detail.run.version ?? "—"} />
       <Row
-        label="Run ID"
-        value={
-          <button
-            type="button"
-            onClick={() => void copyRunId()}
-            className="inline-flex items-center gap-1 font-mono text-xs text-text-secondary transition-colors hover:text-accent"
-          >
-            {copied ? "Copied" : detail.run.id.slice(0, 8)}
-            <Copy className="h-3 w-3" />
-          </button>
-        }
+        label="Benchmark version"
+        value={seriesVersion != null ? `v${seriesVersion}` : "—"}
       />
+      <Row
+        label="Example ID"
+        value={<CopyableId value={item.exampleId} truncate={0} className="max-w-[180px] truncate" />}
+      />
+      {item.caseId !== item.exampleId ? (
+        <Row label="Case ID" value={<span className="font-mono text-xs">{item.caseId}</span>} />
+      ) : null}
     </div>
   );
 }

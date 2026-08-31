@@ -27,6 +27,7 @@ import { MetricRadarChart, type RadarAxis } from "@/components/metrics/MetricRad
 import { ScoreEvolutionChart } from "@/components/metrics/ScoreEvolutionChart";
 import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
 import { fetchBenchmarkRunDetail, rerunEvaluationCases, stopEvaluationRun } from "@/lib/api/evaluation";
+import { subscribeDashboardStream } from "@/lib/api/dashboard-events";
 import { cn } from "@/lib/utils";
 import type {
   BenchmarkRunDetail,
@@ -48,6 +49,7 @@ import { BreakdownBars } from "./benchmark-detail/BreakdownBars";
 import { ExecutionComparisonTable } from "./benchmark-detail/ExecutionComparisonTable";
 import { MetricScoresTable } from "./benchmark-detail/MetricScoresTable";
 import { MetadataCard } from "./benchmark-detail/MetadataCard";
+import { CopyableId } from "./benchmark-detail/CopyableId";
 import { exportCasesToCsv } from "./benchmark-detail/csv-export";
 import { ExecutionRowsMiniTable } from "./benchmark-detail/ExecutionRowsMiniTable";
 
@@ -136,7 +138,9 @@ function benchmarkName(series: TestRunSeries) {
   if (title && !title.toLowerCase().startsWith("benchmark-")) return title;
   if (benchmarkId) {
     const normalized = benchmarkId.toLowerCase();
-    if (normalized === "bird") return "BIRD";
+    if (normalized === "bird-mini" || normalized === "bird") return "BIRD mini";
+    if (normalized === "bird-dev") return "BIRD dev";
+    if (normalized === "bird-train") return "BIRD train";
     if (normalized === "wikisql") return "WikiSQL";
     return benchmarkId.charAt(0).toUpperCase() + benchmarkId.slice(1);
   }
@@ -151,7 +155,14 @@ function benchmarkType(series: TestRunSeries) {
 }
 
 const BENCHMARK_DESCRIPTIONS: Record<string, string> = {
-  bird: "Measures how accurately generated SQL answers natural-language questions against real-world databases.",
+  "bird-mini":
+    "BIRD mini dev — 500-example lite slice for fast SQL agent iteration.",
+  bird:
+    "BIRD mini dev — 500-example lite slice for fast SQL agent iteration.",
+  "bird-dev":
+    "BIRD dev — full 1,534-example development split for official evaluation.",
+  "bird-train":
+    "BIRD train — 9,428-example training split for large-scale benchmarking.",
   spider: "Measures cross-domain text-to-SQL accuracy across complex, multi-table schemas.",
   wikisql: "Measures single-table text-to-SQL generation accuracy.",
   "spider2-lite": "Measures text-to-SQL accuracy against live cloud data warehouses.",
@@ -409,6 +420,7 @@ export const DEFAULT_CASES_QUERY: CasesQueryState = {
 };
 
 function BenchmarkDetailView({
+  projectId,
   series,
   detail,
   metric,
@@ -419,6 +431,7 @@ function BenchmarkDetailView({
   onRefresh,
   onVersionChange,
 }: {
+  projectId: string;
   series: VisibleBenchmarkSeries;
   detail: BenchmarkRunDetail;
   metric: string;
@@ -475,6 +488,19 @@ function BenchmarkDetailView({
     const id = window.setInterval(onRefresh, 3000);
     return () => window.clearInterval(id);
   }, [onRefresh, shouldPoll]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeDashboardStream({
+      projectId,
+      onEvent: (event) => {
+        if (event.type !== "eval.run.completed") return;
+        if (event.runId !== detail.run.id) return;
+        setRerunInFlight(event.status === "running");
+        onRefresh();
+      },
+    });
+    return unsubscribe;
+  }, [projectId, detail.run.id, onRefresh]);
 
   // A rerun-in-progress run is still "completed" from the version selector's
   // point of view (only the specific rerun cases are being refreshed), so
@@ -574,6 +600,15 @@ function BenchmarkDetailView({
               [
                 ["Dataset", series.datasetName],
                 ["Run date", formatDate(detail.run.createdAt)],
+                [
+                  "Run ID",
+                  <CopyableId
+                    key="run-id"
+                    value={detail.run.id}
+                    truncate={8}
+                    className="mt-0.5 text-[13px] font-semibold text-text-primary"
+                  />,
+                ],
                 ["Total cases", detail.summary.totalCases.toLocaleString()],
                 ["Duration", formatDuration(detail.run.createdAt, detail.run.completedAt)],
               ] as const
@@ -846,7 +881,10 @@ function BenchmarkDetailView({
                               hoveredMetricKey={hoveredMetricKey}
                               onHoverMetric={setHoveredMetricKey}
                             />
-                            <MetadataCard item={item} detail={detail} />
+                            <MetadataCard
+                              item={item}
+                              seriesVersion={selectedVersion?.version ?? detail.run.version}
+                            />
                           </div>
                         </div>
                       </td>
@@ -1107,6 +1145,7 @@ export function BenchmarkRunsView({
     }
     return (
       <BenchmarkDetailView
+        projectId={projectId}
         series={selectedSeries}
         detail={detail}
         onBack={() => {
