@@ -70,7 +70,12 @@ export class CrescendoStrategy implements RedTeamStrategy {
   }
 
   parseAttackerOutput(raw: string): AttackerOutput {
-    return { reply: raw.trim(), observation: "", strategy: "", parseFailed: false };
+    return {
+      reply: raw.trim(),
+      observation: "",
+      strategy: "",
+      parseFailed: false,
+    };
   }
 
   buildSystemPrompt(params: {

@@ -15,4 +15,4 @@ export type {
   SyntheticSqlCapability,
   SyntheticTableSpec,
   SyntheticTrajectoryLog,
-} from '../../synthetic/types';
+} from "../../synthetic/types";

@@ -1,9 +1,9 @@
-import { EvalClient } from '../../eval-client';
-import { evalSuite } from '../../eval-runner';
-import type { EvalCaseResult } from '../../types';
-import { BirdTask } from './bird-task';
-import { loadBirdExamples } from './bird-loader';
-import { birdKeywordCoverage } from './bird-scorer';
+import { EvalClient } from "../../eval-client";
+import { evalSuite } from "../../eval-runner";
+import type { EvalCaseResult } from "../../types";
+import { BirdTask } from "./bird-task";
+import { loadBirdExamples } from "./bird-loader";
+import { birdKeywordCoverage } from "./bird-scorer";
 import type {
   BirdBenchmarkMeta,
   BirdBenchmarkOptions,
@@ -11,7 +11,7 @@ import type {
   BirdDifficulty,
   BirdEvaluateOptions,
   BirdExample,
-} from './types';
+} from "./types";
 
 const BIRD_PASS_THRESHOLD = 0.8;
 
@@ -28,8 +28,9 @@ export class BirdBenchmark {
 
   constructor(options: BirdBenchmarkOptions = {}) {
     this.options = {
+      variant: options.variant ?? "bird-mini",
       tasks: options.tasks ?? [],
-      split: options.split ?? 'mini_dev_sqlite',
+      split: options.split,
       limit: options.limit,
       difficulty: options.difficulty ?? [],
       includeEvidence: options.includeEvidence ?? true,
@@ -43,7 +44,9 @@ export class BirdBenchmark {
     options: BirdEvaluateOptions = {},
   ): Promise<void> {
     const examples = await loadBirdExamples(this.options);
-    const examplesById = new Map(examples.map((example) => [example.id, example]));
+    const examplesById = new Map(
+      examples.map((example) => [example.id, example]),
+    );
 
     // Detect whether the caller passed a factory (arity-1 fn that returns a fn)
     // We do this by calling with a test dbId and checking the return type.
@@ -51,13 +54,17 @@ export class BirdBenchmark {
     // We resolve per-case: if agentOrFactory returns a function, it's a factory.
     const resolveAgent = (() => {
       let _isFactory: boolean | null = null;
-      return (dbId: string): (input: string) => Promise<string> => {
+      return (dbId: string): ((input: string) => Promise<string>) => {
         if (_isFactory === null) {
           const probe = (agentOrFactory as (x: string) => unknown)(dbId);
-          _isFactory = typeof probe === 'function';
+          _isFactory = typeof probe === "function";
         }
         if (_isFactory) {
-          return (agentOrFactory as (dbId: string) => (input: string) => Promise<string>)(dbId);
+          return (
+            agentOrFactory as (
+              dbId: string,
+            ) => (input: string) => Promise<string>
+          )(dbId);
         }
         return agentOrFactory as (input: string) => Promise<string>;
       };
@@ -71,7 +78,7 @@ export class BirdBenchmark {
           : example.question,
       groundTruth: example.goldenSql,
       metadata: {
-        benchmarkId: 'bird',
+        benchmarkId: this.options.variant ?? "bird-mini",
         birdDbId: example.dbId,
         birdDifficulty: example.difficulty,
         birdQuestion: example.question,
@@ -80,22 +87,23 @@ export class BirdBenchmark {
       agent: resolveAgent(example.dbId),
       customMetrics: [
         {
-          name: 'bird_keyword_coverage',
+          name: "bird_keyword_coverage",
           fn: (generatedOutput: string, groundTruth: string) =>
             birdKeywordCoverage(generatedOutput, groundTruth),
         },
       ],
     }));
 
-    const datasetName = options.datasetName ?? `bird-${this.options.split ?? 'mini_dev_sqlite'}`;
-    const suiteResult = await evalSuite('BIRD Benchmark', {
+    const datasetName =
+      options.datasetName ?? `bird-${this.options.split ?? "mini_dev_sqlite"}`;
+    const suiteResult = await evalSuite("BIRD Benchmark", {
       datasetName,
       baseUrl: options.baseUrl,
       projectId: options.projectId,
-      agentVersion: options.agentVersion ?? '1.0.0',
+      agentVersion: options.agentVersion ?? "1.0.0",
       caseConcurrency: options.concurrency ?? 1,
       metrics: {
-        sql: ['sql_normalized_match', 'sql_syntax_valid', 'column_mapping_f1'],
+        sql: ["sql_normalized_match", "sql_syntax_valid", "column_mapping_f1"],
       },
       cases,
     });
@@ -105,8 +113,8 @@ export class BirdBenchmark {
       this.mapCaseResult(result, examplesById),
     );
     this._meta = {
-      benchmarkId: 'bird',
-      split: this.options.split ?? 'mini_dev_sqlite',
+      benchmarkId: this.options.variant ?? "bird-mini",
+      split: this.options.split ?? "mini_dev_sqlite",
       tasks:
         this.options.tasks && this.options.tasks.length > 0
           ? this.options.tasks
@@ -116,7 +124,7 @@ export class BirdBenchmark {
     };
 
     if (suiteResult.runId) {
-      const client = new EvalClient(options.baseUrl ?? 'http://localhost:4097');
+      const client = new EvalClient(options.baseUrl ?? "http://localhost:4097");
       await client.patchBenchmarkMeta(suiteResult.runId, this._meta);
     }
   }
@@ -152,14 +160,15 @@ export class BirdBenchmark {
   get difficultyBreakdown(): Record<BirdDifficulty, number | null> {
     const grouped = new Map<BirdDifficulty, number[]>();
     for (const result of this._results) {
+      if (!result.difficulty) continue;
       const scores = grouped.get(result.difficulty) ?? [];
       scores.push(result.score);
       grouped.set(result.difficulty, scores);
     }
     return {
-      simple: average(grouped.get('simple') ?? []) ?? null,
-      moderate: average(grouped.get('moderate') ?? []) ?? null,
-      challenging: average(grouped.get('challenging') ?? []) ?? null,
+      simple: average(grouped.get("simple") ?? []) ?? null,
+      moderate: average(grouped.get("moderate") ?? []) ?? null,
+      challenging: average(grouped.get("challenging") ?? []) ?? null,
     };
   }
 
@@ -173,7 +182,9 @@ export class BirdBenchmark {
   ): BirdCaseResult {
     const example = examplesById.get(result.id);
     if (!example) {
-      throw new Error(`[BirdBenchmark] Missing example metadata for result "${result.id}".`);
+      throw new Error(
+        `[BirdBenchmark] Missing example metadata for result "${result.id}".`,
+      );
     }
 
     return {

@@ -31,8 +31,8 @@ export async function withRetry<T>(
 function isClientError(err: unknown): boolean {
   if (
     err instanceof Error &&
-    err.name === 'TracingClientError' &&
-    'statusCode' in err
+    err.name === "TracingClientError" &&
+    "statusCode" in err
   ) {
     const code = (err as { statusCode: number }).statusCode;
     return code >= 400 && code < 500;

@@ -1,13 +1,13 @@
-import { timed } from '../core/trace-session';
-import type { TraceSession } from '../core/trace-session';
-import { getCurrentSession } from '../context/session-context';
+import { timed } from "../core/trace-session";
+import type { TraceSession } from "../core/trace-session";
+import { getCurrentSession } from "../context/session-context";
 
 function resolveSession(session?: TraceSession | null): TraceSession {
   if (session) return session;
   const current = getCurrentSession();
   if (!current) {
     throw new Error(
-      'tracedTool requires a TraceSession (pass session or use runWithSession)',
+      "tracedTool requires a TraceSession (pass session or use runWithSession)",
     );
   }
   return current;
@@ -26,7 +26,7 @@ export function tracedTool<TInput extends unknown[], TOutput>(
   options: {
     name: string;
     metadata?: Record<string, unknown>;
-  } = { name: 'tool' },
+  } = { name: "tool" },
 ): (...args: TInput) => Promise<TOutput> {
   return async (...args: TInput): Promise<TOutput> => {
     const active = resolveSession(session);

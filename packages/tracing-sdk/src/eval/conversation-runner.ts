@@ -207,9 +207,7 @@ async function runCase(
     try {
       const rawResponse = await c.agent(history, userInput, state);
       const response: ConversationAgentTurn =
-        typeof rawResponse === "string"
-          ? { output: rawResponse }
-          : rawResponse;
+        typeof rawResponse === "string" ? { output: rawResponse } : rawResponse;
       const generatedOutput = response.output;
       const durationMs = Date.now() - startedAt;
       const trace = await resolveEvidence(
@@ -245,20 +243,19 @@ async function runCase(
         }
       }
 
-      const turnMessages =
-        response.messages?.length
-          ? response.messages
-          : [
-              { role: "user" as const, content: userInput },
-              { role: "assistant" as const, content: generatedOutput },
-              ...(response.toolCalls ?? []).map((toolCall) => ({
-                role: "tool" as const,
-                name: toolCall.name,
-                content:
-                  toolCall.error ??
-                  JSON.stringify(toolCall.result ?? toolCall.arguments ?? null),
-              })),
-            ];
+      const turnMessages = response.messages?.length
+        ? response.messages
+        : [
+            { role: "user" as const, content: userInput },
+            { role: "assistant" as const, content: generatedOutput },
+            ...(response.toolCalls ?? []).map((toolCall) => ({
+              role: "tool" as const,
+              name: toolCall.name,
+              content:
+                toolCall.error ??
+                JSON.stringify(toolCall.result ?? toolCall.arguments ?? null),
+            })),
+          ];
       history.push(...turnMessages);
       transcript.push(...turnMessages);
 
@@ -441,7 +438,9 @@ export async function evalConversation(
         generatedOutput: row.generatedOutput ?? row.agentResponse ?? "",
         groundTruth: row.groundTruth ?? row.goldenResponse ?? null,
         actualTools: row.actualTools,
-        turnMetrics: (row.turnMetrics ?? []).map((m) => metricToScore(m, "turn")),
+        turnMetrics: (row.turnMetrics ?? []).map((m) =>
+          metricToScore(m, "turn"),
+        ),
         turnScore: row.turnScore,
         durationMs: row.durationMs,
         ...(row.error ? { error: row.error } : {}),

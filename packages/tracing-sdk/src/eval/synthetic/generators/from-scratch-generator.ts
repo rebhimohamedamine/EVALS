@@ -1,9 +1,9 @@
-import { generateSyntheticCaseCandidates } from '../case-generator';
+import { generateSyntheticCaseCandidates } from "../case-generator";
 import type {
   SyntheticBenchmarkCase,
   SyntheticGenerationOptions,
   SyntheticSchemaSpec,
-} from '../types';
+} from "../types";
 
 export async function generateFromScratchCases(params: {
   schema: SyntheticSchemaSpec;
@@ -19,9 +19,8 @@ export async function generateFromScratchCases(params: {
   return cases.map((caseItem) => ({
     ...caseItem,
     source: {
-      method: 'from_scratch',
+      method: "from_scratch",
       ...caseItem.source,
     },
   }));
 }
-

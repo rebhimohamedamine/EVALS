@@ -1,5 +1,5 @@
-import { EvalClient } from './eval-client';
-import type { BuiltInMetricsConfig, CustomMetric, InlineOutput } from './types';
+import { EvalClient } from "./eval-client";
+import type { BuiltInMetricsConfig, CustomMetric, InlineOutput } from "./types";
 
 export type RecomputeMetricsOptions = {
   baseUrl?: string;
@@ -33,7 +33,7 @@ export type RecomputeMetricsResult = {
 export async function recomputeMetrics(
   options: RecomputeMetricsOptions,
 ): Promise<RecomputeMetricsResult> {
-  const client = new EvalClient(options.baseUrl ?? 'http://localhost:4097');
+  const client = new EvalClient(options.baseUrl ?? "http://localhost:4097");
 
   const priorRun = await client.getRun(options.runId);
   const priorResults = await client.listResults(options.runId);
@@ -55,14 +55,14 @@ export async function recomputeMetrics(
 
   const outputs: InlineOutput[] = await Promise.all(
     priorResults.map(async (result) => {
-      const customMetrics: NonNullable<InlineOutput['customMetrics']> = [];
+      const customMetrics: NonNullable<InlineOutput["customMetrics"]> = [];
       for (const cm of options.customMetrics ?? []) {
-        const groundTruth = groundTruthByExampleId.get(result.exampleId) ?? '';
+        const groundTruth = groundTruthByExampleId.get(result.exampleId) ?? "";
         try {
           const raw = await cm.fn(result.agentOutput, groundTruth);
-          const scoreValue = typeof raw === 'number' ? raw : (raw?.score ?? 0);
+          const scoreValue = typeof raw === "number" ? raw : (raw?.score ?? 0);
           const score = Math.max(0, Math.min(1, scoreValue));
-          const detail = typeof raw === 'number' ? undefined : raw?.detail;
+          const detail = typeof raw === "number" ? undefined : raw?.detail;
           customMetrics.push({
             name: cm.name,
             score,
@@ -74,7 +74,7 @@ export async function recomputeMetrics(
             name: cm.name,
             score: 0,
             passed: false,
-            detail: 'metric fn threw',
+            detail: "metric fn threw",
           });
         }
       }
@@ -90,7 +90,11 @@ export async function recomputeMetrics(
 
   await client.executeInline(newRunId, outputs);
 
-  return { runId: newRunId, datasetId: priorRun.datasetId, total: outputs.length };
+  return {
+    runId: newRunId,
+    datasetId: priorRun.datasetId,
+    total: outputs.length,
+  };
 }
 
 async function loadGroundTruthByExampleId(
@@ -101,7 +105,7 @@ async function loadGroundTruthByExampleId(
   return new Map(
     examples.map((example) => [
       example.id,
-      example.groundTruth ?? example.goldenOutput ?? '',
+      example.groundTruth ?? example.goldenOutput ?? "",
     ]),
   );
 }

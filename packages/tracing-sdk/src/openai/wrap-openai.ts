@@ -9,8 +9,6 @@ import {
 
 type AnyFn = (...args: unknown[]) => unknown;
 
-
-
 export type WrapOpenAIOptions = AdapterOptions & {
   /** Step name prefix. Default: model id or "openai". */
   name?: string;
@@ -86,7 +84,9 @@ function wrapCreate(
     const session = resolveAdapterSession(options.session);
     const params = (args[0] ?? {}) as Record<string, unknown>;
     const model =
-      typeof params.model === "string" ? params.model : options.name ?? "openai";
+      typeof params.model === "string"
+        ? params.model
+        : (options.name ?? "openai");
     const stream = params.stream === true;
     const startedAt = new Date();
     const start = Date.now();

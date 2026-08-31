@@ -1,4 +1,4 @@
-import { withRetry } from './retry';
+import { withRetry } from "./retry";
 
 export type FlushableOperation = () => Promise<void>;
 

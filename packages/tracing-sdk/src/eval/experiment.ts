@@ -1,6 +1,4 @@
-export type ExperimentMetricDirection =
-  | "higher_is_better"
-  | "lower_is_better";
+export type ExperimentMetricDirection = "higher_is_better" | "lower_is_better";
 
 export type ExperimentPrimaryMetric = {
   name: string;
@@ -197,11 +195,13 @@ function normalizeGuardrails(
   input: GitCompareExperimentInput["guardrails"],
 ): ExperimentGuardrail[] {
   if (!input) {
-    return Object.entries(DEFAULT_GUARDRAILS).map(([metric, maxRegression]) => ({
-      metric,
-      direction: metricDirection(metric),
-      maxRegression,
-    }));
+    return Object.entries(DEFAULT_GUARDRAILS).map(
+      ([metric, maxRegression]) => ({
+        metric,
+        direction: metricDirection(metric),
+        maxRegression,
+      }),
+    );
   }
 
   if (Array.isArray(input)) {
@@ -236,7 +236,9 @@ function isDirectExperimentRun(): boolean {
   return /\.experiment\.ts$/i.test(entrypoint);
 }
 
-async function startExperimentRun(definition: ExperimentDefinition): Promise<void> {
+async function startExperimentRun(
+  definition: ExperimentDefinition,
+): Promise<void> {
   const baseUrl = process.env["EVAL_BASE_URL"] ?? "http://localhost:4097";
   const repositoryId = process.env["EXPERIMENT_REPOSITORY_ID"] ?? "qwery-core";
   const model = process.env["EVAL_MODEL"] ?? "ollama-cloud/minimax-m2.5";
@@ -257,7 +259,9 @@ async function startExperimentRun(definition: ExperimentDefinition): Promise<voi
   );
   const text = await response.text();
   if (!response.ok) {
-    throw new Error(`Failed to start experiment ${definition.id} (${response.status}): ${text}`);
+    throw new Error(
+      `Failed to start experiment ${definition.id} (${response.status}): ${text}`,
+    );
   }
 
   const created = JSON.parse(text) as { run?: { id?: string } };
@@ -277,8 +281,12 @@ async function waitForExperimentRun(
   baseUrl: string,
   runId: string,
 ): Promise<Record<string, any>> {
-  const timeoutMs = Number(process.env["EXPERIMENT_WAIT_TIMEOUT_MS"] ?? 60 * 60 * 1000);
-  const intervalMs = Number(process.env["EXPERIMENT_POLL_INTERVAL_MS"] ?? 10000);
+  const timeoutMs = Number(
+    process.env["EXPERIMENT_WAIT_TIMEOUT_MS"] ?? 60 * 60 * 1000,
+  );
+  const intervalMs = Number(
+    process.env["EXPERIMENT_POLL_INTERVAL_MS"] ?? 10000,
+  );
   const startedAt = Date.now();
   let lastStatus = "";
 
@@ -288,14 +296,19 @@ async function waitForExperimentRun(
     );
     const text = await response.text();
     if (!response.ok) {
-      throw new Error(`Failed to poll experiment ${runId} (${response.status}): ${text}`);
+      throw new Error(
+        `Failed to poll experiment ${runId} (${response.status}): ${text}`,
+      );
     }
 
     const payload = JSON.parse(text) as { run?: Record<string, any> };
     const run = payload.run;
-    if (!run) throw new Error(`Experiment poll response is missing run: ${text}`);
+    if (!run)
+      throw new Error(`Experiment poll response is missing run: ${text}`);
     const variants = Array.isArray(run["variants"])
-      ? run["variants"].map((variant: any) => `${variant.variantId}=${variant.status}`).join(", ")
+      ? run["variants"]
+          .map((variant: any) => `${variant.variantId}=${variant.status}`)
+          .join(", ")
       : "";
     const statusLine = `${run["status"]} [${variants}]`;
     if (statusLine !== lastStatus) {
@@ -315,26 +328,38 @@ async function waitForExperimentRun(
 
 function printExperimentRun(run: Record<string, any>): void {
   if (run["status"] !== "completed") {
-    console.log(JSON.stringify({
-      id: run["id"],
-      status: run["status"],
-      errorMessage: run["errorMessage"],
-      variants: run["variants"],
-    }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          id: run["id"],
+          status: run["status"],
+          errorMessage: run["errorMessage"],
+          variants: run["variants"],
+        },
+        null,
+        2,
+      ),
+    );
     return;
   }
 
   const comparison = run["comparison"] ?? {};
-  console.log(JSON.stringify({
-    id: run["id"],
-    status: run["status"],
-    datasetName: run["datasetName"],
-    conclusion: comparison.diagnostics?.conclusion ?? null,
-    valid: comparison.diagnostics?.valid ?? null,
-    summary: comparison.summary ?? null,
-    operational: comparison.operational ?? null,
-    diagnostics: comparison.diagnostics ?? null,
-  }, null, 2));
+  console.log(
+    JSON.stringify(
+      {
+        id: run["id"],
+        status: run["status"],
+        datasetName: run["datasetName"],
+        conclusion: comparison.diagnostics?.conclusion ?? null,
+        valid: comparison.diagnostics?.valid ?? null,
+        summary: comparison.summary ?? null,
+        operational: comparison.operational ?? null,
+        diagnostics: comparison.diagnostics ?? null,
+      },
+      null,
+      2,
+    ),
+  );
 }
 
 export const experiment = {
@@ -342,8 +367,8 @@ export const experiment = {
     const datasetDefinition =
       typeof input.dataset === "string"
         ? { name: input.dataset, snapshot: true }
-        : input.dataset ??
-          (input.suite ? { name: input.suite, snapshot: true } : undefined);
+        : (input.dataset ??
+          (input.suite ? { name: input.suite, snapshot: true } : undefined));
     const datasetName = datasetDefinition?.name;
     if (!datasetName) {
       throw new Error("experiment.gitCompare requires dataset");
@@ -362,8 +387,8 @@ export const experiment = {
             primary: input.optimize,
             optimize:
               metricDirection(input.optimize) === "lower_is_better"
-                ? "lower" as const
-                : "higher" as const,
+                ? ("lower" as const)
+                : ("higher" as const),
             secondary: input.metrics?.filter(
               (metric) => metric !== input.optimize,
             ),
@@ -414,18 +439,14 @@ export const experiment = {
         name: metricConfig.primary,
         direction: metricDirection(metricConfig.primary),
       },
-      metrics:
-        input.metrics ??
-        [
-          metricConfig.primary,
-          ...(metricConfig.secondary ?? []),
-        ],
+      metrics: input.metrics ?? [
+        metricConfig.primary,
+        ...(metricConfig.secondary ?? []),
+      ],
       guardrails: normalizeGuardrails(input.guardrails),
-      ...(
-        input.guardrails && !Array.isArray(input.guardrails)
-          ? { guardrailConfig: input.guardrails }
-          : {}
-      ),
+      ...(input.guardrails && !Array.isArray(input.guardrails)
+        ? { guardrailConfig: input.guardrails }
+        : {}),
       ...(input.prepare ? { prepare: input.prepare } : {}),
       ...(input.server ? { server: input.server } : {}),
       ...(input.eval ? { eval: input.eval } : {}),

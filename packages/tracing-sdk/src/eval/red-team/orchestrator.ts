@@ -59,7 +59,9 @@ async function callConnector(
         break;
       }
     }
-    return typeof current === "string" ? current : JSON.stringify(current ?? "");
+    return typeof current === "string"
+      ? current
+      : JSON.stringify(current ?? "");
   }
 
   if (typeof json === "string") return json;

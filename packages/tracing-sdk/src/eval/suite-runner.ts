@@ -1,4 +1,6 @@
 import { EvalClient } from "./eval-client";
+import { resolveBirdDuckdbDatabasePath } from "./bird-datasource-resolve";
+import { buildBenchmarkRunMeta } from "./benchmark-series-meta";
 import { loadBenchmark } from "./benchmarks";
 import type {
   BenchmarkRunMeta,
@@ -40,6 +42,7 @@ type NormalizedDataset = {
   sourceDatasetId?: string;
   sourceVersionId?: string;
   reuseExampleIds?: string[];
+  sourceMetadata?: Record<string, unknown>;
 };
 
 type ResolvedConfig = {
@@ -138,14 +141,16 @@ async function normalizeDataset(
 
     if (Array.isArray(record.rows)) {
       return {
-        name: input.datasetName ?? record.name ?? input.benchmark ?? "eval-suite",
+        name:
+          input.datasetName ?? record.name ?? input.benchmark ?? "eval-suite",
         rows: record.rows,
       };
     }
 
     if (Array.isArray(record.goldens)) {
       return {
-        name: input.datasetName ?? record.name ?? input.benchmark ?? "eval-suite",
+        name:
+          input.datasetName ?? record.name ?? input.benchmark ?? "eval-suite",
         rows: record.goldens,
       };
     }
@@ -189,6 +194,7 @@ async function normalizeDataset(
       })),
       sourceDatasetId: dataset.id,
       sourceVersionId: content.version.id,
+      sourceMetadata: dataset.sourceMetadata,
       reuseExampleIds: content.rows.map(
         (row, index) => row.id ?? `case-${index + 1}`,
       ),
@@ -196,11 +202,14 @@ async function normalizeDataset(
   }
 
   if (input.benchmark) {
-    const loaded = await loadBenchmark(input.benchmark as never, {
-      baseUrl,
-      projectId: input.projectId,
-      ...(input.benchmarkOptions ?? {}),
-    } as never);
+    const loaded = await loadBenchmark(
+      input.benchmark as never,
+      {
+        baseUrl,
+        projectId: input.projectId,
+        ...(input.benchmarkOptions ?? {}),
+      } as never,
+    );
 
     if (!loaded.dataset?.id) {
       throw new Error(
@@ -208,7 +217,10 @@ async function normalizeDataset(
       );
     }
 
-    const returnedRows = normalizeBenchmarkExamples(loaded.examples);
+    const returnedRows = limitRows(
+      normalizeBenchmarkExamples(loaded.examples),
+      input.benchmarkOptions?.limit,
+    );
     if (returnedRows.length > 0) {
       return {
         name:
@@ -216,6 +228,7 @@ async function normalizeDataset(
           loaded.dataset.name ??
           input.benchmark ??
           "eval-suite",
+        sourceMetadata: loaded.sourceMetadata,
         rows: returnedRows.map((row, index) => ({
           id: row.id ?? `case-${index + 1}`,
           input: row.input ?? "",
@@ -239,10 +252,7 @@ async function normalizeDataset(
       ...(loaded.versionId ? { versionId: loaded.versionId } : {}),
     });
 
-    const contentRows = limitRows(
-      content.rows,
-      input.benchmarkOptions?.limit,
-    );
+    const contentRows = limitRows(content.rows, input.benchmarkOptions?.limit);
 
     return {
       name:
@@ -250,6 +260,7 @@ async function normalizeDataset(
         loaded.dataset.name ??
         input.benchmark ??
         "eval-suite",
+      sourceMetadata: loaded.sourceMetadata ?? content.dataset.sourceMetadata,
       rows: contentRows.map((row, index) => ({
         id: row.id ?? `case-${index + 1}`,
         input: row.input,
@@ -261,7 +272,9 @@ async function normalizeDataset(
       })),
       sourceDatasetId: loaded.dataset.id,
       sourceVersionId: loaded.versionId,
-      reuseExampleIds: contentRows.map((row, index) => row.id ?? `case-${index + 1}`),
+      reuseExampleIds: contentRows.map(
+        (row, index) => row.id ?? `case-${index + 1}`,
+      ),
     };
   }
 
@@ -270,9 +283,7 @@ async function normalizeDataset(
   );
 }
 
-function normalizeBenchmarkExamples(
-  examples: unknown,
-): BenchmarkExampleLike[] {
+function normalizeBenchmarkExamples(examples: unknown): BenchmarkExampleLike[] {
   if (!Array.isArray(examples)) return [];
   return examples
     .filter((example): example is BenchmarkExampleLike =>
@@ -283,9 +294,7 @@ function normalizeBenchmarkExamples(
 
 function limitRows<T>(rows: T[], limit: unknown): T[] {
   const parsed = typeof limit === "number" ? limit : Number(limit);
-  return Number.isFinite(parsed) && parsed > 0
-    ? rows.slice(0, parsed)
-    : rows;
+  return Number.isFinite(parsed) && parsed > 0 ? rows.slice(0, parsed) : rows;
 }
 
 function categoryForMetric(metric: string): keyof BuiltInMetricsConfig {
@@ -359,7 +368,7 @@ function categoryForMetric(metric: string): keyof BuiltInMetricsConfig {
 
 function resolveConfig(config: EvalSuiteRunConfig): ResolvedConfig {
   const metricPacks = unique([
-    ...(config.benchmark === "bird" ? ["sql"] : []),
+    ...(config.benchmark?.startsWith("bird") ? ["sql"] : []),
     ...(config.metricPacks ?? []),
   ]);
 
@@ -376,9 +385,9 @@ function resolveConfig(config: EvalSuiteRunConfig): ResolvedConfig {
         ? ["sql"]
         : metric.startsWith("chart_")
           ? ["chart"]
-        : metric === "faithfulness" || metric === "goal_completion"
-          ? ["finalAnswer"]
-          : [],
+          : metric === "faithfulness" || metric === "goal_completion"
+            ? ["finalAnswer"]
+            : [],
     ),
   ]);
 
@@ -413,25 +422,27 @@ function renderTemplate(
       return value ?? "";
     }
 
-    return template.replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, (_, key: string) => {
-      const value = key.split(".").reduce<unknown>((current, part) => {
-        if (!current || typeof current !== "object") return undefined;
-        return (current as Record<string, unknown>)[part];
-      }, values);
-      if (typeof value === "string") return value;
-      if (value === null || value === undefined) return "";
-      return JSON.stringify(value);
-    });
+    return template.replace(
+      /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g,
+      (_, key: string) => {
+        const value = key.split(".").reduce<unknown>((current, part) => {
+          if (!current || typeof current !== "object") return undefined;
+          return (current as Record<string, unknown>)[part];
+        }, values);
+        if (typeof value === "string") return value;
+        if (value === null || value === undefined) return "";
+        return JSON.stringify(value);
+      },
+    );
   }
   if (Array.isArray(template)) {
     return template.map((value) => renderTemplate(value, values));
   }
   if (template && typeof template === "object") {
     return Object.fromEntries(
-      Object.entries(template as Record<string, unknown>).map(([key, value]) => [
-        key,
-        renderTemplate(value, values),
-      ]),
+      Object.entries(template as Record<string, unknown>).map(
+        ([key, value]) => [key, renderTemplate(value, values)],
+      ),
     );
   }
   return template;
@@ -533,6 +544,11 @@ function resolveTemplateDatasources(
     return [duckDbDatasourceFromPath(duckdbPath, metadata)];
   }
 
+  const birdDuckdbPath = resolveBirdDuckdbDatabasePath(metadata);
+  if (birdDuckdbPath) {
+    return [duckDbDatasourceFromPath(birdDuckdbPath, metadata)];
+  }
+
   const beaverDbId = metadata["beaverDbId"];
   if (typeof beaverDbId === "string" && beaverDbId.length > 0) {
     return [mysqlDatasourceFromBeaverDbId(beaverDbId)];
@@ -558,7 +574,8 @@ function mysqlDatasourceFromBeaverDbId(dbId: string): Record<string, unknown> {
       host: process.env["BEAVER_MYSQL_HOST"] ?? "127.0.0.1",
       port: Number(process.env["BEAVER_MYSQL_PORT"] ?? 3307),
       username: `beaver_${dbId}`,
-      password: process.env["BEAVER_MYSQL_SCOPED_PASSWORD"] ?? "beaver-scoped-eval",
+      password:
+        process.env["BEAVER_MYSQL_SCOPED_PASSWORD"] ?? "beaver-scoped-eval",
       database: dbId,
       ssl: false,
     },
@@ -597,7 +614,10 @@ async function executeConnector(
   connector: EvalConnector,
   row: EvalDatasetLike,
 ): Promise<ConnectorExecution> {
-  const payload = renderTemplate(connector.config.payloadTemplate, templateContext(row));
+  const payload = renderTemplate(
+    connector.config.payloadTemplate,
+    templateContext(row),
+  );
   const timeoutMs = Math.max(
     connector.config.timeoutMs,
     DEFAULT_EVAL_CONNECTOR_TIMEOUT_MS,
@@ -683,7 +703,9 @@ function printTable(headers: string[], rows: string[][]) {
   console.log(bold(headerLine));
   for (const row of rows) {
     console.log(
-      row.map((cell, index) => cell.padEnd(widths[index] ?? cell.length)).join("  "),
+      row
+        .map((cell, index) => cell.padEnd(widths[index] ?? cell.length))
+        .join("  "),
     );
   }
 }
@@ -749,13 +771,14 @@ function summarizeArtifacts(results: EvalSuiteRunCaseResult[]) {
 
 function benchmarkMeta(
   config: EvalSuiteRunConfig,
-  datasetName: string,
+  dataset: NormalizedDataset,
 ): BenchmarkRunMeta | undefined {
   if (!config.benchmark) return undefined;
-  return {
-    benchmarkId: config.benchmark,
-    title: datasetName,
-  };
+  return buildBenchmarkRunMeta({
+    configBenchmark: config.benchmark,
+    datasetName: dataset.name,
+    sourceMetadata: dataset.sourceMetadata,
+  });
 }
 
 function chunkArray<T>(items: T[], size: number): T[][] {
@@ -809,11 +832,11 @@ export async function runEvalSuite(
   // cases (see RerunEvaluationCasesUseCase) — scope to just those example
   // ids and target the existing run instead of starting a new one. Absent
   // for every normal invocation, so behavior is unchanged when not rerunning.
-  const scopedCaseIds = process.env['EVAL_CASE_IDS']
-    ?.split(',')
+  const scopedCaseIds = process.env["EVAL_CASE_IDS"]
+    ?.split(",")
     .map((id) => id.trim())
     .filter(Boolean);
-  const targetRunId = process.env['EVAL_RUN_ID']?.trim() || undefined;
+  const targetRunId = process.env["EVAL_RUN_ID"]?.trim() || undefined;
 
   const dataset = await normalizeDataset(config, client, baseUrl);
   const resolved = resolveConfig(config);
@@ -870,7 +893,7 @@ export async function runEvalSuite(
       : allExampleIds.map((_, index) => index);
   if (scopedCaseIds && scopedCaseIds.length > 0 && scopedIndexes.length === 0) {
     throw new Error(
-      `[evalSuite.run] EVAL_CASE_IDS matched none of this run's examples: ${scopedCaseIds.join(', ')}`,
+      `[evalSuite.run] EVAL_CASE_IDS matched none of this run's examples: ${scopedCaseIds.join(", ")}`,
     );
   }
   const exampleIds = scopedIndexes.map((index) => allExampleIds[index]!);
@@ -886,8 +909,10 @@ export async function runEvalSuite(
           metrics: resolved.legacyMetrics,
           ...(config.profile ? { profileId: config.profile } : {}),
           metricPacks: resolved.metricPacks,
-          benchmarkMeta: benchmarkMeta(config, dataset.name)!,
-          ...(config.sourceCommand ? { sourceCommand: config.sourceCommand } : {}),
+          benchmarkMeta: benchmarkMeta(config, dataset)!,
+          ...(config.sourceCommand
+            ? { sourceCommand: config.sourceCommand }
+            : {}),
         })
       : await client.startRun({
           datasetId,
@@ -896,7 +921,9 @@ export async function runEvalSuite(
           metrics: resolved.legacyMetrics,
           ...(config.profile ? { profileId: config.profile } : {}),
           metricPacks: resolved.metricPacks,
-          ...(config.sourceCommand ? { sourceCommand: config.sourceCommand } : {}),
+          ...(config.sourceCommand
+            ? { sourceCommand: config.sourceCommand }
+            : {}),
         });
 
   const results: EvalSuiteRunCaseResult[] = [];
@@ -926,7 +953,8 @@ export async function runEvalSuite(
         durationMs: Date.now() - startedAt,
         metadata: {
           ...(row.metadata ?? {}),
-          connectorError: error instanceof Error ? error.message : String(error),
+          connectorError:
+            error instanceof Error ? error.message : String(error),
         },
       };
     }
@@ -954,9 +982,7 @@ export async function runEvalSuite(
           score: result.score,
           passed: result.passed,
           artifacts: result.artifacts,
-          ...(output.durationMs
-            ? { durationMs: output.durationMs }
-            : {}),
+          ...(output.durationMs ? { durationMs: output.durationMs } : {}),
           ...(result.actualTools ? { actualTools: result.actualTools } : {}),
         });
       }

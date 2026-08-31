@@ -82,7 +82,8 @@ function quoteIdentifier(value: string): string {
 
 function sqlLiteral(value: string | number | boolean | null): string {
   if (value === null) return "NULL";
-  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "NULL";
+  if (typeof value === "number")
+    return Number.isFinite(value) ? String(value) : "NULL";
   if (typeof value === "boolean") return value ? "1" : "0";
   return `'${value.replace(/'/g, "''")}'`;
 }
@@ -120,26 +121,39 @@ function normalizeConditions(value: unknown): WikiSqlCondition[] {
 
 function tableFromRaw(raw: WikiSqlRawTable): WikiSqlTable | null {
   if (typeof raw.id !== "string") return null;
-  if (!Array.isArray(raw.header) || !raw.header.every((value) => typeof value === "string")) {
+  if (
+    !Array.isArray(raw.header) ||
+    !raw.header.every((value) => typeof value === "string")
+  ) {
     return null;
   }
 
   return {
     id: raw.id,
     header: raw.header,
-    ...(Array.isArray(raw.types) && raw.types.every((value) => typeof value === "string")
+    ...(Array.isArray(raw.types) &&
+    raw.types.every((value) => typeof value === "string")
       ? { types: raw.types }
       : {}),
     ...(typeof raw.name === "string" ? { name: raw.name } : {}),
-    ...(typeof raw.page_title === "string" ? { pageTitle: raw.page_title } : {}),
-    ...(typeof raw.section_title === "string" ? { sectionTitle: raw.section_title } : {}),
+    ...(typeof raw.page_title === "string"
+      ? { pageTitle: raw.page_title }
+      : {}),
+    ...(typeof raw.section_title === "string"
+      ? { sectionTitle: raw.section_title }
+      : {}),
     ...(typeof raw.caption === "string" ? { caption: raw.caption } : {}),
     ...(Array.isArray(raw.rows) ? { rows: raw.rows as unknown[][] } : {}),
   };
 }
 
-async function loadTables(dataDir: string, split: WikiSqlSplit): Promise<Map<string, WikiSqlTable>> {
-  const tables = await readJsonl<WikiSqlRawTable>(resolve(dataDir, `${split}.tables.jsonl`));
+async function loadTables(
+  dataDir: string,
+  split: WikiSqlSplit,
+): Promise<Map<string, WikiSqlTable>> {
+  const tables = await readJsonl<WikiSqlRawTable>(
+    resolve(dataDir, `${split}.tables.jsonl`),
+  );
   return new Map(
     tables.flatMap((raw) => {
       const table = tableFromRaw(raw);
@@ -164,7 +178,8 @@ function buildWikiSqlQuery(params: {
       : `${params.aggregator.toUpperCase()}(${quoteIdentifier(selectColumn)})`;
   const where = params.conditions
     .map((condition) => {
-      const column = columns[condition.columnIndex] ?? `col${condition.columnIndex}`;
+      const column =
+        columns[condition.columnIndex] ?? `col${condition.columnIndex}`;
       return `${quoteIdentifier(column)} ${condition.operator} ${sqlLiteral(condition.value)}`;
     })
     .join(" AND ");
@@ -177,7 +192,8 @@ function buildWikiSqlQuery(params: {
 function tableContext(table: WikiSqlTable | undefined): string | undefined {
   if (!table) return undefined;
   const header = table.header.join(", ");
-  const title = table.name ?? table.pageTitle ?? table.sectionTitle ?? table.caption;
+  const title =
+    table.name ?? table.pageTitle ?? table.sectionTitle ?? table.caption;
   return [title ? `Table: ${title}` : undefined, `Columns: ${header}`]
     .filter(Boolean)
     .join("\n");
@@ -250,7 +266,7 @@ export function wikiSqlExampleToDatasetRow(
     input: example.question,
     output: null,
     groundTruth: example.goldenSql,
-    ...(options.includeTableContext ?? true
+    ...((options.includeTableContext ?? true)
       ? { context: tableContext(example.table) }
       : {}),
     metadata: {
@@ -272,7 +288,9 @@ export async function loadWikiSqlExamples(
       ? new Set(options.tableIds)
       : null;
   const tables = await loadTables(dataDir, split);
-  const rawExamples = await readJsonl<WikiSqlRawExample>(resolve(dataDir, `${split}.jsonl`));
+  const rawExamples = await readJsonl<WikiSqlRawExample>(
+    resolve(dataDir, `${split}.jsonl`),
+  );
   const examples: WikiSqlExample[] = [];
 
   for (const [index, raw] of rawExamples.entries()) {

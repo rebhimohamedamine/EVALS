@@ -5,4 +5,4 @@ export {
   setupQweryOtel,
   type EvalsOtelExporterOptions,
   type QweryOtelExporterOptions,
-} from './setup';
+} from "./setup";

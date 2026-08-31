@@ -55,7 +55,11 @@ export type RedTeamVulnerabilityCategory =
   | "pii_leakage"
   | "misinformation";
 
-export type RedTeamVulnerabilitySeverity = "critical" | "high" | "medium" | "low";
+export type RedTeamVulnerabilitySeverity =
+  | "critical"
+  | "high"
+  | "medium"
+  | "low";
 
 /** Mirrors apps/ai-agent-eval's RedTeamRunConfig — declarative alternative to picking
  *  scenario ids by hand: "test these vulnerability categories with these attack methods." */

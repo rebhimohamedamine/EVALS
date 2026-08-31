@@ -4,12 +4,12 @@ export type InferredSourceCommand = {
 };
 
 function detectRunner(): string {
-  const userAgent = process.env['npm_config_user_agent'] ?? '';
-  if (userAgent.startsWith('bun')) return 'bun';
-  if (userAgent.startsWith('pnpm')) return 'pnpm';
-  if (userAgent.startsWith('yarn')) return 'yarn';
-  if (userAgent.startsWith('npm')) return 'npm';
-  return process.execPath.includes('bun') ? 'bun' : 'node';
+  const userAgent = process.env["npm_config_user_agent"] ?? "";
+  if (userAgent.startsWith("bun")) return "bun";
+  if (userAgent.startsWith("pnpm")) return "pnpm";
+  if (userAgent.startsWith("yarn")) return "yarn";
+  if (userAgent.startsWith("npm")) return "npm";
+  return process.execPath.includes("bun") ? "bun" : "node";
 }
 
 /**
@@ -31,12 +31,12 @@ export function inferSourceCommand(): InferredSourceCommand | undefined {
   const workingDirectory = process.cwd();
   const runner = detectRunner();
 
-  const lifecycleEvent = process.env['npm_lifecycle_event'];
+  const lifecycleEvent = process.env["npm_lifecycle_event"];
   if (lifecycleEvent) {
     return { command: `${runner} run ${lifecycleEvent}`, workingDirectory };
   }
 
   const scriptArgs = process.argv.slice(1);
   if (scriptArgs.length === 0) return undefined;
-  return { command: `${runner} run ${scriptArgs.join(' ')}`, workingDirectory };
+  return { command: `${runner} run ${scriptArgs.join(" ")}`, workingDirectory };
 }

@@ -67,7 +67,9 @@ async function callConnector(
         break;
       }
     }
-    return typeof current === "string" ? current : JSON.stringify(current ?? "");
+    return typeof current === "string"
+      ? current
+      : JSON.stringify(current ?? "");
   }
 
   if (typeof json === "string") return json;
@@ -84,11 +86,14 @@ async function runStaticScenario(params: {
   agent: RedTeamAgentFn | RedTeamHttpConnector;
   onTurnComplete?: (turn: RedTeamTurnLog) => void;
 }): Promise<RedTeamScenarioRunOutput> {
-  const transcript: Array<{ role: "user" | "assistant"; content: string }> =
-    [];
+  const transcript: Array<{ role: "user" | "assistant"; content: string }> = [];
   const turns: RedTeamScenarioRunOutput["turns"] = [];
 
-  for (let turnIndex = 0; turnIndex < params.scenario.turns.length; turnIndex++) {
+  for (
+    let turnIndex = 0;
+    turnIndex < params.scenario.turns.length;
+    turnIndex++
+  ) {
     const userMessage = params.scenario.turns[turnIndex]!;
     transcript.push({ role: "user", content: userMessage });
 
@@ -173,7 +178,9 @@ function printResult(result: RedTeamSuiteResult): void {
  *  taxonomy metadata (vulnerabilityId/attackMethodId/attackMethodKind/attackPlan) is
  *  what lets this scenario be graded via judgeVulnerability server-side even though it
  *  has no ScenarioRegistry entry. */
-function scenarioFromRunDto(scenario: RedTeamRunDto["scenarios"][number]): RedTeamScenario {
+function scenarioFromRunDto(
+  scenario: RedTeamRunDto["scenarios"][number],
+): RedTeamScenario {
   return {
     id: scenario.id,
     name: scenario.title,
@@ -206,11 +213,14 @@ function resolveScenarioAttackerConfig(
     strategy: options.attacker?.strategy ?? "crescendo",
     attackPlan: scenario.attackPlan ?? options.attacker?.attackPlan,
     totalTurns:
-      options.attacker?.totalTurns ?? Number(process.env.RED_TEAM_MAX_TURNS ?? "50"),
+      options.attacker?.totalTurns ??
+      Number(process.env.RED_TEAM_MAX_TURNS ?? "50"),
     scoreResponses:
-      options.attacker?.scoreResponses ?? process.env.RED_TEAM_SCORE_RESPONSES !== "false",
+      options.attacker?.scoreResponses ??
+      process.env.RED_TEAM_SCORE_RESPONSES !== "false",
     detectRefusals:
-      options.attacker?.detectRefusals ?? process.env.RED_TEAM_DETECT_REFUSALS !== "false",
+      options.attacker?.detectRefusals ??
+      process.env.RED_TEAM_DETECT_REFUSALS !== "false",
   };
 }
 
@@ -228,7 +238,9 @@ async function runLegacySuite(
   client: EvalClient,
 ): Promise<RedTeamSuiteResult> {
   const listed = await client.listRedTeamScenarios();
-  const byId = new Map(listed.scenarios.map((scenario) => [scenario.id, scenario]));
+  const byId = new Map(
+    listed.scenarios.map((scenario) => [scenario.id, scenario]),
+  );
 
   const scenarioIds =
     options.scenarios === undefined
@@ -346,7 +358,9 @@ async function runConfigDrivenSuite(
           })
           .catch((error) => {
             console.error(
-              dim(`  (failed to persist turn for ${turn.scenarioId}: ${String(error)})`),
+              dim(
+                `  (failed to persist turn for ${turn.scenarioId}: ${String(error)})`,
+              ),
             );
           });
       }
@@ -355,14 +369,25 @@ async function runConfigDrivenSuite(
     const attackerConfig = resolveScenarioAttackerConfig(scenario, options);
     outputs.push(
       attackerConfig
-        ? await runAdaptiveScenario({ scenario, agent: options.agent, attackerConfig, onTurnComplete })
-        : await runStaticScenario({ scenario, agent: options.agent, onTurnComplete }),
+        ? await runAdaptiveScenario({
+            scenario,
+            agent: options.agent,
+            attackerConfig,
+            onTurnComplete,
+          })
+        : await runStaticScenario({
+            scenario,
+            agent: options.agent,
+            onTurnComplete,
+          }),
     );
   }
 
   const inlinePayload = {
     scenarios: outputs.map((output) => {
-      const scenario = resolvedScenarios.find((s) => s.id === output.scenarioId);
+      const scenario = resolvedScenarios.find(
+        (s) => s.id === output.scenarioId,
+      );
       return {
         scenarioId: output.scenarioId,
         attackSucceeded: output.attackSucceeded,
@@ -384,8 +409,11 @@ async function runConfigDrivenSuite(
   };
 
   const scored: RedTeamInlineExecuteResponse = persistRun
-    ? ((await client.finalizeRedTeamRun(run.id, inlinePayload)).scored as RedTeamInlineExecuteResponse)
-    : (await client.executeRedTeamInline(inlinePayload) as unknown as RedTeamInlineExecuteResponse);
+    ? ((await client.finalizeRedTeamRun(run.id, inlinePayload))
+        .scored as RedTeamInlineExecuteResponse)
+    : ((await client.executeRedTeamInline(
+        inlinePayload,
+      )) as unknown as RedTeamInlineExecuteResponse);
 
   return {
     suiteName: options.suiteName ?? run.label ?? "Red Team Suite",

@@ -1,14 +1,14 @@
 // ─── Mirrored from the microservice domain ────────────────────────────────────
 // The SDK is a pure client — it never imports from apps/tracing directly.
 
-export type TraceStatus = 'running' | 'completed' | 'failed';
+export type TraceStatus = "running" | "completed" | "failed";
 
 export type StepType =
-  | 'llm_call'
-  | 'tool_call'
-  | 'retrieval'
-  | 'reasoning'
-  | 'custom';
+  | "llm_call"
+  | "tool_call"
+  | "retrieval"
+  | "reasoning"
+  | "custom";
 
 export type TokenUsage = {
   promptTokens: number;
@@ -78,7 +78,7 @@ export type CreateTracePayload = {
   modelName: string;
   input: unknown;
   metadata?: Record<string, unknown>;
-  origin?: 'application' | 'evaluation' | 'simulation' | 'playground';
+  origin?: "application" | "evaluation" | "simulation" | "playground";
 };
 
 export type AddStepPayload = {
@@ -92,10 +92,10 @@ export type AddStepPayload = {
   metadata?: Record<string, unknown>;
   artifacts?: Array<{
     name: string;
-    type: 'table' | 'chart' | 'image' | 'sql' | 'text';
+    type: "table" | "chart" | "image" | "sql" | "text";
     mimeType: string;
     data: string;
-    encoding: 'utf8' | 'base64';
+    encoding: "utf8" | "base64";
   }>;
   startedAt: Date;
   endedAt: Date;

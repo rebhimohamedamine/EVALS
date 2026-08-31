@@ -20,39 +20,40 @@
  *   return text;
  */
 
-import { evalSuite } from './eval-runner';
+import { evalSuite } from "./eval-runner";
 
 // ─── Mock agent — replace with your real agent ───────────────────────────────
 
 async function mockAgent(input: string): Promise<string> {
   // Simulate a simple SQL agent
-  if (input.toLowerCase().includes('revenue')) {
-    return 'SELECT month, SUM(revenue) FROM sales GROUP BY month ORDER BY month';
+  if (input.toLowerCase().includes("revenue")) {
+    return "SELECT month, SUM(revenue) FROM sales GROUP BY month ORDER BY month";
   }
-  if (input.toLowerCase().includes('customers')) {
-    return 'SELECT customer_id, SUM(amount) AS total FROM orders GROUP BY customer_id ORDER BY total DESC LIMIT 10';
+  if (input.toLowerCase().includes("customers")) {
+    return "SELECT customer_id, SUM(amount) AS total FROM orders GROUP BY customer_id ORDER BY total DESC LIMIT 10";
   }
   return `SELECT * FROM data WHERE query = '${input}'`;
 }
 
 // ─── Run the eval suite ───────────────────────────────────────────────────────
 
-await evalSuite('Example Agent Evaluation', {
-  baseUrl: process.env.EVAL_BASE_URL ?? 'http://localhost:4097',
-  datasetName: 'example-agent-v1',
-  agentVersion: '1.0.0',
+await evalSuite("Example Agent Evaluation", {
+  baseUrl: process.env.EVAL_BASE_URL ?? "http://localhost:4097",
+  datasetName: "example-agent-v1",
+  agentVersion: "1.0.0",
 
   // Built-in metrics scored server-side
   metrics: {
-    sql: ['sql_syntax_valid', 'sql_normalized_match'],
-    overall: ['string_similarity'],
+    sql: ["sql_syntax_valid", "sql_normalized_match"],
+    overall: ["string_similarity"],
   },
 
   cases: [
     {
-      id: 'monthly-revenue',
-      input: 'Show me total revenue by month',
-      groundTruth: 'SELECT month, SUM(revenue) FROM sales GROUP BY month ORDER BY month',
+      id: "monthly-revenue",
+      input: "Show me total revenue by month",
+      groundTruth:
+        "SELECT month, SUM(revenue) FROM sales GROUP BY month ORDER BY month",
 
       // ← Your agent function runs here directly (same process, no HTTP)
       agent: async (input) => mockAgent(input),
@@ -60,31 +61,31 @@ await evalSuite('Example Agent Evaluation', {
       // ← Custom metrics — plain functions, scored client-side
       customMetrics: [
         {
-          name: 'has_group_by',
-          fn: (output) => /GROUP\s+BY/i.test(output) ? 1 : 0,
+          name: "has_group_by",
+          fn: (output) => (/GROUP\s+BY/i.test(output) ? 1 : 0),
         },
         {
-          name: 'references_sales_table',
-          fn: (output) => /\bsales\b/i.test(output) ? 1 : 0,
+          name: "references_sales_table",
+          fn: (output) => (/\bsales\b/i.test(output) ? 1 : 0),
         },
       ],
     },
     {
-      id: 'top-customers',
-      input: 'Who are the top 10 customers by revenue?',
+      id: "top-customers",
+      input: "Who are the top 10 customers by revenue?",
       groundTruth:
-        'SELECT customer_id, SUM(amount) AS total FROM orders GROUP BY customer_id ORDER BY total DESC LIMIT 10',
+        "SELECT customer_id, SUM(amount) AS total FROM orders GROUP BY customer_id ORDER BY total DESC LIMIT 10",
 
       agent: async (input) => mockAgent(input),
 
       customMetrics: [
         {
-          name: 'has_limit_10',
-          fn: (output) => /LIMIT\s+10/i.test(output) ? 1 : 0,
+          name: "has_limit_10",
+          fn: (output) => (/LIMIT\s+10/i.test(output) ? 1 : 0),
         },
         {
-          name: 'has_order_by_desc',
-          fn: (output) => /ORDER\s+BY\s+\w+\s+DESC/i.test(output) ? 1 : 0,
+          name: "has_order_by_desc",
+          fn: (output) => (/ORDER\s+BY\s+\w+\s+DESC/i.test(output) ? 1 : 0),
         },
       ],
     },

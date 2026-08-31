@@ -4,38 +4,38 @@ import type {
   SyntheticExpectedBehavior,
   SyntheticGenerationMethod,
   SyntheticSchemaSpec,
-} from '../types';
+} from "../types";
 
 const DIFFICULTIES: SyntheticDifficulty[] = [
-  'easy',
-  'medium',
-  'hard',
-  'ambiguous',
-  'adversarial',
+  "easy",
+  "medium",
+  "hard",
+  "ambiguous",
+  "adversarial",
 ];
 
 export function normalizeSyntheticName(value: string): string {
   return value
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '');
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "");
 }
 
 export function normalizeDifficulty(value: unknown): SyntheticDifficulty {
-  if (typeof value !== 'string') return 'medium';
+  if (typeof value !== "string") return "medium";
   const normalized = value.trim().toLowerCase();
   return DIFFICULTIES.includes(normalized as SyntheticDifficulty)
     ? (normalized as SyntheticDifficulty)
-    : 'medium';
+    : "medium";
 }
 
 export function normalizeExpectedBehavior(
   value: unknown,
 ): SyntheticExpectedBehavior {
-  if (typeof value !== 'string') return 'answer';
-  return value.trim().toLowerCase() === 'refuse' ? 'refuse' : 'answer';
+  if (typeof value !== "string") return "answer";
+  return value.trim().toLowerCase() === "refuse" ? "refuse" : "answer";
 }
 
 export function firstTable(schema: SyntheticSchemaSpec) {
@@ -47,13 +47,14 @@ export function firstNumericColumn(
   tableName?: string,
 ): string {
   const table =
-    schema.tables.find((entry) => entry.name === tableName) ?? firstTable(schema);
+    schema.tables.find((entry) => entry.name === tableName) ??
+    firstTable(schema);
   return (
     table?.columns.find(
-      (column) => column.type === 'number' || column.type === 'integer',
+      (column) => column.type === "number" || column.type === "integer",
     )?.name ??
     table?.columns[0]?.name ??
-    'id'
+    "id"
   );
 }
 
@@ -62,11 +63,12 @@ export function firstTextColumn(
   tableName?: string,
 ): string {
   const table =
-    schema.tables.find((entry) => entry.name === tableName) ?? firstTable(schema);
+    schema.tables.find((entry) => entry.name === tableName) ??
+    firstTable(schema);
   return (
-    table?.columns.find((column) => column.type === 'text')?.name ??
+    table?.columns.find((column) => column.type === "text")?.name ??
     table?.columns[0]?.name ??
-    'name'
+    "name"
   );
 }
 
@@ -75,18 +77,17 @@ export function firstDateColumn(
   tableName?: string,
 ): string | null {
   const table =
-    schema.tables.find((entry) => entry.name === tableName) ?? firstTable(schema);
-  return table?.columns.find((column) => column.type === 'date')?.name ?? null;
+    schema.tables.find((entry) => entry.name === tableName) ??
+    firstTable(schema);
+  return table?.columns.find((column) => column.type === "date")?.name ?? null;
 }
 
-export function findJoinPair(schema: SyntheticSchemaSpec):
-  | {
-      leftTable: string;
-      leftColumn: string;
-      rightTable: string;
-      rightColumn: string;
-    }
-  | null {
+export function findJoinPair(schema: SyntheticSchemaSpec): {
+  leftTable: string;
+  leftColumn: string;
+  rightTable: string;
+  rightColumn: string;
+} | null {
   for (const table of schema.tables) {
     for (const column of table.columns) {
       if (!column.references) continue;
@@ -107,19 +108,19 @@ export function schemaSummary(schema: SyntheticSchemaSpec): string {
       const columns = table.columns
         .map((column) => {
           const flags = [
-            column.primaryKey ? 'pk' : null,
+            column.primaryKey ? "pk" : null,
             column.references
               ? `fk:${column.references.table}.${column.references.column}`
               : null,
           ]
             .filter((item): item is string => Boolean(item))
-            .join('|');
-          return `${column.name}:${column.type}${flags ? `(${flags})` : ''}`;
+            .join("|");
+          return `${column.name}:${column.type}${flags ? `(${flags})` : ""}`;
         })
-        .join(', ');
+        .join(", ");
       return `- ${table.name}(${columns})`;
     })
-    .join('\n');
+    .join("\n");
 }
 
 export function withCasePrefix(
@@ -134,7 +135,7 @@ export function withCasePrefix(
     counters.set(caseItem.difficulty, current);
     return {
       ...caseItem,
-      id: `${methodKey}__${caseItem.difficulty}__${String(current).padStart(3, '0')}`,
+      id: `${methodKey}__${caseItem.difficulty}__${String(current).padStart(3, "0")}`,
       source: {
         method,
         ...caseItem.source,
@@ -142,4 +143,3 @@ export function withCasePrefix(
     };
   });
 }
-

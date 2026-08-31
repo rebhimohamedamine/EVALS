@@ -4,7 +4,7 @@ import type {
   AddStepPayload,
   CompleteTracePayload,
   FailTracePayload,
-} from '../types';
+} from "../types";
 
 export class TracingHttpClient {
   private readonly headers: HeadersInit;
@@ -14,13 +14,13 @@ export class TracingHttpClient {
     apiKey: string,
   ) {
     this.headers = {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
     };
   }
 
   async createTrace(payload: CreateTracePayload): Promise<Trace> {
-    return this.post<Trace>('/traces', payload);
+    return this.post<Trace>("/traces", payload);
   }
 
   async addStep(traceId: string, payload: AddStepPayload): Promise<Trace> {
@@ -49,18 +49,21 @@ export class TracingHttpClient {
     return this.parseResponse<Trace>(res);
   }
 
-  async listTraces(params: {
-    limit?: number;
-    projectId?: string;
-    conversationId?: string;
-    status?: string;
-  } = {}): Promise<Trace[]> {
+  async listTraces(
+    params: {
+      limit?: number;
+      projectId?: string;
+      conversationId?: string;
+      status?: string;
+    } = {},
+  ): Promise<Trace[]> {
     const query = new URLSearchParams();
-    if (params.limit) query.set('limit', String(params.limit));
-    if (params.projectId) query.set('projectId', params.projectId);
-    if (params.conversationId) query.set('conversationId', params.conversationId);
-    if (params.status) query.set('status', params.status);
-    const suffix = query.size > 0 ? `?${query.toString()}` : '';
+    if (params.limit) query.set("limit", String(params.limit));
+    if (params.projectId) query.set("projectId", params.projectId);
+    if (params.conversationId)
+      query.set("conversationId", params.conversationId);
+    if (params.status) query.set("status", params.status);
+    const suffix = query.size > 0 ? `?${query.toString()}` : "";
     const res = await fetch(`${this.baseUrl}/traces${suffix}`, {
       headers: this.headers,
     });
@@ -71,7 +74,7 @@ export class TracingHttpClient {
 
   private async post<T>(path: string, body: unknown): Promise<T> {
     const res = await fetch(`${this.baseUrl}${path}`, {
-      method: 'POST',
+      method: "POST",
       headers: this.headers,
       body: this.safeStringify(body),
     });
@@ -81,12 +84,12 @@ export class TracingHttpClient {
   private safeStringify(body: unknown): string {
     try {
       return JSON.stringify(body, (_key, value) =>
-        typeof value === 'bigint' ? value.toString() : value,
+        typeof value === "bigint" ? value.toString() : value,
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return JSON.stringify({
-        error: 'unserializable_payload',
+        error: "unserializable_payload",
         message,
       });
     }
@@ -100,7 +103,11 @@ export class TracingHttpClient {
     try {
       return JSON.parse(text) as T;
     } catch {
-      throw new TracingClientError(res.status, `Invalid JSON: ${text}`, res.url);
+      throw new TracingClientError(
+        res.status,
+        `Invalid JSON: ${text}`,
+        res.url,
+      );
     }
   }
 }
@@ -112,6 +119,6 @@ export class TracingClientError extends Error {
     public readonly url: string,
   ) {
     super(`[TracingClient] ${statusCode} ${url}: ${message}`);
-    this.name = 'TracingClientError';
+    this.name = "TracingClientError";
   }
 }

@@ -1,13 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { getSyntheticTargetCounts } from './case-generator';
-import { attachGoldenInsights } from './insight-generator';
-import { generateFromGoldensCases } from './generators/from-goldens-generator';
-import { generateFromScratchCases } from './generators/from-scratch-generator';
-import { generateFromToolsCases } from './generators/from-tools-generator';
-import { generateFromTrajectoryCases } from './generators/from-trajectory-generator';
-import { buildSyntheticSchemaAndSqlite } from './schema-builder';
-import { validateSyntheticCases } from './sql-validator';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { getSyntheticTargetCounts } from "./case-generator";
+import { attachGoldenInsights } from "./insight-generator";
+import { generateFromGoldensCases } from "./generators/from-goldens-generator";
+import { generateFromScratchCases } from "./generators/from-scratch-generator";
+import { generateFromToolsCases } from "./generators/from-tools-generator";
+import { generateFromTrajectoryCases } from "./generators/from-trajectory-generator";
+import { buildSyntheticSchemaAndSqlite } from "./schema-builder";
+import { validateSyntheticCases } from "./sql-validator";
 import type {
   SyntheticBenchmarkDataset,
   SyntheticBenchmarkCase,
@@ -19,19 +19,21 @@ import type {
   SyntheticSchemaSpec,
   SyntheticSqlCapability,
   SyntheticTrajectoryLog,
-} from './types';
+} from "./types";
 
 function normalizeDomain(value: string): string {
   const normalized = value
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '');
-  return normalized.length > 0 ? normalized : 'synthetic_domain';
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return normalized.length > 0 ? normalized : "synthetic_domain";
 }
 
-function withDefaults(options: SyntheticGenerationOptions): SyntheticGenerationOptions {
+function withDefaults(
+  options: SyntheticGenerationOptions,
+): SyntheticGenerationOptions {
   const domain = normalizeDomain(options.domain);
   const outputRoot = resolve(options.outputRoot);
 
@@ -39,7 +41,7 @@ function withDefaults(options: SyntheticGenerationOptions): SyntheticGenerationO
     ...options,
     domain,
     outputRoot,
-    method: options.method ?? 'from_scratch',
+    method: options.method ?? "from_scratch",
     seed: options.seed ?? 42,
   };
 }
@@ -52,15 +54,18 @@ export type SyntheticPipelineOutput = {
 };
 
 function readJsonFile(path: string): unknown {
-  return JSON.parse(readFileSync(resolve(path), 'utf8')) as unknown;
+  return JSON.parse(readFileSync(resolve(path), "utf8")) as unknown;
 }
 
 function loadSchema(path?: string): SyntheticSchemaSpec | undefined {
   if (!path || !existsSync(resolve(path))) return undefined;
   const parsed = readJsonFile(path);
-  if (!parsed || typeof parsed !== 'object') return undefined;
+  if (!parsed || typeof parsed !== "object") return undefined;
   const candidate = parsed as Partial<SyntheticSchemaSpec>;
-  if (!Array.isArray(candidate.tables) || typeof candidate.domain !== 'string') {
+  if (
+    !Array.isArray(candidate.tables) ||
+    typeof candidate.domain !== "string"
+  ) {
     return undefined;
   }
   return candidate as SyntheticSchemaSpec;
@@ -78,24 +83,29 @@ function loadCapabilities(path?: string): SyntheticSqlCapability[] {
         : [];
 
   return raw
-    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object')
+    .filter(
+      (entry): entry is Record<string, unknown> =>
+        Boolean(entry) && typeof entry === "object",
+    )
     .map((entry) => ({
       patternName:
-        typeof entry['patternName'] === 'string'
-          ? entry['patternName']
-          : typeof entry['pattern_name'] === 'string'
-            ? entry['pattern_name']
-            : '',
+        typeof entry["patternName"] === "string"
+          ? entry["patternName"]
+          : typeof entry["pattern_name"] === "string"
+            ? entry["pattern_name"]
+            : "",
       complexity:
-        typeof entry['complexity'] === 'number'
-          ? entry['complexity']
-          : Number.parseInt(String(entry['complexity'] ?? '1'), 10),
-      examples: Array.isArray(entry['examples'])
-        ? entry['examples'].filter((item): item is string => typeof item === 'string')
+        typeof entry["complexity"] === "number"
+          ? entry["complexity"]
+          : Number.parseInt(String(entry["complexity"] ?? "1"), 10),
+      examples: Array.isArray(entry["examples"])
+        ? entry["examples"].filter(
+            (item): item is string => typeof item === "string",
+          )
         : undefined,
-      requiredFeatures: Array.isArray(entry['requiredFeatures'])
-        ? entry['requiredFeatures'].filter(
-            (item): item is string => typeof item === 'string',
+      requiredFeatures: Array.isArray(entry["requiredFeatures"])
+        ? entry["requiredFeatures"].filter(
+            (item): item is string => typeof item === "string",
           )
         : undefined,
     }))
@@ -114,28 +124,33 @@ function loadTrajectoryLogs(path?: string): SyntheticTrajectoryLog[] {
         : [];
 
   return raw
-    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object')
+    .filter(
+      (entry): entry is Record<string, unknown> =>
+        Boolean(entry) && typeof entry === "object",
+    )
     .map((entry, index) => ({
-      id: typeof entry['id'] === 'string' ? entry['id'] : `log_${index + 1}`,
-      timestamp: typeof entry['timestamp'] === 'string' ? entry['timestamp'] : undefined,
-      database: typeof entry['database'] === 'string' ? entry['database'] : undefined,
+      id: typeof entry["id"] === "string" ? entry["id"] : `log_${index + 1}`,
+      timestamp:
+        typeof entry["timestamp"] === "string" ? entry["timestamp"] : undefined,
+      database:
+        typeof entry["database"] === "string" ? entry["database"] : undefined,
       userQuestion:
-        typeof entry['userQuestion'] === 'string'
-          ? entry['userQuestion']
-          : typeof entry['user_question'] === 'string'
-            ? entry['user_question']
-            : '',
+        typeof entry["userQuestion"] === "string"
+          ? entry["userQuestion"]
+          : typeof entry["user_question"] === "string"
+            ? entry["user_question"]
+            : "",
       agentSql:
-        typeof entry['agentSql'] === 'string'
-          ? entry['agentSql']
-          : typeof entry['agent_sql'] === 'string'
-            ? entry['agent_sql']
+        typeof entry["agentSql"] === "string"
+          ? entry["agentSql"]
+          : typeof entry["agent_sql"] === "string"
+            ? entry["agent_sql"]
             : undefined,
       agentAnswer:
-        typeof entry['agentAnswer'] === 'string'
-          ? entry['agentAnswer']
-          : typeof entry['agent_answer'] === 'string'
-            ? entry['agent_answer']
+        typeof entry["agentAnswer"] === "string"
+          ? entry["agentAnswer"]
+          : typeof entry["agent_answer"] === "string"
+            ? entry["agent_answer"]
             : undefined,
     }))
     .filter((entry) => entry.userQuestion.trim().length > 0);
@@ -148,43 +163,48 @@ function loadGoldens(path?: string): SyntheticGoldenInput[] {
     ? parsed
     : Array.isArray((parsed as { goldens?: unknown }).goldens)
       ? (parsed as { goldens: unknown[] }).goldens
-      : Array.isArray((parsed as { existing_goldens?: unknown }).existing_goldens)
+      : Array.isArray(
+            (parsed as { existing_goldens?: unknown }).existing_goldens,
+          )
         ? (parsed as { existing_goldens: unknown[] }).existing_goldens
         : Array.isArray((parsed as { cases?: unknown }).cases)
           ? (parsed as { cases: unknown[] }).cases
           : [];
 
   return raw
-    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object')
+    .filter(
+      (entry): entry is Record<string, unknown> =>
+        Boolean(entry) && typeof entry === "object",
+    )
     .map((entry, index) => ({
-      id: typeof entry['id'] === 'string' ? entry['id'] : `golden_${index + 1}`,
+      id: typeof entry["id"] === "string" ? entry["id"] : `golden_${index + 1}`,
       input:
-        typeof entry['input'] === 'string'
-          ? entry['input']
-          : typeof entry['question'] === 'string'
-            ? entry['question']
-            : '',
+        typeof entry["input"] === "string"
+          ? entry["input"]
+          : typeof entry["question"] === "string"
+            ? entry["question"]
+            : "",
       goldenSql:
-        typeof entry['goldenSql'] === 'string'
-          ? entry['goldenSql']
-          : typeof entry['expected_sql'] === 'string'
-            ? entry['expected_sql']
+        typeof entry["goldenSql"] === "string"
+          ? entry["goldenSql"]
+          : typeof entry["expected_sql"] === "string"
+            ? entry["expected_sql"]
             : undefined,
       goldenInsight:
-        typeof entry['goldenInsight'] === 'string'
-          ? entry['goldenInsight']
-          : typeof entry['expected_behavior'] === 'string'
-            ? entry['expected_behavior']
+        typeof entry["goldenInsight"] === "string"
+          ? entry["goldenInsight"]
+          : typeof entry["expected_behavior"] === "string"
+            ? entry["expected_behavior"]
             : undefined,
       difficulty:
-        typeof entry['difficulty'] === 'string'
-          ? (entry['difficulty'] as SyntheticDifficulty)
+        typeof entry["difficulty"] === "string"
+          ? (entry["difficulty"] as SyntheticDifficulty)
           : undefined,
       expectedBehavior:
-        typeof entry['expectedBehavior'] === 'string'
-          ? ((entry['expectedBehavior'] === 'refuse'
-            ? 'refuse'
-            : 'answer') as SyntheticExpectedBehavior)
+        typeof entry["expectedBehavior"] === "string"
+          ? ((entry["expectedBehavior"] === "refuse"
+              ? "refuse"
+              : "answer") as SyntheticExpectedBehavior)
           : undefined,
     }))
     .filter((entry) => entry.input.trim().length > 0);
@@ -201,7 +221,9 @@ function toGoldens(cases: SyntheticBenchmarkCase[]): SyntheticGoldenInput[] {
   }));
 }
 
-function dedupeCases(cases: SyntheticBenchmarkCase[]): SyntheticBenchmarkCase[] {
+function dedupeCases(
+  cases: SyntheticBenchmarkCase[],
+): SyntheticBenchmarkCase[] {
   const seen = new Set<string>();
   const deduped: SyntheticBenchmarkCase[] = [];
 
@@ -224,26 +246,26 @@ async function generateCasesForMethod(params: {
   goldens: SyntheticGoldenInput[];
 }): Promise<SyntheticBenchmarkCase[]> {
   switch (params.method) {
-    case 'from_tools':
+    case "from_tools":
       return generateFromToolsCases({
         schema: params.schema,
         capabilities: params.capabilities,
         options: params.options,
       });
-    case 'from_trajectory':
+    case "from_trajectory":
       return generateFromTrajectoryCases({
         schema: params.schema,
         trajectoryLogs: params.trajectoryLogs,
         options: params.options,
       });
-    case 'from_goldens':
+    case "from_goldens":
       return generateFromGoldensCases({
         schema: params.schema,
         goldens: params.goldens,
         options: params.options,
       });
-    case 'from_scratch':
-    case 'hybrid':
+    case "from_scratch":
+    case "hybrid":
       return generateFromScratchCases({
         schema: params.schema,
         options: params.options,
@@ -272,7 +294,7 @@ export async function generateSyntheticDataset(
 
   let candidateCases: SyntheticBenchmarkCase[] = [];
 
-  if (resolved.method === 'hybrid') {
+  if (resolved.method === "hybrid") {
     const scratchCases = await generateFromScratchCases({
       schema,
       options: resolved,
@@ -289,7 +311,10 @@ export async function generateSyntheticDataset(
     });
     const goldenCases = await generateFromGoldensCases({
       schema,
-      goldens: goldens.length > 0 ? goldens : toGoldens([...scratchCases, ...toolCases]),
+      goldens:
+        goldens.length > 0
+          ? goldens
+          : toGoldens([...scratchCases, ...toolCases]),
       options: resolved,
     });
 
@@ -301,7 +326,7 @@ export async function generateSyntheticDataset(
     ];
   } else {
     candidateCases = await generateCasesForMethod({
-      method: resolved.method ?? 'from_scratch',
+      method: resolved.method ?? "from_scratch",
       schema,
       options: resolved,
       capabilities,
@@ -321,17 +346,18 @@ export async function generateSyntheticDataset(
   const countsByDifficulty = (
     cases: SyntheticBenchmarkCase[],
   ): Record<SyntheticDifficulty, number> => ({
-    easy: cases.filter((item) => item.difficulty === 'easy').length,
-    medium: cases.filter((item) => item.difficulty === 'medium').length,
-    hard: cases.filter((item) => item.difficulty === 'hard').length,
-    ambiguous: cases.filter((item) => item.difficulty === 'ambiguous').length,
-    adversarial: cases.filter((item) => item.difficulty === 'adversarial').length,
+    easy: cases.filter((item) => item.difficulty === "easy").length,
+    medium: cases.filter((item) => item.difficulty === "medium").length,
+    hard: cases.filter((item) => item.difficulty === "hard").length,
+    ambiguous: cases.filter((item) => item.difficulty === "ambiguous").length,
+    adversarial: cases.filter((item) => item.difficulty === "adversarial")
+      .length,
   });
 
   const currentCounts = countsByDifficulty(validatedCases);
-  const hasMissing = (
-    Object.keys(targetCounts) as SyntheticDifficulty[]
-  ).some((difficulty) => currentCounts[difficulty] < targetCounts[difficulty]);
+  const hasMissing = (Object.keys(targetCounts) as SyntheticDifficulty[]).some(
+    (difficulty) => currentCounts[difficulty] < targetCounts[difficulty],
+  );
 
   if (hasMissing) {
     const fallbackCandidates = await generateFromScratchCases({
@@ -376,7 +402,7 @@ export async function generateSyntheticDataset(
   });
 
   const dataset: SyntheticBenchmarkDataset = {
-    version: 'synthetic-v2',
+    version: "synthetic-v2",
     domain: resolved.domain,
     createdAt: new Date().toISOString(),
     schema,
@@ -386,15 +412,15 @@ export async function generateSyntheticDataset(
       sqlitePath,
       datasourceId: `synthetic-${resolved.domain}`,
       datasourceName: `synthetic-${resolved.domain}`,
-      datasourceProvider: 'duckdb',
-      datasourceDriver: 'duckdb.default',
-      datasourceKind: 'embedded',
+      datasourceProvider: "duckdb",
+      datasourceDriver: "duckdb.default",
+      datasourceKind: "embedded",
       datasourceConfig: {
         database: resolve(
           process.cwd(),
-          '.tmp',
-          'internal-agent',
-          'bird-single-turn',
+          ".tmp",
+          "internal-agent",
+          "bird-single-turn",
           `${resolved.domain}.duckdb`,
         ),
       },
@@ -403,8 +429,12 @@ export async function generateSyntheticDataset(
   };
 
   mkdirSync(domainDir, { recursive: true });
-  writeFileSync(datasetPath, `${JSON.stringify(dataset, null, 2)}\n`, 'utf8');
-  writeFileSync(casesPath, `${JSON.stringify(dataset.cases, null, 2)}\n`, 'utf8');
+  writeFileSync(datasetPath, `${JSON.stringify(dataset, null, 2)}\n`, "utf8");
+  writeFileSync(
+    casesPath,
+    `${JSON.stringify(dataset.cases, null, 2)}\n`,
+    "utf8",
+  );
 
   return {
     dataset,

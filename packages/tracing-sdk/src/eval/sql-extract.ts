@@ -5,23 +5,26 @@ export function extractSqlFromText(text: string): string {
 
   const cleanSql = (sql: string): string =>
     sql
-      .replace(/\\n/g, '\n')
-      .replace(/\\t/g, '\t')
-      .replace(/\s+$/gm, '')
+      .replace(/\\n/g, "\n")
+      .replace(/\\t/g, "\t")
+      .replace(/\s+$/gm, "")
       .trim();
 
   const parseSqlFromJson = (value: string): string | null => {
     try {
       const parsed = JSON.parse(value) as Record<string, unknown>;
-      for (const key of ['query', 'sql', 'sql_query']) {
+      for (const key of ["query", "sql", "sql_query"]) {
         const candidate = parsed[key];
-        if (typeof candidate === 'string' && /^\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\b/i.test(candidate)) {
+        if (
+          typeof candidate === "string" &&
+          /^\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\b/i.test(candidate)
+        ) {
           return cleanSql(candidate);
         }
       }
-      if (typeof parsed['text'] === 'string') {
-        const nested = extractSqlFromText(parsed['text']);
-        if (nested && nested !== parsed['text']) return cleanSql(nested);
+      if (typeof parsed["text"] === "string") {
+        const nested = extractSqlFromText(parsed["text"]);
+        if (nested && nested !== parsed["text"]) return cleanSql(nested);
       }
       return null;
     } catch {
@@ -34,8 +37,8 @@ export function extractSqlFromText(text: string): string {
   if (directJson) return directJson;
 
   // 0b) JSON object embedded in a longer response.
-  const firstObj = trimmed.indexOf('{');
-  const lastObj = trimmed.lastIndexOf('}');
+  const firstObj = trimmed.indexOf("{");
+  const lastObj = trimmed.lastIndexOf("}");
   if (firstObj !== -1 && lastObj > firstObj) {
     const embeddedJson = parseSqlFromJson(trimmed.slice(firstObj, lastObj + 1));
     if (embeddedJson) return embeddedJson;
@@ -52,7 +55,7 @@ export function extractSqlFromText(text: string): string {
   const inlineRegex = /`([^`]+)`/g;
   let match;
   while ((match = inlineRegex.exec(trimmed)) !== null) {
-    const content = match[1]?.trim() || '';
+    const content = match[1]?.trim() || "";
     if (/^\s*(SELECT|INSERT|UPDATE|DELETE|WITH)\b/i.test(content)) {
       return cleanSql(content);
     }
@@ -62,7 +65,9 @@ export function extractSqlFromText(text: string): string {
   const keywordMatch = trimmed.match(/\b(SELECT|WITH|INSERT|UPDATE|DELETE)\b/i);
   if (keywordMatch?.index != null) {
     const tail = trimmed.slice(keywordMatch.index);
-    const cut = tail.search(/(?:```|\n\s*\{\s*"|"\s*,\s*"(?:description|datasource|results|rows)"\s*:)/i);
+    const cut = tail.search(
+      /(?:```|\n\s*\{\s*"|"\s*,\s*"(?:description|datasource|results|rows)"\s*:)/i,
+    );
     return cleanSql(cut === -1 ? tail : tail.slice(0, cut));
   }
 

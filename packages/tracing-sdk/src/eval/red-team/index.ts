@@ -4,10 +4,7 @@ export {
   redTeamCrescendo,
   redTeamGoat,
 } from "./attackers";
-export type {
-  RedTeamAttackerConfig,
-  RedTeamAttackerMode,
-} from "./types";
+export type { RedTeamAttackerConfig, RedTeamAttackerMode } from "./types";
 export type {
   RedTeamAgentFn,
   RedTeamAgentTurn,

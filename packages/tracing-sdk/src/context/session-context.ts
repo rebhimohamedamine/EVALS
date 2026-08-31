@@ -4,10 +4,7 @@ import type { TraceSession } from "../core/trace-session";
 const sessionStorage = new AsyncLocalStorage<TraceSession>();
 
 /** Run `fn` with `session` as the current TraceSession (for adapters). */
-export function runWithSession<T>(
-  session: TraceSession,
-  fn: () => T,
-): T {
+export function runWithSession<T>(session: TraceSession, fn: () => T): T {
   return sessionStorage.run(session, fn);
 }
 

@@ -1,15 +1,15 @@
-import { mkdirSync, rmSync } from 'node:fs';
-import { dirname } from 'node:path';
-import type { DuckDbConnection } from './duckdb-loader';
-import { importDuckDb } from './duckdb-loader';
-import { requestJsonFromLlm, resolveSyntheticLlmConfig } from './llm-client';
+import { mkdirSync, rmSync } from "node:fs";
+import { dirname } from "node:path";
+import type { DuckDbConnection } from "./duckdb-loader";
+import { importDuckDb } from "./duckdb-loader";
+import { requestJsonFromLlm, resolveSyntheticLlmConfig } from "./llm-client";
 import type {
   SyntheticColumnSpec,
   SyntheticColumnType,
   SyntheticGenerationOptions,
   SyntheticSchemaSpec,
   SyntheticTableSpec,
-} from './types';
+} from "./types";
 
 type SyntheticRow = Record<string, unknown>;
 
@@ -59,9 +59,9 @@ function normalizeName(value: string): string {
   return value
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '');
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "");
 }
 
 function normalizeTableName(value: string, fallback: string): string {
@@ -75,13 +75,14 @@ function normalizeColumnName(value: string, fallback: string): string {
 }
 
 function mapColumnType(value: unknown): SyntheticColumnType {
-  if (typeof value !== 'string') return 'text';
+  if (typeof value !== "string") return "text";
   const normalized = value.trim().toLowerCase();
-  if (['integer', 'int', 'bigint', 'id'].includes(normalized)) return 'integer';
-  if (['number', 'double', 'float', 'decimal'].includes(normalized)) return 'number';
-  if (['date', 'datetime', 'timestamp'].includes(normalized)) return 'date';
-  if (['bool', 'boolean'].includes(normalized)) return 'boolean';
-  return 'text';
+  if (["integer", "int", "bigint", "id"].includes(normalized)) return "integer";
+  if (["number", "double", "float", "decimal"].includes(normalized))
+    return "number";
+  if (["date", "datetime", "timestamp"].includes(normalized)) return "date";
+  if (["bool", "boolean"].includes(normalized)) return "boolean";
+  return "text";
 }
 
 function quoteIdentifier(value: string): string {
@@ -93,10 +94,11 @@ function sqlLiteral(value: string): string {
 }
 
 function toSqlValue(value: unknown): string {
-  if (value === null || value === undefined) return 'NULL';
-  if (typeof value === 'bigint') return value.toString();
-  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : 'NULL';
-  if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
+  if (value === null || value === undefined) return "NULL";
+  if (typeof value === "bigint") return value.toString();
+  if (typeof value === "number")
+    return Number.isFinite(value) ? String(value) : "NULL";
+  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
   return sqlLiteral(String(value));
 }
 
@@ -104,89 +106,92 @@ async function ensureSqliteExtension(
   connection: DuckDbConnection,
 ): Promise<void> {
   try {
-    await connection.run('LOAD sqlite;');
+    await connection.run("LOAD sqlite;");
     return;
   } catch {
     // install fallback below
   }
 
   try {
-    await connection.run('INSTALL sqlite;');
+    await connection.run("INSTALL sqlite;");
   } catch {
     // already installed
   }
-  await connection.run('LOAD sqlite;');
+  await connection.run("LOAD sqlite;");
 }
 
 function defaultSchemaSpec(domain: string): SyntheticSchemaSpec {
   return {
     domain,
-    description: `Synthetic relational schema for ${domain.replace(/_/g, ' ')} analytics.`,
+    description: `Synthetic relational schema for ${domain.replace(/_/g, " ")} analytics.`,
     tables: [
       {
-        name: 'customers',
-        description: 'Customer accounts and segmentation.',
+        name: "customers",
+        description: "Customer accounts and segmentation.",
         rowCount: 48,
         columns: [
-          { name: 'customer_id', type: 'integer', primaryKey: true },
-          { name: 'customer_name', type: 'text' },
-          { name: 'segment', type: 'text' },
-          { name: 'region', type: 'text' },
-          { name: 'country', type: 'text' },
+          { name: "customer_id", type: "integer", primaryKey: true },
+          { name: "customer_name", type: "text" },
+          { name: "segment", type: "text" },
+          { name: "region", type: "text" },
+          { name: "country", type: "text" },
         ],
       },
       {
-        name: 'products',
-        description: 'Product catalog.',
+        name: "products",
+        description: "Product catalog.",
         rowCount: 36,
         columns: [
-          { name: 'product_id', type: 'integer', primaryKey: true },
-          { name: 'product_name', type: 'text' },
-          { name: 'category', type: 'text' },
-          { name: 'unit_price', type: 'number' },
+          { name: "product_id", type: "integer", primaryKey: true },
+          { name: "product_name", type: "text" },
+          { name: "category", type: "text" },
+          { name: "unit_price", type: "number" },
         ],
       },
       {
-        name: 'orders',
-        description: 'Order lines linked to customers and products.',
+        name: "orders",
+        description: "Order lines linked to customers and products.",
         rowCount: 420,
         columns: [
-          { name: 'order_id', type: 'integer', primaryKey: true },
+          { name: "order_id", type: "integer", primaryKey: true },
           {
-            name: 'customer_id',
-            type: 'integer',
-            references: { table: 'customers', column: 'customer_id' },
+            name: "customer_id",
+            type: "integer",
+            references: { table: "customers", column: "customer_id" },
           },
           {
-            name: 'product_id',
-            type: 'integer',
-            references: { table: 'products', column: 'product_id' },
+            name: "product_id",
+            type: "integer",
+            references: { table: "products", column: "product_id" },
           },
-          { name: 'order_date', type: 'date' },
-          { name: 'quantity', type: 'integer' },
-          { name: 'discount_pct', type: 'number' },
-          { name: 'total_amount', type: 'number' },
+          { name: "order_date", type: "date" },
+          { name: "quantity", type: "integer" },
+          { name: "discount_pct", type: "number" },
+          { name: "total_amount", type: "number" },
         ],
       },
     ],
   };
 }
 
-function validateTables(domain: string, payload: SchemaLlmPayload): SyntheticSchemaSpec {
+function validateTables(
+  domain: string,
+  payload: SchemaLlmPayload,
+): SyntheticSchemaSpec {
   const fallback = defaultSchemaSpec(domain);
   const rawTables = Array.isArray(payload.tables) ? payload.tables : [];
   if (rawTables.length === 0) return fallback;
 
   const tables: SyntheticTableSpec[] = [];
   for (const [tableIndex, raw] of rawTables.entries()) {
-    if (!raw || typeof raw !== 'object') continue;
+    if (!raw || typeof raw !== "object") continue;
     const table = raw as LlmTable;
     const tableName = normalizeTableName(
-      typeof table.name === 'string' ? table.name : '',
+      typeof table.name === "string" ? table.name : "",
       `table_${tableIndex + 1}`,
     );
     const rowCountRaw =
-      typeof table.rowCount === 'number' && Number.isFinite(table.rowCount)
+      typeof table.rowCount === "number" && Number.isFinite(table.rowCount)
         ? Math.floor(table.rowCount)
         : 30;
     const rowCount = Math.max(12, Math.min(600, rowCountRaw));
@@ -194,26 +199,26 @@ function validateTables(domain: string, payload: SchemaLlmPayload): SyntheticSch
     const columns: SyntheticColumnSpec[] = [];
 
     for (const [columnIndex, columnRaw] of rawColumns.entries()) {
-      if (!columnRaw || typeof columnRaw !== 'object') continue;
+      if (!columnRaw || typeof columnRaw !== "object") continue;
       const column = columnRaw as LlmColumn;
       const columnName = normalizeColumnName(
-        typeof column.name === 'string' ? column.name : '',
+        typeof column.name === "string" ? column.name : "",
         `${tableName}_field_${columnIndex + 1}`,
       );
       const type = mapColumnType(column.type);
       const isPrimaryKey = column.primaryKey === true;
       const nullable = column.nullable === true;
       const referencesRaw =
-        column.references && typeof column.references === 'object'
+        column.references && typeof column.references === "object"
           ? (column.references as Record<string, unknown>)
           : null;
       const references =
         referencesRaw &&
-        typeof referencesRaw.table === 'string' &&
-        typeof referencesRaw.column === 'string'
+        typeof referencesRaw.table === "string" &&
+        typeof referencesRaw.column === "string"
           ? {
-              table: normalizeTableName(referencesRaw.table, ''),
-              column: normalizeColumnName(referencesRaw.column, ''),
+              table: normalizeTableName(referencesRaw.table, ""),
+              column: normalizeColumnName(referencesRaw.column, ""),
             }
           : undefined;
 
@@ -234,14 +239,15 @@ function validateTables(domain: string, payload: SchemaLlmPayload): SyntheticSch
     if (!hasPk) {
       columns.unshift({
         name: `${tableName}_id`,
-        type: 'integer',
+        type: "integer",
         primaryKey: true,
       });
     }
 
     tables.push({
       name: tableName,
-      ...(typeof table.description === 'string' && table.description.trim().length > 0
+      ...(typeof table.description === "string" &&
+      table.description.trim().length > 0
         ? { description: table.description.trim() }
         : {}),
       rowCount,
@@ -254,7 +260,8 @@ function validateTables(domain: string, payload: SchemaLlmPayload): SyntheticSch
   return {
     domain,
     description:
-      typeof payload.description === 'string' && payload.description.trim().length > 0
+      typeof payload.description === "string" &&
+      payload.description.trim().length > 0
         ? payload.description.trim()
         : fallback.description,
     tables,
@@ -270,13 +277,13 @@ async function generateSchemaWithLlm(params: {
   const payload = await requestJsonFromLlm<SchemaLlmPayload>({
     config,
     systemPrompt:
-      'You design realistic relational analytics schemas. Return JSON only. Keep schema concise and executable.',
+      "You design realistic relational analytics schemas. Return JSON only. Keep schema concise and executable.",
     userPrompt:
       `Create a realistic relational schema for domain "${params.domain}". ` +
-      'Return JSON object with keys: description, tables. ' +
-      'Each table needs: name, description, rowCount, columns. ' +
-      'Each column needs: name, type (integer|number|text|date|boolean), nullable(optional), primaryKey(optional), references(optional {table,column}). ' +
-      'Use at most 5 tables and include useful foreign keys.',
+      "Return JSON object with keys: description, tables. " +
+      "Each table needs: name, description, rowCount, columns. " +
+      "Each column needs: name, type (integer|number|text|date|boolean), nullable(optional), primaryKey(optional), references(optional {table,column}). " +
+      "Use at most 5 tables and include useful foreign keys.",
     fallback: () => defaultSchemaSpec(params.domain),
   });
 
@@ -287,18 +294,36 @@ function generateDateFromSeed(index: number): string {
   const day = 1 + (index % 28);
   const month = 1 + (Math.floor(index / 28) % 12);
   const year = 2024 + (Math.floor(index / 365) % 2);
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 function keywordValues(columnName: string): string[] | null {
   const name = columnName.toLowerCase();
-  if (name.includes('region')) return ['North America', 'Europe', 'Asia Pacific', 'Africa', 'South America'];
-  if (name.includes('country')) return ['United States', 'Germany', 'Tunisia', 'Japan', 'Brazil', 'United Kingdom'];
-  if (name.includes('segment')) return ['Enterprise', 'Mid-Market', 'SMB'];
-  if (name.includes('category')) return ['Electronics', 'Furniture', 'Software', 'Services', 'Accessories'];
-  if (name.includes('status')) return ['Pending', 'Completed', 'Cancelled', 'Processing'];
-  if (name.includes('channel')) return ['Online', 'Retail', 'Partner'];
-  if (name.includes('city')) return ['Tunis', 'Berlin', 'Toronto', 'Singapore', 'Chicago'];
+  if (name.includes("region"))
+    return [
+      "North America",
+      "Europe",
+      "Asia Pacific",
+      "Africa",
+      "South America",
+    ];
+  if (name.includes("country"))
+    return [
+      "United States",
+      "Germany",
+      "Tunisia",
+      "Japan",
+      "Brazil",
+      "United Kingdom",
+    ];
+  if (name.includes("segment")) return ["Enterprise", "Mid-Market", "SMB"];
+  if (name.includes("category"))
+    return ["Electronics", "Furniture", "Software", "Services", "Accessories"];
+  if (name.includes("status"))
+    return ["Pending", "Completed", "Cancelled", "Processing"];
+  if (name.includes("channel")) return ["Online", "Retail", "Partner"];
+  if (name.includes("city"))
+    return ["Tunis", "Berlin", "Toronto", "Singapore", "Chicago"];
   return null;
 }
 
@@ -310,11 +335,13 @@ function createTextValue(params: {
 }): string {
   const values = keywordValues(params.columnName);
   if (values && values.length > 0) {
-    return values[(params.rowIndex + params.rng.int(0, values.length - 1)) % values.length] as string;
+    return values[
+      (params.rowIndex + params.rng.int(0, values.length - 1)) % values.length
+    ] as string;
   }
 
-  const normalizedTable = params.tableName.replace(/_/g, ' ');
-  const normalizedColumn = params.columnName.replace(/_/g, ' ');
+  const normalizedTable = params.tableName.replace(/_/g, " ");
+  const normalizedColumn = params.columnName.replace(/_/g, " ");
   return `${normalizedTable} ${normalizedColumn} ${params.rowIndex + 1}`;
 }
 
@@ -326,22 +353,33 @@ function createNumericValue(params: {
 }): number {
   const lowerName = params.columnName.toLowerCase();
 
-  if (lowerName.includes('price') || lowerName.includes('amount') || lowerName.includes('revenue')) {
+  if (
+    lowerName.includes("price") ||
+    lowerName.includes("amount") ||
+    lowerName.includes("revenue")
+  ) {
     const base = 40 + params.rng.int(0, 900);
     const withSpread = base + (params.rowIndex % 17) * 3;
-    return params.isInteger ? Math.round(withSpread) : Math.round(withSpread * 100) / 100;
+    return params.isInteger
+      ? Math.round(withSpread)
+      : Math.round(withSpread * 100) / 100;
   }
 
-  if (lowerName.includes('discount') || lowerName.includes('ratio') || lowerName.includes('pct') || lowerName.includes('percent')) {
+  if (
+    lowerName.includes("discount") ||
+    lowerName.includes("ratio") ||
+    lowerName.includes("pct") ||
+    lowerName.includes("percent")
+  ) {
     const value = params.rng.int(0, 35);
     return params.isInteger ? value : Math.round(value * 10) / 10;
   }
 
-  if (lowerName.includes('quantity') || lowerName.includes('count')) {
+  if (lowerName.includes("quantity") || lowerName.includes("count")) {
     return params.rng.int(1, 12);
   }
 
-  const generic = 10 + params.rng.int(0, 500) + params.rowIndex % 11;
+  const generic = 10 + params.rng.int(0, 500) + (params.rowIndex % 11);
   return params.isInteger ? generic : Math.round(generic * 100) / 100;
 }
 
@@ -376,7 +414,9 @@ function createRowsFromSchema(params: {
           const referencedRows = rowsByTable.get(column.references.table);
           const referencedPk = primaryKeyByTable.get(column.references.table);
           if (referencedRows && referencedRows.length > 0 && referencedPk) {
-            const pick = referencedRows[rng.int(0, referencedRows.length - 1)] as SyntheticRow;
+            const pick = referencedRows[
+              rng.int(0, referencedRows.length - 1)
+            ] as SyntheticRow;
             row[column.name] = pick[referencedPk] ?? null;
             continue;
           }
@@ -388,7 +428,7 @@ function createRowsFromSchema(params: {
         }
 
         switch (column.type) {
-          case 'integer':
+          case "integer":
             row[column.name] = createNumericValue({
               columnName: column.name,
               rowIndex,
@@ -396,7 +436,7 @@ function createRowsFromSchema(params: {
               isInteger: true,
             });
             break;
-          case 'number':
+          case "number":
             row[column.name] = createNumericValue({
               columnName: column.name,
               rowIndex,
@@ -404,10 +444,10 @@ function createRowsFromSchema(params: {
               isInteger: false,
             });
             break;
-          case 'boolean':
+          case "boolean":
             row[column.name] = (rowIndex + rng.int(0, 1)) % 2 === 0;
             break;
-          case 'date':
+          case "date":
             row[column.name] = generateDateFromSeed(rowIndex + rng.int(0, 180));
             break;
           default:
@@ -434,11 +474,11 @@ function createRowsFromSchema(params: {
 }
 
 function sqlTypeForColumn(type: SyntheticColumnType): string {
-  if (type === 'integer') return 'INTEGER';
-  if (type === 'number') return 'DOUBLE';
-  if (type === 'boolean') return 'BOOLEAN';
-  if (type === 'date') return 'DATE';
-  return 'VARCHAR';
+  if (type === "integer") return "INTEGER";
+  if (type === "number") return "DOUBLE";
+  if (type === "boolean") return "BOOLEAN";
+  if (type === "date") return "DATE";
+  return "VARCHAR";
 }
 
 async function writeSQLite(params: {
@@ -450,20 +490,22 @@ async function writeSQLite(params: {
   rmSync(params.sqlitePath, { force: true });
 
   const duckdb = await importDuckDb();
-  const instance = await duckdb.DuckDBInstance.create(':memory:');
+  const instance = await duckdb.DuckDBInstance.create(":memory:");
   const connection = await instance.connect();
-  const sqliteCatalog = 'synthetic_sqlite';
+  const sqliteCatalog = "synthetic_sqlite";
 
   try {
     for (const table of params.schema.tables) {
       const columnDefs = table.columns
         .map((column) => {
-          const parts = [`${quoteIdentifier(column.name)} ${sqlTypeForColumn(column.type)}`];
-          if (column.primaryKey) parts.push('PRIMARY KEY');
-          if (!column.nullable && !column.primaryKey) parts.push('NOT NULL');
-          return parts.join(' ');
+          const parts = [
+            `${quoteIdentifier(column.name)} ${sqlTypeForColumn(column.type)}`,
+          ];
+          if (column.primaryKey) parts.push("PRIMARY KEY");
+          if (!column.nullable && !column.primaryKey) parts.push("NOT NULL");
+          return parts.join(" ");
         })
-        .join(', ');
+        .join(", ");
 
       await connection.run(`
         CREATE TABLE ${quoteIdentifier(table.name)} (
@@ -475,15 +517,17 @@ async function writeSQLite(params: {
       if (rows.length === 0) continue;
       const valueSql = rows
         .map((row) => {
-          const values = table.columns.map((column) => toSqlValue(row[column.name]));
-          return `(${values.join(', ')})`;
+          const values = table.columns.map((column) =>
+            toSqlValue(row[column.name]),
+          );
+          return `(${values.join(", ")})`;
         })
-        .join(',\n');
+        .join(",\n");
 
       await connection.run(`
         INSERT INTO ${quoteIdentifier(table.name)} (${table.columns
           .map((column) => quoteIdentifier(column.name))
-          .join(', ')})
+          .join(", ")})
         VALUES
         ${valueSql};
       `);

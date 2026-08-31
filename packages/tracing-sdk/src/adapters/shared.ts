@@ -22,13 +22,13 @@ export function resolveAdapterSession(
 
 const SECRET_RE = /api[_-]?key|authorization|token|password|secret/i;
 
-export function safeJson(
-  value: unknown,
-  depth = 0,
-  maxText = 12_000,
-): unknown {
+export function safeJson(value: unknown, depth = 0, maxText = 12_000): unknown {
   if (depth > 8) return "<truncated: max depth>";
-  if (value == null || typeof value === "boolean" || typeof value === "number") {
+  if (
+    value == null ||
+    typeof value === "boolean" ||
+    typeof value === "number"
+  ) {
     return value;
   }
   if (typeof value === "string") {
@@ -39,12 +39,18 @@ export function safeJson(
   if (typeof value === "bigint") return value.toString();
   if (value instanceof Date) return value.toISOString();
   if (Array.isArray(value)) {
-    return value.slice(0, 200).map((item) => safeJson(item, depth + 1, maxText));
+    return value
+      .slice(0, 200)
+      .map((item) => safeJson(item, depth + 1, maxText));
   }
   if (typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = SECRET_RE.test(key) ? "<redacted>" : safeJson(item, depth + 1, maxText);
+    for (const [key, item] of Object.entries(
+      value as Record<string, unknown>,
+    )) {
+      out[key] = SECRET_RE.test(key)
+        ? "<redacted>"
+        : safeJson(item, depth + 1, maxText);
     }
     return out;
   }
@@ -83,8 +89,12 @@ function numberOrNull(value: unknown): number | null {
 export function extractChatChoiceText(response: unknown): unknown {
   if (!response || typeof response !== "object") return response;
   const choices = (response as { choices?: unknown }).choices;
-  if (!Array.isArray(choices) || choices.length === 0) return safeJson(response);
-  const first = choices[0] as { message?: { content?: unknown }; text?: unknown };
+  if (!Array.isArray(choices) || choices.length === 0)
+    return safeJson(response);
+  const first = choices[0] as {
+    message?: { content?: unknown };
+    text?: unknown;
+  };
   if (first?.message?.content != null) return safeJson(first.message.content);
   if (first?.text != null) return safeJson(first.text);
   return safeJson(response);

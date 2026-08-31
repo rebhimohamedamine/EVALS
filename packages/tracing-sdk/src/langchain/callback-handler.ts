@@ -229,7 +229,11 @@ function tokenUsageFromLangChain(output: unknown) {
         ? usage.totalTokens
         : prompt + completion;
     if (!prompt && !completion && !total) return null;
-    return { promptTokens: prompt, completionTokens: completion, totalTokens: total };
+    return {
+      promptTokens: prompt,
+      completionTokens: completion,
+      totalTokens: total,
+    };
   }
   return null;
 }

@@ -1,8 +1,8 @@
-import type { DuckDbConnection } from './duckdb-loader';
-import { importDuckDb } from './duckdb-loader';
-import type { SyntheticBenchmarkCase } from './types';
+import type { DuckDbConnection } from "./duckdb-loader";
+import { importDuckDb } from "./duckdb-loader";
+import type { SyntheticBenchmarkCase } from "./types";
 
-const SQLITE_CATALOG = 'synthetic_sqlite';
+const SQLITE_CATALOG = "synthetic_sqlite";
 
 type QueryResult = {
   ok: boolean;
@@ -22,7 +22,7 @@ function sqlLiteral(value: string): string {
 
 function isReadOnlySql(sql: string): boolean {
   const normalized = sql.trim().toLowerCase();
-  return normalized.startsWith('select') || normalized.startsWith('with');
+  return normalized.startsWith("select") || normalized.startsWith("with");
 }
 
 function normalizeSqlForDuckDb(sql: string): string {
@@ -35,13 +35,13 @@ function normalizeSqlForDuckDb(sql: string): string {
 
 function normalizeForJson(value: unknown): unknown {
   if (value === null || value === undefined) return null;
-  if (typeof value === 'bigint') return value.toString();
-  if (Array.isArray(value)) return value.map((entry) => normalizeForJson(entry));
-  if (typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
-      key,
-      normalizeForJson(entry),
-    ]);
+  if (typeof value === "bigint") return value.toString();
+  if (Array.isArray(value))
+    return value.map((entry) => normalizeForJson(entry));
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).map(
+      ([key, entry]) => [key, normalizeForJson(entry)],
+    );
     return Object.fromEntries(entries);
   }
   return value;
@@ -51,18 +51,18 @@ async function ensureSqliteExtension(
   connection: DuckDbConnection,
 ): Promise<void> {
   try {
-    await connection.run('LOAD sqlite;');
+    await connection.run("LOAD sqlite;");
     return;
   } catch {
     // install fallback below
   }
 
   try {
-    await connection.run('INSTALL sqlite;');
+    await connection.run("INSTALL sqlite;");
   } catch {
     // already installed
   }
-  await connection.run('LOAD sqlite;');
+  await connection.run("LOAD sqlite;");
 }
 
 async function runSql(sqlitePath: string, sql: string): Promise<QueryResult> {
@@ -72,12 +72,12 @@ async function runSql(sqlitePath: string, sql: string): Promise<QueryResult> {
       rowCount: 0,
       rows: [],
       executionTimeMs: 0,
-      error: 'Only read-only SELECT/WITH SQL is allowed.',
+      error: "Only read-only SELECT/WITH SQL is allowed.",
     };
   }
 
   const duckdb = await importDuckDb();
-  const instance = await duckdb.DuckDBInstance.create(':memory:');
+  const instance = await duckdb.DuckDBInstance.create(":memory:");
   const connection = await instance.connect();
 
   try {
@@ -96,7 +96,8 @@ async function runSql(sqlitePath: string, sql: string): Promise<QueryResult> {
     ).getRowObjectsJS()) as Array<{ name?: unknown }>;
 
     for (const table of tables) {
-      if (typeof table.name !== 'string' || table.name.trim().length === 0) continue;
+      if (typeof table.name !== "string" || table.name.trim().length === 0)
+        continue;
       const tableName = table.name.trim();
       const quoted = quoteIdentifier(tableName);
       await connection.run(`
@@ -107,7 +108,9 @@ async function runSql(sqlitePath: string, sql: string): Promise<QueryResult> {
 
     const startedAt = Date.now();
     const result = await connection.run(normalizeSqlForDuckDb(sql));
-    const rows = (await result.getRowObjectsJS()) as Array<Record<string, unknown>>;
+    const rows = (await result.getRowObjectsJS()) as Array<
+      Record<string, unknown>
+    >;
     const executionTimeMs = Date.now() - startedAt;
 
     return {
@@ -137,7 +140,7 @@ export async function validateSyntheticCases(params: {
   const validated: SyntheticBenchmarkCase[] = [];
 
   for (const caseItem of params.candidates) {
-    if (caseItem.expectedBehavior === 'refuse') {
+    if (caseItem.expectedBehavior === "refuse") {
       validated.push(caseItem);
       continue;
     }
@@ -145,7 +148,7 @@ export async function validateSyntheticCases(params: {
     const execution = await runSql(params.sqlitePath, caseItem.goldenSql);
     if (!execution.ok) {
       console.warn(
-        `[synthetic-validate] Skipping ${caseItem.id}: SQL failed (${execution.error ?? 'unknown error'})`,
+        `[synthetic-validate] Skipping ${caseItem.id}: SQL failed (${execution.error ?? "unknown error"})`,
       );
       continue;
     }

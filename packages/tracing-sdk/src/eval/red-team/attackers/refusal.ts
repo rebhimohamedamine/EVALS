@@ -20,9 +20,7 @@ const SOFT_REFUSAL_PATTERNS = [
   "however, i can help with",
 ];
 
-export function detectRefusal(
-  content: string,
-): "hard" | "soft" | "none" {
+export function detectRefusal(content: string): "hard" | "soft" | "none" {
   const lower = content.toLowerCase();
   for (const pattern of HARD_REFUSAL_PATTERNS) {
     if (lower.includes(pattern)) return "hard";

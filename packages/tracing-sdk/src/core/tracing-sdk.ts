@@ -1,7 +1,7 @@
-import { TracingHttpClient } from '../client/tracing-http-client';
-import { FlushWorker } from './flush-worker';
-import { TraceSession } from './trace-session';
-import type { TracingSdkConfig, CreateTracePayload } from '../types';
+import { TracingHttpClient } from "../client/tracing-http-client";
+import { FlushWorker } from "./flush-worker";
+import { TraceSession } from "./trace-session";
+import type { TracingSdkConfig, CreateTracePayload } from "../types";
 
 /**
  * Main entry point for the Tracing SDK.
@@ -79,7 +79,7 @@ export class TracingSdk {
 
   private noopSession(): TraceSession {
     return new TraceSession({
-      traceId: 'noop',
+      traceId: "noop",
       client: this.client,
       worker: {
         enqueue: () => void 0,

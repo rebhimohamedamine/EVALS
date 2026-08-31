@@ -1,14 +1,14 @@
-import { timed } from '../core/trace-session';
-import type { TraceSession } from '../core/trace-session';
-import { getCurrentSession } from '../context/session-context';
-import type { TokenUsage } from '../types';
+import { timed } from "../core/trace-session";
+import type { TraceSession } from "../core/trace-session";
+import { getCurrentSession } from "../context/session-context";
+import type { TokenUsage } from "../types";
 
 function resolveSession(session?: TraceSession | null): TraceSession {
   if (session) return session;
   const current = getCurrentSession();
   if (!current) {
     throw new Error(
-      'tracedLLM requires a TraceSession (pass session or use runWithSession)',
+      "tracedLLM requires a TraceSession (pass session or use runWithSession)",
     );
   }
   return current;
@@ -41,7 +41,7 @@ export function tracedLLM<TInput, TOutput>(
     ).catch((err: unknown) => {
       const error = err instanceof Error ? err : new Error(String(err));
       active.addLlmStep({
-        name: options.name ?? 'llm_call',
+        name: options.name ?? "llm_call",
         input,
         output: null,
         error: error.message,
@@ -54,7 +54,7 @@ export function tracedLLM<TInput, TOutput>(
     });
 
     active.addLlmStep({
-      name: options.name ?? 'llm_call',
+      name: options.name ?? "llm_call",
       input,
       output: options.extractOutput ? options.extractOutput(result) : result,
       tokenUsage: options.extractTokenUsage?.(result) ?? null,

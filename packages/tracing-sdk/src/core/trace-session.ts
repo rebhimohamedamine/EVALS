@@ -1,13 +1,13 @@
-import { v4 as uuidv4 } from 'uuid';
-import type { TracingHttpClient } from '../client/tracing-http-client';
-import type { FlushWorker } from './flush-worker';
+import { v4 as uuidv4 } from "uuid";
+import type { TracingHttpClient } from "../client/tracing-http-client";
+import type { FlushWorker } from "./flush-worker";
 import type {
   StepType,
   TokenUsage,
   AddStepPayload,
   CompleteTracePayload,
   FailTracePayload,
-} from '../types';
+} from "../types";
 
 export type TraceSessionOptions = {
   traceId: string;
@@ -68,7 +68,7 @@ export class TraceSession {
     endedAt: Date;
     metadata?: Record<string, unknown>;
   }): void {
-    this.addStep({ type: 'llm_call', ...params });
+    this.addStep({ type: "llm_call", ...params });
   }
 
   addToolStep(params: {
@@ -80,9 +80,9 @@ export class TraceSession {
     startedAt: Date;
     endedAt: Date;
     metadata?: Record<string, unknown>;
-    artifacts?: AddStepPayload['artifacts'];
+    artifacts?: AddStepPayload["artifacts"];
   }): void {
-    this.addStep({ type: 'tool_call', ...params });
+    this.addStep({ type: "tool_call", ...params });
   }
 
   addRetrievalStep(params: {
@@ -95,7 +95,7 @@ export class TraceSession {
     endedAt: Date;
     metadata?: Record<string, unknown>;
   }): void {
-    this.addStep({ type: 'retrieval', ...params });
+    this.addStep({ type: "retrieval", ...params });
   }
 
   /** Mark trace as completed. Non-blocking. */
@@ -110,9 +110,7 @@ export class TraceSession {
   /** Mark trace as failed. Non-blocking. */
   fail(payload: FailTracePayload): void {
     this.options.worker.enqueue(() =>
-      this.options.client
-        .failTrace(this.traceId, payload)
-        .then(() => void 0),
+      this.options.client.failTrace(this.traceId, payload).then(() => void 0),
     );
   }
 }

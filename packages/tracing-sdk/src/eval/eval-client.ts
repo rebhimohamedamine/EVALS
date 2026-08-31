@@ -525,7 +525,11 @@ export class EvalClient {
     profileId?: string;
     metricPacks?: string[];
     /** See EvalSuiteOptions.sourceCommand — enables case-scoped reruns from the UI. */
-    sourceCommand?: { command: string; workingDirectory?: string; timeoutMs?: number };
+    sourceCommand?: {
+      command: string;
+      workingDirectory?: string;
+      timeoutMs?: number;
+    };
   }): Promise<string> {
     const run = await this.post<EvalRunRow>("/evaluation/runs", {
       datasetId: params.datasetId,
@@ -557,7 +561,11 @@ export class EvalClient {
     profileId?: string;
     metricPacks?: string[];
     /** See EvalSuiteOptions.sourceCommand — enables case-scoped reruns from the UI. */
-    sourceCommand?: { command: string; workingDirectory?: string; timeoutMs?: number };
+    sourceCommand?: {
+      command: string;
+      workingDirectory?: string;
+      timeoutMs?: number;
+    };
   }): Promise<string> {
     const run = await this.post<EvalRunRow>("/evaluation/benchmarks/runs", {
       datasetId: params.datasetId,
@@ -1063,14 +1071,18 @@ export class EvalClient {
     return this.post("/evaluation/prompt-optimizations", params);
   }
 
-  async listPromptOptimizations(projectId?: string): Promise<{ reports: unknown[] }> {
+  async listPromptOptimizations(
+    projectId?: string,
+  ): Promise<{ reports: unknown[] }> {
     return this.get(
       `/evaluation/prompt-optimizations${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
     );
   }
 
   async getPromptOptimization(id: string): Promise<{ report: unknown }> {
-    return this.get(`/evaluation/prompt-optimizations/${encodeURIComponent(id)}`);
+    return this.get(
+      `/evaluation/prompt-optimizations/${encodeURIComponent(id)}`,
+    );
   }
 
   // ── Internals ─────────────────────────────────────────────────────────────

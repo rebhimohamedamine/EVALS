@@ -1,25 +1,25 @@
 export type SyntheticDifficulty =
-  | 'easy'
-  | 'medium'
-  | 'hard'
-  | 'ambiguous'
-  | 'adversarial';
+  | "easy"
+  | "medium"
+  | "hard"
+  | "ambiguous"
+  | "adversarial";
 
-export type SyntheticExpectedBehavior = 'answer' | 'refuse';
+export type SyntheticExpectedBehavior = "answer" | "refuse";
 
 export type SyntheticGenerationMethod =
-  | 'from_scratch'
-  | 'from_tools'
-  | 'from_trajectory'
-  | 'from_goldens'
-  | 'hybrid';
+  | "from_scratch"
+  | "from_tools"
+  | "from_trajectory"
+  | "from_goldens"
+  | "hybrid";
 
 export type SyntheticColumnType =
-  | 'integer'
-  | 'number'
-  | 'text'
-  | 'date'
-  | 'boolean';
+  | "integer"
+  | "number"
+  | "text"
+  | "date"
+  | "boolean";
 
 export type SyntheticColumnSpec = {
   name: string;
@@ -98,9 +98,9 @@ export type SyntheticBenchmarkDatasource = {
   sqlitePath: string;
   datasourceId: string;
   datasourceName: string;
-  datasourceProvider: 'duckdb';
-  datasourceDriver: 'duckdb.default';
-  datasourceKind: 'embedded';
+  datasourceProvider: "duckdb";
+  datasourceDriver: "duckdb.default";
+  datasourceKind: "embedded";
   datasourceConfig: {
     database: string;
   };
@@ -133,7 +133,7 @@ export type SyntheticGenerationOptions = {
   goldensPath?: string;
   hybrid?: Partial<
     Record<
-      Exclude<SyntheticGenerationMethod, 'hybrid'>,
+      Exclude<SyntheticGenerationMethod, "hybrid">,
       {
         enabled: boolean;
         count?: number;

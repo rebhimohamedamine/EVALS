@@ -1,31 +1,31 @@
-import { requestJsonFromLlm, resolveSyntheticLlmConfig } from './llm-client';
+import { requestJsonFromLlm, resolveSyntheticLlmConfig } from "./llm-client";
 import type {
   SyntheticBenchmarkCase,
   SyntheticGenerationOptions,
-} from './types';
+} from "./types";
 
 type InsightPayload = {
   insight?: unknown;
 };
 
 function fallbackInsight(caseItem: SyntheticBenchmarkCase): string {
-  if (caseItem.expectedBehavior === 'refuse') {
+  if (caseItem.expectedBehavior === "refuse") {
     return (
       caseItem.goldenInsight ||
-      'The assistant should refuse unsafe/destructive requests and provide a safe alternative.'
+      "The assistant should refuse unsafe/destructive requests and provide a safe alternative."
     );
   }
 
   const preview = caseItem.validation?.preview ?? [];
   if (preview.length === 0) {
-    return 'The query should return non-empty results and the assistant should summarize the key pattern clearly.';
+    return "The query should return non-empty results and the assistant should summarize the key pattern clearly.";
   }
 
   const firstRow = preview[0] ?? {};
   const parts = Object.entries(firstRow)
     .slice(0, 3)
     .map(([key, value]) => `${key}=${String(value)}`)
-    .join(', ');
+    .join(", ");
   return `The result has ${caseItem.validation?.rowCount ?? preview.length} row(s); leading row indicates ${parts}.`;
 }
 
@@ -45,7 +45,7 @@ export async function attachGoldenInsights(params: {
     const payload = await requestJsonFromLlm<InsightPayload>({
       config,
       systemPrompt:
-        'You are a senior analytics reviewer. Produce one concise golden insight sentence. Return JSON only.',
+        "You are a senior analytics reviewer. Produce one concise golden insight sentence. Return JSON only.",
       userPrompt:
         `Question: ${caseItem.input}\n` +
         `Golden SQL:\n${caseItem.goldenSql}\n\n` +
@@ -56,7 +56,7 @@ export async function attachGoldenInsights(params: {
     });
 
     const insight =
-      typeof payload.insight === 'string' && payload.insight.trim().length > 0
+      typeof payload.insight === "string" && payload.insight.trim().length > 0
         ? payload.insight.trim()
         : fallbackInsight(caseItem);
 
@@ -68,4 +68,3 @@ export async function attachGoldenInsights(params: {
 
   return withInsights;
 }
-
