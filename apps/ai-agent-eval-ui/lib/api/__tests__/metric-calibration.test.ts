@@ -25,8 +25,6 @@ describe("metric-calibration", () => {
   describe("fetchMetricCalibrationDashboard", () => {
     it("requests the dashboard endpoint with the resolved base url, auth headers, and projectId query", async () => {
       vi.stubEnv("NEXT_PUBLIC_EVALS_API_BASE_URL", "https://api.example.com");
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "my-key");
-
       const metrics = [
         {
           metricName: "correctness",

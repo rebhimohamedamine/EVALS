@@ -219,15 +219,23 @@ function normalizeConversationRows(
 // ─── Client ───────────────────────────────────────────────────────────────────
 
 export function resolveEvalApiKey(explicit?: string): string {
-  return (
-    explicit?.trim() ||
-    process.env["EVAL_API_KEY"]?.trim() ||
-    process.env["EVALS_API_KEY"]?.trim() ||
-    process.env["DASHBOARD_API_KEY"]?.trim() ||
-    process.env["TRACING_API_KEY"]?.trim() ||
-    process.env["QWERY_TRACING_API_KEY"]?.trim() ||
-    "local-dev"
-  );
+  const key = explicit?.trim() || process.env["EVAL_API_KEY"]?.trim();
+  if (!key) {
+    throw new Error(
+      "[EvalClient] Missing EVAL_API_KEY — mint one in Settings → API keys and set it in your environment.",
+    );
+  }
+  return key;
+}
+
+export function resolveEvalProjectId(explicit?: string): string {
+  const projectId = explicit?.trim() || process.env["EVAL_PROJECT_ID"]?.trim();
+  if (!projectId) {
+    throw new Error(
+      "[EvalClient] Missing EVAL_PROJECT_ID — set your project slug (e.g. qwery-core).",
+    );
+  }
+  return projectId;
 }
 
 /** Mirrors apps/ai-agent-eval's StoredRedTeamRun/StoredRedTeamScenario JSON shape —

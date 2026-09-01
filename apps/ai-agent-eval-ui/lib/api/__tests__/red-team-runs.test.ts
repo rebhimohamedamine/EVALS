@@ -49,7 +49,6 @@ describe("red-team-runs", () => {
   describe("fetchRedTeamRuns", () => {
     it("GETs the runs endpoint with a projectId query and auth headers", async () => {
       vi.stubEnv("NEXT_PUBLIC_EVALS_API_BASE_URL", "https://api.example.com");
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "my-key");
       const mockFetch = vi.fn(async () => jsonResponse({ runs: [sampleRun] }));
       vi.stubGlobal("fetch", mockFetch);
 
@@ -116,7 +115,6 @@ describe("red-team-runs", () => {
 
     it("POSTs the input as JSON with auth + content-type headers and returns the created run", async () => {
       vi.stubEnv("NEXT_PUBLIC_EVALS_API_BASE_URL", "");
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "my-key");
       const mockFetch = vi.fn(async () => jsonResponse(sampleRun));
       vi.stubGlobal("fetch", mockFetch);
 

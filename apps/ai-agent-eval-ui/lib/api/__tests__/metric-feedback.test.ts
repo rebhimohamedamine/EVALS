@@ -27,7 +27,6 @@ describe("metric-feedback", () => {
   describe("submitMetricFeedback", () => {
     it("POSTs the input as JSON with auth headers and unwraps the feedback envelope", async () => {
       vi.stubEnv("NEXT_PUBLIC_EVALS_API_BASE_URL", "https://api.example.com");
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "my-key");
 
       const feedback = {
         id: "fb-1",

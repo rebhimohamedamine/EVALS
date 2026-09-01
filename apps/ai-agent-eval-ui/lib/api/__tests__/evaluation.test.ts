@@ -146,7 +146,6 @@ describe("evaluation", () => {
   describe("fetchEvalDatasets", () => {
     it("GETs /evaluation/datasets with a projectId query when provided", async () => {
       vi.stubEnv("NEXT_PUBLIC_EVALS_API_BASE_URL", "https://api.example.com");
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "my-key");
       const datasets = [baseDataset()];
       const mockFetch = vi.fn(async () => jsonResponse({ datasets }));
       vi.stubGlobal("fetch", mockFetch);

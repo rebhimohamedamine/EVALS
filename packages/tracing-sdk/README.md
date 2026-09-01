@@ -35,8 +35,8 @@ import { TracingSdk } from '@evals/tracing-sdk';
 
 const sdk = new TracingSdk({
   baseUrl: 'http://localhost:4097',
-  apiKey: 'local-dev',          // must match the backend's DASHBOARD_API_KEY
-  failSilently: true,           // tracing errors never crash the agent (default: true)
+  apiKey: process.env.EVAL_API_KEY!,  // mint in evals Settings → API keys
+  failSilently: true,
   flushIntervalMs: 2000,
   maxQueueSize: 50,
 });

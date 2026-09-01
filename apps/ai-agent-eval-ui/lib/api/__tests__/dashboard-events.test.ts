@@ -50,7 +50,7 @@ describe("dashboard-events", () => {
   });
 
   describe("subscribeDashboardStream", () => {
-    it("opens an EventSource pointed at the dashboard events endpoint with auth query params", () => {
+    it("opens an EventSource pointed at the dashboard events endpoint with projectId only", () => {
       subscribeDashboardStream({ projectId: "proj-1", onEvent: vi.fn() });
 
       expect(FakeEventSource.instances).toHaveLength(1);
@@ -59,17 +59,7 @@ describe("dashboard-events", () => {
       expect(url.pathname).toBe("/dashboard/api/events");
       expect(url.origin).toBe("http://localhost:4097");
       expect(url.searchParams.get("projectId")).toBe("proj-1");
-      expect(url.searchParams.get("apiKey")).toBe("local-dev");
-    });
-
-    it("uses the configured dashboard api key in the events URL", () => {
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "secret-key");
-
-      subscribeDashboardStream({ projectId: "proj-1", onEvent: vi.fn() });
-
-      const source = FakeEventSource.instances[0];
-      const url = new URL(source.url);
-      expect(url.searchParams.get("apiKey")).toBe("secret-key");
+      expect(url.searchParams.has("apiKey")).toBe(false);
     });
 
     it("registers listeners for the known dashboard event types", () => {

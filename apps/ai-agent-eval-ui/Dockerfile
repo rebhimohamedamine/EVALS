@@ -34,8 +34,6 @@ COPY --from=pruner /app/out/full/ .
 # reverse proxy's published port in this compose stack.
 ARG NEXT_PUBLIC_EVALS_API_BASE_URL=http://localhost:3080
 ENV NEXT_PUBLIC_EVALS_API_BASE_URL=$NEXT_PUBLIC_EVALS_API_BASE_URL
-ARG NEXT_PUBLIC_DASHBOARD_API_KEY
-ENV NEXT_PUBLIC_DASHBOARD_API_KEY=$NEXT_PUBLIC_DASHBOARD_API_KEY
 
 RUN pnpm turbo run build --filter=ai-agent-eval-ui
 

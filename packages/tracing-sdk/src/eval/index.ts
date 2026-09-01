@@ -1,6 +1,6 @@
 // Eval-only barrel — imports evalSuite and EvalClient without touching the
 // rest of the tracing-sdk (which requires other modules to be built first).
-export { EvalClient, EvalClientError, resolveEvalApiKey } from "./eval-client";
+export { EvalClient, EvalClientError, resolveEvalApiKey, resolveEvalProjectId } from "./eval-client";
 export { recomputeMetrics } from "./recompute-metrics";
 export type {
   RecomputeMetricsOptions,

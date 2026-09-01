@@ -165,7 +165,6 @@ describe("repository-experiments", () => {
   describe("startExperimentRun", () => {
     it("POSTs the input as JSON to the runs endpoint with auth + content-type headers", async () => {
       vi.stubEnv("NEXT_PUBLIC_EVALS_API_BASE_URL", "https://api.example.com");
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "my-key");
       const run = makeRun({});
       const mockFetch = vi.fn(async () => jsonResponse({ run }));
       vi.stubGlobal("fetch", mockFetch);

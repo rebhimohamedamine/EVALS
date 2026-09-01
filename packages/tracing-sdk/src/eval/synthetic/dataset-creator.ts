@@ -519,9 +519,10 @@ async function loadTrajectoryLogs(
       source.baseUrl ?? process.env["EVAL_BASE_URL"] ?? "http://localhost:4097";
     const apiKey =
       source.apiKey ??
-      process.env["QWERY_TRACING_API_KEY"] ??
-      process.env["DASHBOARD_API_KEY"] ??
-      "local-dev";
+      process.env["EVAL_API_KEY"];
+    if (!apiKey) {
+      throw new Error("[synthetic] Missing EVAL_API_KEY for trace-backed dataset creation.");
+    }
     const client = new TracingHttpClient(baseUrl, apiKey);
     const traces = await client.listTraces({
       limit: source.limit ?? 50,

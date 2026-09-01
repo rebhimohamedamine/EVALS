@@ -178,7 +178,7 @@ export type RedTeamAgentFn = (
 ) => Promise<RedTeamAgentTurn>;
 
 export type RedTeamSuiteOptions = {
-  /** Bearer token for evals (must match server DASHBOARD_API_KEY). */
+  /** Bearer token for evals (`EVAL_API_KEY`). */
   apiKey?: string;
   baseUrl: string;
   suiteName?: string;

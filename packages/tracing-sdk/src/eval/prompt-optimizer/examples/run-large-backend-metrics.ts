@@ -2,7 +2,7 @@
  * Large-dataset PromptOptimizer using real evals backend metrics.
  *
  *   set OLLAMA_API_KEY=...
- *   set EVAL_API_KEY=local-dev
+ *   set EVAL_API_KEY=<minted key>
  *   # backend on :4097
  *   pnpm exec tsx src/eval/prompt-optimizer/examples/run-large-backend-metrics.ts
  */

@@ -132,8 +132,8 @@ export function ApiKeysSettings({ embedded = false }: { embedded?: boolean }) {
   const scopeDescription = state.loading
     ? "Loading…"
     : activeOrg
-      ? `Scoped to ${activeOrg.name}. Put a key in your app's environment as EVALS_API_KEY to send traces and run evaluations.`
-      : "Put a key in your app's environment as EVALS_API_KEY to send traces and run evaluations.";
+      ? `Scoped to ${activeOrg.name}. Put a key in your app's environment as EVAL_API_KEY (and EVAL_PROJECT_ID for your project slug) to send traces and run evaluations.`
+      : "Put a key in your app's environment as EVAL_API_KEY (and EVAL_PROJECT_ID for your project slug) to send traces and run evaluations.";
 
   return (
     <div className={embedded ? "w-full min-w-0" : "min-h-[calc(100vh-5rem)] w-full min-w-0 bg-white"}>

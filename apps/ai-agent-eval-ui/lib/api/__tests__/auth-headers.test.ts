@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getApiBaseUrl,
-  getDashboardApiKey,
   withAuthHeaders,
+  withForwardedSessionHeaders,
 } from "@/lib/api/auth-headers";
 
 describe("auth-headers", () => {
@@ -35,44 +35,12 @@ describe("auth-headers", () => {
     });
   });
 
-  describe("getDashboardApiKey", () => {
-    it("defaults to local-dev when nothing is configured", () => {
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "");
-      vi.stubEnv("NEXT_PUBLIC_EVALS_API_KEY", "");
-      expect(getDashboardApiKey()).toBe("local-dev");
-    });
-
-    it("uses NEXT_PUBLIC_DASHBOARD_API_KEY when set", () => {
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "dashboard-secret");
-      vi.stubEnv("NEXT_PUBLIC_EVALS_API_KEY", "evals-secret");
-      expect(getDashboardApiKey()).toBe("dashboard-secret");
-    });
-
-    it("falls back to NEXT_PUBLIC_EVALS_API_KEY when dashboard key is unset", () => {
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", undefined);
-      vi.stubEnv("NEXT_PUBLIC_EVALS_API_KEY", "evals-secret");
-      expect(getDashboardApiKey()).toBe("evals-secret");
-    });
-
-    it("does NOT fall back when dashboard key is an empty string rather than unset", () => {
-      // `??` only falls through on null/undefined, so an explicitly empty
-      // (as opposed to absent) NEXT_PUBLIC_DASHBOARD_API_KEY short-circuits
-      // straight to the local-dev default instead of checking the evals key.
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "");
-      vi.stubEnv("NEXT_PUBLIC_EVALS_API_KEY", "evals-secret");
-      expect(getDashboardApiKey()).toBe("local-dev");
-    });
-  });
-
   describe("withAuthHeaders", () => {
-    // vitest's default environment for this package is jsdom, so `window`
-    // is defined here — this IS the browser path.
-    it("in a browser context, never attaches an Authorization header", () => {
-      vi.stubEnv("NEXT_PUBLIC_DASHBOARD_API_KEY", "should-never-appear");
+    it("never attaches an Authorization header in the browser", () => {
       expect(withAuthHeaders()).toEqual({});
     });
 
-    it("in a browser context, passes other headers through untouched", () => {
+    it("passes other headers through untouched", () => {
       expect(withAuthHeaders({ "content-type": "application/json" })).toEqual({
         "content-type": "application/json",
       });
@@ -85,33 +53,28 @@ describe("auth-headers", () => {
         globalThis.window = originalWindow;
       });
 
-      it("attaches a Bearer Authorization header from EVALS_SERVER_API_KEY", () => {
+      it("does not inject a shared API key server-side", () => {
         // @ts-expect-error simulating a server (non-browser) execution context
         delete globalThis.window;
-        vi.stubEnv("EVALS_SERVER_API_KEY", "server-secret");
-
-        expect(withAuthHeaders()).toEqual({ Authorization: "Bearer server-secret" });
+        expect(withAuthHeaders()).toEqual({});
       });
 
-      it("defaults to local-dev when EVALS_SERVER_API_KEY isn't configured", () => {
+      it("merges provided headers without adding Authorization", () => {
         // @ts-expect-error simulating a server (non-browser) execution context
         delete globalThis.window;
-        vi.stubEnv("EVALS_SERVER_API_KEY", "");
-
-        expect(withAuthHeaders()).toEqual({ Authorization: "Bearer local-dev" });
-      });
-
-      it("merges provided headers alongside the Authorization header", () => {
-        // @ts-expect-error simulating a server (non-browser) execution context
-        delete globalThis.window;
-        vi.stubEnv("EVALS_SERVER_API_KEY", "server-secret");
-
         expect(
           withAuthHeaders({ "content-type": "application/json" }),
         ).toEqual({
-          Authorization: "Bearer server-secret",
           "content-type": "application/json",
         });
+      });
+    });
+  });
+
+  describe("withForwardedSessionHeaders", () => {
+    it("returns headers unchanged for SSR cookie forwarding", () => {
+      expect(withForwardedSessionHeaders({ "cookie": "qwery_session=abc" })).toEqual({
+        cookie: "qwery_session=abc",
       });
     });
   });

@@ -106,7 +106,6 @@ services:
         # `environment:` instead would have no effect; NEXT_PUBLIC_* values
         # are only ever read at build time.
         NEXT_PUBLIC_EVALS_API_BASE_URL: ${NEXT_PUBLIC_EVALS_API_BASE_URL:-http://localhost:3080}
-        NEXT_PUBLIC_DASHBOARD_API_KEY: ${NEXT_PUBLIC_DASHBOARD_API_KEY:-}
     # Standalone output with outputFileTracingRoot lands server.js under
     # apps/ai-agent-eval-ui/, not /app/server.js. Older images baked in the
     # wrong CMD — keep this explicit so compose works without a full rebuild.

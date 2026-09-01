@@ -43,16 +43,15 @@ pnpm --filter ai-agent-eval-ui build-storybook
 | Variable | Default | Purpose |
 |---|---|---|
 | `NEXT_PUBLIC_EVALS_API_BASE_URL` | `http://localhost:4097` | Backend (`apps/ai-agent-eval`) base URL |
-| `NEXT_PUBLIC_DASHBOARD_API_KEY` | `local-dev` | Bearer token sent on every request |
-| `NEXT_PUBLIC_EVALS_API_KEY` | (same as above) | Alternate key (kept for compat) |
+| `INTERNAL_EVALS_API_BASE_URL` | — | Server-side fetch URL (Docker internal network) |
 
-The API key is exposed to the browser (`NEXT_PUBLIC_*`) — acceptable for a self-hosted, single-tenant tool but not a substitute for per-user auth.
+Human users authenticate via session cookies (`credentials: "include"`). Integrator clients use `EVAL_API_KEY` — see [docs/integrator-auth.md](../../docs/integrator-auth.md).
 
 ## Architecture notes
 
 - Hybrid Server / Client Components: `app/dashboard/**` pages fetch initial data server-side, then pass it to `"use client"` interactive components.
 - No global state library — component-local `useState`/`useReducer` + a single `ProgressJobsProvider` React Context for async-operation progress.
-- Live updates via `EventSource` on `/dashboard/api/events` (SSE).
-- API clients live in `lib/api/*` (one module per backend domain); all use `withAuthHeaders()` to inject the Bearer token.
+- Live updates via `EventSource` on `/dashboard/api/events` (SSE, session cookie).
+- API clients live in `lib/api/*` (one module per backend domain); browser fetches use `withAuthHeaders()` + cookies.
 
 See [`AGENTS.md`](./AGENTS.md) in this folder for agent guidance.

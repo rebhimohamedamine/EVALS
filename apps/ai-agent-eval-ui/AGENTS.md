@@ -24,8 +24,8 @@ This AGENTS.md file provides guidance for AI agents working on the `ai-agent-eva
 ### Backend Communication
 
 - **Base URL:** `NEXT_PUBLIC_EVALS_API_BASE_URL` (default `http://localhost:4097`).
-- **Auth:** every request sends `Authorization: Bearer <key>` via `withAuthHeaders()`. The key comes from `NEXT_PUBLIC_DASHBOARD_API_KEY` / `NEXT_PUBLIC_EVALS_API_KEY`, defaulting to `local-dev`.
-- **Live updates:** `EventSource` on `/dashboard/api/events?projectId=...&apiKey=...` (SSE) — see `lib/api/dashboard-events.ts`. Consumers refetch on `trace.completed` / `eval.run.completed`.
+- **Auth:** browser requests use session cookies via `withAuthHeaders()` + `credentials: "include"` (no API key in the bundle).
+- **Live updates:** `EventSource` on `/dashboard/api/events?projectId=...` (SSE, session cookie) — see `lib/api/dashboard-events.ts`.
 - **Streaming runs:** `runEvalPipelineStream` in `lib/api/evaluation.ts` reads a fetch `ReadableStream` line-by-line (NDJSON).
 
 ### Components
