@@ -47,7 +47,7 @@ Check:
 
 ## Troubleshooting
 
-- `401`: API key mismatch. Use the same value as backend `DASHBOARD_API_KEY` or user-provided tracing key.
+- `401`: API key mismatch. Set `EVAL_API_KEY` to the minted secret from evals Settings → API keys.
 - `404` for trace: wrong backend URL, project, API key, or the trace never flushed.
 - No steps: wrapper is not on the executed code path, or short-lived process exits before `flush`.
 - Trace stays `running`: missing `complete` or `fail` in success/error paths.

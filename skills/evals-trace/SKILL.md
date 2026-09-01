@@ -12,7 +12,7 @@ Use this skill to work with traces already ingested by evals. Prefer read-only i
 1. Establish context.
    - Identify backend URL, project id, trace id, conversation id, status filter, or time window.
    - Use `http://localhost:4097` as the default backend.
-   - Use `TRACING_API_KEY` or the documented local fallback `local-dev` when the user confirms local development.
+   - Mint `EVAL_API_KEY` in evals Settings → API keys (or use bootstrap `integratorApiKey`).
 
 2. Check backend health.
    - Read `references/api.md`.

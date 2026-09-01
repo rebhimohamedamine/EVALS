@@ -133,7 +133,7 @@ Each **Step** has a `type` (`llm_call`, `tool_call`, `retrieval`, `reasoning`, `
 
 ### The backend endpoints
 
-All write endpoints require a `Bearer` token (the `DASHBOARD_API_KEY`, default `local-dev`):
+All write endpoints require a `Bearer` token (`EVAL_API_KEY` — mint in Settings → API keys):
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -158,7 +158,7 @@ The Dashboard service is the read path for the frontend UI. It exposes two endpo
 | `GET` | `/dashboard/api/traces` | List traces with optional `lookback` and `limit` query params |
 | `GET` | `/dashboard/api/traces/:id` | Fetch full span detail for a single trace |
 
-These endpoints require a `Bearer` token (the `DASHBOARD_API_KEY`, default `local-dev`). For local development the backend defaults the key to `local-dev` so the UI works without any configuration.
+These endpoints require a session cookie (browser UI) or `Bearer` token (integrator clients). See [docs/integrator-auth.md](../../docs/integrator-auth.md).
 
 ### What the controller does
 
@@ -256,7 +256,7 @@ Routes are file-based under `app/`. All dashboard routes live under `app/dashboa
 ### Backend communication
 
 - **Base URL:** `NEXT_PUBLIC_EVALS_API_BASE_URL` (default `http://localhost:4097`).
-- **Auth:** every `fetch` uses `withAuthHeaders()` to inject `Authorization: Bearer <key>`; the key comes from `NEXT_PUBLIC_DASHBOARD_API_KEY` / `NEXT_PUBLIC_EVALS_API_KEY`, defaulting to `local-dev`.
+- **Auth:** every `fetch` uses `withAuthHeaders()` + session cookies (`credentials: "include"`). Integrator clients use `EVAL_API_KEY` — see [docs/integrator-auth.md](../../docs/integrator-auth.md).
 - **Live updates:** `EventSource` on `/dashboard/api/events?projectId=...&apiKey=...` (SSE) — consumers refetch on `trace.completed` / `eval.run.completed`.
 - **Streaming runs:** `runEvalPipelineStream` reads a fetch `ReadableStream` line-by-line (NDJSON) for pipeline executions.
 - API clients live in `lib/api/*` (one module per backend domain).

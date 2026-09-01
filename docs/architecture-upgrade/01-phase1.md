@@ -1,6 +1,8 @@
 # Phase 1 — Production Foundations
 
 > Auth, project scoping, job queue, retention. Completed as part of the architecture upgrade.
+>
+> **Superseded for integrator keys:** use `EVAL_API_KEY` — see [integrator-auth.md](../integrator-auth.md).
 
 ## Auth model
 

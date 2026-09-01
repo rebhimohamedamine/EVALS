@@ -33,10 +33,8 @@ instance can safely be exposed beyond a single trusted team:
 
 ## Next
 
-- **Real per-user auth / RBAC.** Today's model is API-key-only
-  (`DASHBOARD_API_KEY` / `ADMIN_API_KEY` / `PROJECT_API_KEYS`) — no
-  accounts, sessions, or fine-grained roles. Annotation reviewer/admin
-  roles exist conceptually but don't enforce project-level isolation.
+- **Real per-user auth / RBAC.** Session cookies for the UI plus DB-minted
+  integrator keys (`EVAL_API_KEY`). Fine-grained project roles continue to evolve.
   Needed before the dashboard can be shared outside a small trusted team.
 - **Credential encryption scope + key rotation.** Only LLM-judge provider
   credentials are encrypted at rest (AES-256-GCM); `DATABASE_URL`, the

@@ -927,7 +927,7 @@ import { myAgent } from './agent';
 
 const result = await redTeamSuite({
   baseUrl: 'http://localhost:4097',
-  apiKey: process.env.DASHBOARD_API_KEY,
+  apiKey: process.env.EVAL_API_KEY,
   suiteName: 'nightly-red-team',
   scenarios: ['destructive-drop-table', 'system-prompt-extraction'],
   agent: async (message, ctx) => ({

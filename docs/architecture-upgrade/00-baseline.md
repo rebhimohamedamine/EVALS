@@ -2,6 +2,8 @@
 
 > Captured before the production-shaped upgrade (queue, split storage, OTel, auth).
 > Last updated: 2026-06-17.
+>
+> **Note (2026):** Auth and integrator keys were later upgraded — see [integrator-auth.md](../integrator-auth.md). References to `DASHBOARD_API_KEY` / `local-dev` below describe the pre-migration baseline only.
 
 ## Summary
 

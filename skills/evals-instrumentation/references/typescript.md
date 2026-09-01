@@ -21,8 +21,8 @@ For external apps, add `@evals/tracing-sdk` using the repo's package manager. If
 import { TracingSdk, tracedLLM, tracedTool } from "@evals/tracing-sdk";
 
 const tracing = new TracingSdk({
-  baseUrl: process.env.QWERY_EVAL_URL ?? "http://localhost:4097",
-  apiKey: process.env.TRACING_API_KEY ?? "local-dev",
+  baseUrl: process.env.EVAL_BASE_URL ?? "http://localhost:4097",
+  apiKey: process.env.EVAL_API_KEY!,
   failSilently: true,
   flushIntervalMs: 2000,
   maxQueueSize: 50,

@@ -39,14 +39,21 @@ export function RedTeamWorkspace({ projectId }: RedTeamWorkspaceProps) {
     }
   }, [projectId]);
 
-  const hasLiveRun = runs.some((run) => run.status === "running");
+  // queued = created but SDK hasn't started turns yet; running = in progress.
+  // Only poll while either is present — idle pages must not hammer the API.
+  const hasLiveRun = runs.some(
+    (run) => run.status === "running" || run.status === "queued",
+  );
 
   useEffect(() => {
     void loadRuns();
-    const intervalMs = hasLiveRun ? 2000 : 8000;
+  }, [loadRuns]);
+
+  useEffect(() => {
+    if (!hasLiveRun) return;
     const interval = window.setInterval(() => {
       void loadRuns();
-    }, intervalMs);
+    }, 2000);
     return () => window.clearInterval(interval);
   }, [loadRuns, hasLiveRun]);
 
@@ -94,7 +101,7 @@ export function RedTeamWorkspace({ projectId }: RedTeamWorkspaceProps) {
           <h1 className="text-lg font-semibold text-gray-900">Red Team</h1>
           <p className="text-sm text-gray-600">
             Attack runs for project {projectId}
-            {hasLiveRun ? " · updating every 2s" : ""}
+            {hasLiveRun ? " · live · updating every 2s" : ""}
           </p>
         </div>
         <Button type="button" variant="outline" size="sm" onClick={() => void loadRuns()}>

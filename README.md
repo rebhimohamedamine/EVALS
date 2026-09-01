@@ -46,7 +46,7 @@ docker compose exec backend bun run src/infrastructure/clickhouse/migrate.ts
 
 Open **http://localhost:3080**. Health: `GET /health` and `GET /health/db`.
 
-Default API key is `local-dev`. To change it, set `DASHBOARD_API_KEY` in `apps/ai-agent-eval/.env` and the same value as `NEXT_PUBLIC_DASHBOARD_API_KEY` in `apps/ai-agent-eval-ui/.env.local` **before** building.
+On first visit, complete bootstrap (create the site admin). The response includes an `integratorApiKey` — set that as `EVAL_API_KEY` in your agent's environment. Mint additional keys in **Settings → API keys**. See [docs/integrator-auth.md](docs/integrator-auth.md).
 
 ```bash
 docker compose down        # stop (data kept)
@@ -57,7 +57,6 @@ On a server, set the public origin **before** the first build:
 
 ```bash
 export NEXT_PUBLIC_EVALS_API_BASE_URL=https://evals.yourcompany.com
-export NEXT_PUBLIC_DASHBOARD_API_KEY=your-api-key
 docker compose up -d --build
 ```
 
@@ -72,7 +71,7 @@ import { TracingSdk } from "@evals/tracing-sdk";
 
 const sdk = new TracingSdk({
   baseUrl: "http://localhost:3080",
-  apiKey: "local-dev",
+  apiKey: process.env.EVAL_API_KEY,
   failSilently: true,
 });
 

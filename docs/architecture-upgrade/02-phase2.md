@@ -8,7 +8,7 @@
 
 | Method | Path | Auth |
 |--------|------|------|
-| `POST` | `/v1/traces` | `Authorization: Bearer $DASHBOARD_API_KEY` **or** `x-api-key: $DASHBOARD_API_KEY` |
+| `POST` | `/v1/traces` | `Authorization: Bearer $EVAL_API_KEY` **or** `x-api-key: $EVAL_API_KEY` |
 
 Optional headers:
 
@@ -42,7 +42,7 @@ Protobuf (`application/x-protobuf`) is supported via `@opentelemetry/otlp-transf
 
 ```bash
 curl -X POST http://localhost:4097/v1/traces \
-  -H "Authorization: Bearer local-dev" \
+  -H "Authorization: Bearer $EVAL_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/ai-agent-eval/src/infrastructure/otel/__fixtures__/sample-otlp-traces.json
 ```
@@ -58,7 +58,7 @@ http://localhost:4097/v1/traces
 Set headers:
 
 ```
-Authorization=Bearer local-dev
+Authorization=Bearer $EVAL_API_KEY
 ```
 
 Add resource attribute `qwery.project_id=demo` for project scoping.
@@ -86,7 +86,7 @@ After trace ingest (SDK `/traces` complete/fail **and** OTLP worker path):
 ### Endpoint
 
 ```
-GET /dashboard/api/events?projectId=demo&apiKey=local-dev
+GET /dashboard/api/events?projectId=demo
 ```
 
 Auth: Bearer, `x-api-key`, or `apiKey` query param (query param enables browser `EventSource`).
@@ -138,10 +138,10 @@ pnpm test
 
 # OTLP ingest
 curl -X POST http://localhost:4097/v1/traces \
-  -H "Authorization: Bearer local-dev" \
+  -H "Authorization: Bearer $EVAL_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/ai-agent-eval/src/infrastructure/otel/__fixtures__/sample-otlp-traces.json
 
 # SSE (separate terminal)
-curl -N "http://localhost:4097/dashboard/api/events?projectId=demo&apiKey=local-dev"
+curl -N "http://localhost:4097/dashboard/api/events?projectId=demo"
 ```

@@ -65,7 +65,7 @@ pnpm check                # typecheck && test && lint
 - `useEffect` is a code smell and must be justified - avoid if possible
 - Do not write many separate `useState`, prefer single state object (unless required)
 - Server Components fetch data server-side; pass to `"use client"` interactive components
-- Auth: every `fetch` uses `withAuthHeaders()` (Bearer from `NEXT_PUBLIC_DASHBOARD_API_KEY` / `NEXT_PUBLIC_EVALS_API_KEY`, default `local-dev`)
+- Auth: every `fetch` uses `withAuthHeaders()` (session cookie via `credentials: "include"` — no API key in the UI bundle)
 - Live updates: `EventSource` on `/dashboard/api/events` (SSE)
 
 ## Tests
@@ -92,6 +92,6 @@ logger.info()
 
 ## Auth & Storage Notes
 
-- API-key auth (Bearer / `x-api-key` / `apiKey` query) via `DASHBOARD_API_KEY` (default `local-dev`); optional `PROJECT_API_KEYS` JSON for per-project isolation; optional `ADMIN_API_KEY`.
+- Integrator API-key auth (Bearer / `x-api-key`) via DB-minted keys (`EVAL_API_KEY`); human UI uses session cookies. Optional `ADMIN_API_KEY` for destructive ops.
 - Storage backends resolved from env: JSON files (no `DATABASE_URL`), Postgres (default), or ClickHouse / `dual` (write both, read ClickHouse-first) via `STORAGE_BACKEND`.
 - Encrypt LLM-judge credentials with `EVALS_CREDENTIALS_KEY` (AES-256-GCM; legacy alias `QWERY_EVAL_CREDENTIALS_KEY`) before saving provider API keys.

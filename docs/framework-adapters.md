@@ -70,11 +70,12 @@ sdk.flush()
 One chat turn → one trace. Pass the handler on `invoke`:
 
 ```python
+import os
 from evals.tracing import TracingSdk, TracingSdkConfig, EvalsCallbackHandler
 
 sdk = TracingSdk(TracingSdkConfig(
     base_url="http://localhost:4097",
-    api_key="local-dev",
+    api_key=os.environ["EVAL_API_KEY"],
     project_id="acme-support",
 ))
 

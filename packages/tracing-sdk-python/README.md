@@ -36,11 +36,12 @@ stacks): [docs/framework-adapters.md](../../docs/framework-adapters.md).
 ### LangChain / LangGraph chatbot turn
 
 ```python
+import os
 from evals.tracing import TracingSdk, TracingSdkConfig, EvalsCallbackHandler
 
 sdk = TracingSdk(TracingSdkConfig(
     base_url="http://localhost:4097",
-    api_key="local-dev",
+    api_key=os.environ["EVAL_API_KEY"],
     project_id="acme-support",
 ))
 
@@ -128,6 +129,7 @@ print(result["summary"])
 ## OTEL
 
 ```python
+import os
 from evals.tracing import setup_evals_otel
-setup_evals_otel(base_url="http://localhost:4097", api_key="local-dev", project_id="demo")
+setup_evals_otel(base_url="http://localhost:4097", api_key=os.environ["EVAL_API_KEY"], project_id="demo")
 ```

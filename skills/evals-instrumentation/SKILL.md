@@ -48,9 +48,8 @@ Use this skill to add Evals tracing as an additive observability layer. Do not c
 Use these defaults unless the repo or user specifies otherwise:
 
 - Backend URL: `http://localhost:4097`
-- API key env var: `TRACING_API_KEY`
-- Local development fallback API key: `local-dev`
-- Project ID: app/package/service name
+- API key env vars: `EVAL_API_KEY` (+ `EVAL_PROJECT_ID` for project slug)
+- Project ID: app/package/service name (must match `EVAL_PROJECT_ID` when set)
 - Agent version: package version, git SHA, deployment version, or `dev`
 - SDK fail behavior: `failSilently: true` for production-like code
 - Flush interval: `2000` ms

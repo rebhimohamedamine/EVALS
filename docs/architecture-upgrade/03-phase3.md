@@ -143,7 +143,7 @@ pnpm typecheck
 pnpm test
 
 # After ingest
-curl -H "Authorization: Bearer local-dev" \
+curl -H "Authorization: Bearer $EVAL_API_KEY" \
   "http://localhost:4097/dashboard/api/traces?projectId=demo&lookback=7d"
 ```
 

@@ -81,7 +81,8 @@ the essentials to get running locally:
 | `DATABASE_URL` | Postgres connection; omit for JSON-file storage |
 | `CLICKHOUSE_URL` / `CLICKHOUSE_USER` / `CLICKHOUSE_PASSWORD` | ClickHouse telemetry store (optional) |
 | `STORAGE_BACKEND` | `postgres` \| `clickhouse` \| `dual` |
-| `DASHBOARD_API_KEY` | Primary API key (default `local-dev`) |
+| `EVAL_API_KEY` | Integrator API key (mint in UI; required for SDK/CI tracing and evals) |
+| `ADMIN_API_KEY` | Optional admin gate for destructive ops (not integrator auth) |
 | `EVALS_CREDENTIALS_KEY` (alias `QWERY_EVAL_CREDENTIALS_KEY`) | Required before saving any LLM-judge provider credentials (AES-256-GCM) |
 
 LLM-judge provider credentials can instead be supplied per-environment
