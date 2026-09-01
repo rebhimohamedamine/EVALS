@@ -69,7 +69,11 @@ function setSessionCookie(c: any, session: SessionResult): void {
 }
 
 function sessionResultToJson(session: SessionResult) {
-  return { user: session.user, expiresAt: session.expiresAt };
+  return {
+    user: session.user,
+    expiresAt: session.expiresAt,
+    ...(session.integratorApiKey ? { integratorApiKey: session.integratorApiKey } : {}),
+  };
 }
 
 export function createAuthRoutes(authService: AuthService) {

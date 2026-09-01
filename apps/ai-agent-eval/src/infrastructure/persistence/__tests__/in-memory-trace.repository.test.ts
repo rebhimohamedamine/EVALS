@@ -14,14 +14,14 @@ describe("InMemoryTraceRepository projectScoped reads", () => {
     });
     await repo.save(completeTrace(ingested, { output: "world" }));
 
-    const scoped = await repo.list("local-dev", {
+    const scoped = await repo.list("trace-key", {
       projectId: "qwery-core",
       projectScoped: true,
     });
     expect(scoped).toHaveLength(1);
     expect(scoped[0]?.id).toBe(ingested.id);
 
-    const keyFiltered = await repo.list("local-dev", {
+    const keyFiltered = await repo.list("trace-key", {
       projectId: "qwery-core",
     });
     expect(keyFiltered).toHaveLength(0);
@@ -38,12 +38,12 @@ describe("InMemoryTraceRepository projectScoped reads", () => {
     });
     await repo.save(ingested);
 
-    const found = await repo.findById(ingested.id, "local-dev", {
+    const found = await repo.findById(ingested.id, "trace-key", {
       projectScoped: true,
     });
     expect(found?.id).toBe(ingested.id);
 
-    const denied = await repo.findById(ingested.id, "local-dev");
+    const denied = await repo.findById(ingested.id, "trace-key");
     expect(denied).toBeNull();
   });
 });

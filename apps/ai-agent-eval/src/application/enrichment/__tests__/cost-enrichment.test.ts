@@ -13,7 +13,7 @@ describe("cost enrichment", () => {
       agentVersion: "1.0.0",
       modelName: "gpt-5-mini",
       input: "hello",
-      apiKey: "local-dev",
+      apiKey: "trace-key",
     });
     trace = addStepToTrace(trace, {
       type: "llm_call",

@@ -6,12 +6,6 @@ import type { ProjectMemberStore } from "../infrastructure/persistence/project-m
 import { SessionStoreRequiresPostgresError, type SessionStore } from "../infrastructure/persistence/session.store";
 import { UserStoreRequiresPostgresError, type UserStore } from "../infrastructure/persistence/user.store";
 import {
-  getAdminApiKey,
-  getDashboardApiKey,
-  isValidApiKey,
-  resolveProjectFromApiKey,
-} from "../infrastructure/persistence/project-scope";
-import {
   organizationRoleAtLeast,
   type AddOrganizationMemberInput,
   type CreateOrganizationInput,
@@ -73,6 +67,11 @@ export type SessionResult = {
   user: User;
   token: string;
   expiresAt: string;
+  /** Minted on bootstrap — set as EVAL_API_KEY in integrator env. */
+  integratorApiKey?: {
+    secret: string;
+    envVar: "EVAL_API_KEY";
+  };
 };
 
 export class AuthService {
@@ -109,7 +108,22 @@ export class AuthService {
     if (!(await this.needsBootstrap())) throw new AlreadyBootstrappedError();
     const user = await this.userStore.create({ ...input, isSiteAdmin: true });
     const session = await this.sessionStore.create(user.id);
-    return { user, token: session.token, expiresAt: session.expiresAt };
+    const integratorKey = await this.apiKeyStore.create({
+      name: "bootstrap-integrator",
+      projectId: null,
+      orgId: null,
+      createdBy: user.id,
+    });
+    const integratorApiKey = { secret: integratorKey.secret, envVar: "EVAL_API_KEY" as const };
+    console.log(
+      `[auth] Bootstrap integrator key minted — set ${integratorApiKey.envVar}=${integratorApiKey.secret} in your agent environment.`,
+    );
+    return {
+      user,
+      token: session.token,
+      expiresAt: session.expiresAt,
+      integratorApiKey,
+    };
   }
 
   // Open self-registration — anyone can create an ordinary account. Always
@@ -191,8 +205,8 @@ export class AuthService {
         return {
           userId: null,
           // Fully unrestricted (both scopes null) is the DB-backed
-          // equivalent of DASHBOARD_API_KEY — full access, same as the
-          // legacy branch below grants it. A project- or org-scoped key
+          // equivalent of a site-admin integrator key — full access, same as the
+          // legacy branch below granted it. A project- or org-scoped key
           // stays admin-on-that-scope-only via effectiveProjectRole/
           // effectiveOrgRole, not site-wide — an org-scoped key must NOT
           // become isSiteAdmin, or it would bypass every other org's
@@ -201,27 +215,6 @@ export class AuthService {
           apiKeyId: resolved.id,
           apiKeyProjectId: resolved.projectId,
           apiKeyOrgId: resolved.orgId,
-        };
-      }
-      // Fall back to the legacy env-var key model (DASHBOARD_API_KEY /
-      // ADMIN_API_KEY / PROJECT_API_KEYS) so keys minted before the DB-backed
-      // system — including the default "local-dev" key — keep working
-      // everywhere a real identity is now required. "legacy" is a sentinel,
-      // not a real api_keys.id — nothing looks it up by id. Legacy keys have
-      // no concept of org scoping, only the pre-existing project mapping.
-      if (isValidApiKey(params.apiKey)) {
-        const isUnrestricted =
-          params.apiKey === getDashboardApiKey() || params.apiKey === getAdminApiKey();
-        return {
-          userId: null,
-          // Same isSiteAdmin/instance-operator doubling as above — this is
-          // what keeps the legacy DASHBOARD_API_KEY ("local-dev") able to
-          // create/manage projects across every organization with zero
-          // config changes.
-          isSiteAdmin: isUnrestricted,
-          apiKeyId: "legacy",
-          apiKeyProjectId: isUnrestricted ? null : resolveProjectFromApiKey(params.apiKey),
-          apiKeyOrgId: null,
         };
       }
       return null;

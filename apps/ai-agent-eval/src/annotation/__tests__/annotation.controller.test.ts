@@ -42,7 +42,7 @@ describe("annotation.controller — actor resolution", () => {
     process.env = { ...originalEnv };
     delete process.env["PROJECT_API_KEYS"];
     delete process.env["ADMIN_API_KEY"];
-    process.env["DASHBOARD_API_KEY"] = "local-dev";
+    delete process.env["DASHBOARD_API_KEY"];
 
     service = new SpyAnnotationService();
     authCtx = createFakeAuthService();
@@ -90,10 +90,15 @@ describe("annotation.controller — actor resolution", () => {
     expect(service.lastActor?.userId).not.toBe("someone-else");
   });
 
-  it("derives admin role from a real unrestricted identity (the default local-dev key), not from headers", async () => {
+  it("derives admin role from a DB unrestricted API key, not from headers", async () => {
+    const unrestricted = await authCtx.apiKeyStore.create({
+      name: "unrestricted",
+      projectId: null,
+      orgId: null,
+      createdBy: null,
+    });
     const res = await postAnnotation({
-      authorization: "Bearer local-dev",
-      // deliberately no x-user-role header at all
+      authorization: `Bearer ${unrestricted.secret}`,
     });
 
     expect(res.status).toBe(201);

@@ -87,7 +87,7 @@ import {
   requireOptionalProjectAccess,
   requireProjectAccess,
 } from "./project-auth";
-import { getAdminApiKey, getDashboardApiKey } from "../persistence/project-scope";
+import { getAdminApiKey } from "../persistence/project-scope";
 import { resolveProjectApiKey } from "../persistence/project-org";
 
 // ─── Schemas ──────────────────────────────────────────────────────────────────
@@ -1159,7 +1159,7 @@ export function createEvaluationRoutes(
     zValidator("json", evaluateTracesDirectlySchema),
     async (c) => {
       const body = c.req.valid("json");
-      const apiKey = getDashboardApiKey() ?? "";
+      const apiKey = c.get("apiKey") ?? "";
       try {
         const result = await useCases.evaluateTracesDirectly.execute({
           apiKey,
@@ -2171,7 +2171,6 @@ export function createEvaluationRoutes(
       const apiKey =
         c.get("apiKey") ??
         (await resolveProjectApiKey(sql, targetProjectId)) ??
-        getDashboardApiKey() ??
         "";
       try {
         const result = await useCases.createDatasetFromTraces.execute({

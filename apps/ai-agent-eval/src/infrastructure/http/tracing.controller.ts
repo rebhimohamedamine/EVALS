@@ -13,7 +13,7 @@ import {
 } from "../../application/errors";
 import { TraceDomainError } from "../../domain/trace";
 import { ProjectAccessDeniedError } from "../../infrastructure/persistence/project-scope";
-import { assertProjectAccess } from "../../infrastructure/persistence/project-scope";
+import { authorizeApiKeyProjectAccess } from "./project-auth";
 import type { AuthVariables } from "./auth.middleware";
 
 // ─── Hono typed variables ─────────────────────────────────────────────────────
@@ -129,7 +129,7 @@ export function createTracingRoutes(useCases: TracingUseCases) {
       // key gets its own org on a brand-new project instead of falling back
       // to inferOrgIdForApiKey's legacy-key chain.
       const apiKeyOrgId = c.get("identity")?.apiKeyOrgId ?? null;
-      assertProjectAccess({ apiKey, projectId: body.projectId });
+      await authorizeApiKeyProjectAccess(apiKey, body.projectId);
       const trace = await useCases.createTrace.execute({ ...body, apiKey, apiKeyOrgId });
       return c.json(trace, 201);
     } catch (e) {
@@ -143,7 +143,7 @@ export function createTracingRoutes(useCases: TracingUseCases) {
       const query = c.req.valid("query");
       const apiKey = c.get("apiKey");
       if (query.projectId) {
-        assertProjectAccess({ apiKey, projectId: query.projectId });
+        await authorizeApiKeyProjectAccess(apiKey, query.projectId);
       }
       const traces = await useCases.listTraces.execute({
         apiKey,

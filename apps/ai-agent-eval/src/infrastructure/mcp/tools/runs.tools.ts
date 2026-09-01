@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { DatasetId, EvaluationRunId } from "../../../domain/evaluation";
-import { assertProjectAccess } from "../../persistence/project-scope";
+import { authorizeApiKeyProjectAccess } from "../../http/project-auth";
 import { errorContent, errorMessage, jsonContent } from "../content";
 import { getAuthorizedRun } from "./authorize";
 import type { McpToolDeps } from "./deps";
@@ -26,7 +26,7 @@ export function registerRunTools(server: McpServer, deps: McpToolDeps): void {
         if (args.datasetId) {
           const datasetId = args.datasetId as DatasetId;
           const { dataset } = await deps.useCases.getDataset.execute(datasetId);
-          assertProjectAccess({ apiKey: deps.apiKey, projectId: dataset.projectId });
+          await authorizeApiKeyProjectAccess(deps.apiKey, dataset.projectId);
           const runs = await deps.useCases.listEvaluationRuns.execute({ datasetId });
           return jsonContent({ runs });
         }
@@ -35,7 +35,7 @@ export function registerRunTools(server: McpServer, deps: McpToolDeps): void {
           return errorContent("Provide either datasetId or projectId.");
         }
 
-        assertProjectAccess({ apiKey: deps.apiKey, projectId: args.projectId });
+        await authorizeApiKeyProjectAccess(deps.apiKey, args.projectId);
         const datasets = await deps.useCases.listDatasets.execute(args.projectId);
         const datasetIds = datasets.map((dataset) => dataset.id);
         const runs = await deps.useCases.listEvaluationRuns.execute({ datasetIds });

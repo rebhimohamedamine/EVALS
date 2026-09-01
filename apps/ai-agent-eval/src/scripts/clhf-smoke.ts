@@ -7,7 +7,7 @@
  *
  * Env:
  *   EVAL_BASE_URL          default http://localhost:4097
- *   DASHBOARD_API_KEY      default local-dev
+ *   EVAL_API_KEY           minted integrator key (required)
  *   CLHF_PROJECT_ID        default demo
  *   CLHF_METRIC_NAME       default faithfulness
  *   CLHF_SKIP_RECALCULATE  set to 1 to skip recalculate (no LLM judge needed)
@@ -19,7 +19,10 @@ const API_BASE = (process.env["EVAL_BASE_URL"] ?? "http://localhost:4097").repla
   /\/+$/,
   "",
 );
-const API_KEY = process.env["DASHBOARD_API_KEY"] ?? "local-dev";
+const API_KEY = process.env["EVAL_API_KEY"]?.trim();
+if (!API_KEY) {
+  throw new Error("Set EVAL_API_KEY before running clhf-smoke.");
+}
 const PROJECT_ID = process.env["CLHF_PROJECT_ID"] ?? "demo";
 const METRIC_NAME = process.env["CLHF_METRIC_NAME"] ?? "faithfulness";
 const SKIP_RECALCULATE = process.env["CLHF_SKIP_RECALCULATE"] === "1";

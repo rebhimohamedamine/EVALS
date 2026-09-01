@@ -91,7 +91,7 @@ class MemoryTraceRepository implements TraceRepository {
     metadata: {},
     startedAt: new Date(),
     endedAt: new Date(),
-    apiKey: "local-dev",
+    apiKey: "eval-test-key",
   };
 
   async save(): Promise<void> {}
@@ -129,7 +129,7 @@ describe("AnnotationService", () => {
         type: "categorical",
         value: "correct",
       },
-      { userId: "reviewer-1", role: "annotator", apiKey: "local-dev" },
+      { userId: "reviewer-1", role: "annotator", apiKey: "eval-test-key" },
     );
 
     expect(annotation.trace_id).toBe("trace-1");
@@ -145,7 +145,7 @@ describe("AnnotationService", () => {
           type: "categorical",
           value: "maybe",
         },
-        { userId: "reviewer-1", role: "annotator", apiKey: "local-dev" },
+        { userId: "reviewer-1", role: "annotator", apiKey: "eval-test-key" },
       ),
     ).rejects.toThrow(/must be one of/);
   });
@@ -159,13 +159,13 @@ describe("AnnotationService", () => {
         type: "continuous",
         value: 0.5,
       },
-      { userId: "reviewer-1", role: "annotator", apiKey: "local-dev" },
+      { userId: "reviewer-1", role: "annotator", apiKey: "eval-test-key" },
     );
 
     const updated = await service.updateAnnotation(
       annotation.id,
       { value: 0.9 },
-      { userId: "admin-1", role: "admin", apiKey: "local-dev" },
+      { userId: "admin-1", role: "admin", apiKey: "eval-test-key" },
     );
 
     expect(updated.value).toBe(0.9);
@@ -179,13 +179,13 @@ describe("AnnotationService", () => {
         type: "freeform",
         value: "needs review",
       },
-      { userId: "reviewer-1", role: "annotator", apiKey: "local-dev" },
+      { userId: "reviewer-1", role: "annotator", apiKey: "eval-test-key" },
     );
 
     await service.deleteAnnotation(annotation.id, {
       userId: "reviewer-1",
       role: "annotator",
-      apiKey: "local-dev",
+      apiKey: "eval-test-key",
     });
 
     expect(await service.listAnnotations({ trace_id: "trace-1" })).toHaveLength(0);

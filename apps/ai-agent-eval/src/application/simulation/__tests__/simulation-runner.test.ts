@@ -76,7 +76,7 @@ describe("SimulationRunner", () => {
 
     const result = await runner.run({
       projectId: "demo",
-      apiKey: "local-dev",
+      apiKey: "trace-key",
       scenarioDescription: "Help migrate a database",
       criteria: [
         {

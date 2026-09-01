@@ -7,7 +7,6 @@ import type { MonitorEvalResultStore } from "../persistence/monitor-eval-result.
 import { EvaluateTraceMonitorUseCase } from "../../application/use-cases/evaluate-trace-monitor.use-case";
 import type { AuthVariables } from "./auth.middleware";
 import { requireProjectAccess } from "./project-auth";
-import { getDashboardApiKey } from "../persistence/project-scope";
 
 const createMonitorSchema = z.object({
   projectId: z.string().min(1),
@@ -103,7 +102,7 @@ export function createMonitorRoutes(deps: {
     await requireProjectAccess(c, monitor.projectId);
     const body = await c.req.json<{ traceId?: string; apiKey?: string }>();
     if (!body.traceId) return c.json({ error: "traceId is required." }, 400);
-    const apiKey = body.apiKey ?? getDashboardApiKey() ?? "";
+    const apiKey = body.apiKey ?? c.get("apiKey") ?? "";
     const result = await deps.evaluateTraceMonitor.execute(
       {
         monitorId: monitor.id,

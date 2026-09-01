@@ -8,7 +8,7 @@ describe("ClickHouse query builder", () => {
   it("requires projectId for trace list queries", () => {
     expect(() =>
       resolveTraceListQueryParams({
-        apiKey: "local-dev",
+        apiKey: "trace-key",
         filter: { since: new Date("2026-01-01T00:00:00.000Z") },
       }),
     ).toThrow(ClickHouseTenancyError);
@@ -16,7 +16,7 @@ describe("ClickHouse query builder", () => {
 
   it("builds query params with projectId and default time range", () => {
     const params = resolveTraceListQueryParams({
-      apiKey: "local-dev",
+      apiKey: "trace-key",
       filter: {
         projectId: "demo",
         since: new Date("2026-01-01T00:00:00.000Z"),
@@ -27,14 +27,14 @@ describe("ClickHouse query builder", () => {
 
     expect(params.projectId).toBe("demo");
     expect(params.projectIds).toContain("demo");
-    expect(params.apiKey).toBe("local-dev");
+    expect(params.apiKey).toBe("trace-key");
     expect(params.projectScoped).toBe(false);
     expect(params.limit).toBe(25);
   });
 
   it("marks projectScoped reads for dashboard trace listing", () => {
     const params = resolveTraceListQueryParams({
-      apiKey: "local-dev",
+      apiKey: "trace-key",
       filter: {
         projectId: "demo",
         projectScoped: true,
@@ -49,7 +49,7 @@ describe("ClickHouse query builder", () => {
   it("logs a warning in dev when time range is omitted", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     resolveTraceListQueryParams({
-      apiKey: "local-dev",
+      apiKey: "trace-key",
       filter: { projectId: "demo" },
     });
     expect(warn).toHaveBeenCalled();

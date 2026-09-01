@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import type { SimulationRunner } from "../../application/simulation/simulation-runner";
-import { getDashboardApiKey } from "../persistence/project-scope";
 
 const criterionSchema = z.object({
   id: z.string().min(1),
@@ -64,7 +63,7 @@ export function createSimulationRoutes(runner: SimulationRunner) {
 
   app.post("/run", zValidator("json", runSimulationSchema), async (c) => {
     const input = c.req.valid("json");
-    const apiKey = input.apiKey ?? getDashboardApiKey() ?? "";
+    const apiKey = input.apiKey ?? c.get("apiKey") ?? "";
     const result = await runner.run({
       projectId: input.projectId,
       apiKey,

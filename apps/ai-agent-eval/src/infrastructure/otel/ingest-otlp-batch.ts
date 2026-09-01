@@ -5,7 +5,7 @@ import {
 import { getContainer } from "../container";
 import { publishDashboardEvent } from "../events/dashboard-event-bus";
 import { scheduleMonitorEvalsForCompletedTrace } from "../monitors/monitor-trace-listener";
-import { assertProjectAccess } from "../persistence/project-scope";
+import { authorizeApiKeyProjectAccess } from "../http/project-auth";
 import { parseOtlpBatch } from "./otlp.parser";
 import type { ExportTraceServiceRequest } from "./otlp.types";
 import { mapOtlpTraceToDomain } from "./otlp-to-trace.mapper";
@@ -24,7 +24,7 @@ export async function ingestOtlpBatch(params: {
   const traceIds: string[] = [];
 
   for (const parsed of batch.traces) {
-    assertProjectAccess({ apiKey: params.apiKey, projectId: parsed.projectId });
+    await authorizeApiKeyProjectAccess(params.apiKey, parsed.projectId);
     let trace = mapOtlpTraceToDomain({
       parsed,
       apiKey: params.apiKey,

@@ -9,8 +9,6 @@ import {
   isTransientDbError,
 } from "../persistence/db-retry";
 import {
-  assertOptionalProjectAccess,
-  getDashboardApiKey,
   ProjectAccessDeniedError,
 } from "../persistence/project-scope";
 import { AuthService, ForbiddenError } from "../../application/auth.service";
@@ -1024,9 +1022,11 @@ export function createDashboardRoutes(
 
   app.get("/api/events", async (c) => {
     const projectId = (c.req.query("projectId") ?? "").trim() || undefined;
-    const apiKey = c.get("apiKey") ?? getDashboardApiKey();
+    const identity = c.get("identity") as AuthenticatedIdentity;
     try {
-      assertOptionalProjectAccess({ apiKey, projectId });
+      if (projectId) {
+        await authService.requireProjectRole(identity, projectId, "viewer");
+      }
     } catch (error) {
       return dashboardErrorResponse(c, error);
     }
@@ -1083,14 +1083,9 @@ export function createDashboardRoutes(
     // file. Without this, postgres.js throws UNDEFINED_VALUE, which is an
     // *uncaught* rejection deep in withDbRetry/the trace repository and
     // crashes the whole process, not just this one request.
-    const apiKey = c.get('apiKey') ?? getDashboardApiKey();
+    const apiKey = c.get('apiKey') ?? '';
     const identity = c.get('identity') as AuthenticatedIdentity;
     try {
-      // assertOptionalProjectAccess is the legacy PROJECT_API_KEYS mapping —
-      // a no-op unless that env var is set, so it can't be relied on to
-      // reject a caller from a project they don't belong to. The real
-      // check is the caller's own identity.
-      assertOptionalProjectAccess({ apiKey, projectId });
       if (projectId) {
         await authService.requireProjectRole(identity, projectId, 'viewer');
       }
@@ -1166,7 +1161,7 @@ export function createDashboardRoutes(
     // cookie caller (no Authorization/x-api-key header) has apiKey
     // undefined here, which postgres.js rejects outright as a query
     // parameter ("UNDEFINED_VALUE: Undefined values are not allowed").
-    const apiKey = c.get('apiKey') ?? getDashboardApiKey();
+    const apiKey = c.get('apiKey') ?? '';
     const orgId = c.req.query('orgId')?.trim() || undefined;
     // api_key alone is not a tenant boundary — many unrelated orgs' projects
     // share the legacy DASHBOARD_API_KEY ("local-dev"), which is what every
@@ -1177,6 +1172,7 @@ export function createDashboardRoutes(
     // under this api_key" behavior, unchanged for that case.
     const identity = c.get('identity') as AuthenticatedIdentity;
     const accessibleProjectIds = await authService.listAccessibleProjectIds(identity);
+    const unrestricted = accessibleProjectIds === null;
     const cacheKey = `${apiKey}::projects::${lookback}::${limit}::${orgId ?? 'all'}::${
       accessibleProjectIds ? [...accessibleProjectIds].sort().join(',') : 'unrestricted'
     }`;
@@ -1192,13 +1188,13 @@ export function createDashboardRoutes(
         const storedProjects = await sql<DashboardProjectRow[]>`
           SELECT id, name, bookmarked, created_at, updated_at
           FROM eval_projects
-          WHERE ${accessibleProjectIds ? sql`id = ANY(${accessibleProjectIds})` : sql`api_key = ${apiKey}`}
+          WHERE ${accessibleProjectIds ? sql`id = ANY(${accessibleProjectIds})` : unrestricted ? sql`TRUE` : sql`api_key = ${apiKey}`}
           ${orgId ? sql`AND org_id = ${orgId}` : sql``}
           ORDER BY updated_at DESC
           LIMIT ${limit}
         `;
 
-        if (clickhouse) {
+        if (clickhouse && apiKey) {
           const chStats = await listProjectStatsFromClickHouse({
             client: clickhouse,
             apiKey,
@@ -1225,7 +1221,7 @@ export function createDashboardRoutes(
             COUNT(*)::text AS trace_count,
             MAX(started_at) AS last_active
           FROM traces
-          WHERE api_key = ${apiKey}
+          WHERE ${unrestricted ? sql`TRUE` : sql`api_key = ${apiKey}`}
           ${since ? sql`AND started_at >= ${since}` : sql``}
           GROUP BY project_id
           ORDER BY MAX(started_at) DESC
@@ -1276,7 +1272,7 @@ export function createDashboardRoutes(
       if (!projectId) {
         return c.json({ error: 'projectId is required' }, 400);
       }
-      const apiKey = c.get('apiKey') ?? getDashboardApiKey();
+      const apiKey = c.get('apiKey') ?? '';
 
       if (!sql) {
         const deleted = getMemoryProjects(apiKey).delete(projectId);
@@ -1336,7 +1332,7 @@ export function createDashboardRoutes(
       const requestedOrgId = typeof body.orgId === 'string' ? body.orgId : undefined;
 
       if (!sql) {
-        const memoryApiKey = explicitApiKey ?? getDashboardApiKey() ?? '';
+        const memoryApiKey = explicitApiKey ?? '';
         const memoryProjects = getMemoryProjects(memoryApiKey);
         const existing = memoryProjects.get(projectId);
         const saved: MemoryProject = {
@@ -1438,7 +1434,7 @@ export function createDashboardRoutes(
       const now = new Date();
 
       if (!sql) {
-        const memoryApiKey = explicitApiKey ?? getDashboardApiKey() ?? '';
+        const memoryApiKey = explicitApiKey ?? '';
         const memoryProjects = getMemoryProjects(memoryApiKey);
         const existing = memoryProjects.get(projectId);
         const saved: MemoryProject = {
@@ -1536,14 +1532,10 @@ export function createDashboardRoutes(
     const offset = Math.max(Number(c.req.query('offset') ?? '0'), 0);
     const lookback = c.req.query('lookback') ?? '14d';
     const lookbackMs = parseLookback(lookback);
-    const apiKey = c.get('apiKey') ?? getDashboardApiKey();
+    const apiKey = c.get('apiKey') ?? '';
     const identity = c.get('identity') as AuthenticatedIdentity;
 
     try {
-      // assertOptionalProjectAccess is the legacy PROJECT_API_KEYS mapping —
-      // a no-op unless that env var is set. The real check is the caller's
-      // own identity actually having access to this specific project.
-      assertOptionalProjectAccess({ apiKey, projectId });
       await authService.requireProjectRole(identity, projectId, 'viewer');
     } catch (e) {
       return dashboardErrorResponse(c, e);
@@ -1635,7 +1627,7 @@ export function createDashboardRoutes(
 
   // ─── Get trace detail ──────────────────────────────────────────────────────
   app.get('/api/traces/:traceId', async (c) => {
-    const apiKey = c.get('apiKey') ?? getDashboardApiKey();
+    const apiKey = c.get('apiKey') ?? '';
     const traceId = c.req.param('traceId') as TraceId;
     const identity = c.get('identity') as AuthenticatedIdentity;
 

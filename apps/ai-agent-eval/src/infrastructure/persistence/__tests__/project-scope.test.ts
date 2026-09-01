@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
-  assertProjectAccess,
-  resolveProjectFromApiKey,
+  getAdminApiKey,
+  getEvalApiKeyFromEnv,
+  isValidApiKey,
+  listConfiguredApiKeys,
 } from "../project-scope";
 
 describe("project-scope", () => {
@@ -9,30 +11,27 @@ describe("project-scope", () => {
 
   beforeEach(() => {
     process.env = { ...originalEnv };
-    delete process.env.PROJECT_API_KEYS;
-    process.env.DASHBOARD_API_KEY = "local-dev";
+    delete process.env.EVAL_API_KEY;
+    delete process.env.ADMIN_API_KEY;
   });
 
   afterEach(() => {
     process.env = originalEnv;
   });
 
-  it("maps dashboard key to default project when no mapping is configured", () => {
-    expect(resolveProjectFromApiKey("local-dev")).toBe("default");
-    expect(assertProjectAccess({ apiKey: "local-dev", projectId: "demo" })).toBe(
-      "demo",
-    );
+  it("reads EVAL_API_KEY from env", () => {
+    process.env.EVAL_API_KEY = "minted-key";
+    expect(getEvalApiKeyFromEnv()).toBe("minted-key");
+    expect(isValidApiKey("minted-key")).toBe(true);
+    expect(listConfiguredApiKeys()).toEqual(["minted-key"]);
   });
 
-  it("rejects cross-project access when PROJECT_API_KEYS is configured", () => {
-    process.env.PROJECT_API_KEYS = JSON.stringify({
-      "key-a": "project-a",
-      "key-b": "project-b",
-    });
-
-    expect(resolveProjectFromApiKey("key-a")).toBe("project-a");
-    expect(() =>
-      assertProjectAccess({ apiKey: "key-a", projectId: "project-b" }),
-    ).toThrow(/Access denied/);
+  it("includes ADMIN_API_KEY separately from integrator keys", () => {
+    process.env.EVAL_API_KEY = "eval-key";
+    process.env.ADMIN_API_KEY = "admin-key";
+    expect(getAdminApiKey()).toBe("admin-key");
+    expect(listConfiguredApiKeys()).toEqual(["eval-key", "admin-key"]);
+    expect(isValidApiKey("admin-key")).toBe(true);
+    expect(isValidApiKey("unknown")).toBe(false);
   });
 });

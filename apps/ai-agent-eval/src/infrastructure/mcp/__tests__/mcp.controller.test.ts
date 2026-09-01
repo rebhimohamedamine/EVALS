@@ -70,7 +70,7 @@ function unusedUseCases(): McpUseCases {
 function buildApp(useCases: McpUseCases): Hono<{ Variables: AuthVariables }> {
   const app = new Hono<{ Variables: AuthVariables }>();
   app.use("*", async (c, next) => {
-    c.set("apiKey", "local-dev");
+    c.set("apiKey", "mcp-test-key");
     await next();
   });
   app.route("/mcp", createMcpRoutes(useCases));
@@ -337,7 +337,7 @@ describe("MCP controller", () => {
         metadata: {},
         startedAt: new Date(),
         endedAt: new Date(),
-        apiKey: "local-dev",
+        apiKey: "mcp-test-key",
       },
       {
         id: "trace-2",
@@ -355,7 +355,7 @@ describe("MCP controller", () => {
         metadata: {},
         startedAt: new Date(),
         endedAt: new Date(),
-        apiKey: "local-dev",
+        apiKey: "mcp-test-key",
       },
     ] as unknown as Trace[];
     useCases.listTraces = {

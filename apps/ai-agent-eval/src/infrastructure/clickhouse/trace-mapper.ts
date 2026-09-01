@@ -2,7 +2,6 @@ import { readTraceCostUsd } from "../../application/enrichment/cost-enrichment";
 import type { Trace, TraceStep, TokenUsage } from "../../domain/trace";
 import { resolveTraceOrigin } from "../../domain/trace";
 import { resolveCanonicalProjectId } from "../persistence/project-id-aliases";
-import { getDashboardApiKey } from "../persistence/project-scope";
 
 const EMPTY_TOKEN_USAGE: TokenUsage = {
   promptTokens: 0,
@@ -24,7 +23,7 @@ export function normalizeTraceForClickHouse(trace: Trace): Trace {
     projectId: resolveCanonicalProjectId(rawProjectId),
     steps,
     totalTokenUsage: trace.totalTokenUsage ?? EMPTY_TOKEN_USAGE,
-    apiKey: trace.apiKey?.trim() || getDashboardApiKey() || "",
+    apiKey: trace.apiKey?.trim() || "",
     totalLatencyMs: Number.isFinite(trace.totalLatencyMs) ? trace.totalLatencyMs : 0,
     metadata: { ...(trace.metadata ?? {}), origin },
     conversationId: trace.conversationId || trace.id,

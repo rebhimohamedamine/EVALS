@@ -1,5 +1,4 @@
 import type postgres from "postgres";
-import { getDashboardApiKey } from "./project-scope";
 
 // Infers which organization a project (and by extension, any trace filed
 // under it) belongs to, for low-level ingestion paths that only carry a raw
@@ -20,16 +19,6 @@ export async function inferOrgIdForApiKey(
     ORDER BY created_at ASC LIMIT 1
   `;
   if (own?.org_id) return own.org_id;
-
-  const dashboardKey = getDashboardApiKey();
-  if (apiKey !== dashboardKey) {
-    const [fallback] = await sql<{ org_id: string }[]>`
-      SELECT org_id FROM eval_projects
-      WHERE api_key = ${dashboardKey} AND org_id IS NOT NULL
-      ORDER BY created_at ASC LIMIT 1
-    `;
-    if (fallback?.org_id) return fallback.org_id;
-  }
 
   const [guepard] = await sql<{ id: string }[]>`
     SELECT id FROM organizations WHERE LOWER(name) = 'guepard' LIMIT 1
