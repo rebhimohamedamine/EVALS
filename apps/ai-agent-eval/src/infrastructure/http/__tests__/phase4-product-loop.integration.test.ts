@@ -18,6 +18,7 @@ import {
   createEphemeralTestDatabase,
   type EphemeralTestDatabase,
 } from "../../persistence/__tests__/ephemeral-test-database";
+import { bearerHeaders, bootstrapIntegrationAuth } from "./integration-auth";
 
 async function claimNextJob() {
   for (const name of Object.values(JOB_NAMES)) {
@@ -40,26 +41,29 @@ describe("Phase 4 product loop integration", () => {
   let testDb: EphemeralTestDatabase;
   let app: Hono;
   let waitForPendingAlertEvaluations: () => Promise<void>;
+  let integratorKey: string;
   const originalEnv = { ...process.env };
-  const headers = {
-    Authorization: "Bearer local-dev",
-    "Content-Type": "application/json",
-  };
 
   beforeAll(async () => {
     testDb = await createEphemeralTestDatabase();
     process.env = {
       ...originalEnv,
-      DASHBOARD_API_KEY: "local-dev",
       DATABASE_URL: testDb.databaseUrl,
     };
+    delete process.env.DASHBOARD_API_KEY;
     vi.resetModules();
     const { createApp } = await import("../../../server");
     ({ waitForPendingAlertEvaluations } = await import(
       "../../monitors/monitor-trace-listener"
     ));
     app = createApp();
+    const boot = await bootstrapIntegrationAuth(app);
+    integratorKey = boot.apiKey;
   }, 60_000);
+
+  function headers() {
+    return bearerHeaders(integratorKey);
+  }
 
   afterAll(async () => {
     await stopPgBoss();
@@ -70,7 +74,7 @@ describe("Phase 4 product loop integration", () => {
   it("creates a monitor and evaluates a completed trace via queue", async () => {
     const monitorResponse = await app.request("/evaluation/monitors", {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({
         projectId: "demo",
         streamId: "default",
@@ -87,7 +91,7 @@ describe("Phase 4 product loop integration", () => {
 
     const createResponse = await app.request("/traces", {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({
         projectId: "demo",
         agentVersion: "1.0.0",
@@ -99,7 +103,7 @@ describe("Phase 4 product loop integration", () => {
 
     await app.request(`/traces/${created.id}/complete`, {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({ output: "done" }),
     });
 
@@ -112,7 +116,7 @@ describe("Phase 4 product loop integration", () => {
 
     const resultsResponse = await app.request(
       `/evaluation/monitors/${monitor.id}/results`,
-      { headers },
+      { headers: headers() },
     );
     expect(resultsResponse.status).toBe(200);
     const resultsPayload = (await resultsResponse.json()) as {
@@ -140,7 +144,7 @@ describe("Phase 4 product loop integration", () => {
 
     const response = await app.request("/evaluation/simulations/run", {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({
         projectId: "demo",
         scenarioDescription: "Help the user plan a database migration",
@@ -169,7 +173,7 @@ describe("Phase 4 product loop integration", () => {
     expect(typeof payload.simulation.verdict.score).toBe("number");
 
     const traceResponse = await app.request(`/traces/${payload.simulation.traceId}`, {
-      headers,
+      headers: headers(),
     });
     expect(traceResponse.status).toBe(200);
     const trace = (await traceResponse.json()) as {
@@ -192,7 +196,7 @@ describe("Phase 4 product loop integration", () => {
 
     const ruleResponse = await app.request("/alerts/rules", {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({
         projectId: "demo",
         streamId: "default",
@@ -218,7 +222,7 @@ describe("Phase 4 product loop integration", () => {
 
     const monitorResponse = await app.request("/evaluation/monitors", {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({
         projectId: "demo",
         streamId: "default",
@@ -232,7 +236,7 @@ describe("Phase 4 product loop integration", () => {
 
     const createResponse = await app.request("/traces", {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({
         projectId: "demo",
         agentVersion: "1.0.0",
@@ -243,7 +247,7 @@ describe("Phase 4 product loop integration", () => {
     const created = (await createResponse.json()) as { id: string };
     await app.request(`/traces/${created.id}/complete`, {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({ output: "x" }),
     });
 
@@ -254,7 +258,7 @@ describe("Phase 4 product loop integration", () => {
 
     const historyResponse = await app.request(
       "/alerts/history?projectId=demo",
-      { headers },
+      { headers: headers() },
     );
     expect(historyResponse.status).toBe(200);
     const history = (await historyResponse.json()) as {
@@ -280,7 +284,7 @@ describe("Phase 4 product loop integration", () => {
     const projectId = "alerts-metric";
     const ruleResponse = await app.request("/alerts/rules", {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({
         projectId,
         streamId: "default",
@@ -305,7 +309,7 @@ describe("Phase 4 product loop integration", () => {
 
     const first = await app.request("/traces", {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({
         projectId,
         agentVersion: "1.0.0",
@@ -316,7 +320,7 @@ describe("Phase 4 product loop integration", () => {
     const created = (await first.json()) as { id: string };
     await app.request(`/traces/${created.id}/complete`, {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({ output: "x" }),
     });
     await waitForPendingAlertEvaluations();
@@ -325,7 +329,7 @@ describe("Phase 4 product loop integration", () => {
 
     const second = await app.request("/traces", {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({
         projectId,
         agentVersion: "1.0.0",
@@ -336,7 +340,7 @@ describe("Phase 4 product loop integration", () => {
     const createdTwo = (await second.json()) as { id: string };
     await app.request(`/traces/${createdTwo.id}/complete`, {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({ output: "y" }),
     });
     await waitForPendingAlertEvaluations();
@@ -345,7 +349,7 @@ describe("Phase 4 product loop integration", () => {
 
     const historyResponse = await app.request(
       `/alerts/history?projectId=${projectId}`,
-      { headers },
+      { headers: headers() },
     );
     const history = (await historyResponse.json()) as {
       history: Array<{ webhookStatus?: string }>;
@@ -359,7 +363,7 @@ describe("Phase 4 product loop integration", () => {
   it("rejects a private webhook URL", async () => {
     const response = await app.request("/alerts/rules", {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({
         projectId: "alerts-ssrf",
         streamId: "default",
@@ -395,7 +399,7 @@ describe("Phase 4 product loop integration", () => {
 
     const created = await app.request("/alerts/rules", {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({
         projectId: "alerts-test",
         streamId: "default",
@@ -420,7 +424,7 @@ describe("Phase 4 product loop integration", () => {
 
     const testResponse = await app.request(`/alerts/rules/${rule.id}/test`, {
       method: "POST",
-      headers,
+      headers: headers(),
     });
     expect(testResponse.status).toBe(200);
     expect(webhookCalls.length).toBe(1);
@@ -432,7 +436,7 @@ describe("Phase 4 product loop integration", () => {
   it("creates annotation queues and assigns traces", async () => {
     const createResponse = await app.request("/annotations/queues", {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({
         projectId: "demo",
         name: "safety-review",
@@ -443,7 +447,7 @@ describe("Phase 4 product loop integration", () => {
 
     const assignResponse = await app.request(`/annotations/queues/${queue.id}/assign`, {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({ traceIds: ["trace-a", "trace-b"] }),
     });
     expect(assignResponse.status).toBe(200);
@@ -457,7 +461,7 @@ describe("Phase 4 product loop integration", () => {
 
     const reviewResponse = await app.request(`/annotations/queues/${queue.id}/review`, {
       method: "POST",
-      headers,
+      headers: headers(),
       body: JSON.stringify({ traceId: "trace-a", reviewedBy: "reviewer-1" }),
     });
     expect(reviewResponse.status).toBe(200);

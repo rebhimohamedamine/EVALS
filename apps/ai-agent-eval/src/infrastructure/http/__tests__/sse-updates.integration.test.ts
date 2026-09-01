@@ -13,6 +13,10 @@ import {
   createEphemeralTestDatabase,
   type EphemeralTestDatabase,
 } from "../../persistence/__tests__/ephemeral-test-database";
+import {
+  bootstrapIntegrationAuth,
+  bearerHeaders,
+} from "./integration-auth";
 
 const fixtureDir = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -22,20 +26,25 @@ const fixtureDir = join(
 describe("dashboard SSE integration", () => {
   let testDb: EphemeralTestDatabase;
   let app: Hono;
+  let integratorKey: string;
+  let sessionCookie: string;
   const originalEnv = { ...process.env };
 
   beforeAll(async () => {
     testDb = await createEphemeralTestDatabase();
     process.env = {
       ...originalEnv,
-      DASHBOARD_API_KEY: "local-dev",
       DATABASE_URL: testDb.databaseUrl,
       DASHBOARD_CACHE_TTL_MS: "0",
       SSE_HEARTBEAT_MS: "60000",
     };
+    delete process.env.DASHBOARD_API_KEY;
     vi.resetModules();
     const { createApp } = await import("../../../server");
     app = createApp();
+    const boot = await bootstrapIntegrationAuth(app);
+    integratorKey = boot.apiKey;
+    sessionCookie = boot.sessionCookie;
   }, 60_000);
 
   afterAll(async () => {
@@ -44,13 +53,13 @@ describe("dashboard SSE integration", () => {
     process.env = originalEnv;
   });
 
-  it("returns an SSE stream for authenticated clients", async () => {
+  it("returns an SSE stream for authenticated session clients", async () => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 500);
     try {
       const response = await app.request(
-        "/dashboard/api/events?projectId=demo&apiKey=local-dev",
-        { signal: controller.signal },
+        "/dashboard/api/events?projectId=demo",
+        { signal: controller.signal, headers: { cookie: sessionCookie } },
       );
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("text/event-stream");
@@ -87,10 +96,7 @@ describe("dashboard SSE integration", () => {
   });
 
   it("completes SDK trace and exposes cost on dashboard", async () => {
-    const headers = {
-      Authorization: "Bearer local-dev",
-      "Content-Type": "application/json",
-    };
+    const headers = bearerHeaders(integratorKey);
 
     const createResponse = await app.request("/traces", {
       method: "POST",
@@ -131,7 +137,7 @@ describe("dashboard SSE integration", () => {
 
     const listResponse = await app.request(
       "/dashboard/api/traces?projectId=demo&lookback=all",
-      { headers },
+      { headers: { cookie: sessionCookie } },
     );
     const payload = (await listResponse.json()) as {
       traces: Array<{ traceId: string; cost: { usd: number | null } }>;
@@ -144,10 +150,7 @@ describe("dashboard SSE integration", () => {
     const body = readFileSync(join(fixtureDir, "sample-otlp-traces.json"), "utf8");
     const ingestResponse = await app.request("/v1/traces", {
       method: "POST",
-      headers: {
-        Authorization: "Bearer local-dev",
-        "Content-Type": "application/json",
-      },
+      headers: bearerHeaders(integratorKey),
       body,
     });
     expect(ingestResponse.status).toBe(202);

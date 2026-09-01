@@ -60,13 +60,24 @@ describe("organization.controller", () => {
   });
 
   it("rejects org creation from an API-key-only identity (no personal userId to attach it to)", async () => {
-    // "local-dev" is the default DASHBOARD_API_KEY, resolved via the legacy
-    // env-var fallback even in this fake-store context (project-scope.ts
-    // reads process.env directly) — it authenticates fine but carries no
-    // userId, so createOrganization has no user to make the admin.
+    const admin = await ctx.userStore.create({
+      email: "key-admin@example.com",
+      password: "correct-horse",
+      isSiteAdmin: true,
+    });
+    const integrator = await ctx.apiKeyStore.create({
+      name: "integrator",
+      projectId: null,
+      orgId: null,
+      createdBy: admin.id,
+    });
+
     const response = await app.request("/organizations", {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: "Bearer local-dev" },
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${integrator.secret}`,
+      },
       body: JSON.stringify({ name: "Guepard" }),
     });
     expect(response.status).toBe(403);

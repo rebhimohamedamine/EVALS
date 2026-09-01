@@ -6,6 +6,7 @@ import {
   createEphemeralTestDatabase,
   type EphemeralTestDatabase,
 } from "../../persistence/__tests__/ephemeral-test-database";
+import { bootstrapIntegrationAuth } from "./integration-auth";
 
 function sessionCookieFrom(response: Response): string {
   const setCookie = response.headers.get("set-cookie");
@@ -31,18 +32,22 @@ describe("llm-judge integrations — organization lockdown", () => {
   let orgAProjectId: string;
   let orgACookie: string;
   let orgBCookie: string;
+  let integratorKey: string;
 
   beforeAll(async () => {
     testDb = await createEphemeralTestDatabase();
     process.env = {
       ...originalEnv,
-      DASHBOARD_API_KEY: "local-dev",
       DATABASE_URL: testDb.databaseUrl,
     };
     delete process.env.PROJECT_API_KEYS;
+    delete process.env.DASHBOARD_API_KEY;
     vi.resetModules();
     const { createApp } = await import("../../../server");
     app = createApp();
+
+    const boot = await bootstrapIntegrationAuth(app);
+    integratorKey = boot.apiKey;
 
     sql = postgres(testDb.databaseUrl, { max: 1 });
 
@@ -62,7 +67,7 @@ describe("llm-judge integrations — organization lockdown", () => {
     orgAProjectId = "org-a-project";
     await sql`
       INSERT INTO eval_projects (api_key, id, name, description, bookmarked, org_id, created_at, updated_at)
-      VALUES ('local-dev', ${orgAProjectId}, 'Org A Project', '', false, ${orgA.id}, NOW(), NOW())
+      VALUES (${integratorKey}, ${orgAProjectId}, 'Org A Project', '', false, ${orgA.id}, NOW(), NOW())
     `;
 
     const orgBSignup = await app.request("/auth/signup", {

@@ -39,7 +39,7 @@ describe("traceToEvalEvidence", () => {
       metadata: {},
       startedAt: new Date("2026-01-01T00:00:00.000Z"),
       endedAt: new Date("2026-01-01T00:00:01.000Z"),
-      apiKey: "local-dev",
+      apiKey: "trace-key",
     });
 
     expect(evidence.traceId).toBe(traceId);

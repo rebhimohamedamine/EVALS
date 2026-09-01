@@ -14,6 +14,10 @@ import {
   createEphemeralTestDatabase,
   type EphemeralTestDatabase,
 } from "../../persistence/__tests__/ephemeral-test-database";
+import {
+  bootstrapIntegrationAuth,
+  bearerHeaders,
+} from "./integration-auth";
 
 const fixtureDir = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -23,19 +27,24 @@ const fixtureDir = join(
 describe("OTLP ingest integration", () => {
   let testDb: EphemeralTestDatabase;
   let app: Hono;
+  let integratorKey: string;
+  let sessionCookie: string;
   const originalEnv = { ...process.env };
 
   beforeAll(async () => {
     testDb = await createEphemeralTestDatabase();
     process.env = {
       ...originalEnv,
-      DASHBOARD_API_KEY: "local-dev",
       DATABASE_URL: testDb.databaseUrl,
       DASHBOARD_CACHE_TTL_MS: "0",
     };
+    delete process.env.DASHBOARD_API_KEY;
     vi.resetModules();
     const { createApp } = await import("../../../server");
     app = createApp();
+    const boot = await bootstrapIntegrationAuth(app);
+    integratorKey = boot.apiKey;
+    sessionCookie = boot.sessionCookie;
   }, 60_000);
 
   afterAll(async () => {
@@ -55,10 +64,7 @@ describe("OTLP ingest integration", () => {
 
   it("accepts OTLP JSON, queues ingest, and exposes trace on dashboard with cost", async () => {
     const body = readFileSync(join(fixtureDir, "sample-otlp-traces.json"), "utf8");
-    const headers = {
-      Authorization: "Bearer local-dev",
-      "Content-Type": "application/json",
-    };
+    const headers = bearerHeaders(integratorKey);
 
     const ingestResponse = await app.request("/v1/traces", {
       method: "POST",
@@ -77,7 +83,7 @@ describe("OTLP ingest integration", () => {
 
     const listResponse = await app.request(
       "/dashboard/api/traces?projectId=demo&lookback=all",
-      { headers },
+      { headers: { cookie: sessionCookie } },
     );
     expect(listResponse.status).toBe(200);
     const payload = (await listResponse.json()) as {
@@ -102,7 +108,7 @@ describe("OTLP ingest integration", () => {
     const response = await app.request("/v1/traces", {
       method: "POST",
       headers: {
-        "x-api-key": "local-dev",
+        "x-api-key": integratorKey,
         "Content-Type": "application/json",
       },
       body,

@@ -41,6 +41,8 @@ describe("AuthService", () => {
 
       expect(session.user.isSiteAdmin).toBe(true);
       expect(session.token).toBeTruthy();
+      expect(session.integratorApiKey?.envVar).toBe("EVAL_API_KEY");
+      expect(session.integratorApiKey?.secret).toBeTruthy();
       expect(await ctx.authService.needsBootstrap()).toBe(false);
     });
 
@@ -180,40 +182,8 @@ describe("AuthService", () => {
     });
   });
 
-  describe("resolveIdentity — legacy env-var key fallback", () => {
-    const originalEnv = { ...process.env };
-
-    beforeEach(() => {
-      process.env = { ...originalEnv };
-      delete process.env["PROJECT_API_KEYS"];
-      delete process.env["ADMIN_API_KEY"];
-      process.env["DASHBOARD_API_KEY"] = "local-dev";
-    });
-
-    afterEach(() => {
-      process.env = originalEnv;
-    });
-
-    it("resolves the default DASHBOARD_API_KEY as an unrestricted (site-admin-equivalent) identity", async () => {
-      const identity = await ctx.authService.resolveIdentity({ apiKey: "local-dev" });
-
-      expect(identity).not.toBeNull();
-      expect(identity?.isSiteAdmin).toBe(true);
-      expect(identity?.apiKeyProjectId).toBeNull();
-    });
-
-    it("resolves a PROJECT_API_KEYS entry as scoped to its mapped project, not site-admin", async () => {
-      process.env["PROJECT_API_KEYS"] = JSON.stringify({ "key-a": "project-a" });
-
-      const identity = await ctx.authService.resolveIdentity({ apiKey: "key-a" });
-
-      expect(identity?.isSiteAdmin).toBe(false);
-      expect(identity?.apiKeyProjectId).toBe("project-a");
-      expect(await ctx.authService.effectiveProjectRole(identity!, "project-a")).toBe("admin");
-      expect(await ctx.authService.effectiveProjectRole(identity!, "project-b")).toBeNull();
-    });
-
-    it("returns null for a key that isn't a DB-backed key or a configured legacy key", async () => {
+  describe("resolveIdentity — unknown API keys", () => {
+    it("returns null for a key that is not in the database", async () => {
       expect(await ctx.authService.resolveIdentity({ apiKey: "totally-unknown" })).toBeNull();
     });
   });
@@ -232,9 +202,6 @@ describe("AuthService", () => {
 
     beforeEach(() => {
       process.env = { ...originalEnv };
-      delete process.env["PROJECT_API_KEYS"];
-      delete process.env["ADMIN_API_KEY"];
-      process.env["DASHBOARD_API_KEY"] = "local-dev";
       service = new AuthService(
         new UserStore(undefined),
         new SessionStore(undefined),
@@ -250,9 +217,9 @@ describe("AuthService", () => {
       process.env = originalEnv;
     });
 
-    it("still resolves the legacy DASHBOARD_API_KEY without touching Postgres", async () => {
-      const identity = await service.resolveIdentity({ apiKey: "local-dev" });
-      expect(identity?.isSiteAdmin).toBe(true);
+    it("returns null (not a thrown error) for an env API key with no DB to resolve it against", async () => {
+      process.env["EVAL_API_KEY"] = "worker-key";
+      await expect(service.resolveIdentity({ apiKey: "worker-key" })).resolves.toBeNull();
     });
 
     it("returns null (not a thrown error) for a session cookie with no DB to check it against", async () => {

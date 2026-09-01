@@ -6,23 +6,32 @@ import {
   createEphemeralTestDatabase,
   type EphemeralTestDatabase,
 } from "../../persistence/__tests__/ephemeral-test-database";
+import {
+  bootstrapIntegrationAuth,
+  bearerHeaders,
+} from "./integration-auth";
 
 describe("trace ingest integration", () => {
   let testDb: EphemeralTestDatabase;
   let app: Hono;
+  let integratorKey: string;
+  let sessionCookie: string;
   const originalEnv = { ...process.env };
 
   beforeAll(async () => {
     testDb = await createEphemeralTestDatabase();
     process.env = {
       ...originalEnv,
-      DASHBOARD_API_KEY: "local-dev",
       DATABASE_URL: testDb.databaseUrl,
     };
     delete process.env.PROJECT_API_KEYS;
+    delete process.env.DASHBOARD_API_KEY;
     vi.resetModules();
     const { createApp } = await import("../../../server");
     app = createApp();
+    const boot = await bootstrapIntegrationAuth(app);
+    integratorKey = boot.apiKey;
+    sessionCookie = boot.sessionCookie;
   }, 90_000);
 
   beforeEach(() => {
@@ -45,10 +54,7 @@ describe("trace ingest integration", () => {
   });
 
   it("creates a trace and lists it on the dashboard for project demo", async () => {
-    const headers = {
-      Authorization: "Bearer local-dev",
-      "Content-Type": "application/json",
-    };
+    const headers = bearerHeaders(integratorKey);
 
     const createResponse = await app.request("/traces", {
       method: "POST",
@@ -72,7 +78,7 @@ describe("trace ingest integration", () => {
 
     const listResponse = await app.request(
       "/dashboard/api/traces?projectId=demo&lookback=all",
-      { headers },
+      { headers: { cookie: sessionCookie } },
     );
     expect(listResponse.status).toBe(200);
     const payload = (await listResponse.json()) as {
@@ -83,24 +89,30 @@ describe("trace ingest integration", () => {
     );
   });
 
-  it("returns forbidden when a key requests another mapped project", async () => {
-    process.env.PROJECT_API_KEYS = JSON.stringify({
-      "key-a": "project-a",
-      "key-b": "project-b",
+  it("returns forbidden when a project-scoped key requests another project", async () => {
+    const scopedRes = await app.request("/auth/api-keys", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: sessionCookie,
+      },
+      body: JSON.stringify({
+        name: "project-a-only",
+        projectId: "project-a",
+      }),
     });
+    expect(scopedRes.status).toBe(201);
+    const scoped = (await scopedRes.json()) as { secret: string };
 
     const response = await app.request(
       "/dashboard/api/traces?projectId=project-b&lookback=all",
-      { headers: { Authorization: "Bearer key-a" } },
+      { headers: { Authorization: `Bearer ${scoped.secret}` } },
     );
     expect(response.status).toBe(403);
   });
 
   it("lists traces ingested with a platform key on the dashboard for the same project", async () => {
-    const ingestHeaders = {
-      Authorization: "Bearer local-dev",
-      "Content-Type": "application/json",
-    };
+    const ingestHeaders = bearerHeaders(integratorKey);
 
     const createResponse = await app.request("/traces", {
       method: "POST",
@@ -131,7 +143,7 @@ describe("trace ingest integration", () => {
 
     const listResponse = await app.request(
       "/dashboard/api/traces?projectId=demo&lookback=all",
-      { headers: { Authorization: "Bearer local-dev" } },
+      { headers: { cookie: sessionCookie } },
     );
     expect(listResponse.status).toBe(200);
     const payload = (await listResponse.json()) as {
