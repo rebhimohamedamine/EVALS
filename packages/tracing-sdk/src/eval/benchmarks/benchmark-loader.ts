@@ -230,7 +230,7 @@ async function postJson<T>(
     });
   }
 
-  const response = await fetch(url, {
+  const init: BenchmarkFetchInit = {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -239,7 +239,10 @@ async function postJson<T>(
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(BENCHMARK_IMPORT_TIMEOUT_MS),
     timeout: false,
-  } satisfies BenchmarkFetchInit);
+  };
+  // `timeout` is a Bun-specific fetch extension not modeled by the DOM
+  // `RequestInit` type this package compiles against.
+  const response = await fetch(url, init as RequestInit);
 
   if (!response.ok) {
     throw new Error(
