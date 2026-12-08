@@ -1,3 +1,5 @@
+import { resolveEvalApiKey } from "./eval-client";
+
 export type ExperimentMetricDirection = "higher_is_better" | "lower_is_better";
 
 export type ExperimentPrimaryMetric = {
@@ -228,6 +230,10 @@ export function defineSuiteRegistry(
   return registry;
 }
 
+function authHeaders(): Record<string, string> {
+  return { Authorization: `Bearer ${resolveEvalApiKey()}` };
+}
+
 function isDirectExperimentRun(): boolean {
   if (process.env["RESULT_PATH"] || process.env["EXPERIMENT_PROBE_ONLY"]) {
     return false;
@@ -248,7 +254,7 @@ async function startExperimentRun(
     `${root}/repositories/${encodeURIComponent(repositoryId)}/experiments/${encodeURIComponent(definition.id)}/runs`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({
         model,
         before: before.ref,
@@ -277,10 +283,30 @@ async function startExperimentRun(
   printExperimentRun(await waitForExperimentRun(root, runId));
 }
 
+type ExperimentRunVariantStatus = {
+  variantId: string;
+  status: string;
+};
+
+type ExperimentRunComparison = {
+  diagnostics?: { conclusion?: string | null; valid?: boolean | null } | null;
+  summary?: unknown;
+  operational?: unknown;
+};
+
+type ExperimentRunStatusPayload = {
+  id?: string;
+  status?: string;
+  errorMessage?: string;
+  datasetName?: string;
+  variants?: ExperimentRunVariantStatus[];
+  comparison?: ExperimentRunComparison;
+};
+
 async function waitForExperimentRun(
   baseUrl: string,
   runId: string,
-): Promise<Record<string, any>> {
+): Promise<ExperimentRunStatusPayload> {
   const timeoutMs = Number(
     process.env["EXPERIMENT_WAIT_TIMEOUT_MS"] ?? 60 * 60 * 1000,
   );
@@ -293,6 +319,7 @@ async function waitForExperimentRun(
   while (Date.now() - startedAt < timeoutMs) {
     const response = await fetch(
       `${baseUrl}/repositories/experiment-runs/${encodeURIComponent(runId)}`,
+      { headers: authHeaders() },
     );
     const text = await response.text();
     if (!response.ok) {
@@ -301,13 +328,16 @@ async function waitForExperimentRun(
       );
     }
 
-    const payload = JSON.parse(text) as { run?: Record<string, any> };
+    const payload = JSON.parse(text) as { run?: ExperimentRunStatusPayload };
     const run = payload.run;
     if (!run)
       throw new Error(`Experiment poll response is missing run: ${text}`);
     const variants = Array.isArray(run["variants"])
       ? run["variants"]
-          .map((variant: any) => `${variant.variantId}=${variant.status}`)
+          .map(
+            (variant: ExperimentRunVariantStatus) =>
+              `${variant.variantId}=${variant.status}`,
+          )
           .join(", ")
       : "";
     const statusLine = `${run["status"]} [${variants}]`;
@@ -326,7 +356,7 @@ async function waitForExperimentRun(
   throw new Error(`Timed out waiting for experiment ${runId}`);
 }
 
-function printExperimentRun(run: Record<string, any>): void {
+function printExperimentRun(run: ExperimentRunStatusPayload): void {
   if (run["status"] !== "completed") {
     console.log(
       JSON.stringify(

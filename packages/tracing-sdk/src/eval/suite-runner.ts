@@ -781,46 +781,6 @@ function benchmarkMeta(
   });
 }
 
-function chunkArray<T>(items: T[], size: number): T[][] {
-  const chunks: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    chunks.push(items.slice(index, index + size));
-  }
-  return chunks;
-}
-
-function resolveBatchSize(config: EvalSuiteRunConfig): number {
-  const configured =
-    config.resultSubmissionBatchSize ??
-    Number(process.env.EVAL_RESULT_SUBMISSION_BATCH_SIZE);
-  return Number.isFinite(configured) && configured > 0
-    ? Math.floor(configured)
-    : 25;
-}
-
-async function mapWithConcurrency<T, R>(
-  items: ReadonlyArray<T>,
-  concurrency: number,
-  worker: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  if (items.length === 0) return [];
-  const result = new Array<R>(items.length);
-  let cursor = 0;
-  const safeConcurrency = Math.max(1, Math.min(concurrency, items.length));
-
-  const runners = Array.from({ length: safeConcurrency }, async () => {
-    while (true) {
-      const index = cursor;
-      cursor += 1;
-      if (index >= items.length) return;
-      result[index] = await worker(items[index]!, index);
-    }
-  });
-
-  await Promise.all(runners);
-  return result;
-}
-
 export async function runEvalSuite(
   config: EvalSuiteRunConfig,
 ): Promise<EvalSuiteRunResult> {

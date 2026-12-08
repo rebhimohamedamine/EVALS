@@ -9,7 +9,6 @@ import type {
   MetricScore,
 } from "./types";
 import { extractSqlFromText } from "./sql-extract";
-import { inferSourceCommand } from "./infer-source-command";
 
 // ─── Colour helpers (ANSI, graceful fallback) ─────────────────────────────────
 
