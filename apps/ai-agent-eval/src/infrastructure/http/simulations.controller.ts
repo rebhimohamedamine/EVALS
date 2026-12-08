@@ -1,7 +1,8 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import type { SimulationRunner } from "../../application/simulation/simulation-runner";
+import type { AuthVariables } from "./auth.middleware";
 
 const criterionSchema = z.object({
   id: z.string().min(1),
@@ -59,11 +60,12 @@ const runSimulationSchema = z.object({
 });
 
 export function createSimulationRoutes(runner: SimulationRunner) {
-  const app = new Hono();
+  const app = new Hono<{ Variables: AuthVariables }>();
 
   app.post("/run", zValidator("json", runSimulationSchema), async (c) => {
     const input = c.req.valid("json");
-    const apiKey = input.apiKey ?? c.get("apiKey") ?? "";
+    const apiKey =
+      input.apiKey ?? (c as Context<{ Variables: AuthVariables }>).get("apiKey") ?? "";
     const result = await runner.run({
       projectId: input.projectId,
       apiKey,
