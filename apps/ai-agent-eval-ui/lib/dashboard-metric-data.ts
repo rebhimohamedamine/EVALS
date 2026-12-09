@@ -1,7 +1,9 @@
+import { fetchDashboardTraces } from "@/lib/api/dashboard";
 import {
   fetchObservabilityMetricResults,
   type ObservabilityMetricResult,
 } from "@/lib/api/evaluation";
+import type { DashboardTraceListItem } from "@/types/observability";
 import type {
   DashboardAggregation,
   DashboardAnalysisMode,
@@ -12,11 +14,20 @@ export type MetricSeriesPoint = {
   [seriesKey: string]: string | number;
 };
 
+export type ProjectMetricStatus = {
+  projectId: string;
+  name: string;
+  status: "ok" | "no-data" | "error";
+  detail?: string;
+};
+
 export type MetricSeriesResult = {
   points: MetricSeriesPoint[];
   summary: number | null;
   seriesKeys: string[];
+  seriesLabels: Record<string, string>;
   seriesSummaries: Record<string, number>;
+  projectStatuses: ProjectMetricStatus[];
   source: "live" | "empty";
   detail?: string;
 };
@@ -37,6 +48,55 @@ type EntityMetricRow = {
 };
 
 const LEVELS = ["span", "trace", "session"] as const;
+
+const TRACE_LIMIT = 10_000;
+
+// Telemetry metrics are derived from trace data rather than scored results.
+// Error/success rates are 0/1 per trace, so averaging them yields the ratio.
+const TELEMETRY_METRICS: Record<
+  string,
+  (trace: DashboardTraceListItem) => number
+> = {
+  latencyms: (trace) => trace.durationMs,
+  latency: (trace) => trace.durationMs,
+  totaltokens: (trace) => trace.tokens?.total ?? 0,
+  errorrate: (trace) => (trace.status === "error" ? 1 : 0),
+  successrate: (trace) => (trace.status === "error" ? 0 : 1),
+};
+
+function telemetryExtractor(lookup: MetricLookup, metricName: string) {
+  const normalize = (value: string) =>
+    value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return (
+    TELEMETRY_METRICS[normalize(lookup.metricKey)] ??
+    TELEMETRY_METRICS[normalize(metricName)]
+  );
+}
+
+async function loadTelemetryRows(
+  projectId: string,
+  extract: (trace: DashboardTraceListItem) => number,
+): Promise<ProjectMetricRows> {
+  try {
+    const traces = await fetchDashboardTraces({
+      projectId,
+      limit: TRACE_LIMIT,
+    });
+    const rows: EntityMetricRow[] = [];
+    for (const trace of traces) {
+      const score = extract(trace);
+      if (Number.isFinite(score))
+        rows.push({ updatedAt: trace.startTime, score });
+    }
+    return { rows, error: null };
+  } catch (error) {
+    return {
+      rows: [],
+      error:
+        error instanceof Error ? error.message : "Failed to load trace data",
+    };
+  }
+}
 
 function toNumber(metric: ObservabilityMetricResult): number | null {
   if (typeof metric.value === "number" && Number.isFinite(metric.value)) {
@@ -65,7 +125,9 @@ export function applyAggregation(
       return round(Math.max(...values));
     case "average":
     default:
-      return round(values.reduce((sum, value) => sum + value, 0) / values.length);
+      return round(
+        values.reduce((sum, value) => sum + value, 0) / values.length,
+      );
   }
 }
 
@@ -79,7 +141,11 @@ function dayLabel(iso: string) {
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-function matchesMetric(metric: ObservabilityMetricResult, metricKey: string, metricName: string) {
+function matchesMetric(
+  metric: ObservabilityMetricResult,
+  metricKey: string,
+  metricName: string,
+) {
   const key = metric.metric.trim().toLowerCase();
   const wantedKey = metricKey.trim().toLowerCase();
   const wantedName = metricName.trim().toLowerCase();
@@ -91,13 +157,24 @@ function matchesMetric(metric: ObservabilityMetricResult, metricKey: string, met
   );
 }
 
+type ProjectMetricRows = {
+  rows: EntityMetricRow[];
+  error: string | null;
+};
+
 async function loadProjectMetricRows(
   projectId: string,
   lookup: MetricLookup,
   metricName: string,
-): Promise<EntityMetricRow[]> {
+): Promise<ProjectMetricRows> {
+  const extract = telemetryExtractor(lookup, metricName);
+  if (extract && (!lookup.level || lookup.level === "trace")) {
+    return loadTelemetryRows(projectId, extract);
+  }
+
   const levels = lookup.level ? [lookup.level] : [...LEVELS];
   const rows: EntityMetricRow[] = [];
+  const errors: string[] = [];
 
   for (const level of levels) {
     try {
@@ -112,12 +189,20 @@ async function loadProjectMetricRows(
         rows.push({ updatedAt: result.updatedAt, score });
       }
       if (rows.length > 0 && lookup.level) break;
-    } catch {
-      // Keep scanning other levels / projects.
+    } catch (error) {
+      errors.push(
+        error instanceof Error
+          ? error.message
+          : "Failed to load metric results",
+      );
     }
   }
 
-  return rows;
+  const failedEverywhere = errors.length === levels.length;
+  return {
+    rows,
+    error: rows.length === 0 && failedEverywhere ? errors[0] : null,
+  };
 }
 
 function bucketByDay(
@@ -164,7 +249,9 @@ export async function loadDashboardMetricSeries(input: {
       points: [],
       summary: null,
       seriesKeys: [],
+      seriesLabels: {},
       seriesSummaries: {},
+      projectStatuses: [],
       source: "empty",
       detail: "Select at least one project.",
     };
@@ -172,7 +259,7 @@ export async function loadDashboardMetricSeries(input: {
 
   const perProject = await Promise.all(
     input.projects.map(async (project) => {
-      const rows = await loadProjectMetricRows(
+      const { rows, error } = await loadProjectMetricRows(
         project.projectId,
         { metricKey: input.metricKey, level: input.level },
         input.metricName,
@@ -180,6 +267,7 @@ export async function loadDashboardMetricSeries(input: {
       return {
         project,
         rows,
+        error,
         byDay: bucketByDay(rows, input.aggregation),
         summary: applyAggregation(
           rows.map((row) => row.score),
@@ -189,15 +277,30 @@ export async function loadDashboardMetricSeries(input: {
     }),
   );
 
+  const projectStatuses = perProject.map<ProjectMetricStatus>((entry) => ({
+    projectId: entry.project.projectId,
+    name: entry.project.name,
+    status: entry.error ? "error" : entry.rows.length > 0 ? "ok" : "no-data",
+    detail: entry.error ?? undefined,
+  }));
+
   const withData = perProject.filter((entry) => entry.rows.length > 0);
   if (withData.length === 0) {
+    const failed = projectStatuses.filter(
+      (status) => status.status === "error",
+    );
     return {
       points: [],
       summary: null,
       seriesKeys: [],
+      seriesLabels: {},
       seriesSummaries: {},
+      projectStatuses,
       source: "empty",
-      detail: "No scored results found for this metric in the selected projects.",
+      detail:
+        failed.length > 0
+          ? `Failed to load metric values for ${failed.map((status) => status.name).join(", ")}.`
+          : "No scored results found for this metric in the selected projects.",
     };
   }
 
@@ -213,32 +316,46 @@ export async function loadDashboardMetricSeries(input: {
 
     const labels = sortedLabels(dayValues.keys());
     const points = labels.map((label) => {
-      const aggregated = applyAggregation(dayValues.get(label) ?? [], input.aggregation);
+      const aggregated = applyAggregation(
+        dayValues.get(label) ?? [],
+        input.aggregation,
+      );
       return {
         label,
         Combined: aggregated ?? 0,
       };
     });
 
-    const allScores = withData.flatMap((entry) => entry.rows.map((row) => row.score));
+    const allScores = withData.flatMap((entry) =>
+      entry.rows.map((row) => row.score),
+    );
     const summary = applyAggregation(allScores, input.aggregation);
     return {
       points,
       summary,
       seriesKeys: ["Combined"],
+      seriesLabels: { Combined: "Combined" },
       seriesSummaries: summary === null ? {} : { Combined: summary },
+      projectStatuses,
       source: "live",
     };
   }
 
-  const labels = sortedLabels(withData.flatMap((entry) => Array.from(entry.byDay.keys())));
-  const seriesKeys = withData.map((entry) => entry.project.name);
+  const labels = sortedLabels(
+    withData.flatMap((entry) => Array.from(entry.byDay.keys())),
+  );
+  const seriesKeys = withData.map((entry) => entry.project.projectId);
+  const seriesLabels: Record<string, string> = {};
+  for (const entry of withData) {
+    seriesLabels[entry.project.projectId] = entry.project.name;
+  }
+
   const points = labels.map((label) => {
     const point: MetricSeriesPoint = { label };
     for (const entry of withData) {
       const value = entry.byDay.get(label);
       if (value !== undefined) {
-        point[entry.project.name] = value;
+        point[entry.project.projectId] = value;
       }
     }
     return point;
@@ -247,25 +364,28 @@ export async function loadDashboardMetricSeries(input: {
   const seriesSummaries: Record<string, number> = {};
   for (const entry of withData) {
     if (entry.summary !== null) {
-      seriesSummaries[entry.project.name] = entry.summary;
+      seriesSummaries[entry.project.projectId] = entry.summary;
     }
   }
-
-  const summaries = Object.values(seriesSummaries);
 
   return {
     points,
     summary: applyAggregation(
-      summaries,
+      Object.values(seriesSummaries),
       input.aggregation === "count" ? "sum" : input.aggregation,
     ),
     seriesKeys,
+    seriesLabels,
     seriesSummaries,
+    projectStatuses,
     source: "live",
   };
 }
 
-export function parseMetricLookup(metricId: string, metricName: string): MetricLookup {
+export function parseMetricLookup(
+  metricId: string,
+  metricName: string,
+): MetricLookup {
   const levelMatch = /^(span|trace|session):(.+)$/i.exec(metricId);
   if (levelMatch) {
     return {

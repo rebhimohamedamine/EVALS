@@ -35,20 +35,11 @@ def setup_evals_otel(
 
     Requires: opentelemetry-sdk, opentelemetry-exporter-otlp-proto-http
     """
-    base = (base_url or os.getenv("TRACING_BASE_URL") or "http://localhost:4097").rstrip("/")
-    key = (
-        api_key
-        or os.getenv("TRACING_API_KEY")
-        or os.getenv("EVALS_API_KEY")
-        or os.getenv("QWERY_API_KEY")
-        or "local-dev"
-    )
-    pid = (
-        project_id
-        or os.getenv("TRACING_PROJECT_ID")
-        or os.getenv("EVAL_PROJECT_ID")
-        or os.getenv("EVALS_PROJECT_ID")
-    )
+    base = (base_url or os.getenv("EVAL_BASE_URL") or "http://localhost:4097").rstrip("/")
+    key = api_key or os.getenv("EVAL_API_KEY")
+    if not key:
+        raise ValueError("setup_evals_otel requires api_key or the EVAL_API_KEY env var")
+    pid = project_id or os.getenv("EVAL_PROJECT_ID")
     config = create_evals_otlp_exporter_config(base_url=base, api_key=key, project_id=pid)
 
     try:

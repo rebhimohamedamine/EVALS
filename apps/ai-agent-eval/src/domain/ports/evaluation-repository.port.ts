@@ -35,8 +35,22 @@ export interface EvaluationRepository {
    */
   listResults(
     runId: EvaluationRunId,
-    options?: { includeRawArtifacts?: boolean },
+    options?: {
+      includeRawArtifacts?: boolean;
+      /** When set, only these result row ids are returned (page hydrate). */
+      resultIds?: readonly string[];
+    },
   ): Promise<EvaluationResult[]>;
+  /**
+   * Just the `example_id` column for every result of a run — for
+   * completeness checks (did every dataset example get scored?) that don't
+   * need anything else. `includeRawArtifacts: false` still touches every
+   * row's full `metadata` JSONB to strip a couple of keys back out of it
+   * (Postgres has to detoast the whole value either way); this skips the
+   * `metadata`/`agent_output`/`metrics` columns entirely, so it stays cheap
+   * even on a run whose results carry large raw connector/agent payloads.
+   */
+  listResultExampleIds(runId: EvaluationRunId): Promise<string[]>;
   updateRunStatus(
     id: EvaluationRunId,
     status: EvaluationRunStatus,

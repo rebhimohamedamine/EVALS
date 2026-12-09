@@ -8,6 +8,7 @@ import { X } from "lucide-react";
 import { Header } from "@/components/Header";
 import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
 import { ProjectsTable } from "@/components/ProjectsTable";
+import { IntegratorCredentialsReveal } from "@/components/setup/IntegratorCredentialsReveal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { listMyOrganizations, type Organization } from "@/lib/api/auth";
@@ -33,6 +34,10 @@ export default function DashboardPage() {
   const [showNewProject, setShowNewProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
   const [creatingProject, setCreatingProject] = useState(false);
+  const [freshProjectKey, setFreshProjectKey] = useState<{
+    projectId: string;
+    apiKey: string;
+  } | null>(null);
   const [bookmarkingProjectIds, setBookmarkingProjectIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -152,7 +157,7 @@ export default function DashboardPage() {
         experiments: 0,
         lastModified: "Just now",
         created: "Just now",
-        owner: "Workspace",
+        owner: saved.owner ?? "—",
         bookmarked: saved.bookmarked,
       };
 
@@ -164,6 +169,12 @@ export default function DashboardPage() {
       setShowNewProject(false);
       window.localStorage.setItem("evals-active-project-id", project.id);
       finishOperation(operationId);
+
+      if (saved.apiKey) {
+        setFreshProjectKey({ projectId: saved.projectId, apiKey: saved.apiKey });
+        return;
+      }
+
       router.push(`/dashboard/projects/${project.id}`);
     } catch (createError) {
       const message =
@@ -294,13 +305,38 @@ export default function DashboardPage() {
               </Button>
               <Button
                 type="submit"
-                className="h-8 bg-[#534AB7] px-3 text-[13px] text-white hover:bg-[#463E9F]"
+                className="h-8 bg-[#1F4B4A] px-3 text-[13px] text-white hover:bg-[#193F3E]"
                 disabled={creatingProject || newProjectName.trim().length === 0}
               >
                 {creatingProject ? "Creating..." : "Create project"}
               </Button>
             </div>
           </form>
+        </div>
+      ) : null}
+
+      {freshProjectKey ? (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-gray-950/30 px-4 pt-16 backdrop-blur-sm">
+          <div className="w-full max-w-xl rounded-lg border border-gray-200 bg-white p-5 shadow-xl">
+            <h2 className="mb-1 text-base font-semibold text-gray-950">Project created</h2>
+            <p className="mb-4 text-sm text-gray-500">
+              Copy the integrator credentials for{" "}
+              <span className="font-medium text-gray-800">{freshProjectKey.projectId}</span> before
+              opening the project.
+            </p>
+            <IntegratorCredentialsReveal
+              apiKey={freshProjectKey.apiKey}
+              projectId={freshProjectKey.projectId}
+              title="Project API key"
+              description="Shown once. Paste into your agent .env as EVAL_API_KEY / EVAL_PROJECT_ID."
+              dismissLabel="Open project"
+              onDismiss={() => {
+                const projectId = freshProjectKey.projectId;
+                setFreshProjectKey(null);
+                router.push(`/dashboard/projects/${projectId}`);
+              }}
+            />
+          </div>
         </div>
       ) : null}
     </>

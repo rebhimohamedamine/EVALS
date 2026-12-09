@@ -23,7 +23,9 @@ const fixtureDir = join(
   "../../otel/__fixtures__",
 );
 
-describe("dashboard SSE integration", () => {
+// Needs a real, reachable Postgres (see ephemeral-test-database.ts); skip
+// rather than crash when DATABASE_URL isn't configured (e.g. plain CI).
+describe.skipIf(!process.env["DATABASE_URL"])("dashboard SSE integration", () => {
   let testDb: EphemeralTestDatabase;
   let app: Hono;
   let integratorKey: string;

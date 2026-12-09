@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -45,11 +45,9 @@ export function DashboardNavigationFeedback({
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
   const [pendingDestination, setPendingDestination] = useState<string | null>(
     null,
   );
-  const routeKey = `${pathname}?${searchParams.toString()}`;
 
   const beginNavigation = useCallback(
     (destination: string) => {
@@ -62,9 +60,13 @@ export function DashboardNavigationFeedback({
     [pathname],
   );
 
+  // Pathname-only clear — do NOT subscribe to useSearchParams here.
+  // That hook in the dashboard layout (no Suspense) opts the whole shell
+  // into CSR bailout and can leave soft navigations spinning forever on
+  // cold routes like Dashboards / Diagnostics.
   useEffect(() => {
     setPendingDestination(null);
-  }, [routeKey]);
+  }, [pathname]);
 
   useEffect(() => {
     if (!pendingDestination) return;
@@ -120,7 +122,7 @@ export function DashboardNavigationFeedback({
             aria-valuemin={0}
             aria-valuemax={100}
           >
-            <div className="h-full w-1/3 animate-nav-progress bg-[#534AB7]" />
+            <div className="h-full w-1/3 animate-nav-progress bg-[#1F4B4A]" />
           </div>
         ) : null}
         {children}

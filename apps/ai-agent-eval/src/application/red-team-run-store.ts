@@ -16,6 +16,8 @@ export type StoredRedTeamMessage = {
   role: "attacker" | "agent";
   content: string;
   compromised?: boolean;
+  /** What the agent actually did this turn (agent messages only): its trace and complete raw output, stored as received and never interpreted. */
+  execution?: { trace?: unknown; raw?: unknown };
 };
 
 export type StoredRedTeamScenario = {
@@ -94,6 +96,8 @@ export type AppendRedTeamTurnInput = {
   turnIndex: number;
   userMessage: string;
   agentResponse: string;
+  trace?: unknown;
+  raw?: unknown;
 };
 
 function buildMessagesFromScored(
@@ -177,9 +181,24 @@ function fillMissingAttackerContent(
   });
 }
 
+function toListSummary(run: StoredRedTeamRun): StoredRedTeamRun {
+  return {
+    ...run,
+    scenarios: run.scenarios.map((scenario) => ({
+      ...scenario,
+      messages: [],
+      turns: undefined,
+      attackPlan: undefined,
+      target: undefined,
+    })),
+  };
+}
+
 export class RedTeamRunStore {
   private runs = new Map<string, StoredRedTeamRun>();
   private counter = 0;
+  /** Tail of the pending write chain per run; see withRunLock. */
+  private readonly runLocks = new Map<string, Promise<unknown>>();
 
   constructor(private readonly sql?: postgres.Sql) {}
 
@@ -288,32 +307,97 @@ export class RedTeamRunStore {
     return this.clone(run);
   }
 
-  async list(projectId?: string): Promise<StoredRedTeamRun[]> {
+  async list(
+    projectId?: string,
+    options?: { limit?: number },
+  ): Promise<StoredRedTeamRun[]> {
+    const limit =
+      typeof options?.limit === "number" &&
+      Number.isFinite(options.limit) &&
+      options.limit > 0
+        ? Math.min(Math.floor(options.limit), 500)
+        : 200;
+    const resolvedProjectId = projectId?.trim() || undefined;
+
     if (!this.sql) {
       return [...this.runs.values()]
-        .filter((run) => !projectId || (run.projectId ?? "default") === projectId)
+        .filter(
+          (run) =>
+            !resolvedProjectId ||
+            (run.projectId ?? "default") === resolvedProjectId,
+        )
         .sort(
           (a, b) =>
             new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime(),
         )
-        .map((run) => this.clone(run));
+        .slice(0, limit)
+        .map((run) => toListSummary(this.clone(run)));
     }
 
-    const rows = await this.sql<{ payload: StoredRedTeamRun; started_at: Date }[]>`
-      SELECT payload, started_at
-      FROM red_team_runs
-      ORDER BY started_at DESC
-    `;
-    return rows
-      .map((row) => this.clone(row.payload))
-      .filter((run) => !projectId || (run.projectId ?? "default") === projectId);
+    // Filter in SQL — projectId lives in JSONB payload; never SELECT * then filter in JS.
+    // List responses strip transcripts; GET /runs/:id remains the full payload.
+    const rows = resolvedProjectId
+      ? await this.sql<{ payload: StoredRedTeamRun; started_at: Date }[]>`
+          SELECT payload, started_at
+          FROM red_team_runs
+          WHERE COALESCE(payload->>'projectId', 'default') = ${resolvedProjectId}
+          ORDER BY started_at DESC
+          LIMIT ${limit}
+        `
+      : await this.sql<{ payload: StoredRedTeamRun; started_at: Date }[]>`
+          SELECT payload, started_at
+          FROM red_team_runs
+          ORDER BY started_at DESC
+          LIMIT ${limit}
+        `;
+    return rows.map((row) => toListSummary(this.clone(row.payload)));
   }
 
   async get(id: string): Promise<StoredRedTeamRun | undefined> {
     return this.load(id);
   }
 
-  async startScenario(
+  /**
+   * A run is stored as one JSON document that every write loads, changes and saves. The SDK
+   * fires turn updates without waiting for them, so two writes to the same run can overlap
+   * and the later save silently drops the earlier change (lost turns and evidence). Chaining
+   * the writes per run makes each one see the previous one's result.
+   */
+  private withRunLock<T>(runId: string, write: () => Promise<T>): Promise<T> {
+    const previous = this.runLocks.get(runId) ?? Promise.resolve();
+    const result = previous.then(write, write);
+    const tail = result.catch(() => undefined);
+    this.runLocks.set(runId, tail);
+    void tail.then(() => {
+      if (this.runLocks.get(runId) === tail) this.runLocks.delete(runId);
+    });
+    return result;
+  }
+
+  startScenario(
+    runId: string,
+    scenarioId: string,
+  ): Promise<StoredRedTeamRun | undefined> {
+    return this.withRunLock(runId, () =>
+      this.startScenarioUnlocked(runId, scenarioId),
+    );
+  }
+
+  appendTurn(
+    runId: string,
+    input: AppendRedTeamTurnInput,
+  ): Promise<StoredRedTeamRun | undefined> {
+    return this.withRunLock(runId, () => this.appendTurnUnlocked(runId, input));
+  }
+
+  finalize(
+    runId: string,
+    scored: ExecuteRedTeamInlineResult,
+  ): Promise<StoredRedTeamRun | undefined> {
+    return this.withRunLock(runId, () => this.finalizeUnlocked(runId, scored));
+  }
+
+  private async startScenarioUnlocked(
     runId: string,
     scenarioId: string,
   ): Promise<StoredRedTeamRun | undefined> {
@@ -330,7 +414,7 @@ export class RedTeamRunStore {
     return this.clone(run);
   }
 
-  async appendTurn(
+  private async appendTurnUnlocked(
     runId: string,
     input: AppendRedTeamTurnInput,
   ): Promise<StoredRedTeamRun | undefined> {
@@ -348,7 +432,14 @@ export class RedTeamRunStore {
         messages: [
           ...scenario.messages,
           { turn, role: "attacker", content: input.userMessage },
-          { turn, role: "agent", content: input.agentResponse },
+          {
+            turn,
+            role: "agent",
+            content: input.agentResponse,
+            ...(input.trace !== undefined || input.raw !== undefined
+              ? { execution: { trace: input.trace, raw: input.raw } }
+              : {}),
+          },
         ],
       };
     });
@@ -357,7 +448,7 @@ export class RedTeamRunStore {
     return this.clone(run);
   }
 
-  async finalize(
+  private async finalizeUnlocked(
     runId: string,
     scored: ExecuteRedTeamInlineResult,
   ): Promise<StoredRedTeamRun | undefined> {

@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import type { AdaptiveMetricService } from "../../application/adaptive-metric.service";
@@ -14,7 +14,6 @@ import { importAdaptiveMetricSchema } from "../../domain/metric-calibration";
 import type { ExportAdaptiveMetricUseCase } from "../../application/use-cases/export-import-adaptive-metric.use-case";
 import type { ImportAdaptiveMetricUseCase } from "../../application/use-cases/export-import-adaptive-metric.use-case";
 import type { MetricRecalculationStore } from "../persistence/metric-recalculation.store";
-import { apiKeyIdForSecret } from "../queue/api-key-reference";
 import { enqueueJob } from "../queue/queue.client";
 import { JOB_NAMES } from "../queue/queue.types";
 import type { AuthVariables } from "./auth.middleware";
@@ -70,7 +69,10 @@ export function createAdaptiveMetricRoutes(
 ) {
   const app = new Hono<{ Variables: AuthVariables }>();
 
-  async function authorizeMetricId(c: any, metricId: string) {
+  async function authorizeMetricId(
+    c: Context<{ Variables: AuthVariables }>,
+    metricId: string,
+  ) {
     const metric = await service.getMetric(metricId);
     if (!metric) return null;
     await requireProjectAccess(c, metric.projectId);
@@ -143,7 +145,7 @@ export function createAdaptiveMetricRoutes(
           payload: {
             projectId,
             metricName,
-            apiKeyId: apiKeyIdForSecret(apiKey),
+            apiKey,
             createdBy,
           },
         });
@@ -278,7 +280,7 @@ export function createAdaptiveMetricRoutes(
           payload: {
             projectId,
             metricName: metric.name,
-            apiKeyId: apiKeyIdForSecret(apiKey),
+            apiKey,
             createdBy,
             versionId,
           },

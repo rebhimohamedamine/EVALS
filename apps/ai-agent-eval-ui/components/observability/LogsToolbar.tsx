@@ -672,12 +672,12 @@ export function LogsToolbar({
               onClick={() => onLogsViewChange("sessions")}
               className={`inline-flex items-center rounded-full border px-3 py-1 text-[13px] transition-colors ${
                 activeLogsView === "sessions"
-                  ? "border-[#534AB7] bg-gray-100 font-medium text-gray-900"
+                  ? "border-[#1F4B4A] bg-gray-100 font-medium text-gray-900"
                   : "border-gray-200 bg-white font-medium text-gray-600 hover:bg-gray-50"
               }`}
             >
               Sessions
-              <span className={`ml-2 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${activeLogsView === "sessions" ? "bg-[#534AB7] text-white" : "bg-gray-100 text-gray-500"}`}>
+              <span className={`ml-2 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${activeLogsView === "sessions" ? "bg-[#1F4B4A] text-white" : "bg-gray-100 text-gray-500"}`}>
                 {sessionLabel}
               </span>
             </button>
@@ -686,12 +686,12 @@ export function LogsToolbar({
               onClick={() => onLogsViewChange("traces")}
               className={`inline-flex items-center rounded-full border px-3 py-1 text-[13px] transition-colors ${
                 activeLogsView === "traces"
-                  ? "border-[#534AB7] bg-gray-100 font-medium text-gray-900"
+                  ? "border-[#1F4B4A] bg-gray-100 font-medium text-gray-900"
                   : "border-gray-200 bg-white font-medium text-gray-600 hover:bg-gray-50"
               }`}
             >
               Traces
-              <span className={`ml-2 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${activeLogsView === "traces" ? "bg-[#534AB7] text-white" : "bg-gray-100 text-gray-500"}`}>
+              <span className={`ml-2 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${activeLogsView === "traces" ? "bg-[#1F4B4A] text-white" : "bg-gray-100 text-gray-500"}`}>
                 {traceLabel}
               </span>
             </button>
@@ -700,12 +700,12 @@ export function LogsToolbar({
               onClick={() => onLogsViewChange("spans")}
               className={`inline-flex items-center rounded-full border px-3 py-1 text-[13px] transition-colors ${
                 activeLogsView === "spans"
-                  ? "border-[#534AB7] bg-gray-100 font-medium text-gray-900"
+                  ? "border-[#1F4B4A] bg-gray-100 font-medium text-gray-900"
                   : "border-gray-200 bg-white font-medium text-gray-600 hover:bg-gray-50"
               }`}
             >
               Spans
-              <span className={`ml-2 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${activeLogsView === "spans" ? "bg-[#534AB7] text-white" : "bg-gray-100 text-gray-500"}`}>
+              <span className={`ml-2 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${activeLogsView === "spans" ? "bg-[#1F4B4A] text-white" : "bg-gray-100 text-gray-500"}`}>
                 {spanLabel}
               </span>
             </button>
@@ -766,7 +766,7 @@ export function LogsToolbar({
             aria-checked={expandCells}
             onClick={() => onExpandCellsChange(!expandCells)}
             className={`relative h-5 w-9 rounded-full transition-colors ${
-              expandCells ? "bg-[#534AB7]" : "bg-gray-200"
+              expandCells ? "bg-[#1F4B4A]" : "bg-gray-200"
             }`}
           >
             <span
@@ -863,7 +863,7 @@ export function LogsToolbar({
                     </p>
                   </label>
                 ) : (
-                  <div className="rounded-lg border border-violet-200 bg-violet-50 p-4">
+                  <div className="rounded-lg border border-violet-200 bg-accent-soft p-4">
                     <p className="text-sm font-medium text-violet-950">
                       Add your integration to enable LLM metrics
                     </p>

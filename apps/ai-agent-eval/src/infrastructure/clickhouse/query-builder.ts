@@ -94,8 +94,8 @@ export function buildTraceSummariesListQuery(): string {
       AND trace_summaries.StartedAt >= {p_since:DateTime64(3)}
       AND trace_summaries.StartedAt < {p_until:DateTime64(3)}
       AND ({p_conversation_id:String} = '' OR trace_summaries.ConversationId = {p_conversation_id:String})
-      AND ({p_status:String} = '' OR trace_summaries.Status = {p_status:String})
     GROUP BY ProjectId, TraceId
+    HAVING ({p_status:String} = '' OR Status = {p_status:String})
     ORDER BY StartedAt DESC
     LIMIT {p_limit:UInt32}
     OFFSET {p_offset:UInt32}

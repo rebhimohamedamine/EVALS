@@ -32,9 +32,14 @@ export class InMemoryDatasetRepository implements DatasetRepository {
     return all;
   }
 
-  async listExampleCounts(): Promise<Map<DatasetId, number>> {
+  async listExampleCounts(
+    datasetIds?: DatasetId[],
+  ): Promise<Map<DatasetId, number>> {
     const counts = new Map<DatasetId, number>();
+    const allow =
+      datasetIds && datasetIds.length > 0 ? new Set(datasetIds) : null;
     for (const example of this.examples.values()) {
+      if (allow && !allow.has(example.datasetId)) continue;
       counts.set(example.datasetId, (counts.get(example.datasetId) ?? 0) + 1);
     }
     return counts;

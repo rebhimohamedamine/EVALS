@@ -85,14 +85,14 @@ let sdk: TracingSdk | undefined;
 
 /**
  * Returns the TracingSdk singleton.
- * If TRACING_BASE_URL or TRACING_API_KEY are not set, returns null
+ * If EVAL_API_KEY is not set, returns null
  * — the app continues unaffected (fail silently by design).
  */
 export function getTracingSdk(): TracingSdk | null {
-  const baseUrl = process.env['TRACING_BASE_URL'];
-  const apiKey = process.env['TRACING_API_KEY'];
+  const baseUrl = process.env['EVAL_BASE_URL'] ?? 'http://localhost:4097';
+  const apiKey = process.env['EVAL_API_KEY'];
 
-  if (!baseUrl || !apiKey) return null;
+  if (!apiKey) return null;
 
   sdk ??= new TracingSdk({
     baseUrl,
@@ -148,7 +148,8 @@ const extractText = (msg: unknown): string => {
 
 const traceSession = tracing
   ? await tracing.startTrace({
-      projectId: slug,
+      projectId: process.env['EVAL_PROJECT_ID'] ?? 'qwery-core',
+      conversationId: slug,
       agentVersion: '1',
       modelName: model,
       input: extractText(lastUserMessage),
@@ -208,7 +209,7 @@ EVAL_PROJECT_ID=qwery-core
 
 Mint the key in evals: **Settings → API keys**. Set `EVAL_API_KEY` to that secret and `EVAL_PROJECT_ID` to your project slug (e.g. `qwery-core`). See [docs/integrator-auth.md](docs/integrator-auth.md).
 
-If these are absent, `getTracingSdk()` returns `null` and tracing is completely skipped — zero performance impact on any request.
+`EVAL_BASE_URL` is optional (default `http://localhost:4097`; use `http://localhost:3080` when going through the Docker nginx). If `EVAL_API_KEY` is absent, `getTracingSdk()` returns `null` and tracing is completely skipped — zero performance impact on any request.
 
 ---
 
@@ -255,4 +256,4 @@ Open `http://localhost:3001`. Every chat request to the server now appears as a 
 | `apps/server/package.json` | Add `"@evals/tracing-sdk": "workspace:*"` |
 | `apps/server/src/lib/tracing.ts` | Create — SDK singleton |
 | `apps/server/src/routes/chat.ts` | Add import + `traceSession` wiring |
-| `apps/server/.env` | Add `TRACING_BASE_URL` + `TRACING_API_KEY` |
+| `apps/server/.env` | Add `EVAL_BASE_URL`, `EVAL_API_KEY`, `EVAL_PROJECT_ID` |

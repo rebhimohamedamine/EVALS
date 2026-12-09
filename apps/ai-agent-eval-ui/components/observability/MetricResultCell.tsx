@@ -340,7 +340,7 @@ export function MetricResultCell({
       <button
         ref={triggerRef}
         type="button"
-        className={`rounded-md px-2.5 py-1 text-[11px] font-medium tabular-nums focus:outline-none focus:ring-2 focus:ring-[#534AB7]/30 ${triggerPillClass(value)}`}
+        className={`rounded-md px-2.5 py-1 text-[11px] font-medium tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1F4B4A]/30 ${triggerPillClass(value)}`}
         onMouseEnter={(event) => {
           pointerInsideTrigger.current = true;
           scheduleOpen(event.currentTarget);
@@ -494,7 +494,7 @@ export function MetricResultCell({
                 {feedbackContext ? (
                   <button
                     type="button"
-                    className="mb-2 flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-4 text-[13px] font-semibold text-white transition hover:bg-violet-700"
+                    className="mb-2 flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 text-[13px] font-semibold text-white transition hover:bg-[#193F3E]"
                     onClick={() => {
                       const storageKey = buildFeedbackStorageKey(feedbackContext);
                       const payload: MetricFeedbackPageState = {

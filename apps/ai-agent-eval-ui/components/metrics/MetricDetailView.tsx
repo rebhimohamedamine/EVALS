@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -402,7 +402,7 @@ function ToggleRow({
       <span
         className={cn(
           "relative inline-flex h-6 w-11 items-center rounded-full transition",
-          checked ? "bg-[#9333EA]" : "bg-gray-200",
+          checked ? "bg-[#1F4B4A]" : "bg-gray-200",
           disabled && "opacity-60",
         )}
       >
@@ -459,7 +459,7 @@ function ModelPicker({
                 }}
                 className={cn(
                   "block w-full rounded px-3 py-2 text-left text-[13px] hover:bg-gray-50",
-                  integration.id === selectedIntegrationId && "bg-[#9333EA]/10 text-[#6D28D9]",
+                  integration.id === selectedIntegrationId && "bg-[#1F4B4A]/10 text-[#1F4B4A]",
                 )}
               >
                 <span className="block font-medium">{integration.config.model}</span>
@@ -510,7 +510,7 @@ function ThresholdEditor({
         {editable ? (
           <button
             type="button"
-            className="text-[12px] font-medium text-[#6D28D9] hover:text-[#4C1D95]"
+            className="text-[12px] font-medium text-[#1F4B4A] hover:text-[#193F3E]"
             onClick={() => onChange([...thresholds, defaultThreshold(outputType, thresholds.length)])}
           >
             Add Threshold
@@ -915,7 +915,7 @@ function PromptAssembly({
             className={cn(
               "min-h-[180px] w-full resize-y border-0 px-4 py-3 font-mono text-[12px] leading-6 outline-none",
               editable
-                ? "bg-white text-gray-950 focus:ring-2 focus:ring-inset focus:ring-[#9333EA]/20"
+                ? "bg-white text-gray-950 focus:ring-2 focus:ring-inset focus:ring-[#1F4B4A]/20"
                 : "bg-white text-gray-800",
             )}
           />
@@ -983,7 +983,7 @@ function AdaptiveVersionRow({
             <button
               type="button"
               disabled={activating}
-              className="rounded-md border border-[#9333EA] px-2.5 py-1 text-[12px] font-medium text-[#6D28D9] hover:bg-[#9333EA]/10 disabled:opacity-60"
+              className="rounded-md border border-[#1F4B4A] px-2.5 py-1 text-[12px] font-medium text-[#1F4B4A] hover:bg-[#1F4B4A]/10 disabled:opacity-60"
               onClick={onActivate}
             >
               {activating ? "Activating..." : "Activate"}
@@ -991,7 +991,7 @@ function AdaptiveVersionRow({
           ) : null}
           <button
             type="button"
-            className="text-[12px] font-medium text-[#6D28D9] hover:text-[#4C1D95]"
+            className="text-[12px] font-medium text-[#1F4B4A] hover:text-[#193F3E]"
             onClick={() => setExpanded((current) => !current)}
           >
             {expanded ? "Hide criteria" : "View criteria"}
@@ -1489,7 +1489,7 @@ function TestMetricTab({
             <textarea
               value={manualInput}
               onChange={(event) => setManualInput(event.target.value)}
-              className="min-h-[260px] w-full resize-y rounded-md border border-gray-200 px-3 py-2 text-[13px] leading-6 outline-none focus:border-[#9333EA] focus:ring-2 focus:ring-[#9333EA]/15"
+              className="min-h-[260px] w-full resize-y rounded-md border border-gray-200 px-3 py-2 text-[13px] leading-6 outline-none focus:border-[#1F4B4A] focus:ring-2 focus:ring-[#1F4B4A]/15"
             />
           </label>
         ) : (
@@ -1577,7 +1577,7 @@ function TestMetricTab({
               </div>
               <div className="mt-2 h-2 rounded-full bg-gray-100">
                 <div
-                  className="h-full rounded-full bg-[#9333EA]"
+                  className="h-full rounded-full bg-[#1F4B4A]"
                   style={{ width: `${Math.round(result.score * 100)}%` }}
                 />
               </div>
@@ -1665,6 +1665,11 @@ export function MetricDetailView({
     metric.model && metric.model !== "Judge LLM" ? metric.model : "",
   );
   const [judgeCount, setJudgeCount] = useState(Math.max(1, metric.judgeCount ?? 1));
+  const judgeCountRef = useRef(judgeCount);
+  useEffect(() => {
+    judgeCountRef.current = judgeCount;
+  }, [judgeCount]);
+  const integrationsRef = useRef<LLMJudgeIntegration[]>([]);
   const [judges, setJudges] = useState<AdaptiveMetricJudge[]>(() =>
     resizeJudges(Math.max(1, metric.judgeCount ?? 1), undefined),
   );
@@ -1711,16 +1716,19 @@ export function MetricDetailView({
     fetchLLMJudgeIntegrations(requestedProjectId)
       .then((rows) => {
         if (cancelled) return;
+        integrationsRef.current = rows;
         setIntegrations(rows);
-        const preferred =
-          rows.find((row) => row.enabled && row.isDefault) ??
-          rows.find((row) => row.enabled) ??
-          rows[0];
-        if (preferred && !selectedModel) {
+        setSelectedModel((currentModel) => {
+          if (currentModel) return currentModel;
+          const preferred =
+            rows.find((row) => row.enabled && row.isDefault) ??
+            rows.find((row) => row.enabled) ??
+            rows[0];
+          if (!preferred) return currentModel;
           setSelectedIntegrationId(preferred.id);
-          setSelectedModel(preferred.config.model);
-          setJudges((current) => resizeJudges(judgeCount, preferred, current));
-        }
+          setJudges((current) => resizeJudges(judgeCountRef.current, preferred, current));
+          return preferred.config.model;
+        });
       })
       .catch(() => {
         if (!cancelled) setIntegrations([]);
@@ -1729,7 +1737,7 @@ export function MetricDetailView({
     return () => {
       cancelled = true;
     };
-  }, [editable, isLlm, judgeCount, requestedProjectId, selectedModel]);
+  }, [editable, isLlm, requestedProjectId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1745,10 +1753,16 @@ export function MetricDetailView({
         }
         const config = active.configuration;
         if (!config) return;
-        setSelectedModel(config.selectedModel ?? "");
-        setSelectedIntegrationId(config.integrationId);
+        if (config.selectedModel) {
+          setSelectedModel(config.selectedModel);
+        }
+        if (config.integrationId) {
+          setSelectedIntegrationId(config.integrationId);
+        }
         setJudgeCount(config.judgeCount);
-        const selected = integrations.find((integration) => integration.id === config.integrationId);
+        const selected = integrationsRef.current.find(
+          (integration) => integration.id === config.integrationId,
+        );
         setJudges(resizeJudges(config.judgeCount, selected, config.judges));
         setOutputType(config.outputType);
         setThresholds(
@@ -1764,7 +1778,7 @@ export function MetricDetailView({
     return () => {
       cancelled = true;
     };
-  }, [configurationProjectId, editable, integrations, isLlm, metric]);
+  }, [configurationProjectId, editable, isLlm, metric]);
 
   function handleModelSelect(integration: LLMJudgeIntegration) {
     setSelectedIntegrationId(integration.id);

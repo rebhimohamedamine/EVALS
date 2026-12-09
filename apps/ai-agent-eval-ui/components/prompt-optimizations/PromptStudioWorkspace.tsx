@@ -991,8 +991,8 @@ export function PromptStudioWorkspace({
                       <button
                         key={option.value}
                         type="button"
-                        className={`flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-violet-50 ${
-                          active ? "bg-violet-50" : ""
+                        className={`flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-accent-soft ${
+                          active ? "bg-accent-soft" : ""
                         }`}
                         onClick={() => {
                           setForm((current) => ({ ...current, metric: option.value }));
@@ -1002,7 +1002,7 @@ export function PromptStudioWorkspace({
                         <span className="min-w-0 flex-1 text-sm font-medium text-gray-900">
                           {option.label}
                         </span>
-                        {active ? <Check className="h-4 w-4 text-[#534AB7]" /> : null}
+                        {active ? <Check className="h-4 w-4 text-[#1F4B4A]" /> : null}
                       </button>
                     );
                   })}
@@ -1080,7 +1080,7 @@ export function PromptStudioWorkspace({
                       <button
                         key={variable}
                         type="button"
-                        className="rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-[11px] text-gray-700 hover:border-[#534AB7] hover:text-[#534AB7]"
+                        className="rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-[11px] text-gray-700 hover:border-[#1F4B4A] hover:text-[#1F4B4A]"
                         onClick={() => insertVariable(variable)}
                       >
                         {variable}
@@ -1413,7 +1413,7 @@ export function PromptStudioWorkspace({
                 type="button"
                 className={`flex w-full items-center gap-3 rounded-md border px-3 py-2.5 text-left text-sm transition ${
                   form.integrationId === ""
-                    ? "border-[#534AB7] bg-[#534AB7]/5"
+                    ? "border-[#1F4B4A] bg-[#1F4B4A]/5"
                     : "border-gray-200 hover:bg-gray-50"
                 }`}
                 onClick={() => {
@@ -1429,7 +1429,7 @@ export function PromptStudioWorkspace({
                   </span>
                 </span>
                 {form.integrationId === "" ? (
-                  <Check className="h-4 w-4 text-[#534AB7]" />
+                  <Check className="h-4 w-4 text-[#1F4B4A]" />
                 ) : null}
               </button>
 
@@ -1441,7 +1441,7 @@ export function PromptStudioWorkspace({
                     type="button"
                     className={`flex w-full items-center gap-3 rounded-md border px-3 py-2.5 text-left text-sm transition ${
                       isSelected
-                        ? "border-[#534AB7] bg-[#534AB7]/5"
+                        ? "border-[#1F4B4A] bg-[#1F4B4A]/5"
                         : "border-gray-200 hover:bg-gray-50"
                     }`}
                     onClick={() => {
@@ -1471,7 +1471,7 @@ export function PromptStudioWorkspace({
                         {integration.provider} · {integration.config.model}
                       </span>
                     </span>
-                    {isSelected ? <Check className="h-4 w-4 text-[#534AB7]" /> : null}
+                    {isSelected ? <Check className="h-4 w-4 text-[#1F4B4A]" /> : null}
                   </button>
                 );
               })}

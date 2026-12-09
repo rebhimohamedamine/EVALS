@@ -324,4 +324,4 @@ export function stampConversationDatasetVersionV1(
   }));
 }
 
-export { columnLabel, readCsvTable } from "@/lib/dataset-csv";
+export { columnLabel, readCsvTable, type CsvTable } from "@/lib/dataset-csv";

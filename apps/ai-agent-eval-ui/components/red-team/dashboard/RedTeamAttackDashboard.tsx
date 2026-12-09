@@ -32,12 +32,15 @@ type RedTeamAttackDashboardProps = {
   loading?: boolean;
   /** Set externally (e.g. from the coverage heatmap) to jump this view to a specific run/scenario. */
   focusRequest?: RedTeamFocusRequest | null;
+  /** Called when the user picks a run in the history sidebar, so the parent can load its full transcript (the runs list only carries summaries). */
+  onRunActivated?: (runId: string) => void;
 };
 
 export function RedTeamAttackDashboard({
   runs,
   loading = false,
   focusRequest = null,
+  onRunActivated,
 }: RedTeamAttackDashboardProps) {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [focusedScenarioId, setFocusedScenarioId] = useState<string | null>(
@@ -176,7 +179,10 @@ export function RedTeamAttackDashboard({
           activeRunId={activeRun.id}
           focusedScenarioId={focusedScenarioId}
           expandedRunIds={expandedRunIds}
-          onSelectRun={setActiveRunId}
+          onSelectRun={(runId) => {
+            setActiveRunId(runId);
+            onRunActivated?.(runId);
+          }}
           onToggleRunExpanded={handleToggleRunExpanded}
           onFocusScenario={handleFocusScenario}
         />

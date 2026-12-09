@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
@@ -28,7 +28,7 @@ import {
 
 const SESSION_COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 days, matches SessionStore's TTL
 
-function toHttpError(c: any, err: unknown) {
+function toHttpError(c: Context<{ Variables: AuthVariables }>, err: unknown) {
   if (err instanceof InvalidCredentialsError) {
     return c.json({ error: err.message }, 401);
   }
@@ -58,7 +58,10 @@ function toHttpError(c: any, err: unknown) {
 // back. Set SESSION_COOKIE_SECURE=true if this is ever put behind HTTPS.
 const cookieIsSecure = (process.env["SESSION_COOKIE_SECURE"] ?? "").toLowerCase() === "true";
 
-function setSessionCookie(c: any, session: SessionResult): void {
+function setSessionCookie(
+  c: Context<{ Variables: AuthVariables }>,
+  session: SessionResult,
+): void {
   setCookie(c, SESSION_COOKIE_NAME, session.token, {
     httpOnly: true,
     sameSite: "Lax",
@@ -281,6 +284,8 @@ export function createAuthRoutes(authService: AuthService) {
   return app;
 }
 
-function requireIdentityVar(c: any): AuthenticatedIdentity {
+function requireIdentityVar(
+  c: Context<{ Variables: AuthVariables }>,
+): AuthenticatedIdentity {
   return c.get("identity") as AuthenticatedIdentity;
 }

@@ -1,14 +1,27 @@
-import { getApiBaseUrl, withAuthHeaders } from "@/lib/api/auth-headers";
+import {
+  getApiBaseUrl,
+  withAuthHeaders,
+  withForwardedSessionHeaders,
+} from "@/lib/api/auth-headers";
 import type {
   ExperimentWorkspaceData,
   RepositoryExperimentRun,
   RepositoryExperimentSummary,
 } from "@/types/repository-experiments";
 
-async function fetchRepositoryJson<T>(path: string) {
+async function fetchRepositoryJson<T>(
+  path: string,
+  extraHeaders?: HeadersInit,
+) {
   const response = await fetch(
     new URL(`/repositories${path}`, `${getApiBaseUrl()}/`),
-    { cache: "no-store", credentials: "include", headers: withAuthHeaders() },
+    {
+      cache: "no-store",
+      credentials: "include",
+      headers: extraHeaders
+        ? withForwardedSessionHeaders(extraHeaders)
+        : withAuthHeaders(),
+    },
   );
 
   if (!response.ok) {
@@ -23,28 +36,28 @@ async function fetchRepositoryJson<T>(path: string) {
 
 export async function fetchExperimentWorkspace(
   repositoryId: string,
+  extraHeaders?: HeadersInit,
 ): Promise<ExperimentWorkspaceData> {
   try {
     const [experimentResponse, runResponse] = await Promise.all([
       fetchRepositoryJson<{
         repository: { id: string; name: string };
         experiments: RepositoryExperimentSummary[];
-      }>(`/${encodeURIComponent(repositoryId)}/experiments`),
+      }>(`/${encodeURIComponent(repositoryId)}/experiments`, extraHeaders),
       fetchRepositoryJson<{ runs: RepositoryExperimentRun[] }>(
-        "/experiment-runs",
+        `/experiment-runs?repositoryId=${encodeURIComponent(repositoryId)}&limit=100`,
+        extraHeaders,
       ),
     ]);
 
     return {
       repository: experimentResponse.repository,
       experiments: experimentResponse.experiments,
-      runs: runResponse.runs
-        .filter((run) => run.repositoryId === repositoryId)
-        .sort(
-          (left, right) =>
-            new Date(right.createdAt).getTime() -
-            new Date(left.createdAt).getTime(),
-        ),
+      runs: runResponse.runs.sort(
+        (left, right) =>
+          new Date(right.createdAt).getTime() -
+          new Date(left.createdAt).getTime(),
+      ),
       error: null,
     };
   } catch (error) {
@@ -63,6 +76,7 @@ export async function fetchExperimentWorkspace(
 export async function fetchRepositoryExperimentDetail(
   repositoryId: string,
   experimentId: string,
+  extraHeaders?: HeadersInit,
 ) {
   return fetchRepositoryJson<{
     experiment: {
@@ -74,6 +88,7 @@ export async function fetchRepositoryExperimentDetail(
     };
   }>(
     `/${encodeURIComponent(repositoryId)}/experiments/${encodeURIComponent(experimentId)}`,
+    extraHeaders,
   );
 }
 

@@ -28,8 +28,14 @@ import { createOrganizationRoutes } from "./infrastructure/http/organization.con
 import { createMetricCalibrationRoutes } from "./infrastructure/http/metric-calibration.controller";
 import { createMetricFeedbackRoutes } from "./infrastructure/http/metric-feedback.controller";
 import { getContainer } from "./infrastructure/container";
+import { ensureEvalProjectsTable } from "./infrastructure/http/dashboard.controller";
+import { ensureTraceSchema } from "./infrastructure/persistence/postgres-trace.repository";
 import { createOtlpRoutes } from "./infrastructure/otel/otlp.controller";
 import { createMcpRoutes } from "./infrastructure/mcp/mcp.controller";
+import { VerifyDiagnosticFixUseCase } from "./application/use-cases/verify-diagnostic-fix.use-case";
+import { createEviRoutes } from "./infrastructure/http/evi.controller";
+import { AskEviUseCase } from "./application/use-cases/ask-evi.use-case";
+import { createDiagnosticsRoutes } from "./infrastructure/http/diagnostics.controller";
 import { sessionOrIdentityMiddleware } from "./infrastructure/http/auth.middleware";
 import { setAuthServiceForProjectAuth } from "./infrastructure/http/project-auth";
 import { ProjectAccessDeniedError } from "./infrastructure/persistence/project-scope";
@@ -78,13 +84,39 @@ function formatHealthError(err: unknown): string {
 function allowedUiOrigins(): string[] {
   const configured = process.env["DASHBOARD_UI_ORIGIN"]?.trim();
   if (!configured) return ["http://localhost:3001"];
-  return configured.split(",").map((origin) => origin.trim()).filter(Boolean);
+  return configured
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
 }
 
 export function createApp() {
   const app = new Hono();
 
   app.use("*", logger());
+  app.use("*", async (c, next) => {
+    const started = performance.now();
+    await next();
+    const durationMs = Math.round(performance.now() - started);
+    const path = c.req.path;
+    // Skip noisy high-churn paths; keep auth + dashboard + evaluation readable.
+    if (
+      path === "/health" ||
+      path.startsWith("/health/") ||
+      path.startsWith("/otel")
+    ) {
+      return;
+    }
+    console.info(
+      "[http]",
+      JSON.stringify({
+        method: c.req.method,
+        path,
+        status: c.res.status,
+        durationMs,
+      }),
+    );
+  });
   app.use(
     "*",
     cors({
@@ -93,7 +125,10 @@ export function createApp() {
     }),
   );
   app.onError((err, c) => {
-    if (err instanceof ProjectAccessDeniedError || err instanceof ForbiddenError) {
+    if (
+      err instanceof ProjectAccessDeniedError ||
+      err instanceof ForbiddenError
+    ) {
       return c.json({ error: "Forbidden" }, 403);
     }
     if (err instanceof DatabaseConnectivityError || isTransientDbError(err)) {
@@ -128,6 +163,8 @@ export function createApp() {
     alertRuleStore,
     alertHistoryStore,
     alertWindowQuery,
+    diagnosticStore,
+    runDiagnosticScan,
     evaluateTraceMonitor,
     simulationRunner,
     traceEvalStore,
@@ -145,6 +182,18 @@ export function createApp() {
     connectorRepository,
     authService,
   } = getContainer();
+
+  // Warm DDL / backfill once at boot so first HTTP hits don't pay ALTER/UPDATE cost.
+  if (sql) {
+    void Promise.all([
+      ensureEvalProjectsTable(sql),
+      ensureTraceSchema(sql),
+    ]).catch((err) => {
+      console.warn("[boot] schema ensure failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+  }
 
   setAuthServiceForProjectAuth(authService);
 
@@ -236,7 +285,9 @@ export function createApp() {
               evalProjects: Boolean(tables?.eval_projects),
             },
             features: {
-              evalDatasetProjectScope: Boolean(tables?.eval_dataset_project_scope),
+              evalDatasetProjectScope: Boolean(
+                tables?.eval_dataset_project_scope,
+              ),
               conversationDatasetProjectScope: Boolean(
                 tables?.conversation_dataset_project_scope,
               ),
@@ -298,20 +349,37 @@ export function createApp() {
 
   // Write API at /traces (requires Bearer auth)
   app.use("/traces/*", auth);
-  app.route("/traces", createTraceAnnotationRoutes(annotationService, authService));
+  app.route(
+    "/traces",
+    createTraceAnnotationRoutes(annotationService, authService),
+  );
   app.route("/traces", createTracingRoutes(useCases));
 
   // Annotation API
   app.use("/annotations/*", auth);
-  app.route("/annotations", createAnnotationRoutes(annotationService, authService));
-  app.route("/annotations/queues", createAnnotationQueueRoutes(annotationQueueService));
+  // Mounted before the generic annotation routes: those declare `GET /:id`,
+  // which would otherwise swallow `GET /annotations/queues` as id "queues".
+  app.route(
+    "/annotations/queues",
+    createAnnotationQueueRoutes(annotationQueueService),
+  );
+  app.route(
+    "/annotations",
+    createAnnotationRoutes(annotationService, authService),
+  );
 
   // Metric feedback (CLHF phase 1)
   app.use("/metrics/feedback/*", auth);
-  app.route("/metrics/feedback", createMetricFeedbackRoutes(metricFeedbackService));
+  app.route(
+    "/metrics/feedback",
+    createMetricFeedbackRoutes(metricFeedbackService),
+  );
 
   app.use("/metrics/calibration/*", auth);
-  app.route("/metrics/calibration", createMetricCalibrationRoutes(metricCalibrationService));
+  app.route(
+    "/metrics/calibration",
+    createMetricCalibrationRoutes(metricCalibrationService),
+  );
 
   app.use("/metrics/adaptive/*", auth);
   app.route(
@@ -334,9 +402,17 @@ export function createApp() {
   app.use("/evaluation/*", auth);
   app.route(
     "/evaluation",
-    createEvaluationRoutes(useCases, sql, observabilityMetricStore, traceEvalStore),
+    createEvaluationRoutes(
+      useCases,
+      sql,
+      observabilityMetricStore,
+      traceEvalStore,
+    ),
   );
-  app.route("/evaluation", createNoCodePipelineRoutes(useCases, connectorRepository));
+  app.route(
+    "/evaluation",
+    createNoCodePipelineRoutes(useCases, connectorRepository),
+  );
   app.route(
     "/evaluation/monitors",
     createMonitorRoutes({
@@ -349,7 +425,10 @@ export function createApp() {
     "/evaluation/dashboards",
     createDashboardRecordRoutes({ dashboardRecordStore }),
   );
-  app.route("/evaluation/simulations", createSimulationRoutes(simulationRunner));
+  app.route(
+    "/evaluation/simulations",
+    createSimulationRoutes(simulationRunner),
+  );
   app.route(
     "/evaluation/llm-judge",
     createLLMJudgeIntegrationRoutes(
@@ -374,12 +453,45 @@ export function createApp() {
       listTraces: useCases.listTraces,
       startEvaluationRun: useCases.startEvaluationRun,
       executeEvaluationInline: useCases.executeEvaluationInline,
+      diagnosticStore,
+      runDiagnosticScan,
+      verifyDiagnosticFix: new VerifyDiagnosticFixUseCase(useCases.listTraces),
+    }),
+  );
+
+  // Evi — observability / debugging assistant
+  const askEvi = new AskEviUseCase(
+    useCases.getTrace,
+    useCases.listTraces,
+    observabilityMetricStore,
+    llmJudgeIntegrationStore,
+    diagnosticStore,
+    useCases.compareVersions,
+    useCases.getEvaluationRun,
+  );
+  app.use("/evi/*", auth);
+  app.route(
+    "/evi",
+    createEviRoutes({
+      askEvi,
+      authService,
+    }),
+  );
+
+  // Diagnostics — recurring issue scans
+  app.use("/diagnostics/*", auth);
+  app.route(
+    "/diagnostics",
+    createDiagnosticsRoutes({
+      store: diagnosticStore,
+      runScan: runDiagnosticScan,
+      authService,
     }),
   );
 
   // Datasource benchmark imports
   app.use("/datasource/*", auth);
-  app.route("/datasource", createDatasourceRoutes(useCases));
+  app.route("/datasource", createDatasourceRoutes(useCases, sql));
 
   // Prompt Studio API
   app.use("/prompt-studio/*", auth);
@@ -391,11 +503,14 @@ export function createApp() {
 
   // Project-scoped alert rules: windowed metric evaluation + webhook delivery.
   app.use("/alerts/*", auth);
-  app.route("/alerts", createAlertRoutes(
-    observabilityMetricStore,
-    alertRuleStore,
-    alertHistoryStore,
-  ));
+  app.route(
+    "/alerts",
+    createAlertRoutes(
+      observabilityMetricStore,
+      alertRuleStore,
+      alertHistoryStore,
+    ),
+  );
 
   app.route(
     "/evaluation/red-team",

@@ -398,7 +398,7 @@ export function AlertsView({
                   onClick={() => editRule(rule)}
                   className={cn(
                     "w-full px-3 py-3 text-left hover:bg-gray-50",
-                    selectedRuleId === rule.id && "bg-violet-50",
+                    selectedRuleId === rule.id && "bg-[#1F4B4A]/10",
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -450,7 +450,7 @@ export function AlertsView({
                       enabled: event.target.checked,
                     }))
                   }
-                  className="h-4 w-4 accent-violet-600"
+                  className="h-4 w-4 accent-[#1F4B4A]"
                 />
                 Enabled
               </label>
@@ -616,7 +616,7 @@ export function AlertsView({
                     conditions: [...current.conditions, newCondition(metrics[0])],
                   }))
                 }
-                className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-violet-700 hover:text-violet-900"
+                className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-[#1F4B4A] hover:text-[#193F3E]"
               >
                 <Plus className="h-4 w-4" />
                 Add condition
@@ -713,7 +713,7 @@ export function AlertsView({
                   type="button"
                   onClick={() => void saveRule()}
                   disabled={saving}
-                  className="inline-flex h-9 items-center gap-2 rounded-md bg-violet-600 px-4 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-2 rounded-md bg-[#1F4B4A] px-4 text-sm font-medium text-white hover:bg-[#193F3E] disabled:opacity-50"
                 >
                   <Save className="h-4 w-4" />
                   {saving ? "Saving..." : "Save rule"}

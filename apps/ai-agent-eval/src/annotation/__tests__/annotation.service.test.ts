@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Trace, TraceId } from "../../domain/trace";
+import type { StepId, Trace, TraceId } from "../../domain/trace";
 import type {
   ListTracesFilter,
   TraceRepository,
@@ -8,23 +8,25 @@ import { AnnotationService } from "../annotation.service";
 import { AnnotationStore } from "../../infrastructure/persistence/annotation.store";
 import {
   DEFAULT_ANNOTATION_CONFIG,
+  type Annotation,
   type AnnotationConfig,
+  type ListAnnotationsFilter,
 } from "../annotation.model";
 
 class MemoryAnnotationStore extends AnnotationStore {
-  private annotations: any[] = [];
+  private annotations: Annotation[] = [];
   private config: AnnotationConfig = DEFAULT_ANNOTATION_CONFIG;
 
   constructor() {
     super(undefined as never);
   }
 
-  override async create(annotation: any) {
+  override async create(annotation: Annotation) {
     this.annotations.push(annotation);
     return annotation;
   }
 
-  override async update(annotation: any) {
+  override async update(annotation: Annotation) {
     const index = this.annotations.findIndex((item) => item.id === annotation.id);
     this.annotations[index] = annotation;
     return annotation;
@@ -34,7 +36,7 @@ class MemoryAnnotationStore extends AnnotationStore {
     return this.annotations.find((annotation) => annotation.id === id) ?? null;
   }
 
-  override async list(filter: any = {}) {
+  override async list(filter: ListAnnotationsFilter = {}) {
     return this.annotations.filter((annotation) => {
       if (!filter.include_deleted && annotation.deleted_at) return false;
       if (filter.trace_id && annotation.trace_id !== filter.trace_id) return false;
@@ -63,7 +65,7 @@ class MemoryTraceRepository implements TraceRepository {
     output: "world",
     steps: [
       {
-        id: "span-1" as any,
+        id: "span-1" as StepId,
         traceId: "trace-1" as TraceId,
         parentId: null,
         sequence: 0,

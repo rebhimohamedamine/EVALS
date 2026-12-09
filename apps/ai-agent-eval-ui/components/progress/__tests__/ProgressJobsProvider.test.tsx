@@ -203,14 +203,20 @@ describe("ProgressJobsProvider", () => {
     expect(screen.queryByText("Metrics computed")).not.toBeInTheDocument();
   });
 
-  it("persists the job list to sessionStorage after enqueuing", async () => {
+  it("persists the job list to sessionStorage after enqueuing", () => {
+    vi.useFakeTimers();
     render(
       <ProgressJobsProvider>
         <Consumer />
       </ProgressJobsProvider>,
     );
 
-    await userEvent.click(screen.getByText("Enqueue"));
+    fireEvent.click(screen.getByText("Enqueue"));
+
+    // Persistence is debounced by 400ms (see ProgressJobsProvider.tsx).
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
 
     const stored = JSON.parse(window.sessionStorage.getItem(STORAGE_KEY) ?? "{}");
     expect(stored.jobs).toHaveLength(1);

@@ -147,7 +147,7 @@ import { setupEvalsOtel } from "@evals/tracing-sdk/otel";
 
 await setupEvalsOtel({
   baseUrl: "http://localhost:4097",
-  apiKey: process.env.TRACING_API_KEY!,
+  apiKey: process.env.EVAL_API_KEY!,
   projectId: "demo",
   serviceName: "my-agent",
 });

@@ -26,6 +26,7 @@ export type EvalConnector = {
 };
 
 export type EvalPipelineNodeType =
+  | "entry"
   | "trigger"
   | "dataset"
   | "file_reader"
@@ -33,6 +34,7 @@ export type EvalPipelineNodeType =
   | "loop"
   | "code"
   | "connector"
+  | "agent"
   | "evaluator"
   | "aggregator";
 
@@ -49,8 +51,8 @@ export type EvalPipelineEdge = {
   readonly id?: string;
   readonly from: string;
   readonly to: string;
-  readonly fromPort?: "default" | "loop" | "done";
-  readonly toPort?: "default";
+  readonly fromPort?: string;
+  readonly toPort?: string;
 };
 
 export type EvalPipeline = {

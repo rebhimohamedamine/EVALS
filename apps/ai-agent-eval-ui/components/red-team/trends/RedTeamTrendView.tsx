@@ -304,7 +304,7 @@ export function RedTeamTrendView({ runs, categories, loading = false }: RedTeamT
                 x2={xFor(hoveredDayIndex)}
                 y1={padding.top}
                 y2={padding.top + chartHeight}
-                stroke="#534AB7"
+                stroke="#1F4B4A"
                 strokeWidth="0.5"
               />
             ) : null}

@@ -25,6 +25,7 @@ export { ListEvaluationRunsUseCase } from "./use-cases/list-evaluation-runs.use-
 export { ListEvaluationRunSummariesUseCase } from "./use-cases/list-evaluation-run-summaries.use-case";
 export { ListEvaluationResultsUseCase } from "./use-cases/list-evaluation-results.use-case";
 export { CreateDatasetFromTracesUseCase } from "./use-cases/create-dataset-from-traces.use-case";
+export { AddRunCasesToDatasetUseCase } from "./use-cases/add-run-cases-to-dataset.use-case";
 export { EvaluateTracesDirectlyUseCase } from "./use-cases/evaluate-traces-directly.use-case";
 export { CompareVersionsUseCase } from "./use-cases/compare-versions.use-case";
 

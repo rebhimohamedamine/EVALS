@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   DashboardNavigationFeedback,
@@ -9,7 +9,6 @@ import {
 
 vi.mock("next/navigation", () => ({
   usePathname: vi.fn(() => "/dashboard"),
-  useSearchParams: vi.fn(() => new URLSearchParams()),
 }));
 
 function ProgrammaticNavigator({ destination }: { destination: string }) {
@@ -28,7 +27,6 @@ function ThrowingConsumer() {
 
 beforeEach(() => {
   vi.mocked(usePathname).mockReturnValue("/dashboard");
-  vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams() as ReturnType<typeof useSearchParams>);
 });
 
 describe("DashboardNavigationFeedback", () => {

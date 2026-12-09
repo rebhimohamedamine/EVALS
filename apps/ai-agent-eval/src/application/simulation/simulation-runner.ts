@@ -26,7 +26,7 @@ import type {
 function extractToolCalls(
   agentMessage: string,
 ): Array<{ name: string; arguments?: unknown }> {
-  const toolMatch = agentMessage.match(/tool[_\s-]?call[:\s]+([a-zA-Z0-9_\-]+)/i);
+  const toolMatch = agentMessage.match(/tool[_\s-]?call[:\s]+([a-zA-Z0-9_-]+)/i);
   if (toolMatch?.[1]) {
     return [{ name: toolMatch[1], arguments: {} }];
   }

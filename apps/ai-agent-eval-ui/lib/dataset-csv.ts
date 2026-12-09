@@ -34,7 +34,7 @@ export type ParseDatasetCsvResult = {
   warnings: string[];
 };
 
-const SINGLE_FIELD_KEYS: DatasetCsvFieldKey[] = [
+const SINGLE_FIELD_KEYS: Exclude<DatasetCsvFieldKey, "metadata">[] = [
   "input",
   "output",
   "goldenOutput",

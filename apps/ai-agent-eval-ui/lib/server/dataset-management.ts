@@ -96,9 +96,10 @@ export async function buildMultiTurnDatasetRows(options: DatasetRowOptions = {})
 }
 
 export async function buildBenchmarkDatasetRows(options: DatasetRowOptions = {}) {
+  const cookie = forwardedCookieHeader();
   const [benchmarks, datasets] = await Promise.all([
-    fetchEvalBenchmarks(),
-    fetchEvalDatasets(options.projectId, forwardedCookieHeader()),
+    fetchEvalBenchmarks(cookie),
+    fetchEvalDatasets(options.projectId, cookie),
   ]);
   const benchmarkDatasets = datasets.filter(isBenchmarkDataset);
   const latestById = new Map<string, (typeof benchmarkDatasets)[number]>();

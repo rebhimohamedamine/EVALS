@@ -356,7 +356,7 @@ export type BuildDuckDbFromCsvParams = {
 export async function buildDuckDbFromCsv(
   params: BuildDuckDbFromCsvParams,
 ): Promise<DuckDbConversionSummary> {
-  const { csvDir, duckdbPath, databaseId, allVarchar, allowEmpty } = params;
+  const { csvDir, duckdbPath, allVarchar, allowEmpty } = params;
   const cached = duckDbConversionCache.get(duckdbPath);
   if (cached) return cached;
 

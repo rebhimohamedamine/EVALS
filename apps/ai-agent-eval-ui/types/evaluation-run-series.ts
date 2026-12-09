@@ -8,6 +8,9 @@ export type TestRunVersion = {
   runId: string;
   version: number;
   agentVersion: string;
+  /** LLM / agent model used for this version when known (from result
+   *  `connectorResponse.model`, else `agentVersion`). */
+  model: string;
   origin: TestRunOrigin;
   status: string;
   createdAt: string;
@@ -102,6 +105,10 @@ export type BenchmarkRunDetail = {
     isComplete: boolean;
     completedCases: number;
     datasetSize: number;
+    /** The official, non-decomposable metric for benchmarks that aren't
+     *  scored by averaging per-case metrics (e.g. RelBench's roc_auc / nmae,
+     *  set once at run creation) — null for benchmarks that don't set one. */
+    benchmarkSummary: Record<string, unknown> | null;
   };
   summary: {
     totalCases: number;

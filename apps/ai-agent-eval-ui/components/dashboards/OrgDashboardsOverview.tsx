@@ -162,7 +162,7 @@ export function OrgDashboardsOverview({
                 return (
                   <TableRow key={dashboard.id}>
                     <TableCell className="font-medium text-gray-900">
-                      <Link href={builderHref(dashboard)} className="flex items-center gap-2 hover:text-[#534AB7]">
+                      <Link href={builderHref(dashboard)} className="flex items-center gap-2 hover:text-[#1F4B4A]">
                         <LayoutDashboard className="h-3.5 w-3.5 shrink-0 text-gray-400" />
                         {dashboard.name}
                       </Link>

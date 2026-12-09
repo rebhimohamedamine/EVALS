@@ -228,10 +228,8 @@ export class ExecuteEvaluationInlineUseCase {
       });
     }
 
-    const savedResults = await this.evalRepo.listResults(runId);
-    const completedExampleIds = new Set(
-      savedResults.map((result) => result.exampleId as string),
-    );
+    const savedExampleIds = await this.evalRepo.listResultExampleIds(runId);
+    const completedExampleIds = new Set(savedExampleIds);
     const hasScoredAllExamples = examples.every((example) =>
       completedExampleIds.has(example.id),
     );

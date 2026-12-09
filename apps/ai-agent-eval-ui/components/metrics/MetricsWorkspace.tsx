@@ -52,7 +52,7 @@ function SortableHeader({
       {children}
       {direction ? (
         <ArrowUp
-          className={cn("h-3.5 w-3.5 text-[#534AB7]", direction === "desc" && "rotate-180")}
+          className={cn("h-3.5 w-3.5 text-[#1F4B4A]", direction === "desc" && "rotate-180")}
           aria-hidden="true"
         />
       ) : null}
@@ -76,7 +76,7 @@ function MultiSelectFilter({
       <summary className="flex h-10 min-w-[140px] cursor-pointer list-none items-center gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm font-medium text-gray-800">
         {label}
         {selected.size > 0 ? (
-          <span className="rounded-full bg-[#534AB7]/10 px-1.5 text-xs font-medium text-[#534AB7]">
+          <span className="rounded-full bg-[#1F4B4A]/10 px-1.5 text-xs font-medium text-[#1F4B4A]">
             {selected.size}
           </span>
         ) : null}
@@ -100,7 +100,7 @@ function MultiSelectFilter({
                   else next.add(value);
                   onChange(next);
                 }}
-                className="accent-[#534AB7]"
+                className="accent-[#1F4B4A]"
               />
               {value}
             </label>

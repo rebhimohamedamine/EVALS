@@ -48,6 +48,7 @@ type DashboardBuilderProps = {
   dashboard: DashboardRecord;
   metrics: DashboardMetricOption[];
   projects: DashboardProjectOption[];
+  loadError?: string | null;
 };
 
 type DraftWidget = {
@@ -119,6 +120,7 @@ export function DashboardBuilder({
   dashboard,
   metrics,
   projects,
+  loadError = null,
 }: DashboardBuilderProps) {
   const router = useRouter();
   const [widgets, setWidgets] = useState(() => normalizeWidgets(dashboard.widgets ?? []));
@@ -281,6 +283,15 @@ export function DashboardBuilder({
         </div>
       </div>
 
+      {loadError ? (
+        <p
+          className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800"
+          data-test="dashboard-load-error"
+        >
+          Some data failed to load, so metrics or projects may be missing. {loadError}
+        </p>
+      ) : null}
+
       {saveError ? (
         <p className="border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
           {saveError}
@@ -291,7 +302,7 @@ export function DashboardBuilder({
         <div className="min-w-0 flex-1 p-6">
           {widgets.length === 0 && !draft ? (
             <div className="flex h-full min-h-[420px] flex-col items-center justify-center rounded-xl border border-dashed border-gray-300 bg-white px-6 py-12 text-center">
-              <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[#534AB7]/10 text-[#534AB7]">
+              <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[#1F4B4A]/10 text-[#1F4B4A]">
                 <LayoutDashboard className="h-5 w-5" />
               </span>
               <h2 className="text-lg font-semibold text-gray-950">Build your dashboard</h2>

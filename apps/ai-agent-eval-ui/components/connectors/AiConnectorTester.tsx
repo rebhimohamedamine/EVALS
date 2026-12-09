@@ -61,7 +61,7 @@ const DEFAULT_SAMPLE_INPUT = JSON.stringify(
   2,
 );
 const fieldClass =
-  "h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-[13px] text-gray-900 outline-none transition focus:border-2 focus:border-[#534AB7] focus:ring-[3px] focus:ring-[#534AB7]/15";
+  "h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-[13px] text-gray-900 outline-none transition focus:border-2 focus:border-[#1F4B4A] focus:ring-[3px] focus:ring-[#1F4B4A]/15";
 
 function parseJson(value: string, label: string): unknown {
   try {
@@ -131,7 +131,7 @@ function CodeEditor({
         </span>
         <div className="flex items-center gap-3">
           {onFormat ? (
-            <button type="button" onClick={onFormat} className="text-xs text-gray-600 hover:text-[#534AB7]">
+            <button type="button" onClick={onFormat} className="text-xs text-gray-600 hover:text-[#1F4B4A]">
               Format
             </button>
           ) : null}
@@ -325,7 +325,7 @@ export function AiConnectorTester({
   const TabActions = () => (
     <div className="flex justify-end gap-2 border-t border-gray-200 pt-4">
       <Button variant="outline" onClick={() => setForm(connectorFormState(selectedConnector, defaultProjectId))} className="h-9 text-[13px]">Cancel</Button>
-      <Button onClick={saveConnector} disabled={saving} className="h-9 bg-[#534AB7] text-[13px] text-white hover:bg-[#463E9F]">
+      <Button onClick={saveConnector} disabled={saving} className="h-9 bg-[#1F4B4A] text-[13px] text-white hover:bg-[#193F3E]">
         <Save className="mr-1.5 h-4 w-4" />{saving ? "Saving" : "Save"}
       </Button>
     </div>
@@ -342,7 +342,7 @@ export function AiConnectorTester({
           <button type="button" onClick={() => void refreshConnectors()} className="flex h-9 w-9 items-center justify-center rounded-md border border-gray-300 text-gray-500 hover:bg-gray-100" aria-label="Refresh connectors">
             <RefreshCw className="h-4 w-4" />
           </button>
-          <Button onClick={newConnector} className="h-9 bg-[#534AB7] px-3 text-[13px] text-white hover:bg-[#463E9F]"><Plus className="mr-1.5 h-4 w-4" />New connector</Button>
+          <Button onClick={newConnector} className="h-9 bg-[#1F4B4A] px-3 text-[13px] text-white hover:bg-[#193F3E]"><Plus className="mr-1.5 h-4 w-4" />New connector</Button>
         </div>
       </header>
 
@@ -354,7 +354,7 @@ export function AiConnectorTester({
               const selected = connector.id === selectedId;
               const state = reachability[connector.id];
               return (
-                <div key={connector.id} className={cn("group relative flex h-12 items-center border-b border-gray-100", selected && "border-l-2 border-l-[#534AB7] bg-gray-50")}>
+                <div key={connector.id} className={cn("group relative flex h-12 items-center border-b border-gray-100", selected && "border-l-2 border-l-[#1F4B4A] bg-gray-50")}>
                   <button type="button" onClick={() => selectConnector(connector)} className="grid min-w-0 flex-1 grid-cols-[10px_minmax(0,1fr)] items-center gap-2 px-3 text-left">
                     <span className={cn("h-2 w-2 rounded-full", state === "success" ? "bg-emerald-500" : state === "error" ? "bg-red-500" : "bg-gray-300")} />
                     <span className="min-w-0">
@@ -376,24 +376,24 @@ export function AiConnectorTester({
               );
             })}
           </div>
-          <button type="button" onClick={newConnector} className="border-t border-gray-200 px-4 text-left text-[13px] text-[#534AB7] hover:bg-gray-50">+ New connector</button>
+          <button type="button" onClick={newConnector} className="border-t border-gray-200 px-4 text-left text-[13px] text-[#1F4B4A] hover:bg-gray-50">+ New connector</button>
         </aside>
 
         <main className="relative grid min-h-0 grid-rows-[52px_42px_minmax(0,1fr)_36px]">
           <div className="flex items-center gap-3 border-b border-gray-200 px-4">
-            <div className="flex h-10 min-w-0 flex-1 overflow-hidden rounded-md border border-gray-300 bg-white focus-within:border-2 focus-within:border-[#534AB7] focus-within:ring-[3px] focus-within:ring-[#534AB7]/15">
+            <div className="flex h-10 min-w-0 flex-1 overflow-hidden rounded-md border border-gray-300 bg-white focus-within:border-2 focus-within:border-[#1F4B4A] focus-within:ring-[3px] focus-within:ring-[#1F4B4A]/15">
               <select value={form.method} onChange={(event) => updateForm("method", event.target.value as EvalHttpMethod)} className="w-24 border-r border-gray-200 bg-white px-3 text-[13px] font-medium outline-none">
                 {METHODS.map((method) => <option key={method}>{method}</option>)}
               </select>
               <input value={form.url} onChange={(event) => updateForm("url", event.target.value)} placeholder="https://" className="min-w-0 flex-1 px-3 font-mono text-[13px] outline-none" />
             </div>
             <Button variant="outline" onClick={() => void runTest()} disabled={testing} className="h-9 text-[13px]"><Play className="mr-1.5 h-4 w-4" />{testing ? "Pinging" : "Ping"}</Button>
-            <Button onClick={saveConnector} disabled={saving} className="h-9 bg-[#534AB7] text-[13px] text-white hover:bg-[#463E9F]">Save</Button>
+            <Button onClick={saveConnector} disabled={saving} className="h-9 bg-[#1F4B4A] text-[13px] text-white hover:bg-[#193F3E]">Save</Button>
           </div>
 
           <nav className="flex items-end gap-1 overflow-x-auto border-b border-gray-200 px-4">
             {TABS.map(({ id, label, icon: Icon }) => (
-              <button key={id} type="button" onClick={() => setActiveTab(id)} className={cn("flex h-full shrink-0 items-center gap-1.5 border-b-2 px-3 text-[13px]", activeTab === id ? "border-[#534AB7] text-gray-900" : "border-transparent text-gray-500 hover:text-gray-900")}>
+              <button key={id} type="button" onClick={() => setActiveTab(id)} className={cn("flex h-full shrink-0 items-center gap-1.5 border-b-2 px-3 text-[13px]", activeTab === id ? "border-[#1F4B4A] text-gray-900" : "border-transparent text-gray-500 hover:text-gray-900")}>
                 <Icon className="h-3.5 w-3.5" />{label}
               </button>
             ))}
@@ -408,7 +408,7 @@ export function AiConnectorTester({
                     <CodeEditor value={form.payloadTemplate} onChange={(value) => updateForm("payloadTemplate", value)} onFormat={() => updateForm("payloadTemplate", JSON.stringify(parseJson(form.payloadTemplate, "Payload template"), null, 2))} />
                     <div className="mt-3 flex items-center gap-2">
                       <span className="text-xs text-gray-500">Mode</span>
-                      {(["json", "python"] as const).map((mode) => <button key={mode} type="button" onClick={() => setPayloadMode(mode)} className={cn("rounded-full border px-3 py-1.5 text-xs", payloadMode === mode ? "border-[#534AB7] bg-violet-50 text-[#534AB7]" : "border-gray-300 text-gray-600")}>{mode === "json" ? "JSON payload" : "Python transformer"}</button>)}
+                      {(["json", "python"] as const).map((mode) => <button key={mode} type="button" onClick={() => setPayloadMode(mode)} className={cn("rounded-full border px-3 py-1.5 text-xs", payloadMode === mode ? "border-[#1F4B4A] bg-accent-soft text-[#1F4B4A]" : "border-gray-300 text-gray-600")}>{mode === "json" ? "JSON payload" : "Python transformer"}</button>)}
                     </div>
                   </div>
                 </div>
@@ -428,7 +428,7 @@ export function AiConnectorTester({
                         <button type="button" onClick={() => updateForm("headers", form.headers.filter((item) => item.id !== row.id))} className="flex h-10 items-center justify-center rounded-md text-gray-400 hover:bg-red-50 hover:text-red-600"><Trash2 className="h-4 w-4" /></button>
                       </div>
                     )) : <div className="py-10 text-center text-[13px] text-gray-500">No custom headers added yet</div>}
-                    <button type="button" onClick={() => updateForm("headers", [...form.headers, { id: crypto.randomUUID(), key: "", value: "" }])} className="text-[13px] text-[#534AB7]">+ Add header</button>
+                    <button type="button" onClick={() => updateForm("headers", [...form.headers, { id: crypto.randomUUID(), key: "", value: "" }])} className="text-[13px] text-[#1F4B4A]">+ Add header</button>
                   </div>
                 </div>
                 <TabActions />
@@ -437,7 +437,7 @@ export function AiConnectorTester({
 
             {activeTab === "authorization" ? (
               <div className="space-y-6">
-                <div className="flex flex-wrap gap-2">{(["none", "api-key", "bearer", "basic"] as AuthType[]).map((type) => <button key={type} type="button" onClick={() => setAuthType(type)} className={cn("rounded-full border px-3 py-1.5 text-[13px] capitalize", authType === type ? "border-[#534AB7] bg-violet-50 text-[#534AB7]" : "border-gray-300 text-gray-600")}>{type.replace("-", " ")}</button>)}</div>
+                <div className="flex flex-wrap gap-2">{(["none", "api-key", "bearer", "basic"] as AuthType[]).map((type) => <button key={type} type="button" onClick={() => setAuthType(type)} className={cn("rounded-full border px-3 py-1.5 text-[13px] capitalize", authType === type ? "border-[#1F4B4A] bg-accent-soft text-[#1F4B4A]" : "border-gray-300 text-gray-600")}>{type.replace("-", " ")}</button>)}</div>
                 {authType === "api-key" ? <div className="grid max-w-2xl gap-3 md:grid-cols-3"><input value={auth.key} onChange={(event) => setAuth({ ...auth, key: event.target.value })} placeholder="Key name" className={fieldClass} /><input value={auth.value} onChange={(event) => setAuth({ ...auth, value: event.target.value })} placeholder="Value" className={fieldClass} /><select value={auth.location} onChange={(event) => setAuth({ ...auth, location: event.target.value })} className={fieldClass}><option value="header">Header</option><option value="query">Query parameter</option></select></div> : null}
                 {authType === "bearer" ? <div className="relative max-w-xl"><input type={showSecret ? "text" : "password"} value={auth.token} onChange={(event) => setAuth({ ...auth, token: event.target.value })} placeholder="Bearer token" className={cn(fieldClass, "pr-10")} /><button type="button" onClick={() => setShowSecret(!showSecret)} className="absolute right-3 top-3 text-gray-400">{showSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button></div> : null}
                 {authType === "basic" ? <div className="grid max-w-2xl gap-3 md:grid-cols-2"><input value={auth.username} onChange={(event) => setAuth({ ...auth, username: event.target.value })} placeholder="Username" className={fieldClass} /><input type="password" value={auth.password} onChange={(event) => setAuth({ ...auth, password: event.target.value })} placeholder="Password" className={fieldClass} /></div> : null}
@@ -457,9 +457,9 @@ export function AiConnectorTester({
                     <div className="grid gap-8 border-t border-gray-200 p-4 lg:grid-cols-[40%_60%]">
                       <p className="text-[13px] leading-[1.6] text-gray-500">{description}</p>
                       <div>
-                        <div className="mb-3 flex gap-4 text-xs"><span className="border-b-2 border-[#534AB7] pb-2 text-gray-900">JSON key path</span><span className="pb-2 text-gray-500">Transformer</span></div>
+                        <div className="mb-3 flex gap-4 text-xs"><span className="border-b-2 border-[#1F4B4A] pb-2 text-gray-900">JSON key path</span><span className="pb-2 text-gray-500">Transformer</span></div>
                         <input value={String(form[key as keyof ConnectorFormState])} onChange={(event) => updateForm(key as "responsePath" | "retrievalPath" | "toolCallsPath", event.target.value)} placeholder="e.g. results.0.answer" className={fieldClass} />
-                        <div className="mt-3 flex justify-end gap-2"><Button variant="outline" className="h-8 text-xs">Cancel</Button><Button onClick={saveConnector} className="h-8 bg-[#534AB7] text-xs text-white">Save</Button></div>
+                        <div className="mt-3 flex justify-end gap-2"><Button variant="outline" className="h-8 text-xs">Cancel</Button><Button onClick={saveConnector} className="h-8 bg-[#1F4B4A] text-xs text-white">Save</Button></div>
                       </div>
                     </div>
                   </details>
@@ -476,7 +476,7 @@ export function AiConnectorTester({
                 ].map(([title, description, key]) => (
                   <div key={key} className="grid gap-8 py-5 lg:grid-cols-[40%_60%]">
                     <SectionIntro title={title}>{description}</SectionIntro>
-                    <div><input type="number" value={String(form[key as keyof ConnectorFormState])} onChange={(event) => updateForm(key as "timeoutMs" | "concurrency" | "retries", event.target.value)} className={fieldClass} /><div className="mt-3 flex justify-end gap-2"><Button variant="outline" className="h-8 text-xs">Cancel</Button><Button onClick={saveConnector} className="h-8 bg-[#534AB7] text-xs text-white">Save</Button></div></div>
+                    <div><input type="number" value={String(form[key as keyof ConnectorFormState])} onChange={(event) => updateForm(key as "timeoutMs" | "concurrency" | "retries", event.target.value)} className={fieldClass} /><div className="mt-3 flex justify-end gap-2"><Button variant="outline" className="h-8 text-xs">Cancel</Button><Button onClick={saveConnector} className="h-8 bg-[#1F4B4A] text-xs text-white">Save</Button></div></div>
                   </div>
                 ))}
               </div>
@@ -494,10 +494,10 @@ export function AiConnectorTester({
 
           <section className={cn("absolute inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white transition-all", responseOpen ? "h-60" : "h-9")}>
             <div className="flex h-9 items-center justify-between px-4 hover:bg-gray-50">
-              <div className="flex items-center gap-2"><button type="button" onClick={() => setResponseOpen(!responseOpen)} className="text-[13px] font-medium">Response</button>{result ? <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">200 OK</span> : error ? <span className="rounded bg-red-50 px-2 py-0.5 text-[11px] text-red-700">500 Error</span> : null}<button type="button" onClick={() => setSampleOpen(true)} className="ml-2 text-xs text-[#534AB7]">Edit sample input</button></div>
+              <div className="flex items-center gap-2"><button type="button" onClick={() => setResponseOpen(!responseOpen)} className="text-[13px] font-medium">Response</button>{result ? <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">200 OK</span> : error ? <span className="rounded bg-red-50 px-2 py-0.5 text-[11px] text-red-700">500 Error</span> : null}<button type="button" onClick={() => setSampleOpen(true)} className="ml-2 text-xs text-[#1F4B4A]">Edit sample input</button></div>
               <button type="button" onClick={() => setResponseOpen(!responseOpen)} aria-label={responseOpen ? "Collapse response" : "Expand response"}><ChevronDown className={cn("h-4 w-4 transition", responseOpen && "rotate-180")} /></button>
             </div>
-            {responseOpen ? <div className="grid h-[204px] grid-rows-[36px_minmax(0,1fr)] border-t border-gray-200"><div className="flex items-end gap-2 px-4">{(["output", "request", "response"] as PingView[]).map((tab) => <button key={tab} type="button" onClick={() => setResponseTab(tab)} className={cn("h-full border-b-2 px-3 text-xs capitalize", responseTab === tab ? "border-[#534AB7] text-gray-900" : "border-transparent text-gray-500")}>{tab}</button>)}</div>{error && !result ? <div className="p-4 text-[13px] text-red-700">{error}</div> : <JsonPanel value={responseTab === "output" ? result?.output : responseTab === "request" ? result?.request : result?.response} />}</div> : null}
+            {responseOpen ? <div className="grid h-[204px] grid-rows-[36px_minmax(0,1fr)] border-t border-gray-200"><div className="flex items-end gap-2 px-4">{(["output", "request", "response"] as PingView[]).map((tab) => <button key={tab} type="button" onClick={() => setResponseTab(tab)} className={cn("h-full border-b-2 px-3 text-xs capitalize", responseTab === tab ? "border-[#1F4B4A] text-gray-900" : "border-transparent text-gray-500")}>{tab}</button>)}</div>{error && !result ? <div className="p-4 text-[13px] text-red-700">{error}</div> : <JsonPanel value={responseTab === "output" ? result?.output : responseTab === "request" ? result?.request : result?.response} />}</div> : null}
           </section>
         </main>
       </div>
@@ -505,7 +505,7 @@ export function AiConnectorTester({
       {sampleOpen ? (
         <div className="absolute inset-0 z-50 bg-gray-950/20" onClick={() => setSampleOpen(false)}>
           <aside className="absolute inset-y-0 right-0 w-[460px] border-l border-gray-200 bg-white" onClick={(event) => event.stopPropagation()}>
-            <div className="flex h-14 items-center justify-between border-b border-gray-200 px-4"><h2 className="text-sm font-medium">Test input</h2><div className="flex items-center gap-2"><Button onClick={() => void runTest()} className="h-8 bg-[#534AB7] text-xs text-white"><Play className="mr-1.5 h-3.5 w-3.5" />Run test</Button><button type="button" onClick={() => setSampleOpen(false)} className="p-1 text-gray-500"><X className="h-4 w-4" /></button></div></div>
+            <div className="flex h-14 items-center justify-between border-b border-gray-200 px-4"><h2 className="text-sm font-medium">Test input</h2><div className="flex items-center gap-2"><Button onClick={() => void runTest()} className="h-8 bg-[#1F4B4A] text-xs text-white"><Play className="mr-1.5 h-3.5 w-3.5" />Run test</Button><button type="button" onClick={() => setSampleOpen(false)} className="p-1 text-gray-500"><X className="h-4 w-4" /></button></div></div>
             <div className="p-4"><CodeEditor value={sampleInput} onChange={setSampleInput} onFormat={() => setSampleInput(JSON.stringify(parseJson(sampleInput, "Sample input"), null, 2))} /></div>
           </aside>
         </div>

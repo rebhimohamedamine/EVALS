@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import {
@@ -17,6 +17,7 @@ import {
   type AnnotationActor,
 } from "./annotation.service";
 import type { AuthService } from "../application/auth.service";
+import type { AuthVariables } from "../infrastructure/http/auth.middleware";
 
 const querySchema = z.object({
   trace_id: z.string().optional(),
@@ -38,7 +39,10 @@ const querySchema = z.object({
 // covers DASHBOARD_API_KEY/ADMIN_API_KEY and any DB-backed unrestricted key)
 // maps to the "admin" annotation role; everything else is "annotator", same
 // default createAnnotationActor already used for a missing/invalid role.
-async function actorFromRequest(c: any, authService: AuthService): Promise<AnnotationActor> {
+async function actorFromRequest(
+  c: Context<{ Variables: AuthVariables }>,
+  authService: AuthService,
+): Promise<AnnotationActor> {
   const apiKey = c.get("apiKey") as string | undefined;
   // /annotations/* now runs behind sessionOrIdentityMiddleware, which
   // already resolved and set identity — reuse it instead of a second
@@ -52,7 +56,7 @@ async function actorFromRequest(c: any, authService: AuthService): Promise<Annot
   });
 }
 
-function toHttpError(c: any, err: unknown) {
+function toHttpError(c: Context<{ Variables: AuthVariables }>, err: unknown) {
   if (err instanceof AnnotationNotFoundError) {
     return c.json({ error: err.message }, 404);
   }
@@ -72,7 +76,7 @@ function toHttpError(c: any, err: unknown) {
 }
 
 export function createAnnotationRoutes(service: AnnotationService, authService: AuthService) {
-  const app = new Hono();
+  const app = new Hono<{ Variables: AuthVariables }>();
 
   app.get("/config", async (c) => c.json(await service.getConfig()));
 
@@ -172,7 +176,7 @@ export function createAnnotationRoutes(service: AnnotationService, authService: 
 }
 
 export function createTraceAnnotationRoutes(service: AnnotationService, authService: AuthService) {
-  const app = new Hono();
+  const app = new Hono<{ Variables: AuthVariables }>();
 
   app.get("/:traceId/annotations", async (c) => {
     return c.json({

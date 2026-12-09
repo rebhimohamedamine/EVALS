@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useState, useCallback, type ComponentType } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   Activity,
   BarChart3,
@@ -275,13 +274,32 @@ function TimelineGroup({
 }
 
 export function DailyBriefingOverview({ initialData }: DailyBriefingOverviewProps) {
-  const router = useRouter();
   const [ui, setUi] = useState<UiState>({ refreshing: false, expanded: [] });
-  const data = initialData;
+  const [data, setData] = useState(initialData);
 
   useEffect(() => {
+    setData(initialData);
     setUi((current) => ({ ...current, refreshing: false }));
   }, [initialData]);
+
+  const refreshBriefing = useCallback(async () => {
+    setUi((current) => ({ ...current, refreshing: true }));
+    try {
+      const response = await fetch(
+        `/api/projects/${encodeURIComponent(data.projectId)}/briefing`,
+        { cache: "no-store", credentials: "include" },
+      );
+      if (!response.ok) {
+        throw new Error(`Failed to refresh overview (${response.status})`);
+      }
+      const next = (await response.json()) as DailyBriefingData;
+      setData(next);
+    } catch {
+      // Keep previous paint; user can click Run again.
+    } finally {
+      setUi((current) => ({ ...current, refreshing: false }));
+    }
+  }, [data.projectId]);
 
   useEffect(() => {
     const unsubscribe = subscribeDashboardStream({
@@ -290,12 +308,11 @@ export function DailyBriefingOverview({ initialData }: DailyBriefingOverviewProp
         if (event.type !== "eval.run.completed" && event.type !== "trace.completed") {
           return;
         }
-        setUi((current) => ({ ...current, refreshing: true }));
-        router.refresh();
+        void refreshBriefing();
       },
     });
     return unsubscribe;
-  }, [data.projectId, router]);
+  }, [data.projectId, refreshBriefing]);
 
   const logsHref = `/dashboard/projects/${encodeURIComponent(data.projectId)}/observability/all-traces`;
   const dashboardsHref = `/dashboard/projects/${encodeURIComponent(data.projectId)}/dashboard`;
@@ -314,8 +331,7 @@ export function DailyBriefingOverview({ initialData }: DailyBriefingOverviewProp
   }
 
   function runAgain() {
-    setUi((current) => ({ ...current, refreshing: true }));
-    router.refresh();
+    void refreshBriefing();
   }
 
   return (

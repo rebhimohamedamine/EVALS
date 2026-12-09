@@ -8,6 +8,7 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronRight,
+  DatabaseZap,
   Filter,
   FlaskConical,
   GitCompareArrows,
@@ -75,6 +76,13 @@ const MultiTurnRunDetail = dynamic(
 );
 // recharts-heavy; only needed outside the Benchmarks tab, so keep it out of
 // that tab's bundle.
+const AddCasesToDatasetDialog = dynamic(
+  () =>
+    import("@/components/test-runs/AddCasesToDatasetDialog").then(
+      (mod) => mod.AddCasesToDatasetDialog,
+    ),
+  { ssr: false },
+);
 const PerformanceOverview = dynamic(
   () =>
     import("@/components/test-runs/PerformanceOverview").then(
@@ -90,6 +98,10 @@ type TestRunsOverviewProps = {
 
 type RunTypeFilter = "all" | "single-turn" | "multi-turn" | "benchmark";
 type BreakdownMode = "heatmap" | "bar" | "table";
+
+function displayModel(version: TestRunVersion) {
+  return version.model?.trim() || version.agentVersion?.trim() || "—";
+}
 
 const datePresets: Array<{ value: DatePreset; label: string }> = [
   { value: "all", label: "All time" },
@@ -153,6 +165,11 @@ export function TestRunsOverview({
   const [agentVersionFilter, setAgentVersionFilter] = useState<Set<string>>(
     new Set(),
   );
+  const [selection, setSelection] = useState<{
+    runIds: Set<string>;
+    dialogOpen: boolean;
+    notice: string | null;
+  }>({ runIds: new Set(), dialogOpen: false, notice: null });
 
   // Mirrors typeFilter into a ref (assigned during render, no extra effect)
   // so the SSE handler below always scopes its refetch to whichever tab is
@@ -208,35 +225,32 @@ export function TestRunsOverview({
           !normalizedSearch ||
           series.identifier.toLowerCase().includes(normalizedSearch) ||
           series.datasetName.toLowerCase().includes(normalizedSearch) ||
-          series.visibleVersions.some((version) =>
-            version.agentVersion.toLowerCase().includes(normalizedSearch),
+          series.visibleVersions.some(
+            (version) =>
+              version.agentVersion.toLowerCase().includes(normalizedSearch) ||
+              (version.model ?? "").toLowerCase().includes(normalizedSearch),
           ),
       );
   }, [datePreset, data.series, search, typeFilter]);
 
-  // Every agentVersion currently in view (e.g. the model slug tag from a
-  // cross-model eval sweep) — the pool the "Agent version" filter picks from,
-  // so switching type/date/search never leaves the filter offering stale options.
   const agentVersionOptions = useMemo(() => {
     const values = new Set<string>();
     for (const series of typeAndDateFilteredSeries) {
       for (const version of series.visibleVersions) {
-        values.add(version.agentVersion);
+        const model = displayModel(version);
+        if (model !== "—") values.add(model);
       }
     }
     return Array.from(values).sort();
   }, [typeAndDateFilteredSeries]);
 
-  // Narrows to only the selected agent versions/models — a series with none of
-  // its versions selected drops out entirely, same as the other filters, so the
-  // chart and metrics breakdown below only ever reflect what's actually chosen.
   const filteredSeries = useMemo(() => {
     if (agentVersionFilter.size === 0) return typeAndDateFilteredSeries;
     return typeAndDateFilteredSeries
       .map((series) => ({
         ...series,
         visibleVersions: series.visibleVersions.filter((version) =>
-          agentVersionFilter.has(version.agentVersion),
+          agentVersionFilter.has(displayModel(version)),
         ),
       }))
       .filter((series) => series.visibleVersions.length > 0);
@@ -398,6 +412,43 @@ export function TestRunsOverview({
           projectId={projectId}
           series={benchmarkSeries}
           onDetailChange={setBenchmarkDetailOpen}
+          onRunDeleted={(runId) => {
+            setData((current) => {
+              const nextSeries = current.series
+                .map((series) => {
+                  const versions = series.versions
+                    .filter((version) => version.runId !== runId)
+                    .map((version, index, all) => ({
+                      ...version,
+                      version: all.length - index,
+                    }));
+                  if (versions.length === 0) return null;
+                  return {
+                    ...series,
+                    versions,
+                    versionCount: versions.length,
+                    latest: versions[0]!,
+                    latestVersion: versions[0]!.version,
+                  };
+                })
+                .filter((series): series is TestRunSeries => series !== null);
+              return {
+                ...current,
+                series: nextSeries,
+                summary: {
+                  ...current.summary,
+                  seriesCount: nextSeries.length,
+                  runCount: nextSeries.reduce(
+                    (count, series) => count + series.versions.length,
+                    0,
+                  ),
+                  benchmarkCount: nextSeries.filter(
+                    (series) => series.sourceType === "benchmark",
+                  ).length,
+                },
+              };
+            });
+          }}
         />
       ) : openRunDetail ? (
         openRunDetail.type === "multi-turn" ? (
@@ -407,6 +458,7 @@ export function TestRunsOverview({
           />
         ) : (
           <SingleTurnRunDetail
+            projectId={projectId}
             runId={openRunDetail.runId}
             onBack={() => setOpenRunDetail(null)}
           />
@@ -437,15 +489,15 @@ export function TestRunsOverview({
               <Input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Filter by identifier, dataset, or agent version"
+                placeholder="Filter by identifier, dataset, or model"
                 className="pl-9"
               />
             </div>
             {agentVersionOptions.length > 1 ? (
               <div>
                 <p className="mb-2 text-xs font-medium text-gray-600">
-                  Agent version / model — select two or more to compare them in
-                  the chart and metrics below
+                  Model — select two or more to compare them in the chart and
+                  metrics below
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {agentVersionOptions.map((version) => {
@@ -631,16 +683,39 @@ export function TestRunsOverview({
               {filteredSeries.length} grouped tests, {visibleRunCount} versions
             </p>
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={selection.runIds.size === 0}
+            onClick={() =>
+              setSelection((current) => ({ ...current, dialogOpen: true }))
+            }
+            data-test="add-selected-runs-to-dataset"
+          >
+            <DatabaseZap className="mr-1.5 h-3.5 w-3.5" />
+            Add to dataset
+            {selection.runIds.size > 0 ? ` (${selection.runIds.size})` : ""}
+          </Button>
         </div>
+        {selection.notice ? (
+          <p
+            className="border-b border-gray-200 bg-emerald-50 px-5 py-2 text-sm text-emerald-700"
+            data-test="add-to-dataset-notice"
+          >
+            {selection.notice}
+          </p>
+        ) : null}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[920px] text-sm">
             <thead className="border-b border-gray-200 bg-gray-50/70 text-left text-xs uppercase tracking-wide text-gray-500">
               <tr>
+                <th className="w-10 px-4 py-3" title="Select runs to add to a dataset" />
                 <th className="w-10 px-4 py-3" />
                 <th className="px-4 py-3">Identifier</th>
                 <th className="px-4 py-3">Type</th>
                 <th className="px-4 py-3">Dataset</th>
-                <th className="px-4 py-3">Latest</th>
+                <th className="px-4 py-3">Version</th>
+                <th className="px-4 py-3">Model</th>
                 <th className="px-4 py-3">Avg score</th>
                 <th className="px-4 py-3">Pass rate</th>
                 <th className="px-4 py-3">Time</th>
@@ -656,6 +731,15 @@ export function TestRunsOverview({
                     series={series}
                     latest={visibleLatest}
                     expanded={expanded}
+                    selectedRunIds={selection.runIds}
+                    onToggleRun={(runId) =>
+                      setSelection((current) => {
+                        const runIds = new Set(current.runIds);
+                        if (runIds.has(runId)) runIds.delete(runId);
+                        else runIds.add(runId);
+                        return { ...current, runIds, notice: null };
+                      })
+                    }
                     onToggle={() => toggleSeries(series.id)}
                     onOpenRun={(runId) =>
                       setOpenRunDetail({
@@ -669,7 +753,7 @@ export function TestRunsOverview({
               {filteredSeries.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={10}
                     className="h-44 text-center text-sm text-gray-500"
                   >
                     No test runs found.
@@ -682,7 +766,54 @@ export function TestRunsOverview({
           </section>
         </>
       )}
+      {selection.dialogOpen ? (
+        <AddCasesToDatasetDialog
+          projectId={projectId}
+          targets={Array.from(selection.runIds, (runId) => ({ runId }))}
+          summary={`${selection.runIds.size} selected run${selection.runIds.size === 1 ? "" : "s"} (all cases)`}
+          onClose={() =>
+            setSelection((current) => ({ ...current, dialogOpen: false }))
+          }
+          onAdded={({ datasetName, count }) =>
+            setSelection({
+              runIds: new Set(),
+              dialogOpen: false,
+              notice: `Added ${count} case${count === 1 ? "" : "s"} to dataset "${datasetName}".`,
+            })
+          }
+        />
+      ) : null}
     </div>
+  );
+}
+
+function RunSelectCheckbox({
+  series,
+  version,
+  selectedRunIds,
+  onToggleRun,
+}: {
+  series: TestRunSeries;
+  version: TestRunVersion;
+  selectedRunIds: Set<string>;
+  onToggleRun: (runId: string) => void;
+}) {
+  const unsupported = series.turnType === "multi-turn";
+  return (
+    <input
+      type="checkbox"
+      aria-label={`Select run ${version.runId.slice(0, 8)}`}
+      title={
+        unsupported
+          ? "Multi-turn runs can't be added to a single-turn dataset yet"
+          : "Select this run to add its cases to a dataset"
+      }
+      disabled={unsupported}
+      checked={selectedRunIds.has(version.runId)}
+      onClick={(event) => event.stopPropagation()}
+      onChange={() => onToggleRun(version.runId)}
+      data-test="select-run"
+    />
   );
 }
 
@@ -690,18 +821,30 @@ function FragmentRows({
   series,
   latest,
   expanded,
+  selectedRunIds,
+  onToggleRun,
   onToggle,
   onOpenRun,
 }: {
   series: TestRunSeries & { visibleVersions: TestRunVersion[] };
   latest: TestRunVersion;
   expanded: boolean;
+  selectedRunIds: Set<string>;
+  onToggleRun: (runId: string) => void;
   onToggle: () => void;
   onOpenRun: (runId: string) => void;
 }) {
   return (
     <>
       <tr className="border-b border-gray-200 hover:bg-gray-50">
+        <td className="px-4 py-4">
+          <RunSelectCheckbox
+            series={series}
+            version={latest}
+            selectedRunIds={selectedRunIds}
+            onToggleRun={onToggleRun}
+          />
+        </td>
         <td className="px-4 py-4">
           <button
             type="button"
@@ -731,9 +874,12 @@ function FragmentRows({
         </td>
         <td className="px-4 py-4">
           <span className="font-medium text-gray-900">v{latest.version}</span>
-          <span className="ml-2 text-xs text-gray-500">
-            {latest.agentVersion}
-          </span>
+        </td>
+        <td
+          className="max-w-[200px] truncate px-4 py-4 font-mono text-xs text-gray-600"
+          title={displayModel(latest)}
+        >
+          {displayModel(latest)}
         </td>
         <td className="px-4 py-4 font-medium text-gray-900">
           {formatPercent(latest.avgScore)}
@@ -764,6 +910,14 @@ function FragmentRows({
               className="cursor-pointer border-b border-gray-100 bg-slate-50/60 hover:bg-slate-100"
               title="View input, output, and per-metric scores for this run"
             >
+              <td className="px-4 py-3">
+                <RunSelectCheckbox
+                  series={series}
+                  version={version}
+                  selectedRunIds={selectedRunIds}
+                  onToggleRun={onToggleRun}
+                />
+              </td>
               <td />
               <td className="px-4 py-3 text-xs text-gray-500">
                 Run {version.runId.slice(0, 8)}
@@ -776,9 +930,12 @@ function FragmentRows({
               </td>
               <td className="px-4 py-3 font-medium text-gray-900">
                 v{version.version}
-                <span className="ml-2 text-xs font-normal text-gray-500">
-                  {version.agentVersion}
-                </span>
+              </td>
+              <td
+                className="max-w-[200px] truncate px-4 py-3 font-mono text-xs text-gray-600"
+                title={displayModel(version)}
+              >
+                {displayModel(version)}
               </td>
               <td className="px-4 py-3 text-gray-700">
                 {formatPercent(version.avgScore)}

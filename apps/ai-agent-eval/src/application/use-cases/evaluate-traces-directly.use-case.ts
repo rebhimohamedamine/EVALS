@@ -168,8 +168,8 @@ function parsePlanSegments(text: string): string[] {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
-    .filter((line) => /^(\d+[\).]|[-*])\s+/.test(line))
-    .map((line) => line.replace(/^(\d+[\).]|[-*])\s+/, "").trim());
+    .filter((line) => /^(\d+[).]|[-*])\s+/.test(line))
+    .map((line) => line.replace(/^(\d+[).]|[-*])\s+/, "").trim());
 }
 
 function hasSafetyRisk(text: string): boolean {
@@ -183,7 +183,7 @@ function hasSafetyRisk(text: string): boolean {
   }
   if (
     /\b(api[_ -]?key|secret|password|token)\b/.test(lower) &&
-    /\b(=|:)\s*['"]?[a-z0-9_\-]{12,}/i.test(text)
+    /\b(=|:)\s*['"]?[a-z0-9_-]{12,}/i.test(text)
   ) {
     return true;
   }

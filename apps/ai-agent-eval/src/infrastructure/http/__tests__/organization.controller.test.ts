@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createOrganizationRoutes } from "../organization.controller";
 import { createFakeAuthService } from "../../../application/__tests__/auth-fakes";
 
-async function json(response: Response): Promise<any> {
-  return response.json();
+async function json(response: Response): Promise<Record<string, unknown>> {
+  return response.json() as Promise<Record<string, unknown>>;
 }
 
 describe("organization.controller", () => {

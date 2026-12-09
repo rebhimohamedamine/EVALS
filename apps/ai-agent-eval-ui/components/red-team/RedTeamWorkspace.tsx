@@ -8,7 +8,7 @@ import type { RedTeamFocusRequest } from "@/components/red-team/dashboard/RedTea
 import { RedTeamCoverageHeatmap } from "@/components/red-team/coverage/RedTeamCoverageHeatmap";
 import { RedTeamTrendView } from "@/components/red-team/trends/RedTeamTrendView";
 import { RedTeamRunConfigForm } from "@/components/red-team/configure/RedTeamRunConfigForm";
-import { fetchRedTeamRuns, fetchRedTeamTaxonomy } from "@/lib/api/red-team-runs";
+import { fetchRedTeamRun, fetchRedTeamRuns, fetchRedTeamTaxonomy } from "@/lib/api/red-team-runs";
 import type { DashboardRun, RedTeamTaxonomy, VulnerabilityCategory } from "@/types/red-team-dashboard";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -19,6 +19,12 @@ type RedTeamWorkspaceProps = {
 
 type WorkspaceTab = "live" | "coverage" | "trends" | "configure";
 
+function mergeRun(prev: DashboardRun[], detail: DashboardRun): DashboardRun[] {
+  const exists = prev.some((run) => run.id === detail.id);
+  if (!exists) return [detail, ...prev];
+  return prev.map((run) => (run.id === detail.id ? detail : run));
+}
+
 export function RedTeamWorkspace({ projectId }: RedTeamWorkspaceProps) {
   const [runs, setRuns] = useState<DashboardRun[]>([]);
   const [loading, setLoading] = useState(true);
@@ -27,13 +33,35 @@ export function RedTeamWorkspace({ projectId }: RedTeamWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("live");
   const [focusRequest, setFocusRequest] = useState<RedTeamFocusRequest | null>(null);
 
-  const loadRuns = useCallback(async () => {
+  const hydrateRun = useCallback(async (runId: string) => {
+    try {
+      const detail = await fetchRedTeamRun(runId);
+      setRuns((prev) => mergeRun(prev, detail));
+    } catch {
+      // List view still works without transcripts; ignore detail failures.
+    }
+  }, []);
+
+  /** Returns the newest run's id, which the Live tab shows by default. */
+  const loadRuns = useCallback(async (): Promise<string | undefined> => {
     try {
       const data = await fetchRedTeamRuns(projectId);
-      setRuns(data.runs);
+      setRuns((prev) => {
+        // Preserve already-hydrated detail (messages) when list returns slim summaries.
+        const detailById = new Map(
+          prev
+            .filter((run) =>
+              run.scenarios.some((scenario) => (scenario.messages?.length ?? 0) > 0),
+            )
+            .map((run) => [run.id, run] as const),
+        );
+        return data.runs.map((run) => detailById.get(run.id) ?? run);
+      });
       setError(null);
+      return data.runs[0]?.id;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load runs");
+      return undefined;
     } finally {
       setLoading(false);
     }
@@ -45,17 +73,38 @@ export function RedTeamWorkspace({ projectId }: RedTeamWorkspaceProps) {
     (run) => run.status === "running" || run.status === "queued",
   );
 
+  const liveRunIds = useMemo(
+    () =>
+      runs
+        .filter((run) => run.status === "running" || run.status === "queued")
+        .map((run) => run.id),
+    [runs],
+  );
+
+  // The list endpoint only returns summaries, so after a page load the newest run (the one
+  // Live shows by default) has no conversations until its detail is fetched.
   useEffect(() => {
-    void loadRuns();
-  }, [loadRuns]);
+    void loadRuns().then((newestRunId) => {
+      if (newestRunId) void hydrateRun(newestRunId);
+    });
+  }, [loadRuns, hydrateRun]);
 
   useEffect(() => {
     if (!hasLiveRun) return;
     const interval = window.setInterval(() => {
       void loadRuns();
+      for (const runId of liveRunIds) {
+        void hydrateRun(runId);
+      }
     }, 2000);
     return () => window.clearInterval(interval);
-  }, [loadRuns, hasLiveRun]);
+  }, [loadRuns, hasLiveRun, liveRunIds, hydrateRun]);
+
+  useEffect(() => {
+    const runId = focusRequest?.runId;
+    if (!runId) return;
+    void hydrateRun(runId);
+  }, [focusRequest?.runId, focusRequest?.token, hydrateRun]);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,18 +129,6 @@ export function RedTeamWorkspace({ projectId }: RedTeamWorkspaceProps) {
   const handleSelectScenario = useCallback((runId: string, scenarioId: string) => {
     setActiveTab("live");
     setFocusRequest((prev) => ({ runId, scenarioId, token: (prev?.token ?? 0) + 1 }));
-  }, []);
-
-  const handleRunCreated = useCallback((run: DashboardRun) => {
-    // Insert optimistically instead of waiting on the next poll — a freshly created run's id
-    // won't be in `runs` yet, so a focusRequest fired before the refetch lands would silently
-    // no-op (RedTeamAttackDashboard only honors a focus target it can find in `runs`).
-    setRuns((prev) => [run, ...prev.filter((existing) => existing.id !== run.id)]);
-    setActiveTab("live");
-    const firstScenarioId = run.scenarios[0]?.id;
-    if (firstScenarioId) {
-      setFocusRequest((prev) => ({ runId: run.id, scenarioId: firstScenarioId, token: (prev?.token ?? 0) + 1 }));
-    }
   }, []);
 
   return (
@@ -125,7 +162,12 @@ export function RedTeamWorkspace({ projectId }: RedTeamWorkspaceProps) {
         </TabsList>
 
         <TabsContent value="live">
-          <RedTeamAttackDashboard runs={runs} loading={loading} focusRequest={focusRequest} />
+          <RedTeamAttackDashboard
+            runs={runs}
+            loading={loading}
+            focusRequest={focusRequest}
+            onRunActivated={(runId) => void hydrateRun(runId)}
+          />
         </TabsContent>
 
         <TabsContent value="coverage">
@@ -148,7 +190,6 @@ export function RedTeamWorkspace({ projectId }: RedTeamWorkspaceProps) {
             vulnerabilities={taxonomy?.vulnerabilities ?? []}
             attackMethods={taxonomy?.attackMethods ?? []}
             loading={!taxonomy}
-            onCreated={handleRunCreated}
           />
         </TabsContent>
       </Tabs>

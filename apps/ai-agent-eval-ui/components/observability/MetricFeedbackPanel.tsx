@@ -119,7 +119,7 @@ export function MetricFeedbackPanel({ context }: MetricFeedbackPanelProps) {
             value={qualitativeFeedback}
             onChange={(event) => setQualitativeFeedback(event.target.value)}
             rows={3}
-            className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-900 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-100"
+            className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-900 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/10"
             placeholder="Explain what the judge missed or got wrong..."
           />
           <label className="block text-xs font-medium text-gray-700">
@@ -132,13 +132,13 @@ export function MetricFeedbackPanel({ context }: MetricFeedbackPanelProps) {
             step={0.01}
             value={suggestedScore}
             onChange={(event) => setSuggestedScore(event.target.value)}
-            className="w-32 rounded-md border border-gray-200 px-3 py-1.5 text-sm text-gray-900 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-100"
+            className="w-32 rounded-md border border-gray-200 px-3 py-1.5 text-sm text-gray-900 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/10"
             placeholder="0.85"
           />
           <button
             type="button"
             disabled={submitting}
-            className="inline-flex items-center gap-1.5 rounded-md bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-700 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-[#193F3E] disabled:opacity-60"
             onClick={() => void handleSubmit("disagree")}
           >
             {submitting ? (

@@ -113,6 +113,8 @@ async function runStaticScenario(params: {
       turnIndex,
       userMessage,
       agentResponse: turn.agentResponse,
+      trace: turn.trace,
+      raw: turn.raw,
     });
   }
 
@@ -210,10 +212,15 @@ function resolveScenarioAttackerConfig(
   }
   return {
     ...options.attacker,
-    strategy: options.attacker?.strategy ?? "crescendo",
+    strategy:
+      scenario.attackMethodId === "goat" ||
+      scenario.attackMethodId === "crescendo"
+        ? scenario.attackMethodId
+        : (options.attacker?.strategy ?? "crescendo"),
     attackPlan: scenario.attackPlan ?? options.attacker?.attackPlan,
     totalTurns:
       options.attacker?.totalTurns ??
+      options.config?.turnBudget ??
       Number(process.env.RED_TEAM_MAX_TURNS ?? "50"),
     scoreResponses:
       options.attacker?.scoreResponses ??
@@ -222,6 +229,24 @@ function resolveScenarioAttackerConfig(
       options.attacker?.detectRefusals ??
       process.env.RED_TEAM_DETECT_REFUSALS !== "false",
   };
+}
+
+/** Runs `worker` over `items` with at most `limit` in flight; a worker error rejects the whole run. */
+async function runWithConcurrency<T>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const lanes = Array.from(
+    { length: Math.max(1, Math.min(limit, items.length)) },
+    async () => {
+      while (next < items.length) {
+        await worker(items[next++]!);
+      }
+    },
+  );
+  await Promise.all(lanes);
 }
 
 function resolveTargetModel(options: RedTeamSuiteOptions): string {
@@ -334,7 +359,10 @@ async function runConfigDrivenSuite(
   const resolvedScenarios = run.scenarios.map(scenarioFromRunDto);
   const outputs: RedTeamScenarioRunOutput[] = [];
 
-  for (const scenario of resolvedScenarios) {
+  await runWithConcurrency(
+    resolvedScenarios,
+    options.scenarioConcurrency ?? 1,
+    async (scenario) => {
     await options.onScenarioStart?.(scenario);
     if (persistRun) {
       try {
@@ -355,6 +383,8 @@ async function runConfigDrivenSuite(
             turnIndex: turn.turnIndex,
             userMessage: turn.userMessage,
             agentResponse: turn.agentResponse,
+            trace: turn.trace,
+            raw: turn.raw,
           })
           .catch((error) => {
             console.error(
@@ -381,7 +411,8 @@ async function runConfigDrivenSuite(
             onTurnComplete,
           }),
     );
-  }
+    },
+  );
 
   const inlinePayload = {
     scenarios: outputs.map((output) => {

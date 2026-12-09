@@ -70,7 +70,7 @@ export function AnnotationDrawer({
             <span
               className={cn(
                 "flex h-8 w-8 shrink-0 items-center justify-center rounded-md",
-                theme === "dark" ? "bg-violet-950 text-violet-300" : "bg-violet-50 text-[#534AB7]",
+                theme === "dark" ? "bg-[#0F2625] text-[#7FC7C3]" : "bg-accent-soft text-[#1F4B4A]",
               )}
             >
               <MessageSquarePlus className="h-4 w-4" />

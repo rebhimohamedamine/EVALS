@@ -39,12 +39,16 @@ def _task_attr(task: Any, *names: str) -> Any:
     return None
 
 
-def _available_tasks(dataset_name: str) -> list[str]:
-    try:
-        from relbench.tasks import get_task_names
+def _dataset_spec(dataset_name: str) -> str:
+    """A bare name (``rel-f1``) resolves against the hosted stanford-star/
+    relbench-v1 repo; anything already containing a ``/`` (a full Hub spec,
+    or a local path) is used as-is."""
+    return dataset_name if "/" in dataset_name else f"stanford-star/relbench-v1/{dataset_name}"
 
-        names = get_task_names(dataset_name)
-        return sorted(str(name) for name in names)
+
+def _available_tasks(dataset: Any) -> list[str]:
+    try:
+        return sorted(str(name) for name in dataset.get_task_names())
     except Exception:
         return []
 
@@ -77,16 +81,14 @@ def _write_database_tables(dataset: Any, output_dir: Path) -> dict[str, Any]:
 
 def _write_task_tables(
     *,
+    dataset: Any,
     dataset_name: str,
     task_name: str,
     split_names: list[str],
     output_dir: Path,
-    download: bool,
     limit: int | None,
 ) -> dict[str, Any]:
-    from relbench.tasks import get_task
-
-    task = get_task(dataset_name, task_name, download=download)
+    task = dataset.load_task(task_name)
     task_dir = output_dir / "tasks" / task_name
     task_dir.mkdir(parents=True, exist_ok=True)
 
@@ -96,7 +98,12 @@ def _write_task_tables(
     entity_table = _task_attr(task, "entity_table", "entity_col")
     target_col = _task_attr(task, "target_col", "target_cols")
     time_col = _task_attr(task, "time_col")
-    eval_metric = _task_attr(task, "eval_metric", "metrics")
+    metrics = _task_attr(task, "eval_metric", "metrics")
+    eval_metric = (
+        [getattr(m, "__name__", str(m)) for m in metrics]
+        if isinstance(metrics, list)
+        else metrics
+    )
 
     for split_name in split_names:
         try:
@@ -164,14 +171,14 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        from relbench.datasets import get_dataset
+        import relbench
     except Exception as error:
         print(
             json.dumps(
                 {
                     "error": (
-                        "Python package 'relbench' is required. Install it with "
-                        "`pip install relbench` or `pip install relbench[full]`."
+                        "Python package 'relbench' (>=3.0, Hugging Face-hosted) is "
+                        "required. Install it with `pip install relbench`."
                     ),
                     "detail": str(error),
                 }
@@ -180,17 +187,21 @@ def main() -> int:
         )
         return 2
 
+    # RELBENCH_CACHE_DIR is a no-op since relbench>=3.0 (Hub caching goes through
+    # huggingface_hub / HF_HOME instead) -- kept as a CLI/env passthrough only so
+    # existing callers don't break; --download has likewise become a no-op, since
+    # the manifest-driven loader always resolves (and caches) from the Hub.
     if args.cache_dir:
         os.environ["RELBENCH_CACHE_DIR"] = args.cache_dir
 
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    dataset = get_dataset(args.dataset, download=args.download)
+    dataset = relbench.load_dataset(_dataset_spec(args.dataset))
     datasource = _write_database_tables(dataset, output_dir)
 
     requested_tasks = [task.strip() for task in args.tasks.split(",") if task.strip()]
-    available_tasks = _available_tasks(args.dataset)
+    available_tasks = _available_tasks(dataset)
     task_names = requested_tasks or available_tasks
     if not task_names:
         raise RuntimeError(
@@ -200,11 +211,11 @@ def main() -> int:
     split_names = ["train", "val", "test"] if args.split == "all" else [args.split]
     tasks = [
         _write_task_tables(
+            dataset=dataset,
             dataset_name=args.dataset,
             task_name=task_name,
             split_names=split_names,
             output_dir=output_dir,
-            download=args.download,
             limit=args.limit,
         )
         for task_name in task_names

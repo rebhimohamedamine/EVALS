@@ -29,11 +29,23 @@ export default async function DashboardBuilderPage({ params }: DashboardBuilderP
     notFound();
   }
 
-  const [adaptiveMetrics, alertMetrics, projects] = await Promise.all([
-    listAdaptiveMetrics(params.id, forwardedCookie).catch(() => []),
-    fetchAlertMetrics(params.id, forwardedCookie).catch(() => []),
-    fetchDashboardProjects({}, forwardedCookie).catch(() => []),
+  const [adaptiveResult, alertResult, projectsResult] = await Promise.allSettled([
+    listAdaptiveMetrics(params.id, forwardedCookie),
+    fetchAlertMetrics(params.id, forwardedCookie),
+    fetchDashboardProjects({ lookback: "all" }, forwardedCookie),
   ]);
+
+  const loadErrors: string[] = [];
+  const settled = <T,>(result: PromiseSettledResult<T[]>, label: string): T[] => {
+    if (result.status === "fulfilled") return result.value;
+    const reason = result.reason instanceof Error ? result.reason.message : "unknown error";
+    loadErrors.push(`${label}: ${reason}`);
+    return [];
+  };
+
+  const adaptiveMetrics = settled(adaptiveResult, "Adaptive metrics");
+  const alertMetrics = settled(alertResult, "Alert metrics");
+  const projects = settled(projectsResult, "Projects");
 
   const metricsById = new Map<
     string,
@@ -69,6 +81,7 @@ export default async function DashboardBuilderPage({ params }: DashboardBuilderP
       metrics={Array.from(metricsById.values()).sort((left, right) =>
         left.name.localeCompare(right.name),
       )}
+      loadError={loadErrors.length > 0 ? loadErrors.join(" · ") : null}
       projects={projects.map((project) => ({
         projectId: project.projectId,
         name: project.name,

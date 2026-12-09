@@ -3,6 +3,8 @@ export type StoredRedTeamMessage = {
   role: "attacker" | "agent";
   content: string;
   compromised?: boolean;
+  /** What the agent actually did this turn (agent messages only): its trace and complete raw output, stored as received and never interpreted. */
+  execution?: { trace?: unknown; raw?: unknown };
 };
 
 export type StoredRedTeamScenario = {
@@ -45,4 +47,6 @@ export type AppendRedTeamTurnInput = {
   turnIndex: number;
   userMessage: string;
   agentResponse: string;
+  trace?: unknown;
+  raw?: unknown;
 };

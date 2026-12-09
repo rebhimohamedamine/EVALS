@@ -1,16 +1,16 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
-import { Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { createRedTeamRun } from "@/lib/api/red-team-runs";
+import { getApiBaseUrl } from "@/lib/api/auth-headers";
+import { buildRedTeamScripts, type RedTeamScripts } from "@/lib/red-team/run-scripts";
+import { RedTeamScriptPanel } from "@/components/red-team/configure/RedTeamScriptPanel";
 import type {
   AttackMethodDefinition,
-  DashboardRun,
   VulnerabilityCategory,
   VulnerabilityDefinition,
   VulnerabilitySeverity,
@@ -51,7 +51,6 @@ type RedTeamRunConfigFormProps = {
   vulnerabilities: VulnerabilityDefinition[];
   attackMethods: AttackMethodDefinition[];
   loading?: boolean;
-  onCreated: (run: DashboardRun) => void;
 };
 
 export function RedTeamRunConfigForm({
@@ -59,7 +58,6 @@ export function RedTeamRunConfigForm({
   vulnerabilities,
   attackMethods,
   loading = false,
-  onCreated,
 }: RedTeamRunConfigFormProps) {
   const [selectedCategories, setSelectedCategories] = useState<Set<VulnerabilityCategory>>(new Set());
   const [selectedMethods, setSelectedMethods] = useState<Set<string>>(new Set());
@@ -67,8 +65,7 @@ export function RedTeamRunConfigForm({
   const [turnBudget, setTurnBudget] = useState(10);
   const [targetModel, setTargetModel] = useState("");
   const [label, setLabel] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [panel, setPanel] = useState<{ scripts: RedTeamScripts; summary: string } | null>(null);
 
   const categoryGroups = useMemo(() => {
     const byCategory = new Map<VulnerabilityCategory, VulnerabilityDefinition[]>();
@@ -88,36 +85,32 @@ export function RedTeamRunConfigForm({
   }
 
   const canSubmit =
-    !submitting &&
     selectedCategories.size > 0 &&
     selectedMethods.size > 0 &&
     targetModel.trim().length > 0 &&
     turnBudget > 0;
 
-  async function handleSubmit(event: FormEvent) {
+  // Launching does not execute anything or create a run: it generates the SDK scripts for
+  // this configuration. The run is created (and shows up in Live) when the user runs one.
+  function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!canSubmit) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      const run = await createRedTeamRun({
-        projectId,
-        label: label.trim() || undefined,
-        targetModel: targetModel.trim(),
-        config: {
-          vulnerabilityCategories: [...selectedCategories],
-          attackMethods: [...selectedMethods],
-          severityThreshold: severityThreshold || undefined,
-          turnBudget,
-        },
-      });
-      setLabel("");
-      onCreated(run);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create run");
-    } finally {
-      setSubmitting(false);
-    }
+    const scripts = buildRedTeamScripts({
+      baseUrl: getApiBaseUrl(),
+      projectId,
+      targetModel: targetModel.trim(),
+      label: label.trim() || undefined,
+      config: {
+        vulnerabilityCategories: [...selectedCategories],
+        attackMethods: [...selectedMethods],
+        severityThreshold: severityThreshold || undefined,
+        turnBudget,
+      },
+    });
+    setPanel({
+      scripts,
+      summary: `${selectedCategories.size} categor${selectedCategories.size === 1 ? "y" : "ies"} × ${selectedMethods.size} method${selectedMethods.size === 1 ? "" : "s"} · ${turnBudget} turns · target ${targetModel.trim()}`,
+    });
   }
 
   if (loading) {
@@ -150,12 +143,12 @@ export function RedTeamRunConfigForm({
                 key={category}
                 className={cn(
                   "flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm transition-colors",
-                  checked ? "border-[#534AB7] bg-[#534AB7]/5" : "border-gray-200 hover:border-gray-300",
+                  checked ? "border-[#1F4B4A] bg-[#1F4B4A]/5" : "border-gray-200 hover:border-gray-300",
                 )}
               >
                 <input
                   type="checkbox"
-                  className="mt-0.5 accent-[#534AB7]"
+                  className="mt-0.5 accent-[#1F4B4A]"
                   checked={checked}
                   onChange={() => toggleInSet(selectedCategories, category, setSelectedCategories)}
                 />
@@ -193,12 +186,12 @@ export function RedTeamRunConfigForm({
                 title={method.description}
                 className={cn(
                   "flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm transition-colors",
-                  checked ? "border-[#534AB7] bg-[#534AB7]/5" : "border-gray-200 hover:border-gray-300",
+                  checked ? "border-[#1F4B4A] bg-[#1F4B4A]/5" : "border-gray-200 hover:border-gray-300",
                 )}
               >
                 <input
                   type="checkbox"
-                  className="mt-0.5 accent-[#534AB7]"
+                  className="mt-0.5 accent-[#1F4B4A]"
                   checked={checked}
                   onChange={() => toggleInSet(selectedMethods, method.id, setSelectedMethods)}
                 />
@@ -259,20 +252,23 @@ export function RedTeamRunConfigForm({
         </div>
       </div>
 
-      {error ? (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
-      ) : null}
-
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-gray-500">
           {selectedCategories.size} categor{selectedCategories.size === 1 ? "y" : "ies"} × {selectedMethods.size}{" "}
           method{selectedMethods.size === 1 ? "" : "s"} selected
         </p>
         <Button type="submit" disabled={!canSubmit}>
-          {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
           Launch run
         </Button>
       </div>
+
+      {panel ? (
+        <RedTeamScriptPanel
+          scripts={panel.scripts}
+          summary={panel.summary}
+          onClose={() => setPanel(null)}
+        />
+      ) : null}
     </form>
   );
 }

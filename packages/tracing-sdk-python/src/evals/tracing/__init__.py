@@ -14,6 +14,7 @@ from .wrappers import (
     require_current_session,
     run_with_session,
     traced_llm,
+    traced_retriever,
     traced_tool,
 )
 from .otel import (
@@ -35,6 +36,7 @@ __all__ = [
     "TracingSdkConfig",
     "trace_config_from_env",
     "traced_llm",
+    "traced_retriever",
     "traced_tool",
     "run_with_session",
     "get_current_session",

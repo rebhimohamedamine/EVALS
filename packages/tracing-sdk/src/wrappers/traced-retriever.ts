@@ -1,4 +1,4 @@
-import { timed } from "../core/trace-session";
+import { timed, newStepId } from "../core/trace-session";
 import type { TraceSession } from "../core/trace-session";
 import { getCurrentSession } from "../context/session-context";
 
@@ -30,24 +30,27 @@ export function tracedRetriever<TInput extends unknown[], TOutput>(
 ): (...args: TInput) => Promise<TOutput> {
   return async (...args: TInput): Promise<TOutput> => {
     const active = resolveSession(session);
-    const { result, latencyMs, startedAt, endedAt } = await timed(() =>
-      retrieverFn(...args),
-    ).catch((err: unknown) => {
-      const error = err instanceof Error ? err : new Error(String(err));
-      active.addRetrievalStep({
-        name: options.name,
-        input: args,
-        output: null,
-        error: error.message,
-        latencyMs: 0,
-        startedAt: new Date(),
-        endedAt: new Date(),
-        metadata: options.metadata,
+    const stepId = newStepId();
+    const { result, latencyMs, startedAt, endedAt } = await active
+      .withActiveStep(stepId, () => timed(() => retrieverFn(...args)))
+      .catch((err: unknown) => {
+        const error = err instanceof Error ? err : new Error(String(err));
+        active.addRetrievalStep({
+          id: stepId,
+          name: options.name,
+          input: args,
+          output: null,
+          error: error.message,
+          latencyMs: 0,
+          startedAt: new Date(),
+          endedAt: new Date(),
+          metadata: options.metadata,
+        });
+        throw err;
       });
-      throw err;
-    });
 
     active.addRetrievalStep({
+      id: stepId,
       name: options.name,
       input: args,
       output: result,

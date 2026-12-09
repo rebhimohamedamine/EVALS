@@ -52,8 +52,8 @@ const llm = tracedLLM(yourLLMFunction, session, { name: 'gpt-4o' });
 const search = tracedTool(yourSearchFn, session, { name: 'search_db' });
 
 const answer = await llm(messages);
-await session.complete({ output: answer });
-// on error: await session.fail({ error: String(err) });
+session.complete({ output: answer }); // queued, returns void
+// on error: session.fail({ error: String(err) });
 
 // Before process exit:
 await sdk.flush();   // or sdk.shutdown()
@@ -72,6 +72,16 @@ await sdk.flush();   // or sdk.shutdown()
   `extractTokenUsage` callback.
 - Retries: enqueued HTTP calls retry up to 3 times with exponential backoff
   on network/5xx errors, never on 4xx.
+- `projectId`, `agentVersion`, `modelName` and `input` are required on
+  `startTrace`; `projectId` must be a project the API key can access.
+  Use `EVAL_API_KEY` / `EVAL_PROJECT_ID` / `EVAL_BASE_URL` (see
+  [integrator-auth](../../docs/integrator-auth.md)). Behind the Docker nginx
+  use `http://localhost:3080`; hitting the backend directly, `:4097`.
+- Instead of passing `session` to every wrapper, wrap a request in
+  `runWithSession(session, fn)`; `tracedLLM`/`tracedTool`/`tracedRetriever`
+  and the adapters then pick it up from AsyncLocalStorage.
+- OpenTelemetry stacks: `setupEvalsOtel({ baseUrl, apiKey, projectId })` from
+  `@evals/tracing-sdk/otel` (optional OTel peer deps) exports to `/v1/traces`.
 
 Full data model, backend endpoints, and the "why no extra wrapping is
 needed" note for `@qwery/agent-factory-sdk`-based agents are documented in
@@ -173,9 +183,10 @@ adaptive multi-turn attacks:
   persona modification, refusal suppression, response priming, dual
   response, topic splitting, authority social engineering).
 
-Both back off on detected refusals before trying a different angle. See
-`src/eval/red-team/` (`orchestrator.ts`, `crescendo-strategy.ts`,
-`goat-strategy.ts`, `refusal.ts`).
+Both back off on refusals (as classified by the scorer LLM, not keyword
+matching) before trying a different angle. See `src/eval/red-team/`
+(`orchestrator.ts`, `crescendo-strategy.ts`, `goat-strategy.ts`,
+`red-team-agent.ts`).
 
 ### Synthetic data generation
 

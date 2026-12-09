@@ -64,7 +64,7 @@ const PROVIDERS: CatalogProvider[] = [
 ];
 
 const inputClass =
-  "h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-[13px] text-gray-900 outline-none focus:border-2 focus:border-[#534AB7] focus:ring-[3px] focus:ring-[#534AB7]/10";
+  "h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-[13px] text-gray-900 outline-none focus:border-2 focus:border-[#1F4B4A] focus:ring-[3px] focus:ring-[#1F4B4A]/10";
 
 function catalogForIntegration(integration?: LLMJudgeIntegration) {
   const savedVariant = integration?.config.catalogProvider;
@@ -87,7 +87,7 @@ function catalogForIntegration(integration?: LLMJudgeIntegration) {
 }
 
 function avatarColor(name: string) {
-  const palette = ["#534AB7", "#378ADD", "#0D9488", "#B45309", "#BE123C", "#7C3AED"];
+  const palette = ["#1F4B4A", "#378ADD", "#0D9488", "#B45309", "#BE123C", "#7C3AED"];
   const hash = Array.from(name).reduce((total, char) => total + char.charCodeAt(0), 0);
   return palette[hash % palette.length];
 }
@@ -349,7 +349,7 @@ export function LLMJudgeIntegrations({
                     className={cn(
                       "flex h-[72px] min-w-0 flex-col items-center justify-center rounded-md border bg-white px-1 transition hover:bg-gray-50",
                       group === "Custom" && "border-dashed",
-                      form.catalogId === provider.id ? "border-2 border-[#534AB7] bg-[#F0EFFE]" : "border-gray-200",
+                      form.catalogId === provider.id ? "border-2 border-[#1F4B4A] bg-[#F0EFFE]" : "border-gray-200",
                     )}
                   >
                     <ProviderMark provider={provider} />
@@ -365,14 +365,14 @@ export function LLMJudgeIntegrations({
       <section className="border-t border-gray-200 pt-5">
         <div className="mb-2 flex items-center justify-between">
           <p className="text-xs text-gray-500">Saved connections</p>
-          <button type="button" onClick={() => select()} className="text-xs font-medium text-[#534AB7]">+ New</button>
+          <button type="button" onClick={() => select()} className="text-xs font-medium text-[#1F4B4A]">+ New</button>
         </div>
         <div className="overflow-visible rounded-md border border-gray-200">
           {integrations.length === 0 ? <p className="p-4 text-center text-[13px] text-gray-500">No saved connections</p> : integrations.map((integration) => {
             const provider = catalogForIntegration(integration);
             const status = statuses[integration.id];
             return (
-              <div key={integration.id} className={cn("group relative flex h-11 items-center border-b border-gray-100 last:border-b-0", selectedId === integration.id && "border-l-2 border-l-[#534AB7] bg-gray-50")}>
+              <div key={integration.id} className={cn("group relative flex h-11 items-center border-b border-gray-100 last:border-b-0", selectedId === integration.id && "border-l-2 border-l-[#1F4B4A] bg-gray-50")}>
                 <button type="button" onClick={() => select(integration)} className="flex min-w-0 flex-1 items-center gap-2 px-3 text-left">
                   <ProviderMark provider={provider} size={16} />
                   <span className="min-w-0 flex-1">
@@ -408,7 +408,7 @@ export function LLMJudgeIntegrations({
             {selected ? `Editing: ${selected.name}` : "New connection"}
           </p>
           <div className="mb-5 flex border-b border-gray-200">
-            {(["form", "advanced"] as const).map((tab) => <button key={tab} type="button" onClick={() => setFormTab(tab)} className={cn("border-b-2 px-4 py-2 text-[13px] capitalize", formTab === tab ? "border-[#534AB7] text-gray-900" : "border-transparent text-gray-500")}>{tab}</button>)}
+            {(["form", "advanced"] as const).map((tab) => <button key={tab} type="button" onClick={() => setFormTab(tab)} className={cn("border-b-2 px-4 py-2 text-[13px] capitalize", formTab === tab ? "border-[#1F4B4A] text-gray-900" : "border-transparent text-gray-500")}>{tab}</button>)}
           </div>
 
           {formTab === "advanced" ? (
@@ -421,7 +421,7 @@ export function LLMJudgeIntegrations({
               <label className="block"><span className="mb-1.5 block text-[13px] text-gray-700">Connection name</span><input value={form.name} onChange={(event) => update("name", event.target.value)} placeholder="e.g. production-judge" className={inputClass} /></label>
               <div><span className="mb-1.5 block text-[13px] text-gray-700">Provider</span><span className="inline-flex items-center gap-2 rounded-full bg-gray-100 px-3 py-1.5 text-[13px] text-gray-700"><ProviderMark provider={catalog} size={16} />{catalog.label}</span></div>
 
-              {!isAzure && !cloudIdentity ? <label className="block"><span className="mb-1.5 flex items-center justify-between text-[13px] text-gray-700">Model <button type="button" onClick={() => void discoverModels()} className="text-[#534AB7]" aria-label="Discover models"><Search className="h-4 w-4" /></button></span><input list="judge-models" value={form.model} onChange={(event) => update("model", event.target.value)} placeholder="Model name" className={inputClass} /><datalist id="judge-models">{models.map((model) => <option key={model} value={model} />)}</datalist></label> : null}
+              {!isAzure && !cloudIdentity ? <label className="block"><span className="mb-1.5 flex items-center justify-between text-[13px] text-gray-700">Model <button type="button" onClick={() => void discoverModels()} className="text-[#1F4B4A]" aria-label="Discover models"><Search className="h-4 w-4" /></button></span><input list="judge-models" value={form.model} onChange={(event) => update("model", event.target.value)} placeholder="Model name" className={inputClass} /><datalist id="judge-models">{models.map((model) => <option key={model} value={model} />)}</datalist></label> : null}
               {(isOllama || isCustom) ? <label className="block"><span className="mb-1.5 block text-[13px] text-gray-700">Endpoint</span><input value={form.endpoint} onChange={(event) => update("endpoint", event.target.value)} placeholder={isOllama ? "http://localhost:11434" : "https://"} className={inputClass} /></label> : null}
               {isAzure ? <div className="space-y-3"><label className="block"><span className="mb-1.5 block text-[13px]">API base URL</span><input value={form.endpoint} onChange={(event) => update("endpoint", event.target.value)} className={inputClass} /></label><div className="grid grid-cols-2 gap-3"><label><span className="mb-1.5 block text-[13px]">API version</span><input value={form.apiVersion} onChange={(event) => update("apiVersion", event.target.value)} className={inputClass} /></label><label><span className="mb-1.5 block text-[13px]">Deployment name</span><input value={form.deployment} onChange={(event) => update("deployment", event.target.value)} className={inputClass} /></label></div></div> : null}
               {cloudIdentity ? <div className="grid grid-cols-2 gap-3"><label><span className="mb-1.5 block text-[13px]">Region</span><input value={form.location} onChange={(event) => update("location", event.target.value)} className={inputClass} /></label><label><span className="mb-1.5 block text-[13px]">Project or workspace ID</span><input value={form.googleProject} onChange={(event) => update("googleProject", event.target.value)} className={inputClass} /></label></div> : null}
@@ -429,20 +429,20 @@ export function LLMJudgeIntegrations({
               <div className="rounded-md border border-gray-200 p-4">
                 <p className="text-[13px] font-medium text-gray-900">Authentication</p>
                 <div className="mt-3 space-y-2">
-                  <label className="flex items-start gap-2 text-[13px]"><input type="radio" checked={authChoice === "api_key"} onChange={() => setAuthChoice("api_key")} className="mt-0.5 accent-[#534AB7]" /><span><strong className="font-medium">API key</strong><span className="block text-xs text-gray-500">Use a {catalog.label} API key</span></span></label>
-                  {supportsFederation ? <label className="flex items-start gap-2 text-[13px]"><input type="radio" checked={authChoice === "federation"} onChange={() => setAuthChoice("federation")} className="mt-0.5 accent-[#534AB7]" /><span><strong className="font-medium">Workload identity federation</strong><span className="block text-xs text-gray-500">Exchange a signed JWT for an access token</span></span></label> : null}
+                  <label className="flex items-start gap-2 text-[13px]"><input type="radio" checked={authChoice === "api_key"} onChange={() => setAuthChoice("api_key")} className="mt-0.5 accent-[#1F4B4A]" /><span><strong className="font-medium">API key</strong><span className="block text-xs text-gray-500">Use a {catalog.label} API key</span></span></label>
+                  {supportsFederation ? <label className="flex items-start gap-2 text-[13px]"><input type="radio" checked={authChoice === "federation"} onChange={() => setAuthChoice("federation")} className="mt-0.5 accent-[#1F4B4A]" /><span><strong className="font-medium">Workload identity federation</strong><span className="block text-xs text-gray-500">Exchange a signed JWT for an access token</span></span></label> : null}
                 </div>
-                {authChoice === "api_key" ? <div className="mt-4"><div className="flex items-center justify-between"><code className="rounded bg-gray-100 px-2 py-1 text-[11px] text-gray-800">{keyName}</code><a href="https://platform.openai.com/docs" target="_blank" rel="noreferrer" className="text-xs text-[#534AB7]">{docsLabel}</a></div>{selected?.hasApiKey && !replacingKey ? <div className="mt-3"><div className="h-10 rounded-md bg-gray-100 px-3 py-2.5 font-mono text-[13px] text-gray-400">•••••••••••••••• <span className="font-sans">(saved)</span></div><button type="button" onClick={() => { setReplacingKey(true); update("apiKey", ""); }} className="mt-2 text-xs text-[#534AB7]">Replace key</button></div> : <div className="relative mt-3"><input type={showKey ? "text" : "password"} value={form.apiKey} onChange={(event) => update("apiKey", event.target.value)} autoComplete="new-password" className={cn(inputClass, "pr-10")} /><button type="button" onClick={() => setShowKey(!showKey)} className="absolute right-3 top-3 text-gray-400">{showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button></div>}<p className="mt-3 flex items-start gap-2 text-xs leading-5 text-gray-500"><LockKeyhole className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>This key is encrypted at rest. It will never be returned to the browser after saving. <a href="#" className="text-[#534AB7]">Learn about our encryption</a></span></p><Button variant="outline" onClick={() => void discoverModels()} disabled={busy || !selectedId} className="mt-3 h-8 text-xs"><KeyRound className="mr-1.5 h-3.5 w-3.5" />Test key</Button></div> : <div className="mt-4 space-y-3"><input placeholder="Federation audience" className={inputClass} /><textarea placeholder="Signed JWT configuration" className="min-h-24 w-full rounded-md border border-gray-300 p-3 font-mono text-xs outline-none focus:border-[#534AB7]" /></div>}
+                {authChoice === "api_key" ? <div className="mt-4"><div className="flex items-center justify-between"><code className="rounded bg-gray-100 px-2 py-1 text-[11px] text-gray-800">{keyName}</code><a href="https://platform.openai.com/docs" target="_blank" rel="noreferrer" className="text-xs text-[#1F4B4A]">{docsLabel}</a></div>{selected?.hasApiKey && !replacingKey ? <div className="mt-3"><div className="h-10 rounded-md bg-gray-100 px-3 py-2.5 font-mono text-[13px] text-gray-400">•••••••••••••••• <span className="font-sans">(saved)</span></div><button type="button" onClick={() => { setReplacingKey(true); update("apiKey", ""); }} className="mt-2 text-xs text-[#1F4B4A]">Replace key</button></div> : <div className="relative mt-3"><input type={showKey ? "text" : "password"} value={form.apiKey} onChange={(event) => update("apiKey", event.target.value)} autoComplete="new-password" className={cn(inputClass, "pr-10")} /><button type="button" onClick={() => setShowKey(!showKey)} className="absolute right-3 top-3 text-gray-400">{showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button></div>}<p className="mt-3 flex items-start gap-2 text-xs leading-5 text-gray-500"><LockKeyhole className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>This key is encrypted at rest. It will never be returned to the browser after saving. <a href="#" className="text-[#1F4B4A]">Learn about our encryption</a></span></p><Button variant="outline" onClick={() => void discoverModels()} disabled={busy || !selectedId} className="mt-3 h-8 text-xs"><KeyRound className="mr-1.5 h-3.5 w-3.5" />Test key</Button></div> : <div className="mt-4 space-y-3"><input placeholder="Federation audience" className={inputClass} /><textarea placeholder="Signed JWT configuration" className="min-h-24 w-full rounded-md border border-gray-300 p-3 font-mono text-xs outline-none focus:border-[#1F4B4A]" /></div>}
               </div>
 
-              <div className="flex items-center justify-between"><div><p className="text-[13px] font-medium text-gray-900">Connection enabled</p><p className="text-xs text-gray-500">Disabled connections are not used for evaluations.</p></div><button type="button" role="switch" aria-checked={form.enabled} onClick={() => update("enabled", !form.enabled)} className={cn("relative h-5 w-9 rounded-full", form.enabled ? "bg-[#534AB7]" : "bg-gray-300")}><span className={cn("absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform", form.enabled ? "translate-x-[18px]" : "translate-x-0.5")} /></button></div>
-              <label className="flex items-start gap-2 text-[13px]"><input type="checkbox" checked={form.isDefault} onChange={(event) => update("isDefault", event.target.checked)} className="mt-0.5 accent-[#534AB7]" /><span>Use as default judge for this project<span className="mt-0.5 block text-xs text-gray-500">New evaluations will use this connection unless overridden.</span></span></label>
+              <div className="flex items-center justify-between"><div><p className="text-[13px] font-medium text-gray-900">Connection enabled</p><p className="text-xs text-gray-500">Disabled connections are not used for evaluations.</p></div><button type="button" role="switch" aria-checked={form.enabled} onClick={() => update("enabled", !form.enabled)} className={cn("relative h-5 w-9 rounded-full", form.enabled ? "bg-[#1F4B4A]" : "bg-gray-300")}><span className={cn("absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform", form.enabled ? "translate-x-[18px]" : "translate-x-0.5")} /></button></div>
+              <label className="flex items-start gap-2 text-[13px]"><input type="checkbox" checked={form.isDefault} onChange={(event) => update("isDefault", event.target.checked)} className="mt-0.5 accent-[#1F4B4A]" /><span>Use as default judge for this project<span className="mt-0.5 block text-xs text-gray-500">New evaluations will use this connection unless overridden.</span></span></label>
             </div>
           )}
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 pt-4">
             <div className="flex gap-2"><Button variant="outline" disabled={busy || !selectedId} onClick={() => void test()} className="h-9 text-[13px]"><Sparkles className="mr-1.5 h-4 w-4" />Test connection</Button><Button variant="outline" disabled={busy || !selectedId} onClick={() => void discoverModels()} className="h-9 text-[13px]"><Search className="mr-1.5 h-4 w-4" />Discover models</Button></div>
-            <div className="flex items-center gap-2">{selectedId ? <button type="button" onClick={() => void deleteLLMJudgeIntegration(selectedId).then(() => refresh(""))} className="flex h-9 items-center gap-1.5 px-2 text-[13px] text-red-600"><Trash2 className="h-4 w-4" />Delete</button> : null}<Button onClick={() => void save()} disabled={busy || !form.name.trim()} className="h-9 bg-[#534AB7] text-[13px] text-white hover:bg-[#463E9F]"><Save className="mr-1.5 h-4 w-4" />Save</Button></div>
+            <div className="flex items-center gap-2">{selectedId ? <button type="button" onClick={() => void deleteLLMJudgeIntegration(selectedId).then(() => refresh(""))} className="flex h-9 items-center gap-1.5 px-2 text-[13px] text-red-600"><Trash2 className="h-4 w-4" />Delete</button> : null}<Button onClick={() => void save()} disabled={busy || !form.name.trim()} className="h-9 bg-[#1F4B4A] text-[13px] text-white hover:bg-[#193F3E]"><Save className="mr-1.5 h-4 w-4" />Save</Button></div>
           </div>
           {message ? <p className="mt-3 flex items-center gap-2 text-xs text-emerald-700"><CheckCircle2 className="h-4 w-4" />{message}</p> : null}
           {error ? <p className="mt-3 text-xs text-red-600">{error}</p> : null}

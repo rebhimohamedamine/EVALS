@@ -11,6 +11,7 @@ import {
   Network,
   Search,
   SquareDot,
+  TriangleAlert,
   Wrench,
   X,
 } from "lucide-react";
@@ -27,6 +28,7 @@ export type HierarchyAccent =
   | "llm"
   | "message"
   | "event"
+  | "error"
   | "default";
 
 export type HierarchyNodePayload = {
@@ -90,24 +92,24 @@ const ACCENT_STYLES: Record<
   { color: string; bg: string; selectedBg: string; border: string; label: string }
 > = {
   session: {
-    color: "#534AB7",
-    bg: "rgba(83, 74, 183, 0.10)",
-    selectedBg: "rgba(83, 74, 183, 0.12)",
-    border: "rgba(83, 74, 183, 0.28)",
+    color: "#1F4B4A",
+    bg: "rgba(31, 75, 74, 0.10)",
+    selectedBg: "rgba(31, 75, 74, 0.12)",
+    border: "rgba(31, 75, 74, 0.28)",
     label: "Session",
   },
   trace: {
-    color: "#534AB7",
-    bg: "rgba(83, 74, 183, 0.10)",
-    selectedBg: "rgba(83, 74, 183, 0.12)",
-    border: "rgba(83, 74, 183, 0.28)",
+    color: "#1F4B4A",
+    bg: "rgba(31, 75, 74, 0.10)",
+    selectedBg: "rgba(31, 75, 74, 0.12)",
+    border: "rgba(31, 75, 74, 0.28)",
     label: "Trace",
   },
   agent: {
-    color: "#534AB7",
-    bg: "rgba(83, 74, 183, 0.10)",
-    selectedBg: "rgba(83, 74, 183, 0.12)",
-    border: "rgba(83, 74, 183, 0.28)",
+    color: "#1F4B4A",
+    bg: "rgba(31, 75, 74, 0.10)",
+    selectedBg: "rgba(31, 75, 74, 0.12)",
+    border: "rgba(31, 75, 74, 0.28)",
     label: "Agent",
   },
   tool: {
@@ -145,6 +147,13 @@ const ACCENT_STYLES: Record<
     border: "rgba(100, 116, 139, 0.25)",
     label: "Event",
   },
+  error: {
+    color: "#DC2626",
+    bg: "rgba(220, 38, 38, 0.10)",
+    selectedBg: "rgba(220, 38, 38, 0.12)",
+    border: "rgba(220, 38, 38, 0.30)",
+    label: "Error",
+  },
   default: {
     color: "#64748B",
     bg: "rgba(100, 116, 139, 0.10)",
@@ -181,6 +190,7 @@ function NodeIcon({ node }: { node: HierarchyNode }) {
   else if (node.accent === "tool") Icon = Wrench;
   else if (node.accent === "agent" || node.type === "trace") Icon = Network;
   else if (node.accent === "retriever") Icon = Database;
+  else if (node.accent === "error") Icon = TriangleAlert;
   else if (node.accent === "message" || node.type === "event") Icon = MessageCircle;
 
   return (
@@ -318,7 +328,13 @@ function TreeNodeRow({
                 {compactId(rootId)}
               </span>
             ) : (
-              <span className="truncate text-[13px] font-medium text-gray-900" title={node.label}>
+              <span
+                className={cn(
+                  "truncate text-[13px] font-medium",
+                  node.accent === "error" ? "text-red-700" : "text-gray-900",
+                )}
+                title={node.label}
+              >
                 {node.label}
               </span>
             )}

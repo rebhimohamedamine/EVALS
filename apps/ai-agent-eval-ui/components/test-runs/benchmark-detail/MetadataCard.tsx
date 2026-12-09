@@ -15,20 +15,31 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+/** Case / run model display — never the Spider/BIRD db id. */
+export function caseModelLabel(
+  item: Pick<BenchmarkRunDetail["cases"][number], "model">,
+  runModel?: string | null,
+) {
+  return item.model?.trim() || runModel?.trim() || "—";
+}
+
 /**
- * "Database" here is the same value shown as "Domain" in the table row and
- * breakdown panels (item.connector) — this dataset has no separate database
- * field. "Tags" isn't a real field either: rather than inventing tag data,
- * difficulty/domain get the chip treatment directly in their own rows.
+ * Case metadata panel. "Model" is permanent — the LLM used for this case.
+ * Domain holds Spider/BIRD schema ids (not the model).
  */
 export function MetadataCard({
   item,
   seriesVersion,
+  runModel,
 }: {
   item: BenchmarkRunDetail["cases"][number];
   /** UI version number from the test-runs series (detail.run.version is often null). */
-  seriesVersion?: number | null;
+  seriesVersion?: number | string | null;
+  /** Run-level model fallback when a case payload omits it. */
+  runModel?: string | null;
 }) {
+  const model = caseModelLabel(item, runModel);
+
   return (
     <div className="overflow-hidden rounded-card border border-border">
       <div className="border-b border-border px-5 py-3 sm:px-6">
@@ -50,7 +61,14 @@ export function MetadataCard({
           </span>
         }
       />
-      <Row label="Database" value={item.connector} />
+      <Row
+        label="Model"
+        value={
+          <span className="max-w-[220px] truncate font-mono text-xs text-text-primary" title={model}>
+            {model}
+          </span>
+        }
+      />
       <Row label="Runtime" value={formatLatency(item.latencyMs)} />
       <Row
         label="Benchmark version"

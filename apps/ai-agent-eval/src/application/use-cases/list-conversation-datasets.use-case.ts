@@ -11,9 +11,19 @@ export class ListConversationDatasetsUseCase {
   async execute(
     projectId?: string,
     accessibleProjectIds?: string[] | null,
+    options: { includeExampleCounts?: boolean } = {},
   ): Promise<ConversationDatasetSummary[]> {
     const datasets = await this.repository.listDatasets(projectId, accessibleProjectIds);
-    const exampleCounts = await this.repository.listExampleCounts().catch((error) => {
+    if (options.includeExampleCounts === false) {
+      return datasets.map((dataset) => ({
+        ...dataset,
+        exampleCount: 0,
+      }));
+    }
+
+    const exampleCounts = await this.repository
+      .listExampleCounts(datasets.map((dataset) => dataset.id))
+      .catch((error) => {
       if (error instanceof Error && error.name === "DatabaseConnectivityError") {
         return new Map();
       }

@@ -234,7 +234,7 @@ export class PostgresEvaluationRepository implements EvaluationRepository {
       await this.sql`
         INSERT INTO eval_results (id, run_id, example_id, agent_output, metrics, metadata, duration_ms, created_at, updated_at)
         VALUES (${result.id}, ${result.runId}, ${result.exampleId}, ${result.agentOutput},
-          ${this.sql.json(result.metrics)}, ${this.sql.json((result.metadata ?? {}) as any)}, ${durationMs}, ${result.createdAt}, now())
+          ${this.sql.json(result.metrics)}, ${this.sql.json((result.metadata ?? {}) as unknown as Parameters<typeof this.sql.json>[0])}, ${durationMs}, ${result.createdAt}, now())
         ON CONFLICT (run_id, example_id) DO UPDATE SET
           agent_output = EXCLUDED.agent_output,
           metrics = EXCLUDED.metrics,
@@ -247,25 +247,66 @@ export class PostgresEvaluationRepository implements EvaluationRepository {
 
   async listResults(
     runId: EvaluationRunId,
-    options?: { includeRawArtifacts?: boolean },
+    options?: {
+      includeRawArtifacts?: boolean;
+      resultIds?: readonly string[];
+    },
   ): Promise<EvaluationResult[]> {
     return withDbRetry("listing eval results", async () => {
+      const resultIds = options?.resultIds;
+      const restrictIds = Array.isArray(resultIds) && resultIds.length > 0;
+      // Empty resultIds means "caller asked for a page with nothing" — don't
+      // fall through to the full-run scan.
+      if (Array.isArray(resultIds) && resultIds.length === 0) {
+        return [];
+      }
+
       const rows =
         options?.includeRawArtifacts === false
-          ? await this.sql<ResultRow[]>`
-              SELECT
-                id, run_id, example_id, agent_output, metrics,
-                metadata
-                  #- '{artifacts,rawResponse}'
-                  #- '{artifacts,toolCalls}'
-                  #- '{connectorResponse,results}' AS metadata,
-                created_at, updated_at
-              FROM eval_results WHERE run_id = ${runId} ORDER BY created_at ASC
-            `
-          : await this.sql<ResultRow[]>`
-              SELECT * FROM eval_results WHERE run_id = ${runId} ORDER BY created_at ASC
-            `;
+          ? restrictIds
+            ? await this.sql<ResultRow[]>`
+                SELECT
+                  id, run_id, example_id, agent_output, metrics,
+                  metadata
+                    #- '{artifacts,rawResponse}'
+                    #- '{artifacts,toolCalls}'
+                    #- '{connectorResponse,results}' AS metadata,
+                  created_at, updated_at
+                FROM eval_results
+                WHERE run_id = ${runId}
+                  AND id IN ${this.sql(resultIds!)}
+                ORDER BY created_at ASC
+              `
+            : await this.sql<ResultRow[]>`
+                SELECT
+                  id, run_id, example_id, agent_output, metrics,
+                  metadata
+                    #- '{artifacts,rawResponse}'
+                    #- '{artifacts,toolCalls}'
+                    #- '{connectorResponse,results}' AS metadata,
+                  created_at, updated_at
+                FROM eval_results WHERE run_id = ${runId} ORDER BY created_at ASC
+              `
+          : restrictIds
+            ? await this.sql<ResultRow[]>`
+                SELECT * FROM eval_results
+                WHERE run_id = ${runId}
+                  AND id IN ${this.sql(resultIds!)}
+                ORDER BY created_at ASC
+              `
+            : await this.sql<ResultRow[]>`
+                SELECT * FROM eval_results WHERE run_id = ${runId} ORDER BY created_at ASC
+              `;
       return rows.map(rowToResult);
+    });
+  }
+
+  async listResultExampleIds(runId: EvaluationRunId): Promise<string[]> {
+    return withDbRetry("listing eval result example ids", async () => {
+      const rows = await this.sql<{ example_id: string }[]>`
+        SELECT example_id FROM eval_results WHERE run_id = ${runId}
+      `;
+      return rows.map((row) => row.example_id);
     });
   }
 

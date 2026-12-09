@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Copy, KeyRound, Plus, Trash2 } from "lucide-react";
+import { KeyRound, Plus, Trash2 } from "lucide-react";
 
+import { IntegratorCredentialsReveal } from "@/components/setup/IntegratorCredentialsReveal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SectionCard } from "@/components/ui/SectionCard";
@@ -121,10 +122,6 @@ export function ApiKeysSettings({ embedded = false }: { embedded?: boolean }) {
     }
   }
 
-  async function handleCopy(secret: string) {
-    await navigator.clipboard.writeText(secret);
-  }
-
   const activeOrg = state.organizations.find((org) => org.id === state.activeOrgId) ?? null;
   // Zero organizations only happens for a site admin who never joined one
   // (the onboarding gate exempts them) — they still manage unrestricted,
@@ -180,33 +177,14 @@ export function ApiKeysSettings({ embedded = false }: { embedded?: boolean }) {
           ) : null}
 
           {state.revealedSecret ? (
-            <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 p-3">
-              <p className="mb-2 text-[12.5px] font-medium text-amber-900">
-                Copy this key now — you won&apos;t be able to see it again.
-              </p>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 truncate rounded-md bg-white px-3 py-2 font-mono text-[13px] text-gray-900">
-                  {state.revealedSecret}
-                </code>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleCopy(state.revealedSecret as string)}
-                  data-test="settings-copy-key"
-                >
-                  <Copy className="mr-1.5 h-3.5 w-3.5" />
-                  Copy
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setState((prev) => ({ ...prev, revealedSecret: null }))}
-                >
-                  Done
-                </Button>
-              </div>
+            <div className="mb-4">
+              <IntegratorCredentialsReveal
+                apiKey={state.revealedSecret}
+                projectId={null}
+                onDismiss={() => {
+                  setState((prev) => ({ ...prev, revealedSecret: null }));
+                }}
+              />
             </div>
           ) : null}
 

@@ -143,7 +143,21 @@ export function createRepositoryExperimentRoutes() {
   );
 
   app.get("/experiment-runs", async (c) => {
-    const runs = await listRepositoryExperimentRuns();
+    const repositoryId = c.req.query("repositoryId")?.trim() || undefined;
+    const limitRaw = c.req.query("limit");
+    const offsetRaw = c.req.query("offset");
+    const limit =
+      limitRaw !== undefined && limitRaw !== "" ? Number(limitRaw) : undefined;
+    const offset =
+      offsetRaw !== undefined && offsetRaw !== ""
+        ? Number(offsetRaw)
+        : undefined;
+    const runs = await listRepositoryExperimentRuns({
+      repositoryId,
+      limit: Number.isFinite(limit) ? limit : undefined,
+      offset: Number.isFinite(offset) ? offset : undefined,
+      includeLogs: false,
+    });
     return c.json({ runs });
   });
 

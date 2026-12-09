@@ -38,6 +38,9 @@ describe("ExecuteEvaluationRunUseCase", () => {
         savedResults.push(result);
       }),
       listResults: vi.fn(async () => savedResults),
+      listResultExampleIds: vi.fn(async () =>
+        savedResults.map((result) => result.exampleId),
+      ),
     } as unknown as EvaluationRepository;
     const agentExecutor: AgentExecutorPort = {
       executeAgent: vi.fn(async () => ({

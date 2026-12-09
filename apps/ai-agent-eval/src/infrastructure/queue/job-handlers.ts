@@ -1,5 +1,6 @@
 import postgres from "postgres";
 import { getContainer } from "../container";
+import { setAuthServiceForProjectAuth } from "../http/project-auth";
 import { getLogger } from "../../lib/logger";
 import {
   executeLlmJudgeMetricRun,
@@ -22,9 +23,12 @@ import {
   type MonitorEvalJobPayload,
   type OtlpIngestJobPayload,
   type PromptOptimizationRunJobPayload,
+  type DiagnosticScanDailyJobPayload,
+  type DiagnosticScanJobPayload,
 } from "./queue.types";
 import type { EvaluationRunId } from "../../domain/evaluation";
 import { executePromptOptimizationStudioRun } from "../../application/prompt-optimization-service";
+import { enqueuePgBossJob } from "./pg-boss-queue";
 
 type LegacyApiKeyPayload = {
   apiKey?: string;
@@ -32,9 +36,9 @@ type LegacyApiKeyPayload = {
 };
 
 function resolveJobApiKey(payload: LegacyApiKeyPayload): string {
-  if (payload.apiKeyId) return resolveApiKeyId(payload.apiKeyId);
   if (payload.apiKey) return payload.apiKey;
-  throw new Error("Job payload is missing apiKeyId");
+  if (payload.apiKeyId) return resolveApiKeyId(payload.apiKeyId);
+  throw new Error("Job payload is missing apiKey");
 }
 
 export async function handleJudgeInteractionJob(
@@ -138,6 +142,8 @@ export async function handleOtlpIngestJob(
 ): Promise<void> {
   const request = parseExportTraceServiceRequest(payload.request);
   const apiKey = resolveJobApiKey(payload);
+  // Only server.ts wires this; the worker process needs it for project checks.
+  setAuthServiceForProjectAuth(getContainer().authService);
   await ingestOtlpBatch({
     apiKey,
     projectId: payload.projectId,
@@ -243,6 +249,43 @@ export async function handlePromptOptimizationRunJob(
   );
 }
 
+export async function handleDiagnosticScanJob(
+  payload: DiagnosticScanJobPayload,
+): Promise<void> {
+  const logger = await getLogger();
+  const { runDiagnosticScan } = getContainer();
+  const result = await runDiagnosticScan.execute({
+    projectId: payload.projectId,
+  });
+  logger.info(
+    {
+      projectId: payload.projectId,
+      scanId: result.scan.id,
+      tracesScanned: result.scan.tracesScanned,
+      issuesUpserted: result.scan.issuesUpserted,
+    },
+    "[queue-worker] Diagnostic scan completed",
+  );
+}
+
+export async function handleDiagnosticScanDailyJob(
+  _payload: DiagnosticScanDailyJobPayload,
+): Promise<void> {
+  const logger = await getLogger();
+  const { diagnosticStore } = getContainer();
+  const projectIds = await diagnosticStore.listDailyEnabledProjectIds();
+  for (const projectId of projectIds) {
+    await enqueuePgBossJob({
+      name: JOB_NAMES.DIAGNOSTIC_SCAN,
+      payload: { projectId },
+    });
+  }
+  logger.info(
+    { projects: projectIds.length },
+    "[queue-worker] Enqueued daily diagnostic scans",
+  );
+}
+
 export const JOB_HANDLERS = {
   [JOB_NAMES.JUDGE_INTERACTION]: handleJudgeInteractionJob,
   [JOB_NAMES.EVAL_RUN_EXECUTE]: handleEvalRunExecuteJob,
@@ -253,4 +296,6 @@ export const JOB_HANDLERS = {
   [JOB_NAMES.METRIC_RETUNE]: handleMetricRetuneJob,
   [JOB_NAMES.METRIC_RECALCULATE]: handleMetricRecalculateJob,
   [JOB_NAMES.PROMPT_OPTIMIZATION_RUN]: handlePromptOptimizationRunJob,
+  [JOB_NAMES.DIAGNOSTIC_SCAN]: handleDiagnosticScanJob,
+  [JOB_NAMES.DIAGNOSTIC_SCAN_DAILY]: handleDiagnosticScanDailyJob,
 } as const;

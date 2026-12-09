@@ -19,9 +19,13 @@ type DatasetCsvColumnMapperProps = {
   disabled?: boolean;
 };
 
-const MAIN_FIELD_KEYS: DatasetCsvFieldKey[] = ["input", "output", "goldenOutput"];
+const MAIN_FIELD_KEYS: Array<Exclude<DatasetCsvFieldKey, "metadata">> = [
+  "input",
+  "output",
+  "goldenOutput",
+];
 
-const SINGLE_FIELD_KEYS: DatasetCsvFieldKey[] = [
+const SINGLE_FIELD_KEYS: Array<Exclude<DatasetCsvFieldKey, "metadata">> = [
   "input",
   "output",
   "goldenOutput",
@@ -157,7 +161,7 @@ export function DatasetCsvColumnMapper({
             type="button"
             disabled={disabled}
             onClick={() => setMetadataOpen((open) => !open)}
-            className="flex min-w-0 flex-1 items-center justify-between py-1 text-left text-sm font-medium text-gray-900 hover:text-[#534AB7]"
+            className="flex min-w-0 flex-1 items-center justify-between py-1 text-left text-sm font-medium text-gray-900 hover:text-[#1F4B4A]"
             data-test="csv-map-metadata-toggle"
           >
             <span>Optional fields (metadata)</span>
@@ -169,7 +173,7 @@ export function DatasetCsvColumnMapper({
             type="button"
             disabled={disabled}
             onClick={addMetadataSlot}
-            className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-sm font-medium text-[#534AB7] hover:bg-violet-50"
+            className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-sm font-medium text-[#1F4B4A] hover:bg-accent-soft"
             data-test="csv-map-metadata-add"
           >
             <Plus className="h-4 w-4" />
@@ -287,7 +291,7 @@ function MappingRow({
       <div className="flex items-center justify-center">
         {showArrow ? (
           <ArrowRight
-            className="h-4 w-4 text-[#534AB7]"
+            className="h-4 w-4 text-[#1F4B4A]"
             data-test={
               slotIndex !== undefined
                 ? `csv-map-arrow-metadata-${slotIndex}`

@@ -12,6 +12,7 @@ type RunState = {
   input: unknown;
   startedAt: Date;
   start: number;
+  parentRunId: string | null;
 };
 
 /**
@@ -44,7 +45,7 @@ export class EvalsCallbackHandler {
     _llm: unknown,
     messages: unknown,
     runId: string,
-    _parentRunId?: string,
+    parentRunId?: string,
     _extraParams?: unknown,
     _tags?: string[],
     metadata?: Record<string, unknown>,
@@ -59,6 +60,7 @@ export class EvalsCallbackHandler {
       input: safeJson(messages),
       startedAt: new Date(),
       start: Date.now(),
+      parentRunId: parentRunId ?? null,
     });
   }
 
@@ -66,7 +68,7 @@ export class EvalsCallbackHandler {
     _llm: unknown,
     prompts: string[],
     runId: string,
-    _parentRunId?: string,
+    parentRunId?: string,
     _extraParams?: unknown,
     _tags?: string[],
     metadata?: Record<string, unknown>,
@@ -81,6 +83,7 @@ export class EvalsCallbackHandler {
       input: safeJson(prompts),
       startedAt: new Date(),
       start: Date.now(),
+      parentRunId: parentRunId ?? null,
     });
   }
 
@@ -100,6 +103,8 @@ export class EvalsCallbackHandler {
         : undefined;
 
     this.session().addLlmStep({
+      id: runId,
+      parentId: state.parentRunId,
       name: state.name,
       input: state.input,
       output: safeJson(generations ?? output),
@@ -121,6 +126,8 @@ export class EvalsCallbackHandler {
     const message =
       error instanceof Error ? error.message : String(error ?? "llm error");
     this.session().addLlmStep({
+      id: runId,
+      parentId: state.parentRunId,
       name: state.name,
       input: state.input,
       output: null,
@@ -136,7 +143,7 @@ export class EvalsCallbackHandler {
     tool: unknown,
     input: string,
     runId: string,
-    _parentRunId?: string,
+    parentRunId?: string,
     _tags?: string[],
     metadata?: Record<string, unknown>,
     name?: string,
@@ -152,6 +159,7 @@ export class EvalsCallbackHandler {
       input: safeJson(tryParse(input)),
       startedAt: new Date(),
       start: Date.now(),
+      parentRunId: parentRunId ?? null,
     });
   }
 
@@ -160,6 +168,8 @@ export class EvalsCallbackHandler {
     this.runs.delete(runId);
     if (!state || state.kind !== "tool") return;
     this.session().addToolStep({
+      id: runId,
+      parentId: state.parentRunId,
       name: state.name,
       input: state.input,
       output: safeJson(output),
@@ -177,6 +187,8 @@ export class EvalsCallbackHandler {
     const message =
       error instanceof Error ? error.message : String(error ?? "tool error");
     this.session().addToolStep({
+      id: runId,
+      parentId: state.parentRunId,
       name: state.name,
       input: state.input,
       output: null,

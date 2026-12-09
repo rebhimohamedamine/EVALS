@@ -10,6 +10,8 @@ export type RedTeamRunConfig = {
   /** Only include vulnerabilities at or above this severity. Omit to include all. */
   severityThreshold?: VulnerabilitySeverity;
   turnBudget: number;
+  /** Also include the hand-written ScenarioRegistry entries for matching vulnerabilities (default true). */
+  includeHandWritten?: boolean;
 };
 
 export type ResolvedRedTeamRunScenarioSource = "hand-written" | "synthesized";

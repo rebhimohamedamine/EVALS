@@ -39,18 +39,12 @@ export function DashboardMetricTable({
 }: DashboardMetricTableProps) {
   const [result, setResult] = useState<MetricSeriesResult | null>(null);
   const [loading, setLoading] = useState(true);
-  const projectSignature = projects.map((item) => `${item.projectId}:${item.name}`).join("|");
+  const projectSignature = JSON.stringify(projects);
 
   useEffect(() => {
     let cancelled = false;
     const lookup = parseMetricLookup(metricId, metricName);
-    const selected = projectSignature
-      .split("|")
-      .filter(Boolean)
-      .map((entry) => {
-        const [projectId, ...nameParts] = entry.split(":");
-        return { projectId, name: nameParts.join(":") || projectId };
-      });
+    const selected = JSON.parse(projectSignature) as DashboardMetricTableProps["projects"];
 
     setLoading(true);
     void loadDashboardMetricSeries({
@@ -73,7 +67,9 @@ export function DashboardMetricTable({
             points: [],
             summary: null,
             seriesKeys: [],
+            seriesLabels: {},
             seriesSummaries: {},
+            projectStatuses: [],
             source: "empty",
             detail: "Failed to load metric values.",
           });
@@ -90,13 +86,15 @@ export function DashboardMetricTable({
     analysisMode === "combine"
       ? [
           {
+            key: "combined",
             label: "All selected projects",
             value: result?.summary ?? null,
           },
         ]
       : projects.map((project) => ({
+          key: project.projectId,
           label: project.name,
-          value: result?.seriesSummaries[project.name] ?? null,
+          value: result?.seriesSummaries[project.projectId] ?? null,
         }));
 
   return (
@@ -125,7 +123,7 @@ export function DashboardMetricTable({
             </TableHeader>
             <TableBody>
               {rows.map((row) => (
-                <TableRow key={row.label}>
+                <TableRow key={row.key}>
                   <TableCell className="px-4 text-[13px] text-gray-700">{row.label}</TableCell>
                   <TableCell className="px-4 font-medium text-gray-900">
                     {row.value === null ? "—" : row.value.toLocaleString()}

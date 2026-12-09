@@ -19,7 +19,7 @@ Tracing captures everything that happens during a single agent turn: which LLM c
 
 ### How tracing actually works
 
-There is a dedicated SDK — `packages/tracing-sdk` — that the agent imports. The agent never talks to the Tracing HTTP service directly. Instead it uses the SDK, which handles batching, retries, and fire-and-forget delivery in the background so that tracing never slows down or breaks the agent.
+There is a dedicated SDK — `packages/tracing-sdk` (TypeScript) or `packages/tracing-sdk-python` (Python) — that the agent imports. The agent never talks to the Tracing HTTP service directly. Instead it uses the SDK, which handles batching, retries, and fire-and-forget delivery in the background so that tracing never slows down or breaks the agent. Two other ingest paths exist: OTLP (`POST /v1/traces`, for OpenTelemetry-instrumented stacks) and the first-party OpenAI / LangChain adapters (see `docs/framework-adapters.md`).
 
 #### Step 1 — Configure the SDK
 
@@ -30,7 +30,7 @@ import { TracingSdk } from '@evals/tracing-sdk';
 
 const sdk = new TracingSdk({
   baseUrl: 'http://localhost:4097',
-  apiKey: 'my-api-key',
+  apiKey: process.env.EVAL_API_KEY!,   // minted in Settings → API keys
   failSilently: true,   // tracing errors never crash the agent
   flushIntervalMs: 2000,
   maxQueueSize: 50,
@@ -117,23 +117,26 @@ A **Trace** represents one complete agent turn:
 
 | Field | Description |
 |---|---|
-| `traceId` | UUID |
-| `projectId` | Tenant identifier (from the API key) |
-| `agentVersion` | e.g. `"1.4.2"` |
-| `modelName` | e.g. `"gpt-4o"` |
-| `status` | `running` → `completed` or `failed` |
+| `id` | Trace ID assigned by the backend |
+| `projectId` | Project slug supplied by the caller; the API key must have access to it (else `403`) |
+| `conversationId` | Optional; groups the traces of a multi-turn chat |
+| `agentVersion` | e.g. `"1.4.2"` (required) |
+| `modelName` | e.g. `"gpt-4o"` (required) |
+| `origin` | Optional: `application` \| `evaluation` \| `simulation` \| `playground` |
+| `status` | `running` → `completed` or `failed` (terminal states are immutable) |
 | `input` / `output` | The user query and final agent answer |
-| `startTime` / `endTime` | Wall clock times |
-| `tokenUsage` | Aggregated across all LLM steps |
+| `startedAt` / `endedAt` | Wall clock times |
+| `totalLatencyMs` / `totalTokenUsage` | Aggregated across steps |
+| `metadata` | Free-form JSON |
 | `steps[]` | Ordered list of Steps |
 
-Each **Step** has a `type` (`llm_call`, `tool_call`, `retrieval`, `reasoning`, `custom`), timing fields, token usage, and an optional list of **Artifacts**. Artifacts are typed payloads — `sql`, `chart`, `table`, `image`, `text` — with their raw content encoded as UTF-8 or base64.
+Each **Step** has a `type` (`llm_call`, `tool_call`, `retrieval`, `reasoning`, `custom`), `name`, `input`/`output`, `error`, `latencyMs`, `startedAt`/`endedAt`, optional `tokenUsage`, `metadata`, an optional caller-supplied `id` and `parentId` (for nesting; REST/OTLP only — the TS SDK's `AddStepPayload` does not expose them), and an optional list of **Artifacts**. Artifacts are typed payloads — `sql`, `chart`, `table`, `image`, `text` — with their raw content encoded as UTF-8 or base64.
 
 ---
 
 ### The backend endpoints
 
-All write endpoints require a `Bearer` token (`EVAL_API_KEY` — mint in Settings → API keys):
+All endpoints require `Authorization: Bearer $EVAL_API_KEY` (or `x-api-key`; mint in Settings → API keys):
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -141,9 +144,12 @@ All write endpoints require a `Bearer` token (`EVAL_API_KEY` — mint in Setting
 | `POST` | `/traces/:id/steps` | Append a step (called by the flush worker) |
 | `POST` | `/traces/:id/complete` | Mark completed |
 | `POST` | `/traces/:id/fail` | Mark failed |
+| `GET` | `/traces` | List traces; query: `projectId`, `conversationId`, `status`, `limit` (1–200), `offset` |
 | `GET` | `/traces/:id` | Fetch a single trace |
+| `POST` | `/v1/traces` | OTLP ingest (JSON or protobuf); returns `202` and is processed by the queue worker — see `docs/architecture-upgrade/02-phase2.md` |
+| `POST` | `/interactions/ingest-interactions` | Production interaction events (`{events:[…]}`) for online judging |
 
-The body of each request is validated with Zod. Steps cannot be added to a trace that is already completed or failed — the domain enforces this before saving.
+The body of each request is validated with Zod (failures return `400`). Steps cannot be added to a trace that is already completed or failed, and a trace cannot be completed/failed twice — the domain rejects these with `422`.
 
 ---
 

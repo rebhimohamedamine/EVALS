@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RepositoryExperimentsWorkspace } from "../RepositoryExperimentsWorkspace";
@@ -39,7 +39,7 @@ vi.mock("@/components/experiments/ExperimentCatalog", () => ({
     onCompare: (runId: string) => void;
     onNewComparison: () => void;
   }) => (
-    <div data-testid="experiment-catalog">
+    <div data-test="experiment-catalog">
       <span>{data.experiments.length} experiments</span>
       <button
         type="button"
@@ -62,7 +62,7 @@ vi.mock("@/components/experiments/ComparisonWorkspace", () => ({
     run: RepositoryExperimentRun;
     experimentName: string;
   }) => (
-    <div data-testid="comparison-workspace">
+    <div data-test="comparison-workspace">
       Comparing {experimentName} (run {run.id})
     </div>
   ),
@@ -84,7 +84,7 @@ vi.mock("@/components/experiments/NewComparisonPanel", () => ({
     onClose: () => void;
   }) =>
     open ? (
-      <div data-testid="new-comparison-panel">
+      <div data-test="new-comparison-panel">
         <button
           type="button"
           onClick={() => {
@@ -294,6 +294,79 @@ describe("RepositoryExperimentsWorkspace", () => {
     expect(finishOperation).not.toHaveBeenCalled();
     // The panel stays open since the submit rejected.
     expect(screen.getByTestId("new-comparison-panel")).toBeInTheDocument();
+  });
+
+  describe("polling active runs", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("polls while a run is running and stops once it completes", async () => {
+      const running = makeRun({ id: "run-1", status: "running" });
+      const done = makeRun({ id: "run-1", status: "completed" });
+      vi.mocked(fetchExperimentWorkspace).mockResolvedValue(
+        makeWorkspaceData({ runs: [done] }),
+      );
+
+      render(
+        <RepositoryExperimentsWorkspace
+          data={makeWorkspaceData({ runs: [running] })}
+          projectId="repo-1"
+        />,
+      );
+
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+      expect(fetchExperimentWorkspace).toHaveBeenCalledTimes(1);
+
+      await act(() => vi.advanceTimersByTimeAsync(30000));
+      expect(fetchExperimentWorkspace).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps polling while the run is still running", async () => {
+      const running = makeRun({ id: "run-1", status: "running" });
+      vi.mocked(fetchExperimentWorkspace).mockResolvedValue(
+        makeWorkspaceData({ runs: [running] }),
+      );
+
+      render(
+        <RepositoryExperimentsWorkspace
+          data={makeWorkspaceData({ runs: [running] })}
+          projectId="repo-1"
+        />,
+      );
+
+      await act(() => vi.advanceTimersByTimeAsync(9000));
+      expect(fetchExperimentWorkspace).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not poll when every run is terminal", async () => {
+      render(<RepositoryExperimentsWorkspace data={makeWorkspaceData()} projectId="repo-1" />);
+
+      await act(() => vi.advanceTimersByTimeAsync(30000));
+      expect(fetchExperimentWorkspace).not.toHaveBeenCalled();
+    });
+
+    it("keeps the current data when a poll returns an error", async () => {
+      const running = makeRun({ id: "run-1", status: "running" });
+      vi.mocked(fetchExperimentWorkspace).mockResolvedValue(
+        makeWorkspaceData({ runs: [], experiments: [], error: "Backend unreachable" }),
+      );
+
+      render(
+        <RepositoryExperimentsWorkspace
+          data={makeWorkspaceData({ runs: [running] })}
+          projectId="repo-1"
+        />,
+      );
+
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+      expect(screen.queryByText("Experiments could not be loaded")).not.toBeInTheDocument();
+      expect(screen.getByTestId("comparison-workspace")).toBeInTheDocument();
+    });
   });
 
   it("closes the new comparison panel via the close button", async () => {

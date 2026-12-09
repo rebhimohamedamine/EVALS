@@ -9,25 +9,25 @@ import {
   CheckCircle2,
   ChevronUp,
   ChevronDown,
-  Database,
   FileSpreadsheet,
   FlaskConical,
   GitBranch,
   IterationCw,
   LoaderCircle,
-  MousePointerClick,
+  LogIn,
   MoreHorizontal,
-  PanelRight,
   Play,
-  PlugZap,
   Plus,
   Save,
   Search,
+  Square,
   Tags,
   Trash2,
+  Bot,
   Code2,
   Grid2X2,
   List,
+  PanelsLeftRight,
   X,
 } from "lucide-react";
 
@@ -37,9 +37,14 @@ import { Input } from "@/components/ui/input";
 import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
 import {
   createEvalPipeline,
+  fetchEvalBenchmarks,
+  fetchEvalConnectors,
+  fetchEvalDatasets,
   fetchEvalPipelineRun,
   fetchEvalPipelineRuns,
+  fetchEvalPipelines,
   importEvalBenchmark,
+  isBenchmarkDataset,
   runEvalPipelineStream,
   testEvalPipeline,
   updateEvalPipeline,
@@ -57,6 +62,54 @@ import type {
   RunEvalPipelineResult,
   TestEvalPipelineResult,
 } from "@/types/nocode-pipeline";
+import {
+  PipelineComponentPaletteItem,
+  PipelineWorkflowNode,
+} from "./PipelineWorkflowNode";
+import {
+  connectionBezierPath,
+  deriveDatasetOutputFields,
+  getInputPortY,
+  getNodePortFields,
+  getOutputPortY,
+  isLoopIterationPort,
+  normalizeLoopEdges,
+  WORKFLOW_NODE_WIDTH,
+} from "./pipeline-node-ports";
+import {
+  draggableVariableProps,
+  variableDropProps,
+  buildInputVariableCatalog,
+  buildUpstreamVariableCatalog,
+  insertAtCaret,
+} from "./pipeline-variables";
+import { VariableField } from "./PipelineVariableInsert";
+import {
+  PipelineAgentConfig,
+  defaultCodeAgentConfig,
+  defaultHttpAgentConfig,
+  isAwaitingAgentType,
+  pendingAgentConfig,
+  type AgentType,
+} from "./PipelineAgentConfig";
+import { AgentTypePickerPanel } from "./AgentTypePickerPanel";
+import {
+  PipelineCodeEditor,
+  defaultCodeForLanguage,
+  normalizeCodeLanguage,
+} from "./PipelineCodeEditor";
+import {
+  PipelineExecutionConfigHeader,
+  PipelineExecutionInputPanel,
+  PipelineExecutionOutputPanel,
+  PipelineNodeExecutionOverlay,
+  isLoopDoneShape,
+  isTruncatedOutputPreview,
+  parseLoopRunsFromOutput,
+  sanitizeDisplayOutput,
+  type ExecutionField,
+  type LoopRunResult,
+} from "./PipelineNodeExecutionPanels";
 
 type DatasetOption = {
   id: string;
@@ -97,7 +150,7 @@ type NodeTestState = {
 type WorkflowNodeState = {
   status: "running" | "success" | "error";
   output?: unknown;
-  outputs?: Partial<Record<"default" | "loop" | "done", unknown>>;
+  outputs?: Partial<Record<string, unknown>>;
   error?: string;
   exampleId?: string;
   iteration?: {
@@ -139,13 +192,10 @@ type PaletteItem = {
 };
 
 const PALETTE: PaletteItem[] = [
-  { type: "trigger", label: "Trigger workflow", icon: MousePointerClick },
-  { type: "dataset", label: "Dataset", icon: Database },
-  { type: "benchmark", label: "Benchmark", icon: Database },
   { type: "file_reader", label: "File reader", icon: FileSpreadsheet },
   { type: "loop", label: "Loop over items", icon: IterationCw },
   { type: "code", label: "Code", icon: Code2 },
-  { type: "connector", label: "AI Connector", icon: PlugZap },
+  { type: "agent", label: "Agent", icon: Bot },
   { type: "evaluator", label: "Evaluator", icon: BrainCircuit },
   { type: "aggregator", label: "Aggregator", icon: BarChart3 },
 ];
@@ -197,11 +247,12 @@ const DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS = 180000;
 type EvaluatorMetricCategory = (typeof EVALUATOR_METRIC_GROUPS)[number]["id"];
 
 function nodeIcon(type: EvalPipelineNodeType) {
+  if (type === "entry") return LogIn;
   return PALETTE.find((item) => item.type === type)?.icon ?? GitBranch;
 }
 
 function nodeVisual(type: EvalPipelineNodeType) {
-  if (type === "trigger") {
+  if (type === "entry" || type === "trigger") {
     return { accent: "#F59E0B", iconBackground: "rgba(245,158,11,0.15)" };
   }
   if (type === "loop") {
@@ -210,30 +261,39 @@ function nodeVisual(type: EvalPipelineNodeType) {
   if (type === "code" || type === "aggregator") {
     return { accent: "#378ADD", iconBackground: "rgba(55,138,221,0.15)" };
   }
+  if (type === "agent" || type === "connector") {
+    return { accent: "#0F766E", iconBackground: "rgba(15,118,110,0.15)" };
+  }
   if (
-    type === "connector" ||
     type === "dataset" ||
     type === "benchmark" ||
     type === "file_reader"
   ) {
     return { accent: "#0D9488", iconBackground: "rgba(13,148,136,0.15)" };
   }
-  return { accent: "#534AB7", iconBackground: "rgba(83,74,183,0.15)" };
+  return { accent: "#1F4B4A", iconBackground: "rgba(31,75,74,0.15)" };
 }
 
 function nextLabel(type: EvalPipelineNodeType) {
+  if (type === "entry") return "Entry point";
   if (type === "trigger") return "Trigger workflow";
   if (type === "dataset") return "Dataset";
   if (type === "benchmark") return "BIRD benchmark";
   if (type === "file_reader") return "File reader";
   if (type === "loop") return "Loop over items";
   if (type === "code") return "Code transform";
+  if (type === "agent") return "Agent";
   if (type === "connector") return "AI connector";
   if (type === "evaluator") return "Evaluator";
   return "Aggregator";
 }
 
 function defaultConfig(type: EvalPipelineNodeType): Record<string, unknown> {
+  if (type === "entry") {
+    return {
+      workflowInputs: [{ name: "input", type: "str", default: "" }],
+    };
+  }
   if (type === "evaluator") {
     return {
       agentVersion: "visual-pipeline-v1",
@@ -255,8 +315,16 @@ function defaultConfig(type: EvalPipelineNodeType): Record<string, unknown> {
   }
   if (type === "code") {
     return {
-      language: "javascript",
-      code: "",
+      language: "python",
+      code: defaultCodeForLanguage("python"),
+    };
+  }
+  if (type === "agent") {
+    return pendingAgentConfig();
+  }
+  if (type === "connector") {
+    return {
+      connectorId: "",
     };
   }
   if (type === "loop") {
@@ -316,6 +384,14 @@ function evaluatorMetricCount(config: Record<string, unknown>) {
   );
 }
 
+function resolveDatasetNode(nodeList: CanvasNode[]) {
+  return (
+    nodeList.find((node) => node.type === "entry") ??
+    nodeList.find((node) => node.type === "dataset") ??
+    nodeList.find((node) => node.type === "benchmark")
+  );
+}
+
 function triggerReachableNodes(
   nodeList: CanvasNode[],
   edgeList: EvalPipelineEdge[],
@@ -335,7 +411,7 @@ function triggerReachableNodes(
   };
 
   for (const node of nodeList) {
-    if (node.type === "trigger") walk(node.id);
+    if (node.type === "entry" || node.type === "trigger") walk(node.id);
   }
 
   return nodeList.filter((node) => reachable.has(node.id));
@@ -374,9 +450,89 @@ function triggerRunnableNodes(
   return order;
 }
 
+function formatExecutionFieldValue(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(sanitizeDisplayOutput(value), null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+function loopRunItem(run: LoopRunResult | null | undefined): unknown {
+  if (!run) return undefined;
+  if (run.item !== undefined) return sanitizeDisplayOutput(run.item);
+  if (run.output !== undefined) return sanitizeDisplayOutput(run.output);
+  return undefined;
+}
+
+function resolvePortValueFromNodeOutput(
+  output: unknown,
+  fromPort: string,
+): unknown {
+  if (output === undefined) return undefined;
+  if (fromPort === "default") return output;
+  if (!output || typeof output !== "object" || Array.isArray(output)) {
+    return undefined;
+  }
+  const record = output as Record<string, unknown>;
+  return fromPort in record ? record[fromPort] : undefined;
+}
+
+function resolveConnectedInputValues(input: {
+  nodeId: string;
+  edges: EvalPipelineEdge[];
+  nodes: CanvasNode[];
+  workflowNodeStates: Partial<Record<string, WorkflowNodeState>>;
+  nodeTestStates: Partial<Record<string, NodeTestState>>;
+}): Record<string, unknown> {
+  const values: Record<string, unknown> = {};
+
+  for (const edge of input.edges) {
+    if (edge.to !== input.nodeId) continue;
+    const toPort = edge.toPort ?? "default";
+    const fromPort = edge.fromPort ?? "default";
+    const source = input.nodes.find((node) => node.id === edge.from);
+    const workflowState = input.workflowNodeStates[edge.from];
+    const testState = input.nodeTestStates[edge.from];
+    if (source?.type === "loop" && isLoopIterationPort(fromPort)) {
+      const loopPortOutput = workflowState?.outputs?.loop;
+      if (
+        loopPortOutput !== undefined &&
+        !isTruncatedOutputPreview(loopPortOutput) &&
+        !isLoopDoneShape(loopPortOutput)
+      ) {
+        values[toPort] = sanitizeDisplayOutput(loopPortOutput);
+        continue;
+      }
+      // Never bind the finished `done` aggregate / truncated preview as a loop item.
+      continue;
+    }
+    const portOutput =
+      workflowState?.outputs?.[fromPort] ??
+      (fromPort === "default" ? workflowState?.output : undefined) ??
+      resolvePortValueFromNodeOutput(workflowState?.output, fromPort) ??
+      (fromPort === "default" ? testState?.output : undefined) ??
+      resolvePortValueFromNodeOutput(testState?.output, fromPort);
+
+    if (
+      portOutput === undefined ||
+      isTruncatedOutputPreview(portOutput) ||
+      isLoopDoneShape(portOutput)
+    ) {
+      continue;
+    }
+    values[toPort] = portOutput;
+  }
+
+  return values;
+}
+
 function loopBodyNodeIds(
   nodeList: CanvasNode[],
   edgeList: EvalPipelineEdge[],
+  loopNodeId?: string,
 ) {
   const outgoing = new Map<string, EvalPipelineEdge[]>();
   for (const edge of edgeList) {
@@ -394,8 +550,9 @@ function loopBodyNodeIds(
 
   for (const node of nodeList) {
     if (node.type !== "loop") continue;
+    if (loopNodeId && node.id !== loopNodeId) continue;
     for (const edge of outgoing.get(node.id) ?? []) {
-      if (edge.fromPort !== "loop") continue;
+      if (!isLoopIterationPort(edge.fromPort)) continue;
       if (ids.has(edge.to)) continue;
       ids.add(edge.to);
       visit(edge.to);
@@ -407,6 +564,144 @@ function loopBodyNodeIds(
   }
 
   return ids;
+}
+
+function enclosingLoopId(
+  nodeId: string,
+  nodeList: CanvasNode[],
+  edgeList: EvalPipelineEdge[],
+) {
+  const node = nodeList.find((item) => item.id === nodeId);
+  if (node?.type === "loop") return nodeId;
+  for (const loop of nodeList) {
+    if (loop.type !== "loop") continue;
+    if (loopBodyNodeIds(nodeList, edgeList, loop.id).has(nodeId)) {
+      return loop.id;
+    }
+  }
+  for (const edge of edgeList) {
+    if (edge.to !== nodeId) continue;
+    const source = nodeList.find((item) => item.id === edge.from);
+    if (source?.type === "loop" && isLoopIterationPort(edge.fromPort)) {
+      return source.id;
+    }
+  }
+  return null;
+}
+
+function resolveConnectedInputValuesForIteration(input: {
+  nodeId: string;
+  edges: EvalPipelineEdge[];
+  nodes: CanvasNode[];
+  iterationIndex: number;
+  loopRuns: LoopRunResult[];
+  iterationStates: Partial<Record<string, WorkflowIterationState[]>>;
+  workflowNodeStates: Partial<Record<string, WorkflowNodeState>>;
+  nodeTestStates: Partial<Record<string, NodeTestState>>;
+}): Record<string, unknown> {
+  const values: Record<string, unknown> = {};
+  const run =
+    input.loopRuns.find((item) => item.index === input.iterationIndex) ?? null;
+
+  for (const edge of input.edges) {
+    if (edge.to !== input.nodeId) continue;
+    const toPort = edge.toPort ?? "default";
+    const fromPort = edge.fromPort ?? "default";
+    const source = input.nodes.find((node) => node.id === edge.from);
+
+    if (source?.type === "loop" && isLoopIterationPort(fromPort)) {
+      const loopItem =
+        loopRunItem(run) ??
+        sanitizeDisplayOutput(
+          input.iterationStates[edge.from]?.find(
+            (row) => row.iteration.index === input.iterationIndex,
+          )?.output,
+        );
+      if (loopItem !== undefined) values[toPort] = loopItem;
+      continue;
+    }
+
+    const iterationOutput = input.iterationStates[edge.from]?.find(
+      (row) => row.iteration.index === input.iterationIndex,
+    )?.output;
+    if (iterationOutput !== undefined) {
+      values[toPort] =
+        fromPort === "default"
+          ? iterationOutput
+          : resolvePortValueFromNodeOutput(iterationOutput, fromPort) ??
+            iterationOutput;
+      continue;
+    }
+
+    const workflowState = input.workflowNodeStates[edge.from];
+    const testState = input.nodeTestStates[edge.from];
+    const portOutput =
+      workflowState?.outputs?.[fromPort] ??
+      (fromPort === "default" ? workflowState?.output : undefined) ??
+      resolvePortValueFromNodeOutput(workflowState?.output, fromPort) ??
+      (fromPort === "default" ? testState?.output : undefined) ??
+      resolvePortValueFromNodeOutput(testState?.output, fromPort);
+    if (portOutput !== undefined) values[toPort] = portOutput;
+  }
+
+  return values;
+}
+
+function loopRunsFromIterationStates(input: {
+  loopNodeId: string;
+  bodyNodeIds: Set<string>;
+  nodes: CanvasNode[];
+  iterationStates: Partial<Record<string, WorkflowIterationState[]>>;
+}): LoopRunResult[] {
+  const byIndex = new Map<number, LoopRunResult>();
+
+  for (const row of input.iterationStates[input.loopNodeId] ?? []) {
+    const itemRecord =
+      row.output && typeof row.output === "object" && !Array.isArray(row.output)
+        ? (row.output as Record<string, unknown>)
+        : null;
+    byIndex.set(row.iteration.index, {
+      index: row.iteration.index,
+      total: row.iteration.total,
+      caseId: row.iteration.caseId,
+      item: itemRecord?.["item"] ?? row.output,
+      status: row.status,
+      nodes: [],
+      output: row.output,
+    });
+  }
+
+  for (const bodyId of input.bodyNodeIds) {
+    const bodyNode = input.nodes.find((node) => node.id === bodyId);
+    for (const row of input.iterationStates[bodyId] ?? []) {
+      const existing = byIndex.get(row.iteration.index);
+      const run: LoopRunResult = existing ?? {
+        index: row.iteration.index,
+        total: row.iteration.total,
+        caseId: row.iteration.caseId,
+        status: "success",
+        nodes: [],
+      };
+      run.nodes = [
+        ...run.nodes.filter((node) => node.nodeId !== bodyId),
+        {
+          nodeId: bodyId,
+          label: bodyNode?.label ?? bodyId,
+          type: bodyNode?.type,
+          status: row.status,
+          output: row.output,
+          error: row.error,
+        },
+      ];
+      if (row.status === "error") run.status = "error";
+      else if (row.status === "running" && run.status !== "error") {
+        run.status = "running";
+      }
+      byIndex.set(row.iteration.index, run);
+    }
+  }
+
+  return Array.from(byIndex.values()).sort((a, b) => a.index - b.index);
 }
 
 function updateMetrics(
@@ -453,7 +748,7 @@ function pipelineToCanvasNodes(pipeline: EvalPipeline): CanvasNode[] {
   return pipeline.nodes.map((node, index) => {
     const config = { ...node.config };
     if (
-      node.type === "connector" &&
+      (node.type === "connector" || node.type === "agent") &&
       config["payloadTemplateText"] === undefined &&
       config["payloadTemplate"] !== undefined
     ) {
@@ -462,6 +757,13 @@ function pipelineToCanvasNodes(pipeline: EvalPipeline): CanvasNode[] {
         null,
         2,
       );
+    }
+    if (
+      (node.type === "connector" || node.type === "agent") &&
+      config["headersText"] === undefined &&
+      config["headers"] !== undefined
+    ) {
+      config["headersText"] = JSON.stringify(config["headers"], null, 2);
     }
     return {
       id: node.id,
@@ -599,12 +901,12 @@ function ReadOnlyPipelineCanvas({
                     id={`replay-edge-${edgeKey.replace(/[^a-zA-Z0-9_-]/g, "-")}`}
                     d={path}
                     fill="none"
-                    stroke={reached ? "#534AB7" : "#9CA3AF"}
+                    stroke={reached ? "#1F4B4A" : "#9CA3AF"}
                     strokeLinecap="round"
                     strokeWidth="1.5"
                   />
                   {reached ? (
-                    <circle r="3" fill="#534AB7">
+                    <circle r="3" fill="#1F4B4A">
                       <animateMotion
                         dur="600ms"
                         repeatCount="indefinite"
@@ -632,17 +934,17 @@ function ReadOnlyPipelineCanvas({
                 }}
                 className={cn(
                   "absolute h-[72px] w-[170px] rounded-[10px] border bg-white p-3 text-left transition",
-                  selected && "ring-2 ring-[#534AB7]/25",
+                  selected && "ring-2 ring-[#1F4B4A]/25",
                   status === "success" && "border-2 border-[#1D9E75]",
                   status === "error" && "border-2 border-[#E24B4A]",
-                  status === "running" && "border-2 border-[#534AB7]",
+                  status === "running" && "border-2 border-[#1F4B4A]",
                   !status && "border-gray-300",
                 )}
                 style={{ left: node.x, top: node.y }}
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-violet-50 text-[#534AB7]"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-accent-soft text-[#1F4B4A]"
                   >
                     {status === "running" ? (
                       <LoaderCircle className="h-4 w-4 animate-spin" />
@@ -681,7 +983,7 @@ function ReadOnlyPipelineCanvas({
                     : selectedStatus === "error"
                       ? "bg-red-100 text-red-700"
                       : selectedStatus === "running"
-                        ? "bg-violet-50 text-[#534AB7]"
+                        ? "bg-accent-soft text-[#1F4B4A]"
                         : "bg-gray-100 text-gray-600"
                 }
               >
@@ -1041,16 +1343,9 @@ function isEvaluationOutput(value: unknown): value is {
   );
 }
 
-function draggableVariableProps(path?: string) {
+function localDraggableVariableProps(path?: string) {
   if (!path) return {};
-  return {
-    draggable: true,
-    onDragStart: (event: DragEvent<HTMLElement>) => {
-      event.dataTransfer.setData("text/plain", `{{${path}}}`);
-      event.dataTransfer.effectAllowed = "copy";
-    },
-    title: `Drag {{${path}}} into a payload value`,
-  };
+  return draggableVariableProps(path);
 }
 
 function JsonTree({
@@ -1073,7 +1368,7 @@ function JsonTree({
     return <span className="text-amber-600">{String(normalized)}</span>;
   }
   if (typeof normalized === "boolean") {
-    return <span className="text-[#534AB7]">{String(normalized)}</span>;
+    return <span className="text-[#1F4B4A]">{String(normalized)}</span>;
   }
   if (Array.isArray(normalized)) {
     if (normalized.length === 0) return <span className="text-gray-500">[]</span>;
@@ -1088,7 +1383,7 @@ function JsonTree({
                   "text-right text-gray-400",
                   path && "cursor-grab hover:text-gray-950",
                 )}
-                {...draggableVariableProps(path ? `${path}.${index}` : undefined)}
+                {...localDraggableVariableProps(path ? `${path}.${index}` : undefined)}
               >
                 {index}
               </span>
@@ -1121,7 +1416,7 @@ function JsonTree({
                 "truncate font-medium text-gray-900",
                 path && "cursor-grab hover:text-gray-950",
               )}
-              {...draggableVariableProps(path ? `${path}.${key}` : undefined)}
+              {...localDraggableVariableProps(path ? `${path}.${key}` : undefined)}
             >
               {key}
             </span>
@@ -1176,7 +1471,7 @@ function DataViewer({
                 className={cn(
                   "border-b-2 px-2.5 py-2 text-xs font-medium capitalize",
                   mode === item
-                    ? "border-[#534AB7] text-gray-950"
+                    ? "border-[#1F4B4A] text-gray-950"
                     : "border-transparent text-gray-500 hover:text-gray-950",
                 )}
               >
@@ -1204,7 +1499,7 @@ function DataViewer({
                       "border-b border-gray-200 bg-gray-100 px-3 py-2 text-left text-[11px] font-medium text-gray-500",
                       variablePrefix && "cursor-grab hover:text-gray-950",
                     )}
-                    {...draggableVariableProps(
+                    {...localDraggableVariableProps(
                       variablePrefix ? `${variablePrefix}.${column}` : undefined,
                     )}
                   >
@@ -1251,7 +1546,7 @@ function DataViewer({
                       "border-b border-gray-100 px-3 py-2 font-mono text-[11px] text-gray-800",
                       variablePrefix && "cursor-grab hover:text-gray-950",
                     )}
-                    {...draggableVariableProps(
+                    {...localDraggableVariableProps(
                       variablePrefix ? `${variablePrefix}.${row.field}` : undefined,
                     )}
                   >
@@ -1375,6 +1670,20 @@ function backendBenchmarkOptions(
   }));
 }
 
+type ConnectionDraft = {
+  fromNodeId: string;
+  fromPort: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+};
+
+type HoveredInputPort = {
+  nodeId: string;
+  portId: string;
+} | null;
+
 const PIPELINE_META_STORAGE_KEY = "evals-pipeline-list-meta";
 
 type PipelineListMeta = Record<
@@ -1412,6 +1721,7 @@ export function PipelineBuilder({
     useProgressJobs();
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const testAbortControllerRef = useRef<AbortController | null>(null);
   const panRef = useRef<{
     active: boolean;
     x: number;
@@ -1419,24 +1729,17 @@ export function PipelineBuilder({
     scrollLeft: number;
     scrollTop: number;
   } | null>(null);
-  const datasetOptions = useMemo<DatasetOption[]>(
-    () => [
-      ...datasets.map((dataset) => datasetOption(dataset, "dataset")),
-      ...benchmarkDatasets.map((dataset) => datasetOption(dataset, "benchmark")),
-      ...backendBenchmarkOptions(benchmarks),
-    ],
-    [benchmarkDatasets, benchmarks, datasets],
-  );
-
   const [pipelineName, setPipelineName] = useState("Untitled pipeline");
   const [projectId, setProjectId] = useState(defaultProjectId);
   const [canvasZoom, setCanvasZoom] = useState(1);
   const [nodes, setNodes] = useState<CanvasNode[]>([]);
   const [edges, setEdges] = useState<EvalPipelineEdge[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [connectingFromId, setConnectingFromId] = useState<string | null>(null);
-  const [connectingFromPort, setConnectingFromPort] =
-    useState<EvalPipelineEdge["fromPort"]>("default");
+  const [connectionDraft, setConnectionDraft] = useState<ConnectionDraft | null>(
+    null,
+  );
+  const [hoveredInputPort, setHoveredInputPort] =
+    useState<HoveredInputPort>(null);
   const [selectedOutputPorts, setSelectedOutputPorts] = useState<
     Partial<Record<string, "default" | "loop" | "done">>
   >({});
@@ -1464,10 +1767,6 @@ export function PipelineBuilder({
   const [logsOpen, setLogsOpen] = useState(false);
   const [editorMenuOpen, setEditorMenuOpen] = useState(false);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
-  const [nodeSearchOpen, setNodeSearchOpen] = useState(false);
-  const [nodeSearch, setNodeSearch] = useState("");
-  const [minimapOpen, setMinimapOpen] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
   const [executionLogs, setExecutionLogs] = useState<ExecutionLog[]>([]);
   const [workspaceView, setWorkspaceView] =
     useState<PipelineWorkspaceView>("list");
@@ -1480,6 +1779,13 @@ export function PipelineBuilder({
   const [loadingExecutions, setLoadingExecutions] = useState(false);
   const [loadingExecutionDetail, setLoadingExecutionDetail] = useState(false);
   const [pipelineRows, setPipelineRows] = useState(pipelines);
+  const [connectorRows, setConnectorRows] = useState(connectors);
+  const [datasetRows, setDatasetRows] = useState(datasets);
+  const [benchmarkDatasetRows, setBenchmarkDatasetRows] =
+    useState(benchmarkDatasets);
+  const [benchmarkRows, setBenchmarkRows] = useState(benchmarks);
+  const [workspaceBootstrapLoading, setWorkspaceBootstrapLoading] = useState(false);
+  const [showHiddenPipelines, setShowHiddenPipelines] = useState(false);
   const [pipelineRuns, setPipelineRuns] = useState<EvalPipelineRunRecord[]>([]);
   const [pipelineMeta, setPipelineMeta] = useState<PipelineListMeta>({});
   const [pipelineSearch, setPipelineSearch] = useState("");
@@ -1490,6 +1796,60 @@ export function PipelineBuilder({
   const [pipelineListView, setPipelineListView] =
     useState<PipelineListView>("list");
   const [pipelineMenuId, setPipelineMenuId] = useState<string | null>(null);
+  const [executionPanelOpen, setExecutionPanelOpen] = useState(false);
+  const [executionInputDrafts, setExecutionInputDrafts] = useState<
+    Record<string, Record<string, string>>
+  >({});
+
+  const datasetOptions = useMemo<DatasetOption[]>(
+    () => [
+      ...datasetRows.map((dataset) => datasetOption(dataset, "dataset")),
+      ...benchmarkDatasetRows.map((dataset) =>
+        datasetOption(dataset, "benchmark"),
+      ),
+      ...backendBenchmarkOptions(benchmarkRows),
+    ],
+    [benchmarkDatasetRows, benchmarkRows, datasetRows],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadWorkspaceData() {
+      setWorkspaceBootstrapLoading(true);
+      try {
+        const [connectorList, datasetList, pipelineList, benchmarkList] =
+          await Promise.all([
+            fetchEvalConnectors(defaultProjectId),
+            fetchEvalDatasets(defaultProjectId),
+            fetchEvalPipelines(defaultProjectId),
+            fetchEvalBenchmarks(),
+          ]);
+        if (cancelled) return;
+        setConnectorRows(connectorList);
+        setDatasetRows(
+          datasetList.filter((dataset) => !isBenchmarkDataset(dataset)),
+        );
+        setBenchmarkDatasetRows(datasetList.filter(isBenchmarkDataset));
+        setBenchmarkRows(benchmarkList);
+        setPipelineRows(pipelineList);
+      } catch (err) {
+        if (cancelled) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load pipelines workspace data.",
+        );
+      } finally {
+        if (!cancelled) setWorkspaceBootstrapLoading(false);
+      }
+    }
+
+    void loadWorkspaceData();
+    return () => {
+      cancelled = true;
+    };
+  }, [defaultProjectId]);
 
   useEffect(() => {
     try {
@@ -1511,7 +1871,287 @@ export function PipelineBuilder({
   }, [pipelineMeta]);
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null;
-  const loopBodyIds = useMemo(() => loopBodyNodeIds(nodes, edges), [edges, nodes]);
+  const loopEdges = useMemo(
+    () => normalizeLoopEdges(nodes, edges),
+    [edges, nodes],
+  );
+
+  useEffect(() => {
+    if (!selectedNode || selectedNode.type === "entry") {
+      setExecutionPanelOpen(false);
+    }
+  }, [selectedNode?.id, selectedNode?.type]);
+  const selectedNodeOutputFields = useMemo(() => {
+    if (!selectedNode) return [];
+    return getNodePortFields(selectedNode.type, selectedNode.config).outputs;
+  }, [selectedNode]);
+  const selectedEnclosingLoopId = useMemo(() => {
+    if (!selectedNode) return null;
+    return enclosingLoopId(selectedNode.id, nodes, loopEdges);
+  }, [loopEdges, nodes, selectedNode]);
+  const isLoopBodyNode = Boolean(
+    selectedNode &&
+      selectedNode.type !== "loop" &&
+      selectedEnclosingLoopId,
+  );
+  const selectedLoopRuns = useMemo((): LoopRunResult[] => {
+    if (!selectedEnclosingLoopId) return [];
+    const fromIterations = loopRunsFromIterationStates({
+      loopNodeId: selectedEnclosingLoopId,
+      bodyNodeIds: loopBodyNodeIds(nodes, loopEdges, selectedEnclosingLoopId),
+      nodes,
+      iterationStates: workflowIterationStates,
+    });
+    const doneOutput =
+      workflowNodeStates[selectedEnclosingLoopId]?.outputs?.done ??
+      (isLoopDoneShape(workflowNodeStates[selectedEnclosingLoopId]?.output)
+        ? workflowNodeStates[selectedEnclosingLoopId]?.output
+        : undefined) ??
+      (isLoopDoneShape(nodeTestStates[selectedEnclosingLoopId]?.output)
+        ? nodeTestStates[selectedEnclosingLoopId]?.output
+        : undefined);
+    const fromDone = isTruncatedOutputPreview(doneOutput)
+      ? []
+      : parseLoopRunsFromOutput(doneOutput);
+    // Prefer the finished `done.runs` list (full item dropdown) once available.
+    if (fromDone.length > 0) return fromDone;
+    return fromIterations;
+  }, [
+    loopEdges,
+    nodeTestStates,
+    nodes,
+    selectedEnclosingLoopId,
+    workflowIterationStates,
+    workflowNodeStates,
+  ]);
+  const selectedLoopRunsForNode = useMemo((): LoopRunResult[] => {
+    if (!selectedNode || !isLoopBodyNode) return selectedLoopRuns;
+    const iterations = workflowIterationStates[selectedNode.id] ?? [];
+    if (iterations.length === 0) return selectedLoopRuns;
+    return selectedLoopRuns.map((run) => {
+      const row = iterations.find(
+        (item) => item.iteration.index === run.index,
+      );
+      if (!row) return run;
+      const existing = run.nodes.find(
+        (node) => node.nodeId === selectedNode.id,
+      );
+      if (existing?.output !== undefined || existing?.error) return run;
+      return {
+        ...run,
+        nodes: [
+          ...run.nodes.filter((node) => node.nodeId !== selectedNode.id),
+          {
+            nodeId: selectedNode.id,
+            label: selectedNode.label,
+            type: selectedNode.type,
+            status: row.status,
+            output: row.output,
+            error: row.error,
+          },
+        ],
+      };
+    });
+  }, [
+    isLoopBodyNode,
+    selectedLoopRuns,
+    selectedNode,
+    workflowIterationStates,
+  ]);
+  const selectedLoopRunIndex = useMemo(() => {
+    if (!selectedEnclosingLoopId || selectedLoopRuns.length === 0) return null;
+    const stored = selectedIterationIndexes[selectedEnclosingLoopId];
+    if (
+      typeof stored === "number" &&
+      selectedLoopRuns.some((run) => run.index === stored)
+    ) {
+      return stored;
+    }
+    return selectedLoopRuns[selectedLoopRuns.length - 1]?.index ?? null;
+  }, [
+    selectedEnclosingLoopId,
+    selectedIterationIndexes,
+    selectedLoopRuns,
+  ]);
+
+  const selectedNodeExecutionFields = useMemo((): ExecutionField[] => {
+    if (!selectedNode) return [];
+    const { inputs, outputs } = getNodePortFields(
+      selectedNode.type,
+      selectedNode.config,
+    );
+    const portFields = selectedNode.type === "entry" ? outputs : inputs;
+    const drafts = executionInputDrafts[selectedNode.id] ?? {};
+
+    if (selectedNode.type === "entry") {
+      const workflowInputs = Array.isArray(selectedNode.config["workflowInputs"])
+        ? (selectedNode.config["workflowInputs"] as Array<{
+            name?: string;
+            default?: string;
+          }>)
+        : [];
+      const defaultByName = Object.fromEntries(
+        workflowInputs.map((row) => [
+          String(row.name ?? ""),
+          String(row.default ?? ""),
+        ]),
+      );
+      return portFields.map((field) => ({
+        id: field.id,
+        label: field.label,
+        type: field.type,
+        value: drafts[field.id] ?? defaultByName[field.id] ?? "",
+      }));
+    }
+
+    const connectedByPort =
+      selectedEnclosingLoopId &&
+      selectedNode.type !== "loop" &&
+      selectedLoopRunIndex !== null &&
+      selectedLoopRuns.length > 0
+        ? resolveConnectedInputValuesForIteration({
+            nodeId: selectedNode.id,
+            edges: loopEdges,
+            nodes,
+            iterationIndex: selectedLoopRunIndex,
+            loopRuns: selectedLoopRuns,
+            iterationStates: workflowIterationStates,
+            workflowNodeStates,
+            nodeTestStates,
+          })
+        : resolveConnectedInputValues({
+            nodeId: selectedNode.id,
+            edges: loopEdges,
+            nodes,
+            workflowNodeStates,
+            nodeTestStates,
+          });
+
+    if (
+      selectedEnclosingLoopId &&
+      selectedNode.type !== "loop" &&
+      selectedLoopRunIndex !== null
+    ) {
+      const item = loopRunItem(
+        selectedLoopRuns.find((run) => run.index === selectedLoopRunIndex),
+      );
+      if (item !== undefined) {
+        for (const edge of loopEdges) {
+          if (edge.to !== selectedNode.id) continue;
+          const source = nodes.find((node) => node.id === edge.from);
+          if (source?.type !== "loop" || !isLoopIterationPort(edge.fromPort)) {
+            continue;
+          }
+          connectedByPort[edge.toPort ?? "default"] = item;
+        }
+      }
+    }
+
+    return portFields.map((field) => {
+      const connected = connectedByPort[field.id];
+      const fallback =
+        connected !== undefined
+          ? formatExecutionFieldValue(connected)
+          : field.type === "list"
+            ? "[]"
+            : "";
+      const draft = drafts[field.id];
+      const draftLooksTruncated =
+        typeof draft === "string" &&
+        (draft.includes('"truncated": true') ||
+          draft.includes('"preview"') ||
+          (draft.includes('"runs"') && draft.includes('"total"')));
+      return {
+        id: field.id,
+        label: field.label,
+        type: field.type,
+        value: draftLooksTruncated ? fallback : (draft ?? fallback),
+      };
+    });
+  }, [
+    executionInputDrafts,
+    loopEdges,
+    nodeTestStates,
+    nodes,
+    selectedEnclosingLoopId,
+    selectedLoopRunIndex,
+    selectedLoopRuns,
+    selectedNode,
+    workflowIterationStates,
+    workflowNodeStates,
+  ]);
+
+  function setSelectedLoopRunIndex(index: number) {
+    if (!selectedEnclosingLoopId) return;
+    setSelectedIterationIndexes((current) => ({
+      ...current,
+      [selectedEnclosingLoopId]: index,
+    }));
+    if (selectedNodeId) {
+      setExecutionInputDrafts((current) => {
+        if (!current[selectedNodeId]) return current;
+        const { [selectedNodeId]: _removed, ...rest } = current;
+        return rest;
+      });
+    }
+  }
+  const selectedVariableCatalog = useMemo(() => {
+    if (!selectedNode) return [];
+    const inputVars = buildInputVariableCatalog(selectedNodeExecutionFields);
+    const upstream = edges
+      .filter((edge) => edge.to === selectedNode.id)
+      .map((edge) => {
+        const source = nodes.find((node) => node.id === edge.from);
+        const fromPort = edge.fromPort ?? "default";
+        const workflowState = workflowNodeStates[edge.from];
+        const testState = nodeTestStates[edge.from];
+        const output =
+          workflowState?.outputs?.[fromPort] ??
+          (fromPort === "default" ? workflowState?.output : undefined) ??
+          (fromPort === "default" ? testState?.output : undefined) ??
+          (testState?.output &&
+          typeof testState.output === "object" &&
+          !Array.isArray(testState.output) &&
+          fromPort in (testState.output as Record<string, unknown>)
+            ? (testState.output as Record<string, unknown>)[fromPort]
+            : undefined);
+        return {
+          label: source?.label ?? edge.from,
+          output,
+        };
+      });
+    const upstreamVars = buildUpstreamVariableCatalog(upstream);
+    const seen = new Set(inputVars.map((item) => item.path));
+    return [
+      ...inputVars,
+      ...upstreamVars.filter((item) => !seen.has(item.path)),
+    ];
+  }, [
+    edges,
+    nodeTestStates,
+    nodes,
+    selectedNode,
+    selectedNodeExecutionFields,
+    workflowNodeStates,
+  ]);
+
+  function insertConfigVariable(
+    key: string,
+    current: string,
+    token: string,
+    mode: "template" | "path" = "template",
+  ) {
+    if (!selectedNode) return;
+    const next =
+      mode === "path" && current.trim().length === 0
+        ? token
+        : insertAtCaret(current, token).next;
+    updateNodeConfig(selectedNode.id, {
+      ...selectedNode.config,
+      [key]: next,
+    });
+  }
+
   const failedWorkflowNodeIds = new Set(
     Object.entries(workflowNodeStates)
       .filter(([, state]) => state?.status === "error")
@@ -1524,31 +2164,32 @@ export function PipelineBuilder({
 
   async function createWorkflow() {
     const name = "Untitled workflow";
-    const triggerNode: CanvasNode = {
-      id: `trigger-${Date.now()}`,
-      type: "trigger",
-      label: "Trigger workflow",
+    const entryNode: CanvasNode = {
+      id: `entry-${Date.now()}`,
+      type: "entry",
+      label: "Entry point",
       x: 120,
       y: 160,
-      config: {},
+      config: defaultConfig("entry"),
     };
     setSaving(true);
     setError(null);
     setStatus(null);
     try {
       const pipeline = await createEvalPipeline({
-        projectId: "qwery-core",
+        projectId: defaultProjectId,
         name,
         description: "No-code visual pipeline created from the evals canvas.",
-        nodes: [triggerNode],
+        nodes: [entryNode],
         edges: [],
       });
       setPipelineName(pipeline.name);
       setProjectId(pipeline.projectId);
       setNodes(pipelineToCanvasNodes(pipeline));
-      setEdges(pipeline.edges);
+      setEdges(normalizeLoopEdges(pipeline.nodes, pipeline.edges));
       setSelectedNodeId(pipeline.nodes[0]?.id ?? null);
-      setConnectingFromId(null);
+      setConnectionDraft(null);
+      setHoveredInputPort(null);
       setCreatedPipeline(pipeline);
       setPipelineRows((current) => [
         pipeline,
@@ -1576,8 +2217,8 @@ export function PipelineBuilder({
     setNodes([]);
     setEdges([]);
     setSelectedNodeId(null);
-    setConnectingFromId(null);
-    setConnectingFromPort("default");
+    setConnectionDraft(null);
+    setHoveredInputPort(null);
     setCreatedPipeline(null);
     setRunResult(null);
     setStatus(null);
@@ -1594,9 +2235,10 @@ export function PipelineBuilder({
     setPipelineName(pipeline.name);
     setProjectId(pipeline.projectId);
     setNodes(pipelineToCanvasNodes(pipeline));
-    setEdges(pipeline.edges);
+    setEdges(normalizeLoopEdges(pipeline.nodes, pipeline.edges));
     setSelectedNodeId(null);
-    setConnectingFromId(null);
+    setConnectionDraft(null);
+    setHoveredInputPort(null);
     setCreatedPipeline(pipeline);
     setRunResult(null);
     setStatus(null);
@@ -1703,6 +2345,27 @@ export function PipelineBuilder({
       setLoadingExecutions(false);
     }
   }
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      if (!selectedNodeId || executionPanelOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      deleteNode(selectedNodeId);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [executionPanelOpen, selectedNodeId]);
 
   useEffect(() => {
     if (workspaceView !== "executions" || !selectedExecutionRunId) return;
@@ -1888,7 +2551,7 @@ export function PipelineBuilder({
   function selectedBenchmarkDefinition(node: CanvasNode) {
     const benchmarkId = node.config["benchmarkId"];
     return typeof benchmarkId === "string"
-      ? benchmarks.find((benchmark) => benchmark.id === benchmarkId)
+      ? benchmarkRows.find((benchmark) => benchmark.id === benchmarkId)
       : undefined;
   }
 
@@ -1969,12 +2632,24 @@ export function PipelineBuilder({
     const datasetName = `benchmark-${benchmark.id}-${filters.labelParts.join("-")}`;
     setStatus(`Importing ${benchmark.name} benchmark...`);
     appendLog(`Importing ${benchmark.name} into ${datasetName}.`);
-    const imported = await importEvalBenchmark(benchmark.id, {
-      projectId: projectId.trim() || "qwery-core",
-      datasetName,
-      appendBenchmarkFile: true,
-      ...filters.requestBody,
-    });
+    const imported = await importEvalBenchmark(
+      benchmark.id,
+      {
+        projectId: projectId.trim() || "qwery-core",
+        datasetName,
+        appendBenchmarkFile: true,
+        ...filters.requestBody,
+      },
+      (event) => {
+        const label = event.label?.trim();
+        if (!label) return;
+        const pct =
+          typeof event.percent === "number"
+            ? ` ${Math.round(event.percent)}%`
+            : "";
+        setStatus(`Importing ${benchmark.name}:${pct} ${label}`);
+      },
+    );
     appendLog(
       `Imported ${imported.imported} rows from ${benchmark.name}.`,
       "success",
@@ -1999,19 +2674,108 @@ export function PipelineBuilder({
     return { nodes: nextNodes, datasetId: imported.dataset.id };
   }
 
-  function addNode(type: EvalPipelineNodeType, x: number, y: number) {
+  function canvasPointFromClient(clientX: number, clientY: number) {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (clientX - rect.left + canvas.scrollLeft) / canvasZoom,
+      y: (clientY - rect.top + canvas.scrollTop) / canvasZoom,
+    };
+  }
+
+  function beginConnection(
+    nodeId: string,
+    portId: string,
+    event: MouseEvent<Element>,
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    const node = nodes.find((item) => item.id === nodeId);
+    if (!node) return;
+    const point = canvasPointFromClient(event.clientX, event.clientY);
+    setConnectionDraft({
+      fromNodeId: nodeId,
+      fromPort: portId,
+      x1: node.x + WORKFLOW_NODE_WIDTH,
+      y1: getOutputPortY(node.y, node.type, portId, node.config),
+      x2: point.x,
+      y2: point.y,
+    });
+    setHoveredInputPort(null);
+  }
+
+  function cancelConnection() {
+    setConnectionDraft(null);
+    setHoveredInputPort(null);
+  }
+
+  const hoveredInputPortRef = useRef(hoveredInputPort);
+  hoveredInputPortRef.current = hoveredInputPort;
+
+  useEffect(() => {
+    if (!connectionDraft) return;
+
+    const onMove = (event: globalThis.MouseEvent) => {
+      const point = canvasPointFromClient(event.clientX, event.clientY);
+      setConnectionDraft((draft) =>
+        draft ? { ...draft, x2: point.x, y2: point.y } : null,
+      );
+    };
+
+    const onUp = () => {
+      const target = hoveredInputPortRef.current;
+      setConnectionDraft((draft) => {
+        if (draft && target) {
+          addEdge(draft.fromNodeId, target.nodeId, draft.fromPort, target.portId);
+        }
+        return null;
+      });
+      setHoveredInputPort(null);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [connectionDraft, canvasZoom]);
+
+  function addNode(
+    type: EvalPipelineNodeType,
+    x: number,
+    y: number,
+    configOverride?: Record<string, unknown>,
+    labelOverride?: string,
+  ) {
+    if (type === "entry" && nodes.some((node) => node.type === "entry")) {
+      setError("This workflow already has an entry point.");
+      return;
+    }
     const id = `${type}-${Date.now()}`;
     const node: CanvasNode = {
       id,
       type,
-      label: nextLabel(type),
+      label: labelOverride ?? nextLabel(type),
       x,
       y,
-      config: defaultConfig(type),
+      config: configOverride ?? defaultConfig(type),
     };
     setNodes((current) => [...current, node]);
     setSelectedNodeId(id);
     setRunResult(null);
+  }
+
+  function applyAgentType(nodeId: string, agentType: AgentType) {
+    const config =
+      agentType === "code"
+        ? defaultCodeAgentConfig()
+        : defaultHttpAgentConfig();
+    updateNode(nodeId, {
+      label: agentType === "code" ? "Code Agent" : "HTTP Agent",
+      config,
+    });
   }
 
   function onPaletteDragStart(event: DragEvent, type: EvalPipelineNodeType) {
@@ -2020,14 +2784,6 @@ export function PipelineBuilder({
 
   function onCanvasDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
-    const connectionFromId = event.dataTransfer.getData(
-      "application/qwery-connection-from",
-    );
-    if (connectionFromId) {
-      setConnectingFromId(null);
-      setConnectingFromPort("default");
-      return;
-    }
     const existingNodeId = event.dataTransfer.getData(
       "application/qwery-existing-node",
     );
@@ -2095,36 +2851,49 @@ export function PipelineBuilder({
       current.filter((edge) => edge.from !== nodeId && edge.to !== nodeId),
     );
     setSelectedNodeId((current) => (current === nodeId ? null : current));
-    setConnectingFromId((current) => (current === nodeId ? null : current));
-    setConnectingFromPort("default");
+    setExecutionPanelOpen(false);
+    setConnectionDraft((current) =>
+      current?.fromNodeId === nodeId ? null : current,
+    );
     setNodeTestStates((current) => {
+      const { [nodeId]: _removed, ...rest } = current;
+      return rest;
+    });
+    setWorkflowNodeStates((current) => {
+      const { [nodeId]: _removed, ...rest } = current;
+      return rest;
+    });
+    setWorkflowIterationStates((current) => {
+      const { [nodeId]: _removed, ...rest } = current;
+      return rest;
+    });
+    setExecutionInputDrafts((current) => {
       const { [nodeId]: _removed, ...rest } = current;
       return rest;
     });
     setRunResult(null);
   }
 
-  function startConnection(
-    nodeId: string,
-    fromPort: EvalPipelineEdge["fromPort"] = "default",
-  ) {
-    setConnectingFromId((current) => (current === nodeId ? null : nodeId));
-    setConnectingFromPort(fromPort);
-  }
-
   function addEdge(
     from: string,
     to: string,
-    fromPort: EvalPipelineEdge["fromPort"] = "default",
+    fromPort = "default",
+    toPort?: string,
   ) {
     if (!from || from === to) return;
-    const id = `${from}-${fromPort ?? "default"}-${to}`;
+    const source = nodes.find((node) => node.id === from);
+    const resolvedFromPort =
+      source?.type === "loop" && (fromPort === "default" || !fromPort)
+        ? "loop"
+        : fromPort;
+    const id = `${from}-${resolvedFromPort}-${to}-${toPort ?? "default"}`;
     setEdges((current) =>
       current.some(
         (edge) =>
           edge.from === from &&
           edge.to === to &&
-          (edge.fromPort ?? "default") === (fromPort ?? "default"),
+          (edge.fromPort ?? "default") === resolvedFromPort &&
+          (edge.toPort ?? "default") === (toPort ?? "default"),
       )
         ? current
         : [
@@ -2133,21 +2902,12 @@ export function PipelineBuilder({
               id,
               from,
               to,
-              fromPort: fromPort ?? "default",
+              fromPort: resolvedFromPort,
+              ...(toPort ? { toPort } : {}),
             },
           ],
     );
     setRunResult(null);
-  }
-
-  function finishConnection(nodeId: string) {
-    if (!connectingFromId || connectingFromId === nodeId) {
-      setConnectingFromId(null);
-      return;
-    }
-    addEdge(connectingFromId, nodeId, connectingFromPort ?? "default");
-    setConnectingFromId(null);
-    setConnectingFromPort("default");
   }
 
   function removeEdge(edgeId: string | undefined) {
@@ -2156,6 +2916,7 @@ export function PipelineBuilder({
   }
 
   function startCanvasPan(event: MouseEvent<HTMLDivElement>) {
+    if (connectionDraft) return;
     const target = event.target as HTMLElement;
     if (
       event.button !== 0 ||
@@ -2165,6 +2926,8 @@ export function PipelineBuilder({
     ) {
       return;
     }
+    setSelectedNodeId(null);
+    setExecutionPanelOpen(false);
     panRef.current = {
       active: true,
       x: event.clientX,
@@ -2193,12 +2956,13 @@ export function PipelineBuilder({
     if (nodeList.length === 0) throw new Error("Create a workflow first.");
     const runnableNodes = triggerReachableNodes(nodeList, edges);
     if (runnableNodes.length === 0) {
-      throw new Error("Connect nodes to a Trigger workflow node before executing.");
+      throw new Error("Connect nodes to the entry point before executing.");
     }
-    const datasetNode =
-      runnableNodes.find((node) => node.type === "dataset") ??
-      runnableNodes.find((node) => node.type === "benchmark");
-    const connectorNode = runnableNodes.find((node) => node.type === "connector");
+    const datasetNode = resolveDatasetNode(runnableNodes);
+    const agentNodes = runnableNodes.filter(
+      (node) => node.type === "agent" || node.type === "connector",
+    );
+    const connectorNode = agentNodes[0];
     const evaluatorNode = runnableNodes.find((node) => node.type === "evaluator");
     const aggregatorNode = runnableNodes.find((node) => node.type === "aggregator");
     const fileReaderNodes = runnableNodes.filter((node) => node.type === "file_reader");
@@ -2208,35 +2972,62 @@ export function PipelineBuilder({
       typeof datasetNode.config["datasetId"] === "string" &&
       datasetNode.config["datasetId"].length > 0;
     const hasBackendBenchmark =
-      datasetNode?.type === "benchmark" &&
+      (datasetNode?.type === "benchmark" || datasetNode?.type === "entry") &&
       typeof datasetNode.config["benchmarkId"] === "string";
     if (datasetNode && !hasDatasetId && !hasBackendBenchmark) {
-      throw new Error("Configure the dataset or benchmark node.");
+      throw new Error("Configure the entry point dataset or benchmark.");
     }
-    if (connectorNode && typeof connectorNode.config["connectorId"] !== "string") {
-      throw new Error("Configure the connector node.");
-    }
-    if (connectorNode) {
-      const connector = connectors.find(
-        (item) => item.id === connectorNode.config["connectorId"],
+    for (const agentNode of agentNodes) {
+      if (isAwaitingAgentType(agentNode.config)) {
+        throw new Error(
+          `Choose an agent type for "${agentNode.label}" before running.`,
+        );
+      }
+      const agentType =
+        agentNode.config["agentType"] === "code" ? "code" : "http";
+      if (agentType === "code") {
+        if (
+          typeof agentNode.config["code"] !== "string" ||
+          agentNode.config["code"].trim().length === 0
+        ) {
+          throw new Error(
+            `Define Python class Code with __call__ for agent "${agentNode.label}".`,
+          );
+        }
+        continue;
+      }
+      const httpSource =
+        agentNode.config["httpSource"] === "inline" ? "inline" : "library";
+      if (httpSource === "library") {
+        if (typeof agentNode.config["connectorId"] !== "string" || !agentNode.config["connectorId"]) {
+          throw new Error(`Select an HTTP agent for "${agentNode.label}".`);
+        }
+      } else if (
+        typeof agentNode.config["url"] !== "string" ||
+        agentNode.config["url"].trim().length === 0
+      ) {
+        throw new Error(`Configure the HTTP URL for agent "${agentNode.label}".`);
+      }
+      const connector = connectorRows.find(
+        (item) => item.id === agentNode.config["connectorId"],
       );
       const payloadVariables = templateVariables(
-        payloadTextFromNode(connectorNode, connector),
+        payloadTextFromNode(agentNode, connector),
       );
       const invalidVariables = payloadVariables.filter(
         (variable) => !["input", "inputs"].includes(templateRoot(variable)),
       );
       if (invalidVariables.length > 0) {
         throw new Error(
-          `Connector payload can only use connected input variables: ${invalidVariables
+          `Agent payload can only use connected input variables: ${invalidVariables
             .map((variable) => `{{${variable}}}`)
             .join(", ")}.`,
         );
       }
-      const hasIncomingConnection = edges.some((edge) => edge.to === connectorNode.id);
+      const hasIncomingConnection = edges.some((edge) => edge.to === agentNode.id);
       if (payloadVariables.length > 0 && !hasIncomingConnection) {
         throw new Error(
-          "Connect a previous node before using input variables in the connector payload.",
+          "Connect a previous node before using input variables in the agent payload.",
         );
       }
     }
@@ -2266,26 +3057,103 @@ export function PipelineBuilder({
 
   function buildApiNodes(nodeList = nodes) {
     return nodeList.map((node) => {
-      if (node.type !== "connector") {
+      const isHttpAgent =
+        (node.type === "agent" || node.type === "connector") &&
+        node.config["agentType"] !== "code";
+      if (!isHttpAgent) {
+        const {
+          payloadTemplateText: _payloadTemplateText,
+          headersText: _headersText,
+          headerRows: _headerRows,
+          ...config
+        } = node.config;
         return {
           id: node.id,
           type: node.type,
           label: node.label,
           x: node.x,
           y: node.y,
-          config: node.config,
+          config,
         };
       }
 
-      const connector = connectors.find(
+      const connector = connectorRows.find(
         (item) => item.id === node.config["connectorId"],
       );
       const payloadTemplate = parseJson(
         payloadTextFromNode(node, connector),
-        "Connector payload template",
+        "Agent payload template",
       );
-      const { payloadTemplateText: _payloadTemplateText, ...config } =
-        node.config;
+      let headers: Record<string, string> = {};
+      if (Array.isArray(node.config["headerRows"])) {
+        for (const row of node.config["headerRows"]) {
+          if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+          const record = row as Record<string, unknown>;
+          const key =
+            typeof record["key"] === "string" ? record["key"].trim() : "";
+          if (!key) continue;
+          headers[key] =
+            typeof record["value"] === "string" ? record["value"] : "";
+        }
+      } else if (typeof node.config["headersText"] === "string") {
+        const parsedHeaders = parseJson(
+          String(node.config["headersText"]),
+          "Agent headers",
+        );
+        if (
+          parsedHeaders &&
+          typeof parsedHeaders === "object" &&
+          !Array.isArray(parsedHeaders)
+        ) {
+          headers = parsedHeaders as Record<string, string>;
+        }
+      } else if (
+        node.config["headers"] &&
+        typeof node.config["headers"] === "object" &&
+        !Array.isArray(node.config["headers"])
+      ) {
+        headers = { ...(node.config["headers"] as Record<string, string>) };
+      }
+
+      const auth = node.config["auth"];
+      if (auth && typeof auth === "object" && !Array.isArray(auth)) {
+        const authRecord = auth as Record<string, unknown>;
+        if (
+          authRecord["type"] === "bearer" &&
+          typeof authRecord["token"] === "string" &&
+          authRecord["token"]
+        ) {
+          headers["Authorization"] = `Bearer ${authRecord["token"]}`;
+        } else if (
+          authRecord["type"] === "api_key" &&
+          typeof authRecord["value"] === "string" &&
+          authRecord["value"]
+        ) {
+          const headerName =
+            typeof authRecord["header"] === "string" && authRecord["header"]
+              ? authRecord["header"]
+              : "X-API-Key";
+          headers[headerName] = authRecord["value"];
+        } else if (authRecord["type"] === "basic") {
+          const username =
+            typeof authRecord["username"] === "string"
+              ? authRecord["username"]
+              : "";
+          const password =
+            typeof authRecord["password"] === "string"
+              ? authRecord["password"]
+              : "";
+          headers["Authorization"] =
+            `Basic ${btoa(`${username}:${password}`)}`;
+        }
+      }
+
+      const {
+        payloadTemplateText: _payloadTemplateText,
+        headersText: _headersText,
+        headerRows: _headerRows,
+        ...config
+      } = node.config;
 
       return {
         id: node.id,
@@ -2296,6 +3164,7 @@ export function PipelineBuilder({
         config: {
           ...config,
           payloadTemplate,
+          headers,
         },
       };
     });
@@ -2309,7 +3178,7 @@ export function PipelineBuilder({
       description:
         "No-code visual pipeline created from the evals canvas.",
       nodes: buildApiNodes(nodeList),
-      edges,
+      edges: normalizeLoopEdges(nodeList, edges),
       graph,
     };
   }
@@ -2349,11 +3218,13 @@ export function PipelineBuilder({
     const graph = validateGraph();
     const existingDatasetId = graph.datasetNode?.config["datasetId"];
     const benchmark =
-      graph.datasetNode?.type === "benchmark"
+      graph.datasetNode?.type === "benchmark" ||
+      graph.datasetNode?.type === "entry"
         ? selectedBenchmarkDefinition(graph.datasetNode)
         : undefined;
     const importedBenchmarkIsCurrent =
-      graph.datasetNode?.type !== "benchmark" ||
+      (graph.datasetNode?.type !== "benchmark" &&
+        graph.datasetNode?.type !== "entry") ||
       !benchmark ||
       benchmarkImportRequestIsCurrent(graph.datasetNode, benchmark);
     if (
@@ -2366,7 +3237,8 @@ export function PipelineBuilder({
 
     if (
       !graph.datasetNode ||
-      graph.datasetNode.type !== "benchmark" ||
+      (graph.datasetNode.type !== "benchmark" &&
+        graph.datasetNode.type !== "entry") ||
       typeof graph.datasetNode.config["benchmarkId"] !== "string"
     ) {
       return { nodes, datasetId: undefined, graph };
@@ -2416,6 +3288,9 @@ export function PipelineBuilder({
 
   async function testSelectedNode() {
     if (!selectedNode) return;
+    testAbortControllerRef.current?.abort();
+    const abortController = new AbortController();
+    testAbortControllerRef.current = abortController;
     setTestingNodeId(selectedNode.id);
     setError(null);
     setStatus(null);
@@ -2433,17 +3308,22 @@ export function PipelineBuilder({
         datasetId = prepared.datasetId ?? datasetId;
       }
 
-      const connectorNode = testNodes.find((node) => node.type === "connector");
-      const result = await testEvalPipeline({
-        nodes: buildApiNodes(testNodes),
-        edges,
-        targetNodeId: selectedNode.id,
-        datasetId,
-        connectorId:
-          typeof connectorNode?.config["connectorId"] === "string"
-            ? connectorNode.config["connectorId"]
-            : undefined,
-      });
+      const connectorNode = testNodes.find(
+        (node) => node.type === "connector" || node.type === "agent",
+      );
+      const result = await testEvalPipeline(
+        {
+          nodes: buildApiNodes(testNodes),
+          edges: normalizeLoopEdges(testNodes, edges),
+          targetNodeId: selectedNode.id,
+          datasetId,
+          connectorId:
+            typeof connectorNode?.config["connectorId"] === "string"
+              ? connectorNode.config["connectorId"]
+              : undefined,
+        },
+        { signal: abortController.signal },
+      );
       const nextStates: Record<string, NodeTestState> = {};
       for (const item of result.results) {
         nextStates[item.nodeId] = {
@@ -2469,6 +3349,11 @@ export function PipelineBuilder({
         result.status === "success" ? "success" : "error",
       );
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setStatus("Node test aborted.");
+        appendLog(`Node "${selectedNode.label}" test aborted.`);
+        return;
+      }
       const message = err instanceof Error ? err.message : "Node test failed.";
       setNodeTestStates((current) => ({
         ...current,
@@ -2481,8 +3366,142 @@ export function PipelineBuilder({
       setError(message);
       appendLog(message, "error");
     } finally {
+      if (testAbortControllerRef.current === abortController) {
+        testAbortControllerRef.current = null;
+      }
       setTestingNodeId(null);
     }
+  }
+
+  function stopNodeTest() {
+    testAbortControllerRef.current?.abort();
+    setStatus("Aborting node test...");
+    appendLog("Aborting node test.");
+  }
+
+  function closeExecutionPanel() {
+    setExecutionPanelOpen(false);
+  }
+
+  function closeNodeConfig() {
+    setSelectedNodeId(null);
+    setExecutionPanelOpen(false);
+  }
+
+  function updateExecutionInputDraft(
+    nodeId: string,
+    fieldId: string,
+    value: string,
+  ) {
+    setExecutionInputDrafts((current) => ({
+      ...current,
+      [nodeId]: {
+        ...(current[nodeId] ?? {}),
+        [fieldId]: value,
+      },
+    }));
+  }
+
+  function renderSelectedNodeConfigHeader() {
+    if (!selectedNode) return null;
+    const visual = nodeVisual(selectedNode.type);
+    const Icon = nodeIcon(selectedNode.type);
+    const showExecutionToggle = selectedNode.type !== "entry";
+
+    return (
+      <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md"
+            style={{
+              backgroundColor: visual.iconBackground,
+              color: visual.accent,
+            }}
+          >
+            <Icon className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-[13px] font-semibold text-gray-900">
+              {selectedNode.label}
+            </p>
+            <p className="truncate text-[11px] text-gray-500">
+              {selectedNode.type === "entry"
+                ? "entry point"
+                : selectedNode.type === "agent" ||
+                    selectedNode.type === "connector"
+                  ? isAwaitingAgentType(selectedNode.config)
+                    ? "choose type"
+                    : selectedNode.config["agentType"] === "code"
+                      ? "code agent"
+                      : "http agent"
+                  : selectedNode.type.replaceAll("_", " ")}
+            </p>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {showExecutionToggle ? (
+            <button
+              type="button"
+              onClick={() => setExecutionPanelOpen(true)}
+              className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-900"
+              aria-label="Open execution panel"
+              title="Test with inputs and outputs"
+            >
+              <PanelsLeftRight className="h-4 w-4" />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => deleteNode(selectedNode.id)}
+            className="rounded p-1 text-gray-400 hover:bg-red-50 hover:text-red-600"
+            aria-label="Delete node"
+            title="Delete node"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={closeNodeConfig}
+            className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-900"
+            aria-label="Close configuration"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderExecutionConfigHeader() {
+    if (!selectedNode) return null;
+    const visual = nodeVisual(selectedNode.type);
+    const Icon = nodeIcon(selectedNode.type);
+
+    return (
+      <PipelineExecutionConfigHeader
+        label={selectedNode.label}
+        subtitle={
+          selectedNode.type === "entry"
+            ? "entry point"
+            : selectedNode.type.replaceAll("_", " ")
+        }
+        icon={
+          <span
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md"
+            style={{
+              backgroundColor: visual.iconBackground,
+              color: visual.accent,
+            }}
+          >
+            <Icon className="h-4 w-4" />
+          </span>
+        }
+        running={testingNodeId === selectedNode.id}
+        onExecute={() => void testSelectedNode()}
+        onAbort={stopNodeTest}
+        onClose={closeExecutionPanel}
+      />
+    );
   }
 
   async function saveAndRunPipeline() {
@@ -2507,7 +3526,7 @@ export function PipelineBuilder({
         currentRunningNodeId = runnableNodes[0].id;
         setWorkflowNodeState(runnableNodes[0].id, { status: "running" });
         appendLog(`Running node "${runnableNodes[0].label}".`);
-        if (runnableNodes[0].type === "trigger") {
+        if (runnableNodes[0].type === "trigger" || runnableNodes[0].type === "entry") {
           setWorkflowNodeState(runnableNodes[0].id, {
             status: "success",
             output: {
@@ -2522,7 +3541,7 @@ export function PipelineBuilder({
       const prepared = await prepareNodesForRun();
       runnableNodes = triggerRunnableNodes(prepared.nodes, edges);
       if (runnableNodes.length === 0) {
-        throw new Error("Connect nodes to a Trigger workflow node before executing.");
+        throw new Error("Connect nodes to the entry point before executing.");
       }
       appendLog("Prepared workflow execution.");
       const graph = prepared.graph;
@@ -2650,8 +3669,8 @@ export function PipelineBuilder({
 
   function stopPipelineRun() {
     abortControllerRef.current?.abort();
-    setStatus("Stopping pipeline run...");
-    appendLog("Stopping workflow run.");
+    setStatus("Aborting pipeline run...");
+    appendLog("Aborting workflow run.");
   }
 
   function renderNodeConfig() {
@@ -2660,6 +3679,331 @@ export function PipelineBuilder({
         <p className="text-sm text-gray-500">
           Select a node to configure its inputs.
         </p>
+      );
+    }
+
+    if (selectedNode.type === "entry") {
+      const options = datasetOptions;
+      const benchmarkDefinition = selectedBenchmarkDefinition(selectedNode);
+      const selectedOptionValue =
+        typeof selectedNode.config["benchmarkOptionId"] === "string"
+          ? selectedNode.config["benchmarkOptionId"]
+          : typeof selectedNode.config["datasetId"] === "string"
+            ? selectedNode.config["datasetId"]
+            : "";
+      const attachedDataset = options.find(
+        (option) => option.id === selectedOptionValue,
+      );
+      const schemaFields =
+        Array.isArray(selectedNode.config["datasetOutputFields"]) &&
+        (selectedNode.config["datasetOutputFields"] as Array<{
+          id?: string;
+          label?: string;
+          type?: string;
+        }>).length > 0
+          ? (selectedNode.config["datasetOutputFields"] as Array<{
+              id?: string;
+              label?: string;
+              type?: string;
+            }>)
+          : attachedDataset
+            ? deriveDatasetOutputFields({ kind: attachedDataset.kind })
+            : [];
+      const workflowInputs = Array.isArray(selectedNode.config["workflowInputs"])
+        ? (selectedNode.config["workflowInputs"] as Array<{
+            name?: string;
+            type?: string;
+            default?: string;
+          }>)
+        : [{ name: "input", type: "str", default: "" }];
+
+      const editableFields = attachedDataset
+        ? schemaFields.map((field, index) => ({
+            name: String(field.id ?? field.label ?? `field_${index + 1}`),
+            type: String(field.type ?? "str"),
+            default: "",
+          }))
+        : workflowInputs;
+
+      const entryNode = selectedNode;
+      function commitEntryFields(
+        next: Array<{ name?: string; type?: string; default?: string }>,
+      ) {
+        if (attachedDataset) {
+          updateNodeConfig(entryNode.id, {
+            ...entryNode.config,
+            datasetOutputFields: next.map((field, index) => {
+              const name =
+                String(field.name ?? `field_${index + 1}`).trim() ||
+                `field_${index + 1}`;
+              const type = field.type ?? "str";
+              return {
+                id: name,
+                label: name,
+                type:
+                  type === "float" ||
+                  type === "bool" ||
+                  type === "list" ||
+                  type === "object"
+                    ? type
+                    : "str",
+              };
+            }),
+          });
+          return;
+        }
+        updateNodeConfig(entryNode.id, {
+          ...entryNode.config,
+          workflowInputs: next,
+        });
+      }
+
+      return (
+        <div className="space-y-5">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-[13px] font-bold text-gray-950">Inputs</span>
+              <button
+                type="button"
+                onClick={() =>
+                  commitEntryFields([
+                    ...editableFields,
+                    {
+                      name: `input_${editableFields.length + 1}`,
+                      type: "str",
+                      default: "",
+                    },
+                  ])
+                }
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add
+              </button>
+            </div>
+            <div className="divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
+              {editableFields.map((input, index) => (
+                <div
+                  key={`${input.name}-${index}`}
+                  className="flex items-center gap-2 px-2.5 py-2"
+                >
+                  <select
+                    value={input.type ?? "str"}
+                    onChange={(event) => {
+                      commitEntryFields(
+                        editableFields.map((row, rowIndex) =>
+                          rowIndex === index
+                            ? { ...row, type: event.target.value }
+                            : row,
+                        ),
+                      );
+                    }}
+                    className="h-7 shrink-0 rounded-md border border-gray-200 bg-gray-50 px-1.5 text-[11px] font-medium text-gray-700"
+                    aria-label="Input type"
+                  >
+                    <option value="str">T Text</option>
+                    <option value="float"># Number</option>
+                    <option value="bool">? Bool</option>
+                    <option value="list">:= List</option>
+                    <option value="object">{} Object</option>
+                  </select>
+                  <input
+                    value={input.name ?? ""}
+                    onChange={(event) => {
+                      commitEntryFields(
+                        editableFields.map((row, rowIndex) =>
+                          rowIndex === index
+                            ? { ...row, name: event.target.value }
+                            : row,
+                        ),
+                      );
+                    }}
+                    placeholder="name"
+                    className="w-[110px] shrink-0 border-0 bg-transparent font-mono text-[12px] text-gray-900 outline-none placeholder:text-gray-400"
+                  />
+                  <span className="shrink-0 text-[12px] text-gray-400">=</span>
+                  <input
+                    value={input.default ?? ""}
+                    onChange={(event) => {
+                      if (attachedDataset) return;
+                      commitEntryFields(
+                        editableFields.map((row, rowIndex) =>
+                          rowIndex === index
+                            ? { ...row, default: event.target.value }
+                            : row,
+                        ),
+                      );
+                    }}
+                    readOnly={Boolean(attachedDataset)}
+                    placeholder=""
+                    className="min-w-0 flex-1 border-0 border-b border-gray-200 bg-transparent pb-0.5 font-mono text-[12px] text-gray-800 outline-none focus:border-gray-400 read-only:border-transparent read-only:text-gray-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (editableFields.length <= 1) return;
+                      commitEntryFields(
+                        editableFields.filter((_, rowIndex) => rowIndex !== index),
+                      );
+                    }}
+                    className="rounded p-0.5 text-gray-300 hover:bg-gray-100 hover:text-gray-600"
+                    aria-label="Remove input"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <span className="text-[13px] font-bold text-gray-950">
+              Attached dataset
+            </span>
+            <select
+              value={String(selectedOptionValue)}
+              onChange={(event) => {
+                const dataset = options.find(
+                  (option) => option.id === event.target.value,
+                );
+                const datasetOutputFields = dataset
+                  ? deriveDatasetOutputFields({ kind: dataset.kind })
+                  : undefined;
+                const nextConfig =
+                  dataset?.kind === "backend-benchmark"
+                    ? {
+                        ...selectedNode.config,
+                        datasetId: undefined,
+                        benchmarkOptionId: dataset.id,
+                        benchmarkId: dataset.benchmarkId,
+                        split: dataset.split,
+                        task: undefined,
+                        tableIds: undefined,
+                        databaseIds: undefined,
+                        difficulty: undefined,
+                        source: "entry",
+                        datasetOutputFields,
+                      }
+                    : dataset
+                      ? {
+                          ...selectedNode.config,
+                          datasetId: event.target.value,
+                          benchmarkOptionId: undefined,
+                          benchmarkId: undefined,
+                          task: undefined,
+                          split: undefined,
+                          source: "entry",
+                          datasetOutputFields,
+                        }
+                      : {
+                          ...selectedNode.config,
+                          datasetId: undefined,
+                          benchmarkOptionId: undefined,
+                          benchmarkId: undefined,
+                          task: undefined,
+                          split: undefined,
+                          source: undefined,
+                          datasetOutputFields: undefined,
+                        };
+                updateNode(selectedNode.id, {
+                  label: dataset?.name ?? selectedNode.label,
+                  config: nextConfig,
+                });
+                if (dataset?.projectId) setProjectId(dataset.projectId);
+              }}
+              className="h-9 w-full rounded-md border border-gray-200 bg-white px-3 text-[13px] text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+            >
+              <option value="">Attach...</option>
+              {options.map((dataset) => (
+                <option
+                  key={dataset.id}
+                  value={dataset.id}
+                  disabled={dataset.stalePath}
+                >
+                  {dataset.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <label className="space-y-1.5">
+            <span className="text-[13px] font-bold text-gray-950">Name</span>
+            <Input
+              value={selectedNode.label}
+              onChange={(event) =>
+                updateNode(selectedNode.id, { label: event.target.value })
+              }
+            />
+          </label>
+
+          {benchmarkDefinition ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(benchmarkDefinition.filters ?? []).map((filter) => {
+                const value =
+                  filter.id === "split"
+                    ? String(selectedNode.config["split"] ?? filter.defaultValue ?? "")
+                    : String(selectedNode.config[filter.id] ?? "");
+                if (filter.type === "text") {
+                  return (
+                    <label key={filter.id} className="space-y-1.5">
+                      <span className="text-sm font-medium text-gray-700">
+                        {filter.label}
+                      </span>
+                      <Input
+                        value={value}
+                        placeholder={filter.placeholder}
+                        onChange={(event) =>
+                          updateNode(selectedNode.id, {
+                            config: {
+                              ...selectedNode.config,
+                              [filter.id]: event.target.value,
+                              datasetId: undefined,
+                              importedDatasetName: undefined,
+                              importedRows: undefined,
+                              importRequest: undefined,
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                  );
+                }
+                return (
+                  <label key={filter.id} className="space-y-1.5">
+                    <span className="text-sm font-medium text-gray-700">
+                      {filter.label}
+                    </span>
+                    <select
+                      value={value}
+                      onChange={(event) =>
+                        updateNode(selectedNode.id, {
+                          config: {
+                            ...selectedNode.config,
+                            [filter.id]: event.target.value,
+                            datasetId: undefined,
+                            importedDatasetName: undefined,
+                            importedRows: undefined,
+                            importRequest: undefined,
+                          },
+                        })
+                      }
+                      className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
+                    >
+                      {filter.id !== "split" ? (
+                        <option value="">{filter.placeholder ?? "All"}</option>
+                      ) : null}
+                      {(filter.options ?? []).map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
       );
     }
 
@@ -2888,8 +4232,19 @@ export function PipelineBuilder({
               }
             />
           </label>
-          <label className="space-y-1.5">
-            <span className="text-sm font-medium text-gray-700">Items path</span>
+          <VariableField
+            label="Items path"
+            variables={selectedVariableCatalog}
+            mode="path"
+            onInsert={(token) =>
+              insertConfigVariable(
+                "itemsPath",
+                String(selectedNode.config["itemsPath"] ?? "input.cases"),
+                token,
+                "path",
+              )
+            }
+          >
             <Input
               value={String(selectedNode.config["itemsPath"] ?? "input.cases")}
               onChange={(event) =>
@@ -2898,9 +4253,18 @@ export function PipelineBuilder({
                   itemsPath: event.target.value,
                 })
               }
+              {...variableDropProps({
+                value: String(selectedNode.config["itemsPath"] ?? "input.cases"),
+                mode: "path",
+                onChange: (next) =>
+                  updateNodeConfig(selectedNode.id, {
+                    ...selectedNode.config,
+                    itemsPath: next,
+                  }),
+              })}
               placeholder="input.cases"
             />
-          </label>
+          </VariableField>
           <label className="space-y-1.5">
             <span className="text-sm font-medium text-gray-700">
               Max items
@@ -2925,180 +4289,43 @@ export function PipelineBuilder({
       );
     }
 
-    if (selectedNode.type === "connector") {
-      const connector = connectors.find(
-        (item) => item.id === selectedNode.config["connectorId"],
-      );
-      const payloadTemplateText = payloadTextFromNode(selectedNode, connector);
-      const invalidTemplateVariables = templateVariables(payloadTemplateText).filter(
-        (variable) => !["input", "inputs"].includes(templateRoot(variable)),
-      );
+    if (selectedNode.type === "agent" || selectedNode.type === "connector") {
+      if (isAwaitingAgentType(selectedNode.config)) {
+        return (
+          <AgentTypePickerPanel
+            onSelect={(agentType) => applyAgentType(selectedNode.id, agentType)}
+          />
+        );
+      }
+      const agentConfig =
+        selectedNode.type === "connector"
+          ? {
+              ...selectedNode.config,
+              agentType: selectedNode.config["agentType"] ?? "http",
+              httpSource:
+                selectedNode.config["httpSource"] ??
+                (selectedNode.config["connectorId"] ? "library" : "inline"),
+            }
+          : selectedNode.config;
       return (
-        <div className="space-y-4">
-          <label className="space-y-1.5">
-            <span className="text-sm font-medium text-gray-700">Label</span>
-            <Input
-              value={selectedNode.label}
-              onChange={(event) =>
-                updateNode(selectedNode.id, { label: event.target.value })
-              }
-            />
-          </label>
-          <label className="space-y-1.5">
-            <span className="text-sm font-medium text-gray-700">
-              Connector
-            </span>
-            <select
-              value={String(selectedNode.config["connectorId"] ?? "")}
-              onChange={(event) => {
-                const next = connectors.find(
-                  (item) => item.id === event.target.value,
-                );
-                updateNode(selectedNode.id, {
-                  label: next?.name ?? selectedNode.label,
-                  config: {
-                    ...selectedNode.config,
-                    connectorId: event.target.value,
-                    responsePath: next?.config.responsePath ?? null,
-                    timeoutMs: Math.max(
-                      next?.config.timeoutMs ?? 0,
-                      DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS,
-                    ),
-                    retries: next?.config.retries,
-                    payloadTemplateText:
-                      selectedNode.config["payloadTemplateText"] ??
-                      payloadTextFromConnector(next),
-                  },
-                });
-              }}
-              className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
-            >
-              <option value="">Select connector</option>
-              {connectors.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="rounded-md border border-gray-200 bg-gray-50 p-3 text-xs text-gray-600">
-            {connectorLabel(connector)}
-          </div>
-          <label className="space-y-1.5">
-            <span className="text-sm font-medium text-gray-700">
-              Response path
-            </span>
-            <Input
-              value={String(
-                selectedNode.config["responsePath"] ??
-                  connector?.config.responsePath ??
-                  "",
-              )}
-              onChange={(event) =>
-                updateNodeConfig(selectedNode.id, {
-                  ...selectedNode.config,
-                  responsePath: event.target.value.trim() || null,
-                })
-              }
-              placeholder="results.0.answer"
-            />
-          </label>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1.5">
-              <span className="text-sm font-medium text-gray-700">
-                Timeout ms
-              </span>
-              <Input
-                type="number"
-                min={1000}
-                max={900000}
-                value={String(
-                  selectedNode.config["timeoutMs"] ??
-                    Math.max(
-                      connector?.config.timeoutMs ?? 0,
-                      DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS,
-                    ),
-                )}
-                onChange={(event) =>
-                  updateNodeConfig(selectedNode.id, {
-                    ...selectedNode.config,
-                    timeoutMs: Number(event.target.value),
-                  })
-                }
-              />
-            </label>
-            <label className="space-y-1.5">
-              <span className="text-sm font-medium text-gray-700">
-                Retries
-              </span>
-              <Input
-                type="number"
-                min={0}
-                max={5}
-                value={String(
-                  selectedNode.config["retries"] ??
-                    connector?.config.retries ??
-                    0,
-                )}
-                onChange={(event) =>
-                  updateNodeConfig(selectedNode.id, {
-                    ...selectedNode.config,
-                    retries: Number(event.target.value),
-                  })
-                }
-              />
-            </label>
-          </div>
-          <div className="space-y-2">
-            <span className="text-sm font-medium text-gray-700">
-              Payload template
-            </span>
-            <textarea
-              value={payloadTemplateText}
-              onChange={(event) =>
-                updateNodeConfig(selectedNode.id, {
-                  ...selectedNode.config,
-                  payloadTemplateText: event.target.value,
-                })
-              }
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => {
-                event.preventDefault();
-                const token = event.dataTransfer.getData("text/plain");
-                if (!token) return;
-                const target = event.currentTarget;
-                const start = target.selectionStart;
-                const end = target.selectionEnd;
-                updateNodeConfig(selectedNode.id, {
-                  ...selectedNode.config,
-                  payloadTemplateText:
-                    payloadTemplateText.slice(0, start) +
-                    token +
-                    payloadTemplateText.slice(end),
-                });
-              }}
-              spellCheck={false}
-              className={cn(
-                "min-h-[300px] w-full resize-y rounded-md border bg-white px-3 py-2 font-mono text-xs leading-5 text-gray-900 focus-visible:outline-none focus-visible:ring-2",
-                invalidTemplateVariables.length > 0
-                  ? "border-red-300 focus-visible:ring-red-200"
-                  : "border-gray-300 focus-visible:ring-gray-300",
-              )}
-            />
-            {invalidTemplateVariables.length > 0 ? (
-              <div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs leading-5 text-red-700">
-                Connector templates can only use connected input variables. Remove{" "}
-                {invalidTemplateVariables.map((variable, index) => (
-                  <span key={variable}>
-                    {index > 0 ? ", " : ""}
-                    <code>{`{{${variable}}}`}</code>
-                  </span>
-                ))}
-                .
-              </div>
-            ) : null}
-          </div>
-        </div>
+        <PipelineAgentConfig
+          label={selectedNode.label}
+          config={agentConfig}
+          connectors={connectorRows}
+          variables={selectedVariableCatalog}
+          onLabelChange={(next) =>
+            updateNode(selectedNode.id, { label: next })
+          }
+          onConfigChange={(next) => updateNodeConfig(selectedNode.id, next)}
+          onLabelAndConfigChange={(nextLabel, nextConfig) =>
+            updateNode(selectedNode.id, {
+              label: nextLabel,
+              config: nextConfig,
+            })
+          }
+          variableDropProps={variableDropProps}
+          insertVariable={insertConfigVariable}
+        />
       );
     }
 
@@ -3232,7 +4459,8 @@ export function PipelineBuilder({
     }
 
     if (selectedNode.type === "code") {
-      const language = String(selectedNode.config["language"] ?? "javascript");
+      const language = normalizeCodeLanguage(selectedNode.config["language"]);
+      const code = String(selectedNode.config["code"] ?? "");
       return (
         <div className="space-y-4">
           <label className="space-y-1.5">
@@ -3244,39 +4472,38 @@ export function PipelineBuilder({
               }
             />
           </label>
-          <label className="space-y-1.5">
-            <span className="text-sm font-medium text-gray-700">
-              Language
-            </span>
-            <select
-              value={language}
-              onChange={(event) => {
-                const nextLanguage = event.target.value;
+          <div className="space-y-1.5">
+            <span className="text-sm font-medium text-gray-700">Code</span>
+            <PipelineCodeEditor
+              code={code}
+              language={language}
+              variables={selectedVariableCatalog}
+              onCodeChange={(next) =>
+                updateNodeConfig(selectedNode.id, {
+                  ...selectedNode.config,
+                  language,
+                  code: next,
+                })
+              }
+              onLanguageChange={(nextLanguage) => {
+                const nextCode =
+                  code.trim().length === 0 ||
+                  code === defaultCodeForLanguage(language)
+                    ? defaultCodeForLanguage(nextLanguage)
+                    : code;
                 updateNodeConfig(selectedNode.id, {
                   ...selectedNode.config,
                   language: nextLanguage,
+                  code: nextCode,
                 });
               }}
-              className="h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
-            >
-              <option value="javascript">JavaScript</option>
-              <option value="python">Python</option>
-            </select>
-          </label>
-          <label className="space-y-1.5">
-            <span className="text-sm font-medium text-gray-700">Code</span>
-            <textarea
-              value={String(selectedNode.config["code"] ?? "")}
-              onChange={(event) =>
-                updateNodeConfig(selectedNode.id, {
-                  ...selectedNode.config,
-                  code: event.target.value,
-                })
-              }
-              spellCheck={false}
-              className="min-h-[360px] w-full resize-y rounded-md border border-gray-300 bg-white px-3 py-2 font-mono text-xs leading-5 text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
             />
-          </label>
+          </div>
+          <p className="text-[12px] leading-5 text-gray-500">
+            {language === "python"
+              ? "Python receives `input` and must set `output` to a dict/list/value."
+              : "TypeScript is an async function body: use `input` and `return` an object."}
+          </p>
         </div>
       );
     }
@@ -3294,10 +4521,19 @@ export function PipelineBuilder({
               }
             />
           </label>
-          <label className="space-y-1.5">
-            <span className="text-sm font-medium text-gray-700">
-              Generated output path
-            </span>
+          <VariableField
+            label="Generated output path"
+            variables={selectedVariableCatalog}
+            mode="path"
+            onInsert={(token) =>
+              insertConfigVariable(
+                "outputPath",
+                String(selectedNode.config["outputPath"] ?? ""),
+                token,
+                "path",
+              )
+            }
+          >
             <Input
               value={String(selectedNode.config["outputPath"] ?? "")}
               onChange={(event) =>
@@ -3306,13 +4542,33 @@ export function PipelineBuilder({
                   outputPath: event.target.value,
                 })
               }
+              {...variableDropProps({
+                value: String(selectedNode.config["outputPath"] ?? ""),
+                mode: "path",
+                onChange: (next) =>
+                  updateNodeConfig(selectedNode.id, {
+                    ...selectedNode.config,
+                    outputPath: next,
+                  }),
+              })}
               placeholder="input.answer"
             />
-          </label>
-          <label className="space-y-1.5">
-            <span className="text-sm font-medium text-gray-700">
-              Golden path
-            </span>
+          </VariableField>
+          <VariableField
+            label="Golden path"
+            variables={selectedVariableCatalog}
+            mode="path"
+            onInsert={(token) =>
+              insertConfigVariable(
+                "groundTruthPath",
+                String(
+                  selectedNode.config["groundTruthPath"] ?? "case.groundTruth",
+                ),
+                token,
+                "path",
+              )
+            }
+          >
             <Input
               value={String(selectedNode.config["groundTruthPath"] ?? "case.groundTruth")}
               onChange={(event) =>
@@ -3321,9 +4577,20 @@ export function PipelineBuilder({
                   groundTruthPath: event.target.value,
                 })
               }
+              {...variableDropProps({
+                value: String(
+                  selectedNode.config["groundTruthPath"] ?? "case.groundTruth",
+                ),
+                mode: "path",
+                onChange: (next) =>
+                  updateNodeConfig(selectedNode.id, {
+                    ...selectedNode.config,
+                    groundTruthPath: next,
+                  }),
+              })}
               placeholder="case.groundTruth"
             />
-          </label>
+          </VariableField>
           <div className="space-y-4">
             {EVALUATOR_METRIC_GROUPS.map((group) => {
               const selected = metricsByCategory[group.id];
@@ -3410,11 +4677,14 @@ export function PipelineBuilder({
         Object.values(pipelineMeta).flatMap((meta) => meta.tags ?? []),
       ),
     ).sort();
+    const hiddenPipelineCount = pipelineRows.filter(
+      (pipeline) => pipelineMeta[pipeline.id]?.hidden,
+    ).length;
     const visiblePipelines = pipelineRows.filter((pipeline) => {
       const meta = pipelineMeta[pipeline.id] ?? {};
       const query = pipelineSearch.trim().toLowerCase();
       return (
-        !meta.hidden &&
+        (showHiddenPipelines || !meta.hidden) &&
         (query.length === 0 ||
           pipeline.name.toLowerCase().includes(query) ||
           pipeline.description.toLowerCase().includes(query)) &&
@@ -3464,7 +4734,7 @@ export function PipelineBuilder({
           }}
           className={cn(
             "relative h-5 w-9 rounded-full transition-colors",
-            active ? "bg-[#534AB7]" : "bg-gray-300",
+            active ? "bg-[#1F4B4A]" : "bg-gray-300",
           )}
         >
           <span
@@ -3531,14 +4801,27 @@ export function PipelineBuilder({
       <div className="space-y-4">
         <header className="flex h-14 items-center justify-between border-b border-gray-200">
           <h1 className="text-base font-medium text-gray-900">Pipelines</h1>
-          <Button
-            onClick={createWorkflow}
-            disabled={saving}
-            className="h-9 bg-[#534AB7] px-3 text-[13px] text-white hover:bg-[#463E9F]"
-          >
-            <Plus className="mr-1.5 h-4 w-4" />
-            {saving ? "Creating" : "New workflow"}
-          </Button>
+          <div className="flex items-center gap-2">
+            {hiddenPipelineCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => setShowHiddenPipelines((value) => !value)}
+                className="h-9 rounded-md border border-gray-300 px-3 text-[13px] text-gray-600 hover:bg-gray-50"
+              >
+                {showHiddenPipelines
+                  ? "Hide removed"
+                  : `Show hidden (${hiddenPipelineCount})`}
+              </button>
+            ) : null}
+            <Button
+              onClick={createWorkflow}
+              disabled={saving}
+              className="h-9 bg-[#1F4B4A] px-3 text-[13px] text-white hover:bg-[#193F3E]"
+            >
+              <Plus className="mr-1.5 h-4 w-4" />
+              {saving ? "Creating" : "New workflow"}
+            </Button>
+          </div>
         </header>
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white p-2">
@@ -3616,25 +4899,43 @@ export function PipelineBuilder({
           </div>
         </div>
 
-        {visiblePipelines.length === 0 ? (
+        {workspaceBootstrapLoading && pipelineRows.length === 0 ? (
+          <section className="flex min-h-[360px] items-center justify-center rounded-lg border border-gray-200 bg-white p-10 text-center">
+            <LoaderCircle className="h-6 w-6 animate-spin text-gray-400" />
+          </section>
+        ) : visiblePipelines.length === 0 ? (
           <section className="flex min-h-[360px] flex-col items-center justify-center rounded-lg border border-gray-200 bg-white p-10 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-gray-100">
               <GitBranch className="h-6 w-6 text-gray-500" />
             </div>
             <p className="mt-4 text-[15px] font-medium text-gray-900">
-              No workflows yet
+              {pipelineRows.length > 0
+                ? "No workflows match your filters"
+                : "No workflows yet"}
             </p>
             <p className="mt-1 text-[13px] text-gray-500">
-              Create your first pipeline to automate evaluations
+              {pipelineRows.length > 0 && hiddenPipelineCount > 0
+                ? `${hiddenPipelineCount} hidden workflow${hiddenPipelineCount === 1 ? "" : "s"} in this workspace`
+                : "Create your first pipeline to automate evaluations"}
             </p>
-            <Button
-              onClick={createWorkflow}
-              disabled={saving}
-              className="mt-4 h-9 bg-[#534AB7] px-3 text-[13px] text-white hover:bg-[#463E9F]"
-            >
-              <Plus className="mr-1.5 h-4 w-4" />
-              New workflow
-            </Button>
+            {pipelineRows.length > 0 && hiddenPipelineCount > 0 ? (
+              <Button
+                variant="outline"
+                onClick={() => setShowHiddenPipelines(true)}
+                className="mt-4 h-9 px-3 text-[13px]"
+              >
+                Show hidden workflows
+              </Button>
+            ) : (
+              <Button
+                onClick={createWorkflow}
+                disabled={saving}
+                className="mt-4 h-9 bg-[#1F4B4A] px-3 text-[13px] text-white hover:bg-[#193F3E]"
+              >
+                <Plus className="mr-1.5 h-4 w-4" />
+                New workflow
+              </Button>
+            )}
           </section>
         ) : pipelineListView === "list" ? (
           <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
@@ -3659,7 +4960,7 @@ export function PipelineBuilder({
                   <button
                     type="button"
                     onClick={() => openPipeline(pipeline)}
-                    className="truncate text-left text-sm font-medium text-gray-900 hover:text-[#534AB7]"
+                    className="truncate text-left text-sm font-medium text-gray-900 hover:text-[#1F4B4A]"
                   >
                     {pipeline.name}
                   </button>
@@ -3702,7 +5003,7 @@ export function PipelineBuilder({
                     <button
                       type="button"
                       onClick={() => openPipeline(pipeline)}
-                      className="truncate text-left text-sm font-semibold text-gray-900 hover:text-[#534AB7]"
+                      className="truncate text-left text-sm font-semibold text-gray-900 hover:text-[#1F4B4A]"
                     >
                       {pipeline.name}
                     </button>
@@ -3764,7 +5065,7 @@ export function PipelineBuilder({
             {selectedRun ? (
               <a
                 href={resultHref(selectedRun.runId, metricsBasePath)}
-                className="px-2 py-1.5 text-[13px] text-[#534AB7] hover:text-[#463E9F]"
+                className="px-2 py-1.5 text-[13px] text-[#1F4B4A] hover:text-[#193F3E]"
               >
                 Open result
               </a>
@@ -3774,7 +5075,7 @@ export function PipelineBuilder({
                 Return to editor
               </Button>
             ) : null}
-            <button type="button" onClick={() => setWorkspaceView("list")} className="px-2 text-[13px] text-gray-500 hover:text-[#534AB7]">
+            <button type="button" onClick={() => setWorkspaceView("list")} className="px-2 text-[13px] text-gray-500 hover:text-[#1F4B4A]">
               All pipelines
             </button>
           </div>
@@ -3807,7 +5108,7 @@ export function PipelineBuilder({
                       onClick={() => setSelectedExecutionRunId(run.runId)}
                       className={cn(
                         "grid h-14 w-full grid-cols-[10px_minmax(0,1fr)_auto] items-center gap-2 border-b border-gray-100 px-3 text-left transition hover:bg-gray-50",
-                        selected && "border-l-2 border-l-[#534AB7] bg-gray-50 pl-[10px]",
+                        selected && "border-l-2 border-l-[#1F4B4A] bg-gray-50 pl-[10px]",
                       )}
                     >
                       <span className={cn("h-2 w-2 rounded-full", failed ? "bg-[#E24B4A]" : "bg-[#1D9E75]")} />
@@ -3865,7 +5166,7 @@ export function PipelineBuilder({
   }
 
   return (
-    <div className="grid h-[calc(100vh-104px)] min-h-[700px] grid-rows-[56px_minmax(0,1fr)] overflow-hidden rounded-lg border border-gray-200 bg-[#F7F7F8] text-gray-950">
+    <div className="fixed inset-0 z-[100] grid h-screen min-h-0 grid-rows-[56px_minmax(0,1fr)] overflow-hidden bg-[#F7F7F8] text-gray-950">
       <header className="relative z-40 flex items-center justify-between border-b border-gray-200 bg-white px-3">
         <div className="flex min-w-0 items-center gap-2">
           <button
@@ -3901,7 +5202,7 @@ export function PipelineBuilder({
                 });
               }
             }}
-            className="min-w-0 max-w-[260px] truncate rounded px-1 py-1 text-[13px] font-medium text-gray-900 outline-none hover:bg-gray-100 focus:bg-white focus:ring-1 focus:ring-[#534AB7]/40"
+            className="min-w-0 max-w-[260px] truncate rounded px-1 py-1 text-[13px] font-medium text-gray-900 outline-none hover:bg-gray-100 focus:bg-white focus:ring-1 focus:ring-[#1F4B4A]/40"
             aria-label="Workflow name"
           />
         </div>
@@ -3909,7 +5210,7 @@ export function PipelineBuilder({
         <div className="absolute left-1/2 top-0 flex h-full -translate-x-1/2 items-end gap-1">
           <button
             type="button"
-            className="h-full border-b-2 border-[#534AB7] px-4 text-[13px] font-medium text-gray-900"
+            className="h-full border-b-2 border-[#1F4B4A] px-4 text-[13px] font-medium text-gray-900"
           >
             Editor
           </button>
@@ -3932,14 +5233,25 @@ export function PipelineBuilder({
             <Save className="mr-1.5 h-3.5 w-3.5" />
             {saving ? "Saving" : "Save"}
           </Button>
-          <Button
-            onClick={saveAndRunPipeline}
-            disabled={saving || running}
-            className="h-8 bg-[#534AB7] px-3 text-[13px] text-white hover:bg-[#463E9F]"
-          >
-            <Play className="mr-1.5 h-3.5 w-3.5" />
-            {running ? "Running" : "Execute"}
-          </Button>
+          {running ? (
+            <Button
+              type="button"
+              onClick={stopPipelineRun}
+              className="h-8 bg-red-600 px-3 text-[13px] text-white hover:bg-red-700"
+            >
+              <Square className="mr-1.5 h-3.5 w-3.5 fill-current" />
+              Abort
+            </Button>
+          ) : (
+            <Button
+              onClick={saveAndRunPipeline}
+              disabled={saving}
+              className="h-8 bg-[#1F4B4A] px-3 text-[13px] text-white hover:bg-[#193F3E]"
+            >
+              <Play className="mr-1.5 h-3.5 w-3.5" />
+              Execute
+            </Button>
+          )}
           <div className="relative">
             <button
               type="button"
@@ -3964,10 +5276,13 @@ export function PipelineBuilder({
                 {running ? (
                   <button
                     type="button"
-                    onClick={stopPipelineRun}
+                    onClick={() => {
+                      stopPipelineRun();
+                      setEditorMenuOpen(false);
+                    }}
                     className="w-full px-3 py-2 text-left text-[13px] text-red-600 hover:bg-red-50"
                   >
-                    Stop execution
+                    Abort execution
                   </button>
                 ) : null}
               </div>
@@ -3976,210 +5291,47 @@ export function PipelineBuilder({
         </div>
       </header>
 
-      <div className="relative min-h-0">
-      <div className="absolute right-4 top-4 z-30 flex flex-col overflow-hidden rounded-md border border-gray-300 bg-gray-100">
-        <button
-          type="button"
-          onClick={() => setPaletteOpen((value) => !value)}
-          className="inline-flex h-9 w-9 items-center justify-center text-gray-600 transition hover:bg-gray-200 hover:text-gray-900"
-          title="Add node"
-        >
-          <Plus className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setNodeSearchOpen((value) => !value)}
-          className="inline-flex h-9 w-9 items-center justify-center border-t border-gray-300 text-gray-600 transition hover:bg-gray-200 hover:text-gray-900"
-          title="Find node"
-        >
-          <Search className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setMinimapOpen((value) => !value)}
-          className="inline-flex h-9 w-9 items-center justify-center border-t border-gray-300 text-gray-600 transition hover:bg-gray-200 hover:text-gray-900"
-          title="Toggle minimap"
-        >
-          <PanelRight className="h-4 w-4" />
-        </button>
-      </div>
-
-      {nodeSearchOpen ? (
-        <div className="absolute right-16 top-[61px] z-40 w-64 rounded-lg border border-gray-200 bg-white p-2 shadow-lg">
-          <div className="flex items-center gap-2 rounded-md border border-gray-200 px-2">
-            <Search className="h-3.5 w-3.5 text-gray-400" />
-            <input
-              autoFocus
-              value={nodeSearch}
-              onChange={(event) => setNodeSearch(event.target.value)}
-              placeholder="Find a node"
-              className="h-8 min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-gray-400"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setNodeSearch("");
-                setNodeSearchOpen(false);
-              }}
-              className="text-gray-400 hover:text-gray-800"
-              aria-label="Close node search"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+      <div
+        className={cn(
+          "grid min-h-0 flex-1",
+          executionPanelOpen
+            ? "grid-cols-[minmax(0,1fr)]"
+            : selectedNode
+              ? selectedNode.type === "agent" || selectedNode.type === "connector"
+                ? "grid-cols-[248px_minmax(0,1fr)_420px]"
+                : "grid-cols-[248px_minmax(0,1fr)_360px]"
+              : "grid-cols-[248px_minmax(0,1fr)]",
+        )}
+      >
+        {!executionPanelOpen ? (
+        <aside className="flex min-h-0 flex-col border-r border-gray-200 bg-white">
+          <div className="border-b border-gray-200 px-4 py-3">
+            <p className="text-[13px] font-semibold text-gray-900">Components</p>
           </div>
-          {nodeSearch.trim() ? (
-            <div className="mt-2 max-h-48 overflow-auto">
-              {nodes
-                .filter((node) =>
-                  node.label.toLowerCase().includes(nodeSearch.toLowerCase()),
-                )
-                .slice(0, 8)
-                .map((node) => (
-                  <button
-                    key={node.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedNodeId(node.id);
-                      canvasRef.current?.scrollTo({
-                        left: Math.max(0, node.x * canvasZoom - 160),
-                        top: Math.max(0, node.y * canvasZoom - 120),
-                        behavior: "smooth",
-                      });
-                      setNodeSearchOpen(false);
-                    }}
-                    className="flex h-9 w-full items-center justify-between rounded-md px-2 text-left hover:bg-gray-100"
-                  >
-                    <span className="truncate text-[13px] text-gray-800">
-                      {node.label}
-                    </span>
-                    <span className="ml-3 text-[11px] text-gray-400">
-                      {node.type}
-                    </span>
-                  </button>
-                ))}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {paletteOpen ? (
-        <div className="absolute right-20 top-5 z-40 w-64 rounded-md border border-gray-200 bg-white p-3 shadow-2xl">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-sm font-semibold text-gray-950">Add node</p>
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(false)}
-              className="rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-950"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="space-y-2">
+          <div className="min-h-0 flex-1 overflow-y-auto p-2">
             {PALETTE.map((item) => {
+              const visual = nodeVisual(item.type);
               const Icon = item.icon;
               return (
-                <button
+                <PipelineComponentPaletteItem
                   key={item.type}
-                  draggable
-                  type="button"
+                  label={item.label}
+                  accent={visual.accent}
+                  iconBackground={visual.iconBackground}
+                  Icon={Icon}
                   onDragStart={(event) => onPaletteDragStart(event, item.type)}
                   onClick={() => {
                     addNode(item.type, 460 + nodes.length * 28, 170 + nodes.length * 74);
-                    setPaletteOpen(false);
                   }}
-                  className="flex w-full items-center gap-3 rounded-md border border-gray-200 bg-white px-3 py-3 text-left text-sm text-gray-800 transition hover:border-gray-300 hover:bg-gray-50"
-                >
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-gray-100 text-gray-800">
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <span>{item.label}</span>
-                </button>
+                />
               );
             })}
-          </div>
-        </div>
-      ) : null}
-
-      <div className="relative h-full">
-        {minimapOpen
-          ? (() => {
-              const maxX = Math.max(...nodes.map((node) => node.x + 200), 1);
-              const maxY = Math.max(...nodes.map((node) => node.y + 72), 1);
-              return (
-                <div className="absolute bottom-12 right-4 z-30 h-28 w-44 overflow-hidden rounded-md border border-gray-300 bg-white/95 p-2">
-                  <div className="relative h-full w-full">
-                    {nodes.map((node) => {
-                      const visual = nodeVisual(node.type);
-                      return (
-                        <button
-                          key={`minimap-${node.id}`}
-                          type="button"
-                          onClick={() => setSelectedNodeId(node.id)}
-                          className="absolute h-2.5 min-w-4 rounded-sm"
-                          style={{
-                            left: `${(node.x / maxX) * 88}%`,
-                            top: `${(node.y / maxY) * 84}%`,
-                            width: `${Math.max(8, (200 / maxX) * 100)}%`,
-                            backgroundColor: visual.accent,
-                            opacity: selectedNodeId === node.id ? 1 : 0.55,
-                          }}
-                          title={node.label}
-                        />
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })()
-          : null}
-        <aside className="hidden">
-          <div className="border-b border-gray-200 px-4 py-3">
-            <p className="text-sm font-semibold text-gray-900">Nodes</p>
-          </div>
-          <div className="space-y-2 p-3">
-            {PALETTE.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.type}
-                  draggable
-                  type="button"
-                  onDragStart={(event) => onPaletteDragStart(event, item.type)}
-                  onClick={() => addNode(item.type, 60, 64 + nodes.length * 74)}
-                  className="flex w-full items-center gap-3 rounded-md border border-gray-200 bg-white px-3 py-3 text-left text-sm text-gray-800 transition hover:border-gray-300 hover:bg-gray-50"
-                >
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-gray-900 text-white">
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="border-t border-gray-200 px-4 py-3">
-            <p className="text-sm font-semibold text-gray-900">Saved</p>
-            <div className="mt-3 space-y-2">
-              {pipelineRows.slice(0, 4).map((pipeline) => (
-                <div
-                  key={pipeline.id}
-                  className="rounded-md border border-gray-200 bg-gray-50 p-3"
-                >
-                  <p className="truncate text-sm font-medium text-gray-900">
-                    {pipeline.name}
-                  </p>
-                  <p className="mt-1 text-xs text-gray-500">
-                    {pipeline.nodes.length} nodes
-                  </p>
-                </div>
-              ))}
-              {pipelineRows.length === 0 ? (
-                <p className="text-sm text-gray-500">No pipelines yet.</p>
-              ) : null}
-            </div>
           </div>
         </aside>
+        ) : null}
 
-        <section className="absolute inset-0 overflow-hidden">
+        <div className="relative min-h-0 flex flex-col">
+        <section className="relative min-h-0 flex-1 overflow-hidden">
           <div className="hidden flex-wrap items-center gap-3 border-b border-gray-200 px-4 py-3">
             <Input
               value={pipelineName}
@@ -4195,13 +5347,9 @@ export function PipelineBuilder({
               }}
               className="max-w-[180px]"
             />
-            {connectingFromId ? (
+            {connectionDraft ? (
               <Badge className="bg-amber-100 text-amber-800">
-                Connecting from{" "}
-                {nodes.find((node) => node.id === connectingFromId)?.label}
-                {connectingFromPort && connectingFromPort !== "default"
-                  ? `:${connectingFromPort}`
-                  : ""}
+                Drag to an input port to connect
               </Badge>
             ) : null}
           </div>
@@ -4213,7 +5361,10 @@ export function PipelineBuilder({
             onMouseMove={moveCanvasPan}
             onMouseUp={stopCanvasPan}
             onMouseLeave={stopCanvasPan}
-            className="relative h-full cursor-grab overflow-auto bg-[#F7F7F8] bg-[radial-gradient(circle_at_1px_1px,#D1D5DB_1.5px,transparent_0)] bg-[size:20px_20px]"
+            className={cn(
+              "relative h-full overflow-auto bg-[#F7F7F8] bg-[radial-gradient(circle_at_1px_1px,#D1D5DB_1.5px,transparent_0)] bg-[size:20px_20px]",
+              connectionDraft ? "cursor-crosshair" : "cursor-grab",
+            )}
           >
             <div className="absolute bottom-12 left-4 z-40 flex items-center overflow-hidden rounded-md border border-gray-300 bg-gray-100">
               <button
@@ -4266,30 +5417,42 @@ export function PipelineBuilder({
             ) : null}
 
             <svg className="absolute inset-0 h-full w-full">
+              {connectionDraft ? (
+                <path
+                  d={connectionBezierPath(
+                    connectionDraft.x1,
+                    connectionDraft.y1,
+                    connectionDraft.x2,
+                    connectionDraft.y2,
+                  )}
+                  fill="none"
+                  stroke="#378ADD"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeDasharray="6 4"
+                  className="pointer-events-none"
+                />
+              ) : null}
               {edges.map((edge, edgeIndex) => {
                 const from = nodes.find((node) => node.id === edge.from);
                 const to = nodes.find((node) => node.id === edge.to);
                 if (!from || !to) return null;
-                const x1 = from.x + 200;
-                const y1 =
-                  from.type === "loop" && edge.fromPort === "done"
-                    ? from.y + 30
-                    : from.type === "loop" && edge.fromPort === "loop"
-                      ? from.y + 58
-                      : from.y + 36;
+                const fromPort = edge.fromPort ?? "default";
+                const toPort = edge.toPort ?? "default";
+                const x1 = from.x + WORKFLOW_NODE_WIDTH;
+                const y1 = getOutputPortY(from.y, from.type, fromPort, from.config);
                 const x2 = to.x;
-                const y2 = to.y + 36;
+                const y2 = getInputPortY(to.y, to.type, toPort, to.config);
                 const edgeHasError =
                   failedWorkflowNodeIds.has(edge.from) ||
                   failedWorkflowNodeIds.has(edge.to);
                 const returnsToLoop = to.type === "loop" && x2 < x1;
                 const lane = 34 + (edgeIndex % 5) * 18;
-                const mid = Math.max(48, Math.abs(x2 - x1) / 2);
                 const path = returnsToLoop
                   ? `M ${x1} ${y1} C ${x1 + lane} ${y1}, ${x1 + lane} ${Math.max(from.y, to.y) + 116 + lane}, ${x1 + lane} ${Math.max(from.y, to.y) + 116 + lane} L ${x2 - lane} ${Math.max(from.y, to.y) + 116 + lane} C ${x2 - lane} ${Math.max(from.y, to.y) + 116 + lane}, ${x2 - lane} ${y2}, ${x2} ${y2}`
                   : x2 < x1
                     ? `M ${x1} ${y1} C ${x1 + lane} ${y1}, ${x1 + lane} ${Math.max(from.y, to.y) + 96 + lane}, ${x1 + lane} ${Math.max(from.y, to.y) + 96 + lane} L ${x2 - lane} ${Math.max(from.y, to.y) + 96 + lane} C ${x2 - lane} ${Math.max(from.y, to.y) + 96 + lane}, ${x2 - lane} ${y2}, ${x2} ${y2}`
-                    : `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`;
+                    : connectionBezierPath(x1, y1, x2, y2);
                 return (
                   <g key={edge.id}>
                     <path
@@ -4305,10 +5468,10 @@ export function PipelineBuilder({
                       fill="none"
                       stroke={
                         hoveredEdgeId === edge.id
-                          ? "#534AB7"
+                          ? "#378ADD"
                           : edgeHasError
                             ? "#DC2626"
-                            : "#9CA3AF"
+                            : "#94A3B8"
                       }
                       strokeLinejoin="round"
                       strokeLinecap="round"
@@ -4324,15 +5487,12 @@ export function PipelineBuilder({
               const from = nodes.find((node) => node.id === edge.from);
               const to = nodes.find((node) => node.id === edge.to);
               if (!from || !to) return null;
-              const y1 =
-                from.type === "loop" && edge.fromPort === "done"
-                  ? from.y + 30
-                  : from.type === "loop" && edge.fromPort === "loop"
-                    ? from.y + 58
-                    : from.y + 36;
-              const x1 = from.x + 200;
+              const fromPort = edge.fromPort ?? "default";
+              const toPort = edge.toPort ?? "default";
+              const y1 = getOutputPortY(from.y, from.type, fromPort, from.config);
+              const x1 = from.x + WORKFLOW_NODE_WIDTH;
               const x2 = to.x;
-              const y2 = to.y + 36;
+              const y2 = getInputPortY(to.y, to.type, toPort, to.config);
               const lane = 34 + (edgeIndex % 5) * 18;
               const returnsToLoop = to.type === "loop" && x2 < x1;
               const x = x2 < x1
@@ -4390,659 +5550,70 @@ export function PipelineBuilder({
                 | WorkflowNodeState["status"]
                 | NodeTestState["status"]
                 | undefined = workflowState?.status ?? testState?.status;
+
               return (
-                <div
+                <PipelineWorkflowNode
                   key={node.id}
-                  role="button"
-                  tabIndex={0}
-                  draggable
-                  onDragOver={(event) => {
-                    if (
-                      event.dataTransfer.types.includes(
-                        "application/qwery-connection-from",
-                      )
-                    ) {
-                      event.preventDefault();
-                    }
-                  }}
-                  onDrop={(event) => {
-                    const from = event.dataTransfer.getData(
-                      "application/qwery-connection-from",
-                    );
-                    if (!from) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const port =
-                      (event.dataTransfer.getData(
-                        "application/qwery-connection-port",
-                      ) as EvalPipelineEdge["fromPort"]) || "default";
-                    addEdge(from, node.id, port);
-                    setConnectingFromId(null);
-                    setConnectingFromPort("default");
-                  }}
-                  onDragStart={(event) => {
+                  id={node.id}
+                  label={node.label}
+                  type={node.type}
+                  config={node.config}
+                  x={node.x}
+                  y={node.y}
+                  selected={selected}
+                  accent={visual.accent}
+                  iconBackground={visual.iconBackground}
+                  Icon={Icon}
+                  displayStatus={displayStatus}
+                  connectionActive={Boolean(connectionDraft)}
+                  activeOutputPortId={
+                    connectionDraft?.fromNodeId === node.id
+                      ? connectionDraft.fromPort
+                      : null
+                  }
+                  hoveredInputPortId={
+                    hoveredInputPort?.nodeId === node.id
+                      ? hoveredInputPort.portId
+                      : null
+                  }
+                  onSelect={() => setSelectedNodeId(node.id)}
+                  onDelete={() => deleteNode(node.id)}
+                  onDragExistingStart={(event) => {
                     event.dataTransfer.setData(
                       "application/qwery-existing-node",
                       node.id,
                     );
                   }}
-                  onClick={() => setSelectedNodeId(node.id)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") setSelectedNodeId(node.id);
+                  onConnectOutputPointerDown={(event, portId) => {
+                    beginConnection(node.id, portId, event);
                   }}
-                  className={cn(
-                    "group absolute h-[72px] w-[200px] overflow-visible rounded-[10px] border border-gray-300 bg-white text-gray-900 transition hover:border-gray-400",
-                    displayStatus === "running" &&
-                      "ring-2 ring-[#534AB7]/25",
-                    displayStatus === "success" &&
-                      "border-emerald-400",
-                    displayStatus === "error" &&
-                      "border-red-400",
-                    displayStatus === "skipped" &&
-                      "opacity-75",
-                    !displayStatus && selected
-                      ? "border-[#534AB7] ring-2 ring-[#534AB7]/20"
-                      : !displayStatus
-                        ? "border-gray-200 hover:border-gray-300"
-                        : "",
-                  )}
-                  style={{ left: node.x, top: node.y }}
-                >
-                  <span
-                    className="absolute inset-y-0 left-0 w-1 rounded-l-[9px]"
-                    style={{ backgroundColor: visual.accent }}
-                  />
-                  <button
-                    type="button"
-                    aria-label={`Connect into ${node.label}`}
-                    title="Connect input"
-                    onDragOver={(event) => event.preventDefault()}
-                    onDrop={(event) => {
-                      const from = event.dataTransfer.getData(
-                        "application/qwery-connection-from",
-                      );
-                      if (!from) return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      const port =
-                        (event.dataTransfer.getData(
-                          "application/qwery-connection-port",
-                        ) as EvalPipelineEdge["fromPort"]) || "default";
-                      addEdge(from, node.id, port);
-                      setConnectingFromId(null);
-                      setConnectingFromPort("default");
-                    }}
-                    className={cn(
-                      "absolute left-[-5px] top-1/2 h-2 w-2 -translate-y-1/2 rounded-full border-[1.5px] border-gray-400 bg-white transition hover:border-[#534AB7] hover:bg-[#534AB7]",
-                      connectingFromId && connectingFromId !== node.id
-                        ? "border-[#534AB7] bg-[#534AB7]"
-                        : "",
-                    )}
-                  />
-                  <button
-                    type="button"
-                    aria-label={`Connect from ${node.label}`}
-                    title="Connect output"
-                    draggable
-                    onDragStart={(event) => {
-                      event.stopPropagation();
-                      event.dataTransfer.setData(
-                        "application/qwery-connection-from",
-                        node.id,
-                      );
-                      event.dataTransfer.setData(
-                        "application/qwery-connection-port",
-                        "default",
-                      );
-                      event.dataTransfer.effectAllowed = "link";
-                      startConnection(node.id);
-                    }}
-                    onDragEnd={() => {
-                      setConnectingFromId(null);
-                      setConnectingFromPort("default");
-                    }}
-                    className={cn(
-                      "absolute right-[-5px] top-1/2 h-2 w-2 -translate-y-1/2 rounded-full border-[1.5px] border-gray-400 bg-white transition hover:border-[#534AB7] hover:bg-[#534AB7]",
-                      node.type === "loop" && "hidden",
-                      connectingFromId === node.id
-                        ? "border-[#534AB7] bg-[#534AB7]"
-                      : "",
-                    )}
-                  />
-                  {node.type === "loop" ? (
-                    <div className="absolute right-[-52px] top-[17px] z-20 flex flex-col gap-2">
-                      {(["done", "loop"] as const).map((port) => (
-                        <div key={port} className="flex items-center gap-1">
-                          <span className="rounded bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-gray-600 shadow-sm">
-                            {port}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`Connect ${port} output from ${node.label}`}
-                            draggable
-                            onDragStart={(event) => {
-                              event.stopPropagation();
-                              event.dataTransfer.setData(
-                                "application/qwery-connection-from",
-                                node.id,
-                              );
-                              event.dataTransfer.setData(
-                                "application/qwery-connection-port",
-                                port,
-                              );
-                              event.dataTransfer.effectAllowed = "link";
-                              startConnection(node.id, port);
-                            }}
-                            onDragEnd={() => {
-                              setConnectingFromId(null);
-                              setConnectingFromPort("default");
-                            }}
-                            className={cn(
-                              "h-2 w-2 rounded-full border-[1.5px] border-gray-400 bg-white transition hover:border-[#534AB7] hover:bg-[#534AB7]",
-                              connectingFromId === node.id &&
-                                connectingFromPort === port &&
-                                "border-[#534AB7] bg-[#534AB7]",
-                            )}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-                  <div className="flex h-full items-center gap-3 pl-4 pr-8">
-                    <span
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                      style={{
-                        backgroundColor: visual.iconBackground,
-                        color: visual.accent,
-                      }}
-                    >
-                      {displayStatus === "running" ? (
-                        <LoaderCircle className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Icon className="h-4 w-4" />
-                      )}
-                    </span>
-                    <div className="min-w-0">
-                       <p className="truncate text-[13px] font-medium text-gray-950">
-                         {node.label}
-                       </p>
-                       <p className="mt-0.5 text-[11px] text-gray-500">
-                         {node.type.replaceAll("_", " ")}
-                       </p>
-                     </div>
-                   </div>
-                   <button
-                       type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        deleteNode(node.id);
-                      }}
-                       className="absolute right-1.5 top-1.5 rounded-md p-1 text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
-                       aria-label={`Delete ${node.label}`}
-                     >
-                       <Trash2 className="h-4 w-4" />
-                     </button>
-                 </div>
+                  onConnectInputPointerEnter={(portId) => {
+                    if (!connectionDraft || connectionDraft.fromNodeId === node.id) {
+                      return;
+                    }
+                    setHoveredInputPort({ nodeId: node.id, portId });
+                  }}
+                  onConnectInputPointerLeave={(portId) => {
+                    setHoveredInputPort((current) =>
+                      current?.nodeId === node.id && current.portId === portId
+                        ? null
+                        : current,
+                    );
+                  }}
+                  onNodeDrop={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }}
+                />
               );
             })}
             </div>
           </div>
         </section>
 
-        <aside
-          className={cn(
-            "hidden",
-            selectedNode ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-6 opacity-0",
-          )}
-        >
-          <section>
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#4a4a4a] bg-[#2b2b2b] px-4 py-3">
-              <p className="text-sm font-semibold text-white">Config</p>
-              <button
-                type="button"
-                onClick={() => setSelectedNodeId(null)}
-                className="rounded p-1 text-gray-400 hover:bg-[#303030] hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="space-y-4 p-4 text-gray-200 [&_label>span]:text-gray-200 [&_select]:border-[#3a3a3a] [&_select]:bg-[#151515] [&_select]:text-gray-100 [&_textarea]:border-[#3a3a3a] [&_textarea]:bg-[#151515] [&_textarea]:text-gray-100 [&_input]:border-[#3a3a3a] [&_input]:bg-[#151515] [&_input]:text-gray-100">
-              {renderNodeConfig()}
-              {selectedNode ? (
-                <div className="border-t border-gray-200 pt-4">
-                  <Button
-                    variant="outline"
-                    onClick={testSelectedNode}
-                    disabled={testingNodeId !== null}
-                    className="w-full"
-                  >
-                    <Play className="mr-2 h-4 w-4" />
-                    {testingNodeId === selectedNode.id
-                      ? "Testing"
-                      : "Test This Node"}
-                  </Button>
-                  {nodeTestStates[selectedNode.id] ? (
-                    <div
-                      className={cn(
-                        "mt-3 rounded-md border p-3 text-xs leading-5",
-                        nodeTestStates[selectedNode.id]?.status === "success"
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                          : "border-red-200 bg-red-50 text-red-900",
-                      )}
-                    >
-                      <p className="font-semibold">
-                        {nodeTestStates[selectedNode.id]?.status}
-                        {nodeTestStates[selectedNode.id]?.latencyMs
-                          ? ` in ${nodeTestStates[selectedNode.id]?.latencyMs}ms`
-                          : ""}
-                      </p>
-                      {nodeTestStates[selectedNode.id]?.error ? (
-                        <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-words">
-                          {nodeTestStates[selectedNode.id]?.error}
-                        </pre>
-                      ) : null}
-                      {nodeTestStates[selectedNode.id]?.output !== undefined ? (
-                        <div className="mt-2 h-72 overflow-hidden rounded border border-gray-200 bg-white text-gray-900">
-                          <DataViewer
-                            value={nodeTestStates[selectedNode.id]?.output}
-                          />
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          </section>
-
-          <section className="hidden rounded-md border border-gray-200 bg-white">
-            <div className="border-b border-gray-200 px-4 py-3">
-              <p className="text-sm font-semibold text-gray-900">Wires</p>
-            </div>
-            <div className="space-y-2 p-4">
-              {edges.map((edge) => {
-                const from = nodes.find((node) => node.id === edge.from);
-                const to = nodes.find((node) => node.id === edge.to);
-                return (
-                  <div
-                    key={edge.id}
-                    className="flex items-center justify-between gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700"
-                  >
-                    <span className="truncate">
-                      {from?.label ?? edge.from} → {to?.label ?? edge.to}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeEdge(edge.id)}
-                      className="text-gray-400 hover:text-red-600"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-              {edges.length === 0 ? (
-                <p className="text-sm text-gray-500">No wires yet.</p>
-              ) : null}
-            </div>
-          </section>
-
-          {status ? (
-            <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-              <CheckCircle2 className="h-4 w-4" />
-              <span>{status}</span>
-            </div>
-          ) : null}
-
-          {error ? (
-            <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
-              {error}
-            </div>
-          ) : null}
-
-          {createdPipeline ? (
-            <section className="rounded-md border border-gray-200 bg-white p-4">
-              <p className="text-sm font-semibold text-gray-900">
-                {createdPipeline.name}
-              </p>
-              <p className="mt-1 break-all text-xs text-gray-500">
-                {createdPipeline.id}
-              </p>
-            </section>
-          ) : null}
-
-          {runResult ? (
-            <section className="rounded-md border border-gray-200 bg-white p-4">
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-semibold text-gray-900">Run result</p>
-                <a
-                  href={resultHref(runResult.run.id, metricsBasePath)}
-                  className="text-xs font-medium text-gray-600 hover:text-gray-950"
-                >
-                  Open
-                </a>
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <Badge>Total {runResult.execution.total}</Badge>
-                <Badge>Passed {runResult.execution.passed}</Badge>
-                <Badge>Failed {runResult.execution.failed}</Badge>
-                <Badge>Avg {runResult.execution.avgScore}</Badge>
-              </div>
-              <div className="mt-4 max-h-56 space-y-2 overflow-auto">
-                {runResult.execution.results.slice(0, 8).map((result) => (
-                  <div
-                    key={result.exampleId}
-                    className="rounded-md border border-gray-200 bg-gray-50 p-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="truncate text-xs font-medium text-gray-900">
-                        {result.exampleId}
-                      </p>
-                      <Badge
-                        className={
-                          result.passed
-                            ? "bg-emerald-100 text-emerald-700"
-                            : "bg-red-100 text-red-700"
-                        }
-                      >
-                        {result.score}
-                      </Badge>
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-xs text-gray-500">
-                      {result.generatedOutput || result.error || "No output"}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : null}
-        </aside>
-
-        {selectedNode ? (
-          <section className="fixed left-1/2 top-1/2 z-50 grid h-[82vh] w-[min(1500px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 grid-rows-[52px_minmax(0,1fr)] overflow-hidden rounded-md border border-gray-200 bg-white text-gray-950 shadow-2xl">
-            {(() => {
-              const upstreamOutputs = upstreamNodeOutputs(selectedNode.id);
-              const readyUpstreamOutputs = upstreamOutputs.filter(
-                (item) => item.state?.output !== undefined || item.state?.error,
-              );
-              const selectedState =
-                workflowNodeStates[selectedNode.id] ??
-                nodeTestStates[selectedNode.id];
-              const selectedIsLoopBodyNode = loopBodyIds.has(selectedNode.id);
-              const selectedIterationRows = selectedIsLoopBodyNode
-                ? workflowIterationStates[selectedNode.id] ?? []
-                : [];
-              const selectedIterationIndex =
-                selectedIterationIndexes[selectedNode.id] ??
-                selectedIterationRows.at(-1)?.iteration.index;
-              const selectedIterationState =
-                selectedIterationRows.find(
-                  (row) => row.iteration.index === selectedIterationIndex,
-                ) ?? null;
-              const displayedState = selectedIterationState ?? selectedState;
-              const selectedOutputPort =
-                selectedOutputPorts[selectedNode.id] ??
-                (selectedNode.type === "loop" ? "done" : "default");
-              const selectedOutput =
-                selectedNode.type === "loop" &&
-                "outputs" in (displayedState ?? {}) &&
-                (displayedState as WorkflowNodeState | undefined)?.outputs
-                  ? (displayedState as WorkflowNodeState).outputs?.[
-                      selectedOutputPort
-                    ]
-                  : displayedState?.output;
-              const selectedError = displayedState?.error;
-
-              return (
-                <>
-            <header className="flex items-center justify-between border-b border-gray-200 bg-white px-5">
-              <div className="flex items-center gap-3">
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-gray-100 text-gray-800">
-                  {(() => {
-                    const Icon = nodeIcon(selectedNode.type);
-                    return <Icon className="h-4 w-4" />;
-                  })()}
-                </span>
-                <div>
-                  <p className="text-sm font-semibold text-gray-950">
-                    {selectedNode.label}
-                  </p>
-                  <p className="text-xs text-gray-500">{selectedNode.type}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <Button
-                  onClick={testSelectedNode}
-                  disabled={testingNodeId !== null}
-                  className="bg-gray-950 text-white hover:bg-gray-800"
-                >
-                  <FlaskConical className="mr-2 h-4 w-4" />
-                  {testingNodeId === selectedNode.id ? "Executing" : "Execute step"}
-                </Button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedNodeId(null)}
-                  className="rounded-md p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-950"
-                  title="Close"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-            </header>
-
-            <div className="grid min-h-0 grid-cols-[minmax(260px,36%)_minmax(360px,28%)_minmax(260px,36%)] bg-gray-50">
-              <section className="grid min-h-0 grid-rows-[57px_minmax(0,1fr)] border-r border-gray-200 bg-white">
-                <div className="border-b border-gray-100 px-5 py-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.22em] text-gray-500">
-                    Input
-                  </p>
-                </div>
-                <div className="min-h-0 overflow-hidden p-6">
-                  {readyUpstreamOutputs.length > 0 ? (
-                    <div className="flex h-full min-h-0 flex-col gap-3 overflow-auto">
-                      {readyUpstreamOutputs.map((item, index) => (
-                        <section
-                          key={item.edgeId}
-                          className="grid min-h-[260px] grid-rows-[41px_minmax(0,1fr)] overflow-hidden rounded-md border border-gray-200 bg-gray-50"
-                        >
-                          <div className="flex items-center justify-between border-b border-gray-200 px-3 py-2">
-                            <p className="truncate text-xs font-semibold text-gray-700">
-                              {item.node?.label ?? item.edgeId}
-                            </p>
-                            <Badge
-                              className={
-                                item.state?.status === "error"
-                                  ? "bg-red-100 text-red-700"
-                                  : "bg-gray-100 text-gray-700"
-                              }
-                            >
-                              {item.state?.status ?? "input"}
-                            </Badge>
-                          </div>
-                          <div className="min-h-0">
-                            <DataViewer
-                              value={item.state?.output}
-                              error={item.state?.error}
-                              variablePrefix={
-                                readyUpstreamOutputs.length === 1
-                                  ? "input"
-                                  : `inputs.${index}`
-                              }
-                            />
-                          </div>
-                        </section>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="flex h-full items-center justify-center text-center">
-                      <div>
-                        <GitBranch className="mx-auto h-7 w-7 text-gray-400" />
-                        <p className="mt-5 text-lg font-semibold text-gray-800">
-                          No input data
-                        </p>
-                        <Button
-                          type="button"
-                          onClick={testSelectedNode}
-                          disabled={testingNodeId !== null}
-                          className="mt-5 bg-gray-950 text-white hover:bg-gray-800"
-                        >
-                          Execute previous nodes
-                        </Button>
-                        <p className="mt-5 text-sm text-gray-500">
-                          {upstreamOutputs.length > 0
-                            ? "to view connected node output"
-                            : "to view input data"}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              <section className="min-h-0 overflow-auto border-r border-gray-200 bg-gray-50">
-                <div className="sticky top-0 z-10 border-b border-gray-200 bg-gray-50">
-                  <div className="flex items-center justify-between px-5">
-                    <div className="flex gap-5">
-                      <button className="border-b-2 border-gray-950 py-4 text-sm font-semibold text-gray-950">
-                        Parameters
-                      </button>
-                      <button className="py-4 text-sm font-semibold text-gray-500">
-                        Settings
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <div className="space-y-4 p-5 [&_label>span]:text-gray-700">
-                  {renderNodeConfig()}
-                  {displayedState ? (
-                    <div
-                      className={cn(
-                        "rounded-md border p-3 text-xs leading-5",
-                        displayedState.status === "success"
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                          : displayedState.status === "running"
-                            ? "border-gray-300 bg-gray-100 text-gray-900"
-                            : "border-red-200 bg-red-50 text-red-900",
-                      )}
-                    >
-                      <p className="font-semibold">
-                        {displayedState.status}
-                        {"latencyMs" in displayedState && displayedState.latencyMs
-                          ? ` in ${displayedState.latencyMs}ms`
-                          : ""}
-                        {"exampleId" in displayedState && displayedState.exampleId
-                          ? ` for ${displayedState.exampleId}`
-                          : ""}
-                        {"iteration" in displayedState && displayedState.iteration
-                          ? ` (${displayedState.iteration.index + 1}/${displayedState.iteration.total})`
-                          : ""}
-                      </p>
-                      {displayedState.error ? (
-                        <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-words">
-                          {displayedState.error}
-                        </pre>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              </section>
-
-              <section className="grid min-h-0 grid-rows-[57px_minmax(0,1fr)] bg-white">
-                <div className="flex items-center justify-between gap-3 border-b border-gray-100 px-5 py-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.22em] text-gray-500">
-                    Output
-                  </p>
-                  <div className="flex items-center gap-2">
-                  {selectedIterationRows.length > 0 ? (
-                    <select
-                      value={String(
-                        selectedIterationIndex ??
-                          selectedIterationRows.at(-1)?.iteration.index ??
-                          0,
-                      )}
-                      onChange={(event) =>
-                        setSelectedIterationIndexes((current) => ({
-                          ...current,
-                          [selectedNode.id]: Number(event.target.value),
-                        }))
-                      }
-                      className="h-8 rounded-md border border-gray-200 bg-white px-2 text-xs font-medium text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300"
-                    >
-                      {selectedIterationRows.map((row) => (
-                        <option
-                          key={row.iteration.index}
-                          value={row.iteration.index}
-                        >
-                          {`Iteration ${row.iteration.index + 1}/${row.iteration.total}`}
-                          {row.iteration.caseId ? ` - ${row.iteration.caseId}` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  ) : null}
-                  {selectedNode.type === "loop" ? (
-                    <div className="inline-flex rounded-md border border-gray-200 bg-gray-50 p-0.5">
-                      {(["loop", "done"] as const).map((port) => (
-                        <button
-                          key={port}
-                          type="button"
-                          onClick={() =>
-                            setSelectedOutputPorts((current) => ({
-                              ...current,
-                              [selectedNode.id]: port,
-                            }))
-                          }
-                          className={cn(
-                            "rounded px-2.5 py-1 text-xs font-semibold",
-                            selectedOutputPort === port
-                              ? "bg-gray-950 text-white"
-                              : "text-gray-600 hover:bg-white hover:text-gray-950",
-                          )}
-                        >
-                          {port}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                  </div>
-                </div>
-                <div className="min-h-0 overflow-hidden p-6 text-center">
-                  {selectedOutput !== undefined || selectedError ? (
-                    <div className="h-full w-full overflow-hidden rounded-md border border-gray-200 bg-gray-50">
-                      <DataViewer value={selectedOutput} error={selectedError} />
-                    </div>
-                  ) : (
-                    <div className="flex h-full items-center justify-center">
-                      <div>
-                      <GitBranch className="mx-auto h-7 w-7 text-gray-400" />
-                      <p className="mt-5 text-lg font-semibold text-gray-800">
-                        No output data
-                      </p>
-                      <Button
-                        type="button"
-                        onClick={testSelectedNode}
-                        disabled={testingNodeId !== null}
-                        className="mt-5 bg-gray-950 text-white hover:bg-gray-800"
-                      >
-                        Execute step
-                      </Button>
-                      <p className="mt-5 text-sm text-gray-500">
-                        to view output data
-                      </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </section>
-            </div>
-                </>
-              );
-            })()}
-          </section>
-        ) : null}
-
         <section
           className={cn(
-            "absolute inset-x-0 bottom-0 z-30 border-t border-gray-200 bg-white transition-all",
+            "shrink-0 border-t border-gray-200 bg-white transition-all",
             logsOpen ? "h-[200px]" : "h-9",
           )}
         >
@@ -5054,7 +5625,7 @@ export function PipelineBuilder({
             <div className="flex items-center gap-3">
               <p className="text-[13px] font-medium text-gray-900">Logs</p>
               {running ? (
-                <Badge className="bg-violet-50 text-[#534AB7]">
+                <Badge className="bg-accent-soft text-[#1F4B4A]">
                   running
                 </Badge>
               ) : status ? (
@@ -5124,8 +5695,162 @@ export function PipelineBuilder({
             </div>
           ) : null}
         </section>
+
+        {executionPanelOpen && selectedNode ? (
+          <PipelineNodeExecutionOverlay
+            onClose={closeExecutionPanel}
+            inputPanel={
+              <PipelineExecutionInputPanel
+                fields={selectedNodeExecutionFields}
+                running={testingNodeId === selectedNode.id}
+                onChange={(fieldId, value) =>
+                  updateExecutionInputDraft(selectedNode.id, fieldId, value)
+                }
+                onExecute={() => void testSelectedNode()}
+                onAbort={stopNodeTest}
+                loopBodyMode={isLoopBodyNode}
+                loopRuns={
+                  isLoopBodyNode && selectedLoopRuns.length > 0
+                    ? selectedLoopRunsForNode
+                    : undefined
+                }
+                selectedRunIndex={
+                  isLoopBodyNode ? selectedLoopRunIndex : null
+                }
+                onSelectedRunIndexChange={
+                  isLoopBodyNode ? setSelectedLoopRunIndex : undefined
+                }
+              />
+            }
+            configHeader={renderExecutionConfigHeader()}
+            configBody={<div className="p-4">{renderNodeConfig()}</div>}
+            outputPanel={
+              <PipelineExecutionOutputPanel
+                running={testingNodeId === selectedNode.id}
+                status={
+                  isLoopBodyNode && selectedLoopRunIndex !== null
+                    ? (selectedLoopRunsForNode
+                        .find((run) => run.index === selectedLoopRunIndex)
+                        ?.nodes.find((node) => node.nodeId === selectedNode.id)
+                        ?.status ??
+                      workflowIterationStates[selectedNode.id]?.find(
+                        (row) => row.iteration.index === selectedLoopRunIndex,
+                      )?.status ??
+                      nodeTestStates[selectedNode.id]?.status)
+                    : (workflowNodeStates[selectedNode.id]?.status ??
+                      nodeTestStates[selectedNode.id]?.status)
+                }
+                latencyMs={nodeTestStates[selectedNode.id]?.latencyMs}
+                error={
+                  isLoopBodyNode && selectedLoopRunIndex !== null
+                    ? (selectedLoopRunsForNode
+                        .find((run) => run.index === selectedLoopRunIndex)
+                        ?.nodes.find((node) => node.nodeId === selectedNode.id)
+                        ?.error ??
+                      workflowIterationStates[selectedNode.id]?.find(
+                        (row) => row.iteration.index === selectedLoopRunIndex,
+                      )?.error ??
+                      nodeTestStates[selectedNode.id]?.error)
+                    : (workflowNodeStates[selectedNode.id]?.error ??
+                      nodeTestStates[selectedNode.id]?.error)
+                }
+                output={
+                  selectedNode.type === "loop"
+                    ? (workflowNodeStates[selectedNode.id]?.output ??
+                      nodeTestStates[selectedNode.id]?.output)
+                    : isLoopBodyNode && selectedLoopRunIndex !== null
+                      ? (selectedLoopRunsForNode
+                          .find((run) => run.index === selectedLoopRunIndex)
+                          ?.nodes.find(
+                            (node) => node.nodeId === selectedNode.id,
+                          )?.output ??
+                        workflowIterationStates[selectedNode.id]?.find(
+                          (row) => row.iteration.index === selectedLoopRunIndex,
+                        )?.output ??
+                        workflowNodeStates[selectedNode.id]?.output ??
+                        nodeTestStates[selectedNode.id]?.output)
+                      : (workflowNodeStates[selectedNode.id]?.output ??
+                        nodeTestStates[selectedNode.id]?.output)
+                }
+                outputFields={selectedNodeOutputFields}
+                loopRuns={
+                  selectedEnclosingLoopId && selectedLoopRuns.length > 0
+                    ? selectedLoopRunsForNode
+                    : undefined
+                }
+                loopRunMode={
+                  selectedNode.type === "loop" ? "loop-item" : "body-node"
+                }
+                bodyNodeId={
+                  selectedNode.type === "loop" ? undefined : selectedNode.id
+                }
+                selectedRunIndex={selectedLoopRunIndex}
+                onSelectedRunIndexChange={setSelectedLoopRunIndex}
+              />
+            }
+          />
+        ) : null}
+        </div>
+
+        {selectedNode && !executionPanelOpen ? (
+          <aside className="flex min-h-0 flex-col border-l border-gray-200 bg-white shadow-[-8px_0_24px_rgba(15,23,42,0.04)]">
+            {renderSelectedNodeConfigHeader()}
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+              {renderNodeConfig()}
+              <div className="mt-4 border-t border-gray-200 pt-4">
+                <Button
+                  variant="outline"
+                  onClick={testSelectedNode}
+                  disabled={testingNodeId !== null || running}
+                  className="w-full"
+                >
+                  <Play className="mr-2 h-4 w-4" />
+                  {testingNodeId === selectedNode.id ? "Testing" : "Test This Node"}
+                </Button>
+                {testingNodeId === selectedNode.id ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={stopNodeTest}
+                    className="mt-2 w-full border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                  >
+                    <Square className="mr-2 h-4 w-4 fill-current" />
+                    Abort
+                  </Button>
+                ) : null}
+                {nodeTestStates[selectedNode.id] ? (
+                  <div
+                    className={cn(
+                      "mt-3 rounded-md border p-3 text-xs leading-5",
+                      nodeTestStates[selectedNode.id]?.status === "success"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                        : "border-red-200 bg-red-50 text-red-900",
+                    )}
+                  >
+                    <p className="font-semibold">
+                      {nodeTestStates[selectedNode.id]?.status}
+                      {nodeTestStates[selectedNode.id]?.latencyMs
+                        ? ` in ${nodeTestStates[selectedNode.id]?.latencyMs}ms`
+                        : ""}
+                    </p>
+                    {nodeTestStates[selectedNode.id]?.error ? (
+                      <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-words">
+                        {nodeTestStates[selectedNode.id]?.error}
+                      </pre>
+                    ) : null}
+                    {nodeTestStates[selectedNode.id]?.output !== undefined ? (
+                      <div className="mt-2 h-72 overflow-hidden rounded border border-gray-200 bg-white text-gray-900">
+                        <DataViewer value={nodeTestStates[selectedNode.id]?.output} />
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </aside>
+        ) : null}
       </div>
     </div>
-    </div>
+
   );
 }

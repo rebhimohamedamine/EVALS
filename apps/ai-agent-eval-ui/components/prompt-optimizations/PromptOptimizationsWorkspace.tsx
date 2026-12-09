@@ -95,7 +95,7 @@ export function PromptOptimizationsWorkspace({
         <>
           <section className="flex flex-col gap-4 border-b border-gray-200 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[#534AB7]" />
+              <Sparkles className="h-4 w-4 text-[#1F4B4A]" />
               <p className="text-[13px] font-medium text-gray-900">Optimization runs</p>
             </div>
             <label className="flex items-center gap-3 text-[13px] text-gray-600">
@@ -103,7 +103,7 @@ export function PromptOptimizationsWorkspace({
               <select
                 value={selected?.id ?? ""}
                 onChange={(event) => handleSelectReport(event.target.value)}
-                className="h-10 min-w-80 rounded-md border border-gray-200 bg-white px-3 text-[13px] text-gray-900 outline-none focus:border-[#534AB7]"
+                className="h-10 min-w-80 rounded-md border border-gray-200 bg-white px-3 text-[13px] text-gray-900 outline-none focus:border-[#1F4B4A]"
               >
                 {reports.map((report) => (
                   <option key={report.id} value={report.id}>

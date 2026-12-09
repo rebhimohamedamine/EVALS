@@ -90,6 +90,49 @@ def traced_llm(
     return wrapper
 
 
+def traced_retriever(
+    retriever_fn: Callable[..., Any],
+    session: Optional[TraceSession] = None,
+    *,
+    name: str = "retrieval",
+    metadata: Optional[dict[str, Any]] = None,
+) -> Callable[..., Any]:
+    """Wrap a retriever callable so each invocation becomes a retrieval step."""
+
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        active = _resolve_session(session)
+        started = _now()
+        start = time.perf_counter()
+        try:
+            result = retriever_fn(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001
+            active.add_retrieval_step(
+                name=name,
+                input={"args": args, "kwargs": kwargs},
+                output=None,
+                error=str(exc),
+                latency_ms=0,
+                started_at=started,
+                ended_at=_now(),
+                metadata=metadata,
+            )
+            raise
+        ended = _now()
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        active.add_retrieval_step(
+            name=name,
+            input={"args": args, "kwargs": kwargs} if kwargs else (args[0] if len(args) == 1 else args),
+            output=result,
+            latency_ms=latency_ms,
+            started_at=started,
+            ended_at=ended,
+            metadata=metadata,
+        )
+        return result
+
+    return wrapper
+
+
 def traced_tool(
     tool_fn: Callable[..., Any],
     session: Optional[TraceSession] = None,

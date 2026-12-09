@@ -25,11 +25,17 @@ import type { RunEvalPipelineResult } from "@/types/nocode-pipeline";
 
 function jsonResponse(
   body: unknown,
-  init: { ok?: boolean; status?: number } = {},
+  init: { ok?: boolean; status?: number; contentType?: string } = {},
 ) {
   return {
     ok: init.ok ?? true,
     status: init.status ?? 200,
+    headers: {
+      get: (name: string) =>
+        name.toLowerCase() === "content-type"
+          ? (init.contentType ?? "application/json")
+          : null,
+    },
     json: vi.fn(async () => body),
     text: vi.fn(async () =>
       typeof body === "string" ? body : JSON.stringify(body),
@@ -39,7 +45,12 @@ function jsonResponse(
 
 function makeStreamResponse(
   chunks: string[],
-  init: { ok?: boolean; status?: number; noBody?: boolean } = {},
+  init: {
+    ok?: boolean;
+    status?: number;
+    noBody?: boolean;
+    contentType?: string;
+  } = {},
 ) {
   const encoder = new TextEncoder();
   let index = 0;
@@ -57,6 +68,12 @@ function makeStreamResponse(
   return {
     ok: init.ok ?? true,
     status: init.status ?? 200,
+    headers: {
+      get: (name: string) =>
+        name.toLowerCase() === "content-type"
+          ? (init.contentType ?? "application/x-ndjson")
+          : null,
+    },
     body: init.noBody ? null : { getReader: () => reader },
     text: vi.fn(async () => chunks.join("")),
   } as unknown as Response;
@@ -674,6 +691,70 @@ describe("evaluation", () => {
         method: "POST",
         body: JSON.stringify(input),
       });
+    });
+
+    it("importEvalBenchmark consumes NDJSON progress streams", async () => {
+      vi.stubEnv("NEXT_PUBLIC_EVALS_API_BASE_URL", "");
+      const payload = {
+        dataset: baseDataset({ id: "ds-bird" }),
+        imported: 12,
+        sourceMetadata: { benchmarkId: "bird-dev" },
+      };
+      const progress = {
+        type: "progress",
+        event: {
+          benchmark: "bird-dev",
+          label: "loading",
+          percent: 40,
+          current: 4,
+          total: 10,
+        },
+      };
+      const mockFetch = vi.fn(async () =>
+        makeStreamResponse(
+          [
+            `${JSON.stringify(progress)}\n`,
+            `${JSON.stringify({ type: "result", ok: true, data: payload })}\n`,
+          ],
+          { status: 201, contentType: "application/x-ndjson" },
+        ),
+      );
+      vi.stubGlobal("fetch", mockFetch);
+
+      const events: Array<{ label?: string; percent?: number }> = [];
+      const result = await importEvalBenchmark(
+        "bird-dev",
+        { projectId: "proj-1" },
+        (event) => events.push(event),
+      );
+
+      expect(result).toEqual(payload);
+      expect(events).toEqual([
+        {
+          benchmark: "bird-dev",
+          label: "loading",
+          percent: 40,
+          current: 4,
+          total: 10,
+        },
+      ]);
+    });
+
+    it("importEvalBenchmark surfaces NDJSON result errors", async () => {
+      vi.stubEnv("NEXT_PUBLIC_EVALS_API_BASE_URL", "");
+      const mockFetch = vi.fn(async () =>
+        makeStreamResponse(
+          [
+            `${JSON.stringify({ type: "result", ok: false, error: "HF timeout" })}\n`,
+          ],
+          { status: 201, contentType: "application/x-ndjson" },
+        ),
+      );
+      vi.stubGlobal("fetch", mockFetch);
+
+      await expect(
+        importEvalBenchmark("bird-dev", { projectId: "proj-1" }),
+      ).rejects.toThrow("HF timeout");
     });
 
     it("throws with the status and body text when a datasource request is not ok", async () => {

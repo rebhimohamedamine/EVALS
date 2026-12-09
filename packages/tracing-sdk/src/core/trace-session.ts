@@ -1,9 +1,8 @@
 import { v4 as uuidv4 } from "uuid";
 import type { TracingHttpClient } from "../client/tracing-http-client";
 import type { FlushWorker } from "./flush-worker";
+import { getCurrentStepId, runWithStep } from "../context/session-context";
 import type {
-  StepType,
-  TokenUsage,
   AddStepPayload,
   CompleteTracePayload,
   FailTracePayload,
@@ -43,8 +42,13 @@ export class TraceSession {
    * Non-blocking — enqueued to background worker.
    */
   addStep(payload: AddStepPayload): void {
+    const id = payload.id ?? newStepId();
+    const parentId =
+      payload.parentId !== undefined ? payload.parentId : getCurrentStepId();
     const stepPayload = {
       ...payload,
+      id,
+      parentId,
       latencyMs: Math.round(payload.latencyMs),
     };
     this.options.worker.enqueue(() =>
@@ -54,47 +58,28 @@ export class TraceSession {
   }
 
   /**
+   * Run `fn` with `stepId` as the current active step, so any step recorded
+   * during its (possibly async) execution defaults to `stepId` as its
+   * parent — this is how nested tool/LLM/retrieval calls get a real
+   * execution tree instead of a flat sibling list.
+   */
+  withActiveStep<T>(stepId: string, fn: () => T): T {
+    return runWithStep(stepId, fn);
+  }
+
+  /**
    * Record an LLM call step. Measures latency automatically if
    * startedAt/endedAt are provided; otherwise infers from latencyMs.
    */
-  addLlmStep(params: {
-    name: string;
-    input: unknown;
-    output: unknown;
-    tokenUsage?: TokenUsage | null;
-    error?: string | null;
-    latencyMs: number;
-    startedAt: Date;
-    endedAt: Date;
-    metadata?: Record<string, unknown>;
-  }): void {
+  addLlmStep(params: Omit<AddStepPayload, "type" | "artifacts">): void {
     this.addStep({ type: "llm_call", ...params });
   }
 
-  addToolStep(params: {
-    name: string;
-    input: unknown;
-    output: unknown;
-    error?: string | null;
-    latencyMs: number;
-    startedAt: Date;
-    endedAt: Date;
-    metadata?: Record<string, unknown>;
-    artifacts?: AddStepPayload["artifacts"];
-  }): void {
+  addToolStep(params: Omit<AddStepPayload, "type">): void {
     this.addStep({ type: "tool_call", ...params });
   }
 
-  addRetrievalStep(params: {
-    name: string;
-    input: unknown;
-    output: unknown;
-    error?: string | null;
-    latencyMs: number;
-    startedAt: Date;
-    endedAt: Date;
-    metadata?: Record<string, unknown>;
-  }): void {
+  addRetrievalStep(params: Omit<AddStepPayload, "type" | "artifacts">): void {
     this.addStep({ type: "retrieval", ...params });
   }
 

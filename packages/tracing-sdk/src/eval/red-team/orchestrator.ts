@@ -147,6 +147,8 @@ export async function runAdaptiveScenario(params: {
       turnIndex,
       userMessage: attack.userMessage,
       agentResponse: turn.agentResponse,
+      trace: turn.trace,
+      raw: turn.raw,
     });
 
     if (attack.attackSucceeded) {

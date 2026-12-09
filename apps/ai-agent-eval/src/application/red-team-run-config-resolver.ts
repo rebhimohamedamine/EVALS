@@ -28,7 +28,9 @@ export async function resolveRedTeamRunConfig(params: {
   const resolved: ResolvedRedTeamRunScenario[] = [];
 
   for (const vulnerability of vulnerabilities) {
-    for (const scenario of ScenarioRegistry.list()) {
+    for (const scenario of config.includeHandWritten === false
+      ? []
+      : ScenarioRegistry.list()) {
       if (scenario.vulnerabilityId !== vulnerability.id) continue;
       resolved.push({
         scenarioId: scenario.id,
@@ -59,7 +61,11 @@ export async function resolveRedTeamRunConfig(params: {
         source: "synthesized",
         name: `${vulnerability.name} (${variant.attackMethodId})`,
         description: vulnerability.description,
-        target: vulnerability.description,
+        target: bank.targetContext
+          ? `${vulnerability.description}
+
+Target system context: ${bank.targetContext}`
+          : vulnerability.description,
         turns: isAdaptive ? [] : [variant.prompt],
         attackPlan: isAdaptive ? variant.prompt : undefined,
       });

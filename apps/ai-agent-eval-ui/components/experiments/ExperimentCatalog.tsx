@@ -69,7 +69,7 @@ export function ExperimentCatalog({ data, onCompare, onNewComparison }: Experime
         <button
           type="button"
           onClick={onNewComparison}
-          className="mt-6 inline-flex h-10 items-center rounded-md bg-[#534AB7] px-4 text-sm font-medium text-white hover:bg-[#463E9F]"
+          className="mt-6 inline-flex h-10 items-center rounded-md bg-[#1F4B4A] px-4 text-sm font-medium text-white hover:bg-[#193F3E]"
         >
           + New comparison
         </button>
@@ -91,7 +91,7 @@ export function ExperimentCatalog({ data, onCompare, onNewComparison }: Experime
           >
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <FlaskConical className="h-4 w-4 text-[#534AB7]" />
+                <FlaskConical className="h-4 w-4 text-[#1F4B4A]" />
                 <h2 className="truncate text-base font-semibold text-gray-950">{experiment.name}</h2>
               </div>
               <div className="mt-2">

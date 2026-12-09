@@ -151,10 +151,13 @@ export async function appendRepositoryExperimentLog(
   await postgresStore().appendLog(runId, variantId, entry);
 }
 
-export async function listRepositoryExperimentRuns(): Promise<
-  RepositoryExperimentRun[]
-> {
-  return postgresStore().listRuns();
+export async function listRepositoryExperimentRuns(options?: {
+  repositoryId?: string;
+  limit?: number;
+  offset?: number;
+  includeLogs?: boolean;
+}): Promise<RepositoryExperimentRun[]> {
+  return postgresStore().listRuns(options);
 }
 
 export async function getRepositoryExperimentRun(

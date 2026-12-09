@@ -73,6 +73,14 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(RecordingHandler.records[1]["payload"]["name"], "tool.run_sql")
         self.assertEqual(RecordingHandler.records[2]["payload"]["output"], "done")
 
+    def test_llm_step_token_usage_is_not_redacted(self):
+        client = QweryTracingClient(self.base_url, "secret-key", project_id="proj")
+        trace = client.start_trace("hello")
+        usage = {"promptTokens": 5, "completionTokens": 1, "totalTokens": 6}
+        trace.add_llm_step(name="llm", input="hi", output="yo", latency_ms=1, token_usage=usage)
+
+        self.assertEqual(RecordingHandler.records[1]["payload"]["tokenUsage"], usage)
+
     def test_fail_silently_returns_noop_trace(self):
         client = QweryTracingClient("http://127.0.0.1:1", "key", project_id="proj")
         trace = client.start_trace("hello")

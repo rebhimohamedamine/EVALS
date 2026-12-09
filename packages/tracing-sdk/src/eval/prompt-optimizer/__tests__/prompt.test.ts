@@ -138,7 +138,7 @@ describe("Prompt — messagesTemplate", () => {
     ]);
   });
 
-  it("cloneWithText() wraps the new text as a single system message", () => {
+  it("cloneWithText() prepends a system message and keeps the user turn", () => {
     const prompt = new Prompt({
       messagesTemplate: [{ role: "user", content: "{{input}}" }],
     });
@@ -147,8 +147,59 @@ describe("Prompt — messagesTemplate", () => {
 
     expect(cloned.messagesTemplate).toEqual([
       { role: "system", content: "rewritten instructions" },
+      { role: "user", content: "{{input}}" },
     ]);
     expect(cloned.textTemplate).toBeUndefined();
+  });
+
+  it("cloneWithText() replaces only the system message when text has no role tags", () => {
+    const prompt = new Prompt({
+      messagesTemplate: [
+        { role: "system", content: "old" },
+        { role: "user", content: "Text: {{input}}" },
+      ],
+    });
+
+    const cloned = prompt.cloneWithText("new instructions");
+
+    expect(cloned.messagesTemplate).toEqual([
+      { role: "system", content: "new instructions" },
+      { role: "user", content: "Text: {{input}}" },
+    ]);
+  });
+
+  it("cloneWithText() parses role-tagged text back into separate messages", () => {
+    const prompt = new Prompt({
+      messagesTemplate: [
+        { role: "system", content: "old" },
+        { role: "user", content: "Text: {{input}}" },
+      ],
+    });
+
+    const cloned = prompt.cloneWithText(
+      "system: You classify feelings\nuser: Given {{input}}, reply with one word.",
+    );
+
+    expect(cloned.messagesTemplate).toEqual([
+      { role: "system", content: "You classify feelings" },
+      { role: "user", content: "Given {{input}}, reply with one word." },
+    ]);
+  });
+
+  it("cloneWithText() restores the user turn when the rewrite only returns a system message", () => {
+    const prompt = new Prompt({
+      messagesTemplate: [
+        { role: "system", content: "old" },
+        { role: "user", content: "Text: {{input}}" },
+      ],
+    });
+
+    const cloned = prompt.cloneWithText("system: Only instructions");
+
+    expect(cloned.messagesTemplate).toEqual([
+      { role: "system", content: "Only instructions" },
+      { role: "user", content: "Text: {{input}}" },
+    ]);
   });
 
   it("toJSON() round-trips the messages template", () => {

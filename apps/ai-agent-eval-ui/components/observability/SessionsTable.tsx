@@ -24,6 +24,7 @@ export type SessionTableRow = {
   tokens: number;
   durationMs: number;
   firstMessage: string;
+  lastMessage: string;
   lastActive: string;
 };
 
@@ -221,7 +222,7 @@ export function SessionsTable({
                   }}
                   onChange={togglePage}
                   aria-label="Select all sessions on this page"
-                  className="h-4 w-4 rounded border-gray-300 opacity-0 accent-[#534AB7] transition-opacity group-hover:opacity-100 focus:opacity-100"
+                  className="h-4 w-4 rounded border-gray-300 opacity-0 accent-[#1F4B4A] transition-opacity group-hover:opacity-100 focus:opacity-100"
                 />
               </TableHead>
               {!hidden.has("sessionId") ? <TableHead>Session</TableHead> : null}
@@ -243,7 +244,7 @@ export function SessionsTable({
                   key={row.sessionId}
                   className={`group h-11 cursor-pointer border-gray-200/30 hover:bg-gray-50/80 ${
                     activeSessionId === row.sessionId
-                      ? "bg-violet-50/90 hover:bg-violet-50"
+                      ? "bg-accent-soft/90 hover:bg-accent-soft"
                       : selectedRowIds.has(row.sessionId)
                         ? "bg-gray-50"
                         : ""
@@ -256,7 +257,7 @@ export function SessionsTable({
                       checked={selectedRowIds.has(row.sessionId)}
                       onChange={() => toggleRow(row.sessionId)}
                       aria-label={`Select session ${row.sessionId}`}
-                      className={`h-4 w-4 rounded border-gray-300 accent-[#534AB7] transition-opacity ${selectedRowIds.has(row.sessionId) ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
+                      className={`h-4 w-4 rounded border-gray-300 accent-[#1F4B4A] transition-opacity ${selectedRowIds.has(row.sessionId) ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
                     />
                   </TableCell>
                   {!hidden.has("sessionId") ? (
@@ -296,13 +297,7 @@ export function SessionsTable({
                       <MetricResultCell
                         value={metricValues[row.sessionId]?.[metric.key]}
                         subjectInput={row.firstMessage}
-                        subjectOutput={{
-                          sessionId: row.sessionId,
-                          traces: row.traces,
-                          tokens: row.tokens,
-                          durationMs: row.durationMs,
-                          lastActive: row.lastActive,
-                        }}
+                        subjectOutput={row.lastMessage || undefined}
                         feedbackContext={buildMetricFeedbackContext({
                           projectId,
                           streamId,

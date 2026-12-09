@@ -2,6 +2,8 @@ export type DashboardProjectItem = {
   projectId: string;
   name: string;
   traceCount: number;
+  experimentCount: number;
+  owner: string | null;
   lastActive: string | null;
   bookmarked: boolean;
 };
@@ -30,7 +32,7 @@ export type DashboardSpan = {
   durationMs: number;
   status: "ok" | "error";
   attributes: Record<string, string>;
-  events: Array<{ name: string; timestamp: string }>;
+  events: Array<{ name: string; timestamp: string; message?: string }>;
 };
 
 export type DashboardTraceDetail = {

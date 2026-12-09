@@ -57,6 +57,14 @@ type VariantRow = {
   error_message: string | null;
 };
 
+export type ListRepositoryExperimentRunsOptions = {
+  repositoryId?: string;
+  limit?: number;
+  offset?: number;
+  /** When false (default for list), variant logs are omitted. */
+  includeLogs?: boolean;
+};
+
 export class PostgresRepositoryExperimentRunStore {
   constructor(private readonly sql: postgres.Sql) {}
 
@@ -268,17 +276,79 @@ export class PostgresRepositoryExperimentRunStore {
     `;
   }
 
-  async listRuns(): Promise<RepositoryExperimentRun[]> {
-    const rows = await this.sql<RunRow[]>`
-      SELECT * FROM repository_experiment_runs
-      ORDER BY created_at DESC
-    `;
-    const runs: RepositoryExperimentRun[] = [];
-    for (const row of rows) {
-      const run = await this.loadRun(row.id);
-      if (run) runs.push(run);
+  async listRuns(
+    options: ListRepositoryExperimentRunsOptions = {},
+  ): Promise<RepositoryExperimentRun[]> {
+    const limit =
+      typeof options.limit === "number" &&
+      Number.isFinite(options.limit) &&
+      options.limit > 0
+        ? Math.min(Math.floor(options.limit), 500)
+        : 100;
+    const offset =
+      typeof options.offset === "number" &&
+      Number.isFinite(options.offset) &&
+      options.offset > 0
+        ? Math.floor(options.offset)
+        : 0;
+    const includeLogs = options.includeLogs === true;
+    const repositoryId = options.repositoryId?.trim() || undefined;
+
+    const rows = repositoryId
+      ? await this.sql<RunRow[]>`
+          SELECT
+            id, repository_id, experiment_id, dataset_id, dataset_name, status,
+            primary_metric, metrics, guardrails, guardrail_config, execution,
+            runtime, adapter, prepare, server, eval, metric_config, model,
+            keep_worktrees, manifest, comparison, case_comparisons, guardrail_results,
+            NULL AS dataset_snapshot, created_at, started_at, completed_at, error_message
+          FROM repository_experiment_runs
+          WHERE repository_id = ${repositoryId}
+          ORDER BY created_at DESC
+          LIMIT ${limit}
+          OFFSET ${offset}
+        `
+      : await this.sql<RunRow[]>`
+          SELECT
+            id, repository_id, experiment_id, dataset_id, dataset_name, status,
+            primary_metric, metrics, guardrails, guardrail_config, execution,
+            runtime, adapter, prepare, server, eval, metric_config, model,
+            keep_worktrees, manifest, comparison, case_comparisons, guardrail_results,
+            NULL AS dataset_snapshot, created_at, started_at, completed_at, error_message
+          FROM repository_experiment_runs
+          ORDER BY created_at DESC
+          LIMIT ${limit}
+          OFFSET ${offset}
+        `;
+    if (rows.length === 0) return [];
+
+    const runIds = rows.map((row) => row.id);
+    const variantRows = includeLogs
+      ? await this.sql<VariantRow[]>`
+          SELECT * FROM repository_experiment_variants
+          WHERE run_id = ANY(${runIds})
+          ORDER BY run_id ASC, variant_id ASC
+        `
+      : await this.sql<VariantRow[]>`
+          SELECT
+            run_id, variant_id, label, git_ref, git_sha, status, result,
+            repetition_results, ARRAY[]::text[] AS logs, payload,
+            started_at, completed_at, error_message
+          FROM repository_experiment_variants
+          WHERE run_id = ANY(${runIds})
+          ORDER BY run_id ASC, variant_id ASC
+        `;
+
+    const variantsByRunId = new Map<string, VariantRow[]>();
+    for (const variant of variantRows) {
+      const bucket = variantsByRunId.get(variant.run_id);
+      if (bucket) bucket.push(variant);
+      else variantsByRunId.set(variant.run_id, [variant]);
     }
-    return runs;
+
+    return rows.map((row) =>
+      this.mapRun(row, variantsByRunId.get(row.id) ?? [], { includeLogs }),
+    );
   }
 
   async getRun(runId: string): Promise<RepositoryExperimentRun | null> {
@@ -297,14 +367,25 @@ export class PostgresRepositoryExperimentRunStore {
       ORDER BY variant_id ASC
     `;
 
-    const variants: RepositoryExperimentRunVariant[] = variantRows.map((variant) => {
+    return this.mapRun(row, variantRows, { includeLogs: true });
+  }
+
+  private mapVariants(
+    variantRows: VariantRow[],
+    options: { includeLogs: boolean },
+  ): RepositoryExperimentRunVariant[] {
+    return variantRows.map((variant) => {
+      const logs = options.includeLogs
+        ? (variant.logs ?? variant.payload?.logs ?? [])
+        : [];
+
       if (variant.payload) {
         return {
           ...variant.payload,
           result: variant.result ?? variant.payload.result ?? null,
           repetitionResults:
             variant.repetition_results ?? variant.payload.repetitionResults,
-          logs: variant.logs ?? variant.payload.logs ?? [],
+          logs,
         };
       }
 
@@ -326,10 +407,16 @@ export class PostgresRepositoryExperimentRunStore {
         completedAt: variant.completed_at?.toISOString() ?? null,
         status: variant.status,
         errorMessage: variant.error_message,
-        logs: variant.logs ?? [],
+        logs,
       };
     });
+  }
 
+  private mapRun(
+    row: RunRow,
+    variantRows: VariantRow[],
+    options: { includeLogs: boolean },
+  ): RepositoryExperimentRun {
     return {
       id: row.id,
       repositoryId: row.repository_id,
@@ -356,7 +443,7 @@ export class PostgresRepositoryExperimentRunStore {
       datasetSnapshotPath: row.dataset_snapshot
         ? `postgres://repository_experiment_runs/${row.id}/dataset_snapshot`
         : null,
-      variants,
+      variants: this.mapVariants(variantRows, options),
       model: row.model,
       keepWorktrees: row.keep_worktrees,
       comparison: row.comparison,

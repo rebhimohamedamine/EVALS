@@ -237,7 +237,7 @@ export function SpanExecutionsTable({
                   }}
                   onChange={togglePage}
                   aria-label="Select all spans on this page"
-                  className="h-4 w-4 rounded border-gray-300 opacity-0 accent-[#534AB7] transition-opacity group-hover:opacity-100 focus:opacity-100"
+                  className="h-4 w-4 rounded border-gray-300 opacity-0 accent-[#1F4B4A] transition-opacity group-hover:opacity-100 focus:opacity-100"
                 />
               </TableHead>
               {!hidden.has("index") ? <TableHead>#</TableHead> : null}
@@ -269,7 +269,7 @@ export function SpanExecutionsTable({
                       checked={selectedRowIds.has(row.id)}
                       onChange={() => toggleRow(row.id)}
                       aria-label={`Select span ${row.spanId}`}
-                      className={`h-4 w-4 rounded border-gray-300 accent-[#534AB7] transition-opacity ${selectedRowIds.has(row.id) ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
+                      className={`h-4 w-4 rounded border-gray-300 accent-[#1F4B4A] transition-opacity ${selectedRowIds.has(row.id) ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
                     />
                   </TableCell>
                   {!hidden.has("index") ? (

@@ -89,16 +89,21 @@ export async function needsBootstrap(): Promise<BootstrapState> {
   return parseOrThrow<BootstrapState>(res);
 }
 
+export type BootstrapResult = {
+  user: SessionUser;
+  // Present only on first-ever bootstrap — same "shown once" contract as createApiKey.
+  integratorApiKey?: { secret: string; envVar: "EVAL_API_KEY" };
+};
+
 export async function bootstrap(
   email: string,
   password: string,
-): Promise<SessionUser> {
+): Promise<BootstrapResult> {
   const res = await authFetch("/bootstrap", {
     method: "POST",
     body: JSON.stringify({ email, password }),
   });
-  const body = await parseOrThrow<{ user: SessionUser }>(res);
-  return body.user;
+  return parseOrThrow<BootstrapResult>(res);
 }
 
 export async function signUp(

@@ -23,7 +23,9 @@ export class ListDatasetsUseCase {
       }));
     }
 
-    const exampleCounts = await this.repository.listExampleCounts().catch((error) => {
+    const exampleCounts = await this.repository
+      .listExampleCounts(datasets.map((dataset) => dataset.id))
+      .catch((error) => {
       if (error instanceof Error && error.name === "DatabaseConnectivityError") {
         return new Map();
       }

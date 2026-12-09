@@ -14,7 +14,7 @@ Optional headers:
 
 | Header | Purpose |
 |--------|---------|
-| `x-evals-project-id` (alias `x-qwery-project-id`) | Default project when resource attributes omit `evals.project_id` |
+| `x-evals-project-id` (aliases `x-qwery-project-id`, `x-project-id`) | Fallback project; used only when no resource/span attribute below resolves (see order — note `service.name` wins over this header) |
 | `Content-Type: application/json` | OTLP/JSON `ExportTraceServiceRequest` |
 
 ### Response
@@ -27,16 +27,20 @@ Optional headers:
 
 Processing happens asynchronously via the `trace.ingest.otlp` queue job. Run `pnpm worker` to consume.
 
+The job payload carries the caller's API key (`apiKey`) so the worker can scope the stored traces to it and check project access; monitor-eval and metric-recalculate jobs do the same. That means the secret is stored in the pg-boss job table (`pgboss.job.data`) until the job is archived. It is redacted (as `apiKeyId`, a SHA-256 hash) in worker logs and in `queue_failed_jobs`.
+
 Protobuf (`application/x-protobuf`) is supported via `@opentelemetry/otlp-transformer`.
 
 ### Project resolution order
 
 1. Resource attribute `evals.project_id` (alias `qwery.project_id`)
 2. Resource attribute `project.id`
-3. Span attribute `evals.project_id` / `agent.id`
+3. Root-span attribute `evals.project_id` (alias `qwery.project_id`) / `agent.id`
 4. Resource attribute `service.name`
-5. `x-evals-project-id` header (alias `x-qwery-project-id`)
+5. `x-evals-project-id` header (aliases `x-qwery-project-id`, `x-project-id`)
 6. Fallback: `default`
+
+Because `service.name` (step 4) beats the header, an exporter that sets `service.name` will land in a project named after the service unless it also sets `evals.project_id`. `setupEvalsOtel` / `setup_evals_otel` set `evals.project_id` when `projectId` is passed. The project must exist and be accessible to the API key, otherwise the ingest job is rejected.
 
 ### curl example
 
@@ -61,7 +65,7 @@ Set headers:
 Authorization=Bearer $EVAL_API_KEY
 ```
 
-Add resource attribute `qwery.project_id=demo` for project scoping.
+Add resource attribute `evals.project_id=demo` for project scoping (`qwery.project_id` is still accepted).
 
 ## Cost enrichment
 
@@ -123,7 +127,7 @@ pnpm dev:backend
 pnpm worker
 
 # Terminal 3 — UI
-pnpm dev:frontend
+pnpm dev:ui
 ```
 
 ## SDK compatibility
@@ -143,5 +147,5 @@ curl -X POST http://localhost:4097/v1/traces \
   --data @apps/ai-agent-eval/src/infrastructure/otel/__fixtures__/sample-otlp-traces.json
 
 # SSE (separate terminal)
-curl -N "http://localhost:4097/dashboard/api/events?projectId=demo"
+curl -N "http://localhost:4097/dashboard/api/events?projectId=demo&apiKey=$EVAL_API_KEY"
 ```

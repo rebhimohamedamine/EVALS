@@ -1,10 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildTraceSummariesListQuery,
   ClickHouseTenancyError,
   resolveTraceListQueryParams,
 } from "../query-builder";
 
 describe("ClickHouse query builder", () => {
+  it("filters trace status on the latest version, not on raw rows", () => {
+    const query = buildTraceSummariesListQuery();
+    const [beforeGroupBy, afterGroupBy] = query.split("GROUP BY");
+
+    expect(beforeGroupBy).not.toContain("p_status");
+    expect(afterGroupBy).toMatch(/HAVING[^]*p_status/);
+  });
+
   it("requires projectId for trace list queries", () => {
     expect(() =>
       resolveTraceListQueryParams({

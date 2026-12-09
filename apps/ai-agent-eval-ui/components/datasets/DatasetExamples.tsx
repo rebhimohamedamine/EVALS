@@ -377,7 +377,7 @@ export function SingleTurnExamplesTable({
       </section>
 
       {selected ? (
-        <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-xl flex-col border-l border-gray-200 bg-white shadow-xl">
+        <aside className="fixed inset-y-0 right-[var(--evi-dock-width,36px)] z-40 flex w-full max-w-xl flex-col border-l border-gray-200 bg-white shadow-xl">
           <div className="flex items-start justify-between border-b border-gray-200 px-5 py-4">
             <div className="min-w-0">
               <h3 className="truncate text-base font-semibold text-gray-900">
@@ -659,7 +659,7 @@ export function ConversationExamplesList({
       </section>
 
       {selected ? (
-        <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-2xl flex-col border-l border-gray-200 bg-white shadow-xl">
+        <aside className="fixed inset-y-0 right-[var(--evi-dock-width,36px)] z-40 flex w-full max-w-2xl flex-col border-l border-gray-200 bg-white shadow-xl">
           <div className="flex items-start justify-between border-b border-gray-200 px-5 py-4">
             <div className="min-w-0">
               <h3 className="truncate text-base font-semibold text-gray-900">

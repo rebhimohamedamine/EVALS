@@ -137,7 +137,7 @@ export function ProjectDashboardsOverview({
                   <TableCell className="font-medium text-gray-900">
                     <Link
                       href={builderHref(dashboard.id)}
-                      className="flex items-center gap-2 hover:text-[#534AB7]"
+                      className="flex items-center gap-2 hover:text-[#1F4B4A]"
                     >
                       <LayoutDashboard className="h-3.5 w-3.5 shrink-0 text-gray-400" />
                       {dashboard.name}

@@ -101,7 +101,7 @@ describe("dashboard", () => {
   describe("fetchDashboardProjects", () => {
     it("fetches projects with default limit and lookback", async () => {
       const projects: DashboardProjectItem[] = [
-        { projectId: "proj-1", name: "Proj 1", traceCount: 5, lastActive: null, bookmarked: false },
+        { projectId: "proj-1", name: "Proj 1", traceCount: 5, experimentCount: 0, owner: null, lastActive: null, bookmarked: false },
       ];
       const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
       mockFetch.mockResolvedValue(jsonResponse({ projects }));
@@ -109,7 +109,7 @@ describe("dashboard", () => {
       const result = await fetchDashboardProjects();
 
       const [url, init] = mockFetch.mock.calls[0];
-      expect(url).toBe("http://localhost:4097/dashboard/api/projects?limit=2000&lookback=all");
+      expect(url).toBe("http://localhost:4097/dashboard/api/projects?limit=2000&lookback=30d");
       expect(init.cache).toBe("no-store");
       expect(init.credentials).toBe("include");
       expect(init.headers).toEqual({});
@@ -327,8 +327,8 @@ describe("dashboard", () => {
   describe("fetchHomeProjects", () => {
     it("maps dashboard projects into home Project entries", async () => {
       const projects: DashboardProjectItem[] = [
-        { projectId: "sample-project", name: "Sample", traceCount: 3, lastActive: null, bookmarked: true },
-        { projectId: "real-project", name: "Real", traceCount: 7, lastActive: "2026-01-01T00:00:00.000Z", bookmarked: false },
+        { projectId: "sample-project", name: "Sample", traceCount: 3, experimentCount: 0, owner: null, lastActive: null, bookmarked: true },
+        { projectId: "real-project", name: "Real", traceCount: 7, experimentCount: 2, owner: "owner@gmail.com", lastActive: "2026-01-01T00:00:00.000Z", bookmarked: false },
       ];
       const mockFetch = fetch as unknown as ReturnType<typeof vi.fn>;
       mockFetch.mockResolvedValue(jsonResponse({ projects }));
@@ -348,8 +348,11 @@ describe("dashboard", () => {
         id: "real-project",
         isSample: false,
         logStreams: 7,
+        experiments: 2,
+        owner: "owner@gmail.com",
         bookmarked: false,
       });
+      expect(result[0]).toMatchObject({ experiments: 0, owner: "—" });
     });
   });
 

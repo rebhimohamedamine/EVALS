@@ -28,6 +28,13 @@ client.shutdown()
 
 `from qwery_eval...` still works (deprecated shim). Prefer `evals`.
 
+Environment: `EVAL_API_KEY` (required), `EVAL_PROJECT_ID`, `EVAL_BASE_URL`
+(default `http://localhost:4097`; `http://localhost:3080` behind the Docker
+nginx). `trace_config_from_env()` and `setup_evals_otel()` read exactly these;
+`trace_config_from_env()` returns `None` when `EVAL_API_KEY` is unset. Call
+`client.flush()` / `shutdown()` before a short-lived process exits.
+Install extras: `evals[openai]`, `evals[langchain]`, `evals[agents]`.
+
 ## Framework adapters
 
 Short patterns for OpenAI / LangChain / LangGraph / Agents (and OTEL-only

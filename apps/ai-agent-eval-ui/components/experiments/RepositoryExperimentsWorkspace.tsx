@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, GitCompareArrows, GitCommitHorizontal } from "lucide-react";
 
 import { ComparisonWorkspace } from "@/components/experiments/ComparisonWorkspace";
@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils";
 import type { ExperimentWorkspaceData } from "@/types/repository-experiments";
 
 type WorkspaceTab = "experiments" | "compare";
+
+const RUN_POLL_INTERVAL_MS = 3000;
 
 export function RepositoryExperimentsWorkspace({
   data: initialData,
@@ -43,6 +45,30 @@ export function RepositoryExperimentsWorkspace({
     setData(next);
     return next;
   }, [projectId]);
+
+  const hasActiveRun = data.runs.some(
+    (run) => run.status === "queued" || run.status === "running",
+  );
+
+  // Runs execute server-side for minutes; poll until every run is terminal.
+  useEffect(() => {
+    if (!hasActiveRun) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+
+    const poll = async () => {
+      const next = await fetchExperimentWorkspace(projectId);
+      if (cancelled) return;
+      if (!next.error) setData(next);
+      timer = setTimeout(poll, RUN_POLL_INTERVAL_MS);
+    };
+    timer = setTimeout(poll, RUN_POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [hasActiveRun, projectId]);
 
   function openComparison(runId: string) {
     setSelectedRunId(runId);
@@ -118,7 +144,7 @@ export function RepositoryExperimentsWorkspace({
               className={cn(
                 "border-b-2 px-1 pb-3 text-[13px] font-medium capitalize",
                 activeTab === tab
-                  ? "border-[#534AB7] text-gray-950"
+                  ? "border-[#1F4B4A] text-gray-950"
                   : "border-transparent text-gray-500 hover:text-gray-900",
               )}
             >
@@ -144,7 +170,7 @@ export function RepositoryExperimentsWorkspace({
               <button
                 type="button"
                 onClick={() => setPanelOpen(true)}
-                className="inline-flex h-10 items-center rounded-md bg-[#534AB7] px-4 text-sm font-medium text-white hover:bg-[#463E9F]"
+                className="inline-flex h-10 items-center rounded-md bg-[#1F4B4A] px-4 text-sm font-medium text-white hover:bg-[#193F3E]"
               >
                 + New comparison
               </button>
@@ -160,7 +186,7 @@ export function RepositoryExperimentsWorkspace({
         <>
           <section className="flex flex-col gap-4 border-b border-gray-200 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-center gap-2">
-              <GitCompareArrows className="h-4 w-4 text-[#534AB7]" />
+              <GitCompareArrows className="h-4 w-4 text-[#1F4B4A]" />
               <p className="text-[13px] font-medium text-gray-900">Comparison runs</p>
             </div>
             {data.runs.length > 0 ? (
@@ -169,7 +195,7 @@ export function RepositoryExperimentsWorkspace({
                 <select
                   value={selectedRun?.id ?? ""}
                   onChange={(event) => setSelectedRunId(event.target.value)}
-                  className="h-10 min-w-72 rounded-md border border-gray-200 bg-white px-3 text-[13px] text-gray-900 outline-none focus:border-[#534AB7]"
+                  className="h-10 min-w-72 rounded-md border border-gray-200 bg-white px-3 text-[13px] text-gray-900 outline-none focus:border-[#1F4B4A]"
                 >
                   {data.runs.map((run) => (
                     <option key={run.id} value={run.id}>
@@ -202,7 +228,7 @@ export function RepositoryExperimentsWorkspace({
                   setActiveTab("experiments");
                   setPanelOpen(true);
                 }}
-                className="mt-6 inline-flex h-10 items-center rounded-md bg-[#534AB7] px-4 text-sm font-medium text-white hover:bg-[#463E9F]"
+                className="mt-6 inline-flex h-10 items-center rounded-md bg-[#1F4B4A] px-4 text-sm font-medium text-white hover:bg-[#193F3E]"
               >
                 + New comparison
               </button>

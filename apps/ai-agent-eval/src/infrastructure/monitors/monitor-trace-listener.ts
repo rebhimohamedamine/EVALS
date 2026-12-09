@@ -1,5 +1,4 @@
 import { subscribeDashboardEvents } from "../events/dashboard-event-bus";
-import { apiKeyIdForSecret } from "../queue/api-key-reference";
 import { enqueueJob } from "../queue/queue.client";
 import { JOB_NAMES } from "../queue/queue.types";
 import type { MonitorStore } from "../persistence/monitor.store";
@@ -117,7 +116,7 @@ async function enqueueMonitorsForTrace(params: {
       payload: {
         monitorId: monitor.id,
         traceId: params.traceId,
-        apiKeyId: apiKeyIdForSecret(params.apiKey),
+        apiKey: params.apiKey,
       },
     });
   }

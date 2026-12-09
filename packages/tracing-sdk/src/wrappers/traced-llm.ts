@@ -1,4 +1,4 @@
-import { timed } from "../core/trace-session";
+import { timed, newStepId } from "../core/trace-session";
 import type { TraceSession } from "../core/trace-session";
 import { getCurrentSession } from "../context/session-context";
 import type { TokenUsage } from "../types";
@@ -36,24 +36,27 @@ export function tracedLLM<TInput, TOutput>(
 ): (input: TInput) => Promise<TOutput> {
   return async (input: TInput): Promise<TOutput> => {
     const active = resolveSession(session);
-    const { result, latencyMs, startedAt, endedAt } = await timed(() =>
-      llmFn(input),
-    ).catch((err: unknown) => {
-      const error = err instanceof Error ? err : new Error(String(err));
-      active.addLlmStep({
-        name: options.name ?? "llm_call",
-        input,
-        output: null,
-        error: error.message,
-        latencyMs: 0,
-        startedAt: new Date(),
-        endedAt: new Date(),
-        metadata: options.metadata,
+    const stepId = newStepId();
+    const { result, latencyMs, startedAt, endedAt } = await active
+      .withActiveStep(stepId, () => timed(() => llmFn(input)))
+      .catch((err: unknown) => {
+        const error = err instanceof Error ? err : new Error(String(err));
+        active.addLlmStep({
+          id: stepId,
+          name: options.name ?? "llm_call",
+          input,
+          output: null,
+          error: error.message,
+          latencyMs: 0,
+          startedAt: new Date(),
+          endedAt: new Date(),
+          metadata: options.metadata,
+        });
+        throw err;
       });
-      throw err;
-    });
 
     active.addLlmStep({
+      id: stepId,
       name: options.name ?? "llm_call",
       input,
       output: options.extractOutput ? options.extractOutput(result) : result,

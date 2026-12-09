@@ -400,4 +400,48 @@ export class NoCodePipelineRepository {
       }),
     );
   }
+
+  /** One round-trip for overview: runs for many pipelines, newest first. */
+  async listPipelineRunsForPipelineIds(
+    pipelineIds: EvalPipelineId[],
+  ): Promise<EvalPipelineRunRecord[]> {
+    if (pipelineIds.length === 0) return [];
+    const rows = await this.sql<
+      {
+        run_id: string;
+        pipeline_id: EvalPipelineId;
+        connector_id: EvalConnectorId;
+        dataset_id: string;
+        project_id: string;
+        status: EvalPipelineRunRecord["status"] | null;
+        total: number | null;
+        passed: number | null;
+        failed: number | null;
+        avg_score: number | null;
+        created_at: Date;
+      }[]
+    >`
+      SELECT run_id, pipeline_id, connector_id, dataset_id, project_id,
+             status, total, passed, failed, avg_score, created_at
+      FROM eval_pipeline_runs
+      WHERE pipeline_id = ANY(${pipelineIds})
+      ORDER BY created_at DESC
+    `;
+
+    return rows.map((row) =>
+      revivePipelineRun({
+        runId: row.run_id,
+        pipelineId: row.pipeline_id,
+        connectorId: row.connector_id,
+        datasetId: row.dataset_id,
+        projectId: row.project_id,
+        status: row.status ?? undefined,
+        total: row.total ?? undefined,
+        passed: row.passed ?? undefined,
+        failed: row.failed ?? undefined,
+        avgScore: row.avg_score ?? undefined,
+        createdAt: row.created_at,
+      }),
+    );
+  }
 }

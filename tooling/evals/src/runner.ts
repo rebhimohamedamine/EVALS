@@ -47,24 +47,42 @@ async function main(): Promise<void> {
       };
     };
 
+    type ModelsDevApi = Record<
+      string,
+      {
+        models?: Record<
+          string,
+          { name?: string; cost?: { input?: number; output?: number } }
+        >;
+      }
+    >;
+
+    // models.dev is keyed by provider, then model id; `cost` is USD per 1M tokens.
+    // Pricing is best effort: when the lookup fails, costs stay at zero.
     let catalog: Catalog | null = null;
     async function fetchModelsDevCatalog(): Promise<Catalog> {
       if (catalog) return catalog;
-      const res = await fetch('https://models.dev/api.json');
-      if (!res.ok) throw new Error(`Failed to fetch models catalog: ${res.status}`);
-      const raw = (await res.json()) as {
-        models?: Array<{
-          name: string;
-          pricing?: { input?: number; output?: number };
-        }>;
-      };
       const map: Catalog = {};
-      for (const m of raw.models ?? []) {
-        if (!m.name) continue;
-        map[m.name] = {
-          inputUsdPer1M: (m.pricing?.input ?? 0) * 1_000_000,
-          outputUsdPer1M: (m.pricing?.output ?? 0) * 1_000_000,
-        };
+      try {
+        const res = await fetch('https://models.dev/api.json', {
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const raw = (await res.json()) as ModelsDevApi;
+        for (const [providerId, provider] of Object.entries(raw)) {
+          for (const [modelId, model] of Object.entries(provider.models ?? {})) {
+            const pricing = {
+              inputUsdPer1M: model.cost?.input ?? 0,
+              outputUsdPer1M: model.cost?.output ?? 0,
+            };
+            map[`${providerId}/${modelId}`] = pricing;
+            map[modelId] ??= pricing;
+          }
+        }
+      } catch (err) {
+        console.warn(
+          `Could not load model pricing from models.dev (${err instanceof Error ? err.message : String(err)}); costs will be 0.`,
+        );
       }
       catalog = map;
       return catalog;
@@ -75,7 +93,8 @@ async function main(): Promise<void> {
       await import(pathToFileURL(file).href);
       const { results, failed } = await runRegistry();
 
-      const modelsCatalog = await fetchModelsDevCatalog();
+      const needsPricing = results.some((r) => r.model && r.usage);
+      const modelsCatalog = needsPricing ? await fetchModelsDevCatalog() : {};
 
       for (const result of results) {
         if (result.model && result.usage) {

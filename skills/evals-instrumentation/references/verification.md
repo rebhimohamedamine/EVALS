@@ -1,55 +1,59 @@
 # Verification
 
-Verify with the smallest flow that produces one trace.
+Verify with the smallest flow that produces one trace, then read it back by id. "No error" is not verification: with `failSilently` (the default) a rejected step disappears silently.
 
-## Backend Health
+## 1. Backend health
 
-Check:
-
-```http
-GET http://localhost:4097/health
+```
+GET {base}/health        → {"status":"ok","service":"ai-agent-eval"}
+GET {base}/health/db
 ```
 
-Expected shape:
+If it fails, start the backend from the evals repo (`pnpm dev:backend`, port 4097) or the Docker stack (nginx on 3080). `/health` and `POST /traces` only route correctly through nginx on 3080 after the stack is rebuilt with the current `nginx/nginx.conf`; until then use `http://localhost:4097`.
 
-```json
-{
-  "status": "ok",
-  "service": "ai-agent-eval"
-}
+## 2. Reference smoke test (SDK-independent of the user's app)
+
+Proves auth, the project, and the SDK → backend path work before touching the user's code:
+
+```bash
+EVAL_API_KEY=... EVAL_PROJECT_ID=... EVAL_BASE_URL=http://localhost:4097 \
+  python skills/evals-instrumentation/scripts/smoke_trace.py
 ```
 
-If this fails, start the backend from the `evals` repo with `pnpm dev:backend` or use the backend URL provided by the user.
+Expect `SMOKE OK`. It writes two small traces tagged `smoke-<timestamp>` into the project. Ask the user for the key/project (never read `.env`); tell them the smoke traces will appear in their project.
 
-## Trace Ingestion
+## 3. Verify the user's instrumentation
 
-After running the instrumented app, fetch recent traces:
+Run the smallest flow that hits the instrumented boundary, with `failSilently: false` / `fail_silently=False` for this run, then:
 
-```http
-GET http://localhost:4097/traces?projectId=<projectId>&limit=10
-Authorization: Bearer <TRACING_API_KEY>
+```
+GET {base}/traces?projectId=<slug>&limit=5              # find the trace id (newest first)
+GET {base}/traces/<id>                                  # authoritative detail
 ```
 
-Then fetch the specific trace:
+Check, on `GET /traces/<id>`:
 
-```http
-GET http://localhost:4097/traces/<traceId>
-Authorization: Bearer <TRACING_API_KEY>
-```
+- `projectId`, `agentVersion`, `modelName`, `input` are as expected.
+- `status` is `completed` or `failed`, not `running`.
+- `steps` has an entry for each LLM / tool / retrieval boundary, in order, with the right `type`.
+- Errors show on the failing step (`error`) and the app's own error behavior is unchanged.
+- LLM steps have `tokenUsage`, and `totalTokenUsage.totalTokens` is the sum.
 
-Check:
+Note: the **list** view is a summary; it can show placeholder `custom` steps named `step` and shorter step lists. Always judge steps from `GET /traces/:id`.
 
-- Trace has expected `projectId`, `agentVersion`, `modelName`, and `input`.
-- Trace status is `completed` or `failed`, not permanently `running`.
-- Steps are present for LLM/tool/retrieval boundaries.
-- Errors are recorded on failed steps without swallowing app errors.
-- Token usage and latency appear when the app/provider exposes them.
+For adapters (OpenAI, LangChain/LangGraph), expect `llm_call` / `tool_call` steps named after the model/tool. For OTLP, see `otlp.md` (a `202` only means queued).
 
 ## Troubleshooting
 
-- `401`: API key mismatch. Set `EVAL_API_KEY` to the minted secret from evals Settings → API keys.
-- `404` for trace: wrong backend URL, project, API key, or the trace never flushed.
-- No steps: wrapper is not on the executed code path, or short-lived process exits before `flush`.
-- Trace stays `running`: missing `complete` or `fail` in success/error paths.
-- App behavior changed: revert the behavioral change and keep only tracing.
-
+| Symptom | Cause / fix |
+|---|---|
+| `401` | Missing/invalid key. Mint one in Settings → API keys and set `EVAL_API_KEY`. Legacy names (`TRACING_API_KEY`, `QWERY_*`, `local-dev`) no longer work. |
+| `403` | Key cannot access `projectId`. Set `EVAL_PROJECT_ID` to a project slug the key is scoped to. |
+| `400` on create/step | Body failed validation (missing `modelName`, non-numeric `tokenUsage`, bad step `type`, ...). The response body names the field. With `failSilently` this shows up only as *missing steps*. |
+| Trace exists but a step (often the last LLM step) is missing | A step was rejected (see `400`) or the process exited before `flush()`. Re-run with `failSilently: false` and flush. |
+| Trace stays `running` | `complete`/`fail` not called on some path, or not flushed before exit. |
+| `422` | Writing to a trace that is already `completed`/`failed`. |
+| `301` on `POST /traces` via port 3080 | Old nginx config. Rebuild the stack, or target `:4097`. |
+| No trace at all | Wrong base URL/key/project, wrapper not on the executed path, or the backend was down (silent mode returns a no-op session). |
+| OTLP `202` but no trace | Worker not running, or the ingest job failed. See `otlp.md`. |
+| App behavior changed | Revert the behavioral change; keep only tracing. |

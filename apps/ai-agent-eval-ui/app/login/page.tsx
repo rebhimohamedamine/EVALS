@@ -4,9 +4,14 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { EvalsMark } from "@/components/brand/EvalsMark";
+import { IntegratorCredentialsReveal } from "@/components/setup/IntegratorCredentialsReveal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AuthApiError, bootstrap, login, needsBootstrap, signUp } from "@/lib/api/auth";
+import {
+  clearFreshCredentials,
+  stashFreshCredentials,
+} from "@/lib/setup/fresh-credentials";
 
 type Mode = "loading" | "bootstrap" | "login" | "signup";
 
@@ -46,6 +51,7 @@ export default function LoginPage() {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("loading");
   const [form, setForm] = useState<FormState>(INITIAL_FORM_STATE);
+  const [bootstrapApiKey, setBootstrapApiKey] = useState<string | null>(null);
 
   useEffect(() => {
     needsBootstrap()
@@ -62,23 +68,69 @@ export default function LoginPage() {
       .catch(() => setMode("login")); // backend unreachable — fall back to the normal form, which will surface its own error on submit
   }, []);
 
+  function goToDashboard() {
+    router.push("/dashboard");
+    router.refresh();
+  }
+
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setForm((prev) => ({ ...prev, submitting: true, error: null }));
     try {
       if (mode === "bootstrap") {
-        await bootstrap(form.email, form.password);
+        const result = await bootstrap(form.email, form.password);
+        const secret = result.integratorApiKey?.secret;
+        if (secret) {
+          stashFreshCredentials({
+            apiKey: secret,
+            projectId: null,
+            source: "bootstrap",
+          });
+          setBootstrapApiKey(secret);
+          setForm((prev) => ({ ...prev, submitting: false }));
+          return;
+        }
       } else if (mode === "signup") {
         await signUp(form.email, form.password);
       } else {
         await login(form.email, form.password);
       }
-      router.push("/dashboard");
-      router.refresh();
+      goToDashboard();
     } catch (err) {
       const message = err instanceof AuthApiError ? err.message : "Something went wrong. Please try again.";
       setForm((prev) => ({ ...prev, submitting: false, error: message }));
     }
+  }
+
+  if (bootstrapApiKey) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F7F7F8] px-4 py-10">
+        <div className="w-full max-w-xl rounded-card border border-border bg-surface p-8 shadow-sm">
+          <div className="mb-6 flex items-center gap-2">
+            <EvalsMark />
+            <span className="font-heading text-lg font-semibold text-text-primary">Evals</span>
+          </div>
+
+          <h1 className="mb-1 text-base font-semibold text-text-primary">Admin account created</h1>
+          <p className="mb-6 text-[13px] text-text-secondary">
+            Copy your integrator credentials before continuing. You can dismiss this later from the
+            dashboard banner if you need the org onboarding step first.
+          </p>
+
+          <IntegratorCredentialsReveal
+            apiKey={bootstrapApiKey}
+            projectId={null}
+            title="Bootstrap API key"
+            description="Set EVAL_API_KEY in your agent environment. This secret will not be shown again after you leave."
+            onDismiss={() => {
+              clearFreshCredentials();
+              goToDashboard();
+            }}
+            dismissLabel="Continue to dashboard"
+          />
+        </div>
+      </div>
+    );
   }
 
   const busy = mode === "loading" || form.submitting;

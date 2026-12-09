@@ -13,8 +13,8 @@ EVAL_BASE_URL=http://localhost:4097   # optional
 ## Getting a key
 
 1. Sign in to the evals UI.
-2. Open **Settings → API keys** (or bootstrap the first admin — the bootstrap response includes an unrestricted `integratorApiKey` once).
-3. Mint an org- or project-scoped key.
+2. Open **Settings → API keys** (or bootstrap the first admin — the UI shows the unrestricted `integratorApiKey` once with copyable `.env` / MCP snippets).
+3. Mint an org- or project-scoped key (project create also mints one when the project has no key yet).
 4. Copy the secret into `EVAL_API_KEY` in your app's environment.
 
 The project slug you use in trace payloads and SDK calls must match the project the key can access. Set `EVAL_PROJECT_ID` to that slug.
@@ -22,7 +22,7 @@ The project slug you use in trace payloads and SDK calls must match the project 
 ## TypeScript SDK
 
 ```typescript
-import { EvalClient, resolveEvalApiKey, resolveEvalProjectId } from "@qwery/tracing-sdk/eval";
+import { EvalClient, resolveEvalApiKey, resolveEvalProjectId } from "@evals/tracing-sdk/eval";
 
 const client = new EvalClient(
   process.env.EVAL_BASE_URL ?? "http://localhost:4097",

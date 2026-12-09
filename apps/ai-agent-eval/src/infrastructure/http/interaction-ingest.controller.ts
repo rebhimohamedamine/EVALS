@@ -46,7 +46,6 @@ export function createInteractionIngestRoutes(sql: postgres.Sql) {
         const id = event.event_id ?? newInteractionId();
 
         try {
-          // eslint-disable-next-line no-await-in-loop
           await sql`
             INSERT INTO interactions (
               id,

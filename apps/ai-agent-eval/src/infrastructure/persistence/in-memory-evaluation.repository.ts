@@ -59,8 +59,25 @@ export class InMemoryEvaluationRepository implements EvaluationRepository {
 
   // `includeRawArtifacts` only matters for the Postgres backend; results
   // already live in memory here either way.
-  async listResults(runId: EvaluationRunId): Promise<EvaluationResult[]> {
-    return this.results.filter((r) => r.runId === runId);
+  async listResults(
+    runId: EvaluationRunId,
+    options?: { includeRawArtifacts?: boolean; resultIds?: readonly string[] },
+  ): Promise<EvaluationResult[]> {
+    const resultIds = options?.resultIds;
+    if (Array.isArray(resultIds) && resultIds.length === 0) return [];
+    const idSet =
+      Array.isArray(resultIds) && resultIds.length > 0
+        ? new Set(resultIds)
+        : null;
+    return this.results.filter(
+      (r) => r.runId === runId && (idSet ? idSet.has(r.id) : true),
+    );
+  }
+
+  async listResultExampleIds(runId: EvaluationRunId): Promise<string[]> {
+    return this.results
+      .filter((r) => r.runId === runId)
+      .map((r) => r.exampleId as string);
   }
 
   async updateRunStatus(

@@ -150,9 +150,13 @@ export class CompareVersionsUseCase {
 
   async execute(
     input:
-      | { datasetName: string; versionA: string; versionB: string }
-      | { runIdA: EvaluationRunId; runIdB: EvaluationRunId },
+      | { datasetName: string; versionA: string; versionB: string; metric?: string }
+      | { runIdA: EvaluationRunId; runIdB: EvaluationRunId; metric?: string },
   ): Promise<VersionComparisonResult> {
+    // When `metric` is set (e.g. "execution_accuracy"), every case is scored on
+    // that single metric instead of the average of all quality metrics.
+    const scoreOf = (metrics: EvaluationResult["metrics"]): number =>
+      input.metric ? metricScore(metrics, input.metric) : averageScore(metrics);
     const resolved =
       "runIdA" in input
         ? await this.resolveByRunIds(input.runIdA, input.runIdB)
@@ -180,8 +184,8 @@ export class CompareVersionsUseCase {
       .map((rA) => {
         const rB = mapB.get(rA.exampleId);
         const example = exampleMap.get(rA.exampleId);
-        const avgA = averageScore(rA.metrics);
-        const avgB = rB ? averageScore(rB.metrics) : 0;
+        const avgA = scoreOf(rA.metrics);
+        const avgB = rB ? scoreOf(rB.metrics) : 0;
         const delta = avgB - avgA;
         const opA = operationalOf(rA);
         const opB = rB ? operationalOf(rB) : emptyCaseOperational();
@@ -221,10 +225,10 @@ export class CompareVersionsUseCase {
       .sort((a, b) => a.delta - b.delta); // regressions first
 
     const scoresA = new Map(
-      resultsA.map((r) => [r.exampleId, averageScore(r.metrics)] as const),
+      resultsA.map((r) => [r.exampleId, scoreOf(r.metrics)] as const),
     );
     const scoresB = new Map(
-      resultsB.map((r) => [r.exampleId, averageScore(r.metrics)] as const),
+      resultsB.map((r) => [r.exampleId, scoreOf(r.metrics)] as const),
     );
     const stats = pairedComparisonStats(buildPairedScoreDiffs(scoresA, scoresB), {
       seed: 1,
@@ -232,8 +236,8 @@ export class CompareVersionsUseCase {
 
     const avgScoreA = avg(cases.map((c) => c.scoreA));
     const avgScoreB = avg(cases.map((c) => c.scoreB));
-    const operationalA = summarizeOperational(resultsA);
-    const operationalB = summarizeOperational(resultsB);
+    const operationalA = summarizeOperational(resultsA, scoreOf);
+    const operationalB = summarizeOperational(resultsB, scoreOf);
     const diagnostics = buildDiagnostics({
       examples: rawExamples.length,
       resultsA,
@@ -418,6 +422,13 @@ function averageScore(metrics: EvaluationResult["metrics"]): number {
   return averageQualityScore(metrics);
 }
 
+function metricScore(
+  metrics: EvaluationResult["metrics"],
+  metric: string,
+): number {
+  return metrics.find((item) => String(item.metric) === metric)?.score ?? 0;
+}
+
 function avg(nums: number[]): number {
   if (nums.length === 0) return 0;
   return nums.reduce((s, n) => s + n, 0) / nums.length;
@@ -481,7 +492,10 @@ function operationalOf(result: EvaluationResult) {
   };
 }
 
-function summarizeOperational(results: EvaluationResult[]): OperationalSummary {
+function summarizeOperational(
+  results: EvaluationResult[],
+  scoreOf: (metrics: EvaluationResult["metrics"]) => number = averageScore,
+): OperationalSummary {
   let latencyCount = 0;
   let latencyTotal = 0;
   let examplesWithOperationalData = 0;
@@ -514,9 +528,9 @@ function summarizeOperational(results: EvaluationResult[]): OperationalSummary {
 
   return {
     totalCases: results.length,
-    failedCases: results.filter((result) => averageScore(result.metrics) < 0.8).length,
-    successRate: successRate(results.map((result) => averageScore(result.metrics))),
-    avgScore: avg(results.map((result) => averageScore(result.metrics))),
+    failedCases: results.filter((result) => scoreOf(result.metrics) < 0.8).length,
+    successRate: successRate(results.map((result) => scoreOf(result.metrics))),
+    avgScore: avg(results.map((result) => scoreOf(result.metrics))),
     avgLatencyMs:
       latencyCount > 0 ? Math.round(latencyTotal / latencyCount) : null,
     totalPromptTokens,

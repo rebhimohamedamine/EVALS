@@ -44,6 +44,7 @@ import {
   ListEvaluationRunSummariesUseCase,
   ListEvaluationResultsUseCase,
   CreateDatasetFromTracesUseCase,
+  AddRunCasesToDatasetUseCase,
   EvaluateTracesDirectlyUseCase,
   ExecuteEvaluationInlineUseCase,
   CompareVersionsUseCase,
@@ -82,6 +83,8 @@ import { ObservabilityMetricStore } from "./persistence/observability-metric.sto
 import { MonitorStore } from "./persistence/monitor.store";
 import { DashboardRecordStore } from "./persistence/dashboard-record.store";
 import { AlertRuleStore } from "./persistence/alert-rule.store";
+import { DiagnosticStore } from "./persistence/diagnostic.store";
+import { RunDiagnosticScanUseCase } from "../application/use-cases/run-diagnostic-scan.use-case";
 import { AlertHistoryStore } from "./persistence/alert-history.store";
 import { createAlertWindowMetricsQuery } from "./alerts/create-alert-window-metrics-query";
 import { AnnotationQueueStore } from "./persistence/annotation-queue.store";
@@ -125,7 +128,13 @@ function buildContainer() {
   }
 
   const storageBackend = resolveStorageBackend();
-  const dbPoolMax = Number(process.env["DB_POOL_MAX"] ?? 3);
+  // Default 10: overview/dashboard fan-out saturates max:3 and queues on the client.
+  // Override down (e.g. DB_POOL_MAX=3) on tight hosted Postgres free tiers.
+  const parsedPoolMax = Number(process.env["DB_POOL_MAX"] ?? 10);
+  const dbPoolMax =
+    Number.isFinite(parsedPoolMax) && parsedPoolMax > 0
+      ? Math.min(Math.floor(parsedPoolMax), 50)
+      : 10;
   const dbIdleTimeoutSeconds = Number(
     process.env["DB_IDLE_TIMEOUT_SECONDS"] ?? 300,
   );
@@ -142,7 +151,6 @@ function buildContainer() {
     (process.env["DB_PREPARE_STATEMENTS"] ?? "false").toLowerCase() === "true";
 
   const sql = postgres(databaseUrl, {
-    // Keep the pool small — Guepard free tier has limited concurrent connections.
     max: dbPoolMax,
     // Fail fast on connection attempts rather than queuing for a broken socket.
     connect_timeout: dbConnectTimeoutSeconds,
@@ -213,6 +221,7 @@ function buildContainer() {
   const dashboardRecordStore = new DashboardRecordStore(sql);
   const alertRuleStore = new AlertRuleStore(sql);
   const alertHistoryStore = new AlertHistoryStore(sql);
+  const diagnosticStore = new DiagnosticStore(sql);
   const alertWindowQuery = createAlertWindowMetricsQuery({
     sql,
     storageBackend,
@@ -234,6 +243,12 @@ function buildContainer() {
   const recalculationStore = new MetricRecalculationStore(sql);
   const getTraceUseCase = new GetTraceUseCase(traceRepository);
   const listTracesUseCase = new ListTracesUseCase(traceRepository);
+  const runDiagnosticScan = new RunDiagnosticScanUseCase(
+    diagnosticStore,
+    listTracesUseCase,
+    getTraceUseCase,
+    llmJudgeIntegrationStore,
+  );
   const recalculateAdaptiveMetric = new RecalculateAdaptiveMetricUseCase(
     metricFeedbackService,
     adaptiveMetricService,
@@ -287,6 +302,11 @@ function buildContainer() {
       listTraces: new ListTracesUseCase(traceRepository),
       // ── Evaluation ─────────────────────────────────────────────────────────
       createDatasetFromTraces: new CreateDatasetFromTracesUseCase(traceRepository, datasetRepository),
+      addRunCasesToDataset: new AddRunCasesToDatasetUseCase(
+        datasetRepository,
+        evaluationRepository,
+        new UploadExamplesUseCase(datasetRepository),
+      ),
       evaluateTracesDirectly: new EvaluateTracesDirectlyUseCase(traceRepository),
       createDataset: new CreateDatasetUseCase(datasetRepository),
       updateDatasetSourceMetadata: new UpdateDatasetSourceMetadataUseCase(datasetRepository),
@@ -404,6 +424,8 @@ function buildContainer() {
     alertRuleStore,
     alertHistoryStore,
     alertWindowQuery,
+    diagnosticStore,
+    runDiagnosticScan,
     traceEvalStore,
     metricFeedbackService,
     promptOptimizationStore,

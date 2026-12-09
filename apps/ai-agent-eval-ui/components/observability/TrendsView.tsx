@@ -911,7 +911,7 @@ export function TrendsView({
           type="checkbox"
           checked={!hiddenMetricKeys.has(option.key)}
           onChange={() => toggleMetric(option.key)}
-          className="h-3.5 w-3.5 rounded border-gray-300 accent-[#534AB7]"
+          className="h-3.5 w-3.5 rounded border-gray-300 accent-[#1F4B4A]"
         />
         <span className="truncate">{option.label}</span>
       </div>

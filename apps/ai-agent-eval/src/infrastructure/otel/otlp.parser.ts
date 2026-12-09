@@ -74,6 +74,22 @@ const exportTraceServiceRequestSchema = z.object({
                         message: z.string().optional(),
                       })
                       .optional(),
+                    events: z
+                      .array(
+                        z.object({
+                          name: z.string(),
+                          timeUnixNano: z.string().optional(),
+                          attributes: z
+                            .array(
+                              z.object({
+                                key: z.string(),
+                                value: attributeValueSchema,
+                              }),
+                            )
+                            .optional(),
+                        }),
+                      )
+                      .optional(),
                   }),
                 )
                 .optional(),
@@ -127,13 +143,60 @@ function nanoDurationMs(startNano: string, endNano: string): number {
   return Math.max(0, Number(diffNs / 1_000_000n));
 }
 
+const OTLP_STATUS_ERROR = 2;
+const FALLBACK_SPAN_ERROR = "span error";
+
+function readString(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+/**
+ * Resolves the human-readable error for a failed span. Instrumentation
+ * libraries often leave `status.message` empty and put the real text on an
+ * OTel `exception` event (`exception.message` / `exception.stacktrace`).
+ */
+function resolveSpanError(
+  span: OtlpSpan,
+  attributes: Record<string, unknown>,
+): { message: string; stacktrace: string | null } | null {
+  if ((span.status?.code ?? 0) !== OTLP_STATUS_ERROR) return null;
+
+  const exceptionEvent = span.events?.find((event) => {
+    const eventAttributes = attributesToRecord(event.attributes);
+    return (
+      event.name === "exception" ||
+      readString(eventAttributes["exception.message"]) !== null
+    );
+  });
+  const eventAttributes = attributesToRecord(exceptionEvent?.attributes);
+
+  const type = readString(eventAttributes["exception.type"]);
+  const detail =
+    readString(span.status?.message) ??
+    readString(eventAttributes["exception.message"]) ??
+    readString(attributes["exception.message"]) ??
+    readString(attributes["error.message"]);
+
+  const message = detail
+    ? type && !detail.startsWith(type)
+      ? `${type}: ${detail}`
+      : detail
+    : (type ?? FALLBACK_SPAN_ERROR);
+
+  return {
+    message,
+    stacktrace:
+      readString(eventAttributes["exception.stacktrace"]) ??
+      readString(attributes["exception.stacktrace"]),
+  };
+}
+
 function parseSpan(span: OtlpSpan, scopeName?: string | null): ParsedOtlpSpan {
   const attributes = attributesToRecord(span.attributes);
   const startedAt = nanoToDate(span.startTimeUnixNano);
   const endedAt = nanoToDate(span.endTimeUnixNano);
-  const statusCode = span.status?.code ?? 0;
-  const error =
-    statusCode === 2 ? String(span.status?.message ?? "span error") : null;
+  const resolvedError = resolveSpanError(span, attributes);
+  const error = resolvedError?.message ?? null;
   const canonical = canonicalizeSpan({
     name: span.name,
     attributes,
@@ -152,6 +215,9 @@ function parseSpan(span: OtlpSpan, scopeName?: string | null): ParsedOtlpSpan {
     tokenUsage: canonical.tokenUsage,
     metadata: {
       ...attributes,
+      ...(resolvedError?.stacktrace
+        ? { "exception.stacktrace": resolvedError.stacktrace }
+        : {}),
       ...(scopeName ? { "otel.scope.name": scopeName } : {}),
       ...(canonical.modelName ? { "llm.model_name": canonical.modelName } : {}),
     },

@@ -12,7 +12,7 @@ vi.mock("@/components/integrations/LLMJudgeIntegrations", () => ({
     projectId: string;
     compact?: boolean;
   }) => (
-    <div data-testid="llm-judge-integrations" data-project-id={projectId} data-compact={String(compact)} />
+    <div data-test="llm-judge-integrations" data-project-id={projectId} data-compact={String(compact)} />
   ),
 }));
 

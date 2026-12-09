@@ -196,7 +196,7 @@ export function PromptOptimizationRunView({
         </div>
         <div className="flex items-center gap-2">
           {running ? (
-            <span className="inline-flex items-center gap-2 rounded-full border border-violet-200 bg-violet-50 px-3 py-1 text-xs font-medium text-violet-700">
+            <span className="inline-flex items-center gap-2 rounded-full border border-violet-200 bg-accent-soft px-3 py-1 text-xs font-medium text-violet-700">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               Running · {percent}%
             </span>
@@ -239,7 +239,7 @@ export function PromptOptimizationRunView({
                 <Line
                   type="monotone"
                   dataKey="score"
-                  stroke="#534AB7"
+                  stroke="#1F4B4A"
                   strokeWidth={2}
                   dot={{ r: 3 }}
                   activeDot={{ r: 5 }}
@@ -249,7 +249,7 @@ export function PromptOptimizationRunView({
           )}
         </div>
         <div className="mt-1 flex items-center gap-2 text-xs text-gray-500">
-          <span className="inline-block h-2 w-2 rounded-full bg-[#534AB7]" />
+          <span className="inline-block h-2 w-2 rounded-full bg-[#1F4B4A]" />
           {metricName}
         </div>
       </section>
@@ -283,7 +283,7 @@ export function PromptOptimizationRunView({
                   </div>
                   <div className="h-2 overflow-hidden rounded-full bg-gray-100">
                     <div
-                      className="h-full rounded-full bg-[#534AB7] transition-all"
+                      className="h-full rounded-full bg-[#1F4B4A] transition-all"
                       style={{ width: `${Math.max(4, percent)}%` }}
                     />
                   </div>
@@ -338,7 +338,7 @@ export function PromptOptimizationRunView({
                         <tr
                           key={row.candidateId}
                           className={`cursor-pointer border-t border-gray-100 ${
-                            active ? "bg-violet-50" : "hover:bg-gray-50"
+                            active ? "bg-accent-soft" : "hover:bg-gray-50"
                           }`}
                           onClick={() => setSelectedId(row.candidateId)}
                         >

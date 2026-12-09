@@ -16,8 +16,11 @@ import type { SynthesizeRedTeamScenariosUseCase } from "./synthesize-red-team-sc
 export class ListRedTeamRunsUseCase {
   constructor(private readonly store: RedTeamRunStore) {}
 
-  async execute(projectId?: string): Promise<{ runs: StoredRedTeamRun[] }> {
-    return { runs: await this.store.list(projectId) };
+  async execute(
+    projectId?: string,
+    options?: { limit?: number },
+  ): Promise<{ runs: StoredRedTeamRun[] }> {
+    return { runs: await this.store.list(projectId, options) };
   }
 }
 

@@ -32,6 +32,11 @@ def _ground_truth(row: Dict[str, Any], owner: str) -> str:
     return value
 
 
+def _assert_metadata(value: Any, path: str) -> None:
+    if value is not None and not isinstance(value, dict):
+        raise ValueError(f"[EvalDataset] {path} must be an object when provided")
+
+
 class EvalDataset:
     _multi_turn = False
 
@@ -124,6 +129,7 @@ class ConversationEvalDataset:
         self.rows = rows if rows is not None else (goldens or [])
         self.goldens = self.rows
         for index, row in enumerate(self.rows):
+            _assert_metadata(row.get("metadata"), f"rows[{index}].metadata")
             if not row.get("turns"):
                 raise ValueError(f"[ConversationEvalDataset] rows[{index}].turns must be a non-empty array")
             for turn_index, turn in enumerate(row.get("turns") or []):
@@ -131,6 +137,7 @@ class ConversationEvalDataset:
                     raise ValueError(f"[ConversationEvalDataset] rows[{index}].turns[{turn_index}].input must be non-empty")
                 if not str(turn.get("groundTruth") or "").strip():
                     raise ValueError(f"[ConversationEvalDataset] rows[{index}].turns[{turn_index}].groundTruth must be non-empty")
+                _assert_metadata(turn.get("metadata"), f"rows[{index}].turns[{turn_index}].metadata")
 
     def push(self, *, base_url: Optional[str] = None, project_id: Optional[str] = None) -> None:
         client = EvalClient(resolve_eval_base_url(base_url))

@@ -14,7 +14,9 @@ export interface DatasetRepository {
   // instead of every project's datasets. undefined = no restriction
   // requested (internal/system callers); null = identity is unrestricted.
   listDatasets(projectId?: string, accessibleProjectIds?: string[] | null): Promise<Dataset[]>;
-  listExampleCounts(): Promise<Map<DatasetId, number>>;
+  listExampleCounts(
+    datasetIds?: DatasetId[],
+  ): Promise<Map<DatasetId, number>>;
   appendExamples?(examples: DatasetExample[]): Promise<void>;
   saveExamples(examples: DatasetExample[]): Promise<void>;
   listExamples(

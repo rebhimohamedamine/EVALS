@@ -49,7 +49,12 @@ export function PerformanceOverview({
       runCount === 0
         ? 0
         : versions.reduce((sum, version) => sum + version.passRate, 0) / runCount;
-    const versionTags = new Set(versions.map((version) => version.agentVersion));
+    const versionTags = new Set(
+      versions.map(
+        (version) =>
+          version.model?.trim() || version.agentVersion?.trim() || "unknown",
+      ),
+    );
     return {
       avgScore,
       runCount,
@@ -100,7 +105,8 @@ export function PerformanceOverview({
   const topModels = useMemo(() => {
     const groups = new Map<string, { total: number; count: number }>();
     for (const version of versions) {
-      const key = version.agentVersion || "unknown";
+      const key =
+        version.model?.trim() || version.agentVersion?.trim() || "unknown";
       const current = groups.get(key) ?? { total: 0, count: 0 };
       current.total += version.avgScore;
       current.count += 1;

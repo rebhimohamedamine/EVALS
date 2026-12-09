@@ -159,10 +159,12 @@ export class ExecuteEvaluationRunUseCase {
     // subset just executed — otherwise rerunning 2 cases inside a 500-case
     // run would incorrectly flip the run back to "completed" prematurely,
     // or "failed" if only that small subset errored.
-    const savedResultsAfterRun = await this.evalRepo.listResults(runId);
+    const savedExampleIdsAfterRun = await this.evalRepo.listResultExampleIds(
+      runId,
+    );
     const { isComplete } = computeRunCompleteness(
       allExamples.map((example) => example.id),
-      savedResultsAfterRun.map((result) => result.exampleId),
+      savedExampleIdsAfterRun,
     );
     const finalStatus = fullyFailed
       ? "failed"

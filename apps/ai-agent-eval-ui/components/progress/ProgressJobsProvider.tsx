@@ -110,7 +110,7 @@ function formatElapsed(ms: number) {
 function JobStatusIcon({ status }: { status: ProgressJobStatus }) {
   if (status === "running") {
     return (
-      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-violet-50 text-[#534AB7]">
+      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-accent-soft text-[#1F4B4A]">
         <RefreshCw className="h-3 w-3 animate-spin" />
       </span>
     );
@@ -266,7 +266,7 @@ function ProgressJobsOverlay({
           className={cn(
             "h-4 w-4 shrink-0",
             activeJobs.length > 0
-              ? "text-[#534AB7]"
+              ? "text-[#1F4B4A]"
               : errorJobs.length > 0
                 ? "text-amber-600"
                 : "text-teal-600",
@@ -283,7 +283,7 @@ function ProgressJobsOverlay({
                     ? "bg-amber-500"
                     : allSuccessful
                       ? "bg-teal-500"
-                      : "bg-[#534AB7]",
+                      : "bg-[#1F4B4A]",
                 )}
                 style={{ width: `${percentage}%` }}
               />
@@ -351,7 +351,7 @@ function ProgressJobsOverlay({
                     ? "bg-amber-500"
                     : allSuccessful
                       ? "bg-teal-500"
-                      : "bg-[#534AB7]",
+                      : "bg-[#1F4B4A]",
                 )}
                 style={{ width: `${percentage}%` }}
               />
@@ -360,7 +360,7 @@ function ProgressJobsOverlay({
               <span className="text-gray-500">
                 {finishedJobs.length} of {jobs.length} completed
               </span>
-              <span className="text-[#534AB7]">{percentage}%</span>
+              <span className="text-[#1F4B4A]">{percentage}%</span>
             </div>
           </div>
 
@@ -386,7 +386,7 @@ function ProgressJobsOverlay({
                   Retry failed
                 </button>
                 {resultsHref ? (
-                  <Link href={resultsHref} className="ml-auto text-xs text-[#534AB7]">
+                  <Link href={resultsHref} className="ml-auto text-xs text-[#1F4B4A]">
                     View results →
                   </Link>
                 ) : null}
@@ -394,7 +394,7 @@ function ProgressJobsOverlay({
             ) : (
               <>
                 {resultsHref ? (
-                  <Link href={resultsHref} className="text-xs text-[#534AB7]">
+                  <Link href={resultsHref} className="text-xs text-[#1F4B4A]">
                     View results →
                   </Link>
                 ) : null}

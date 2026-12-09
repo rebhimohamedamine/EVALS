@@ -5,7 +5,7 @@ import type { AuthService } from "../../application/auth.service";
 import { ForbiddenError } from "../../application/auth.service";
 import type { ProjectRole } from "../../domain/user";
 
-type ProjectAuthContext = {
+export type ProjectAuthContext = {
   get: <K extends keyof AuthVariables>(key: K) => AuthVariables[K];
 };
 

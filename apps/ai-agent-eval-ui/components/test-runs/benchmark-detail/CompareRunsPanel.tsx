@@ -1,11 +1,14 @@
 "use client";
 
-import { useState } from "react";
-import { AlertTriangle, ArrowRight, Loader2, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { AlertTriangle, ArrowRight, Loader2, Sparkles, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { compareVersions } from "@/lib/api/evaluation";
+import { EviContextBridge } from "@/components/evi/EviContextBridge";
+import { useOptionalEvi } from "@/components/evi/EviProvider";
+import type { EviCurrentUIContext } from "@/types/evi";
 import type { VisibleBenchmarkSeries } from "../BenchmarkRunsView";
 import type {
   PairedComparisonStats,
@@ -14,6 +17,14 @@ import type {
 import { formatDate, formatLatency, formatPercent } from "./format";
 
 const CASE_DIFF_PAGE_SIZE = 100;
+const DEFAULT_METRIC_OPTIONS = [
+  "execution_accuracy",
+  "table_retrieval_f1",
+  "column_mapping_f1",
+  "join_key_f1",
+  "predicate_f1",
+  "query_decomposition_score",
+];
 
 function StatusBadge({ status }: { status: "improved" | "regressed" | "unchanged" }) {
   const classes =
@@ -78,13 +89,56 @@ export function CompareRunsPanel({
   series: VisibleBenchmarkSeries;
   onClose: () => void;
 }) {
+  const evi = useOptionalEvi();
   const versions = series.visibleVersions;
   const [runIdA, setRunIdA] = useState(versions[1]?.runId ?? versions[0]?.runId ?? "");
   const [runIdB, setRunIdB] = useState(versions[0]?.runId ?? "");
+  const [metric, setMetric] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<VersionComparisonResult | null>(null);
   const [caseLimit, setCaseLimit] = useState(CASE_DIFF_PAGE_SIZE);
+
+  const uiContext = useMemo<EviCurrentUIContext>(
+    () => ({
+      schema_version: "1.0",
+      captured_at: new Date().toISOString(),
+      route: "test_run.compare",
+      project_id: series.projectId,
+      focus: runIdB ? { type: "eval_run", id: runIdB } : undefined,
+      evaluation_context: {
+        run_id: runIdB || undefined,
+        dataset_id: series.datasetId,
+        dataset_kind: "single_turn",
+        comparison:
+          runIdA && runIdB
+            ? { run_id_a: runIdA, run_id_b: runIdB }
+            : undefined,
+        metric_names: result
+          ? result.diagnostics.metrics.map((metric) => metric.metric)
+          : undefined,
+      },
+      visible_summary: result
+        ? {
+            metric_averages: {
+              success_rate_a: result.summary.successRateA,
+              success_rate_b: result.summary.successRateB,
+              avg_score_a: result.summary.avgScoreA,
+              avg_score_b: result.summary.avgScoreB,
+              avg_delta: result.summary.avgDelta,
+              regressed: result.summary.regressed,
+              improved: result.summary.improved,
+            },
+          }
+        : undefined,
+      rendered_hints: {
+        page_title: "Compare runs",
+        primary_label: `${series.datasetName}: ${runIdA.slice(0, 8)} → ${runIdB.slice(0, 8)}`,
+        error_preview: result?.diagnostics.conclusion,
+      },
+    }),
+    [result, runIdA, runIdB, series.datasetId, series.datasetName, series.projectId],
+  );
 
   async function handleCompare() {
     if (!runIdA || !runIdB) return;
@@ -92,7 +146,7 @@ export function CompareRunsPanel({
     setError(null);
     setCaseLimit(CASE_DIFF_PAGE_SIZE);
     try {
-      const data = await compareVersions({ runIdA, runIdB });
+      const data = await compareVersions({ runIdA, runIdB, metric: metric || undefined });
       setResult(data);
     } catch (err) {
       setResult(null);
@@ -110,6 +164,7 @@ export function CompareRunsPanel({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/20" onClick={onClose}>
+      <EviContextBridge context={uiContext} />
       <aside
         className="flex h-full w-full max-w-2xl flex-col bg-surface shadow-2xl"
         onClick={(event) => event.stopPropagation()}
@@ -119,9 +174,27 @@ export function CompareRunsPanel({
             <h3 className="font-heading text-base font-semibold text-text-primary">Compare runs</h3>
             <p className="mt-0.5 text-sm text-text-secondary">Pick two versions of this benchmark to diff.</p>
           </div>
-          <button type="button" onClick={onClose} className="rounded-control p-2 hover:bg-accent-soft">
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              data-test="compare-ask-evi"
+              disabled={!runIdA || !runIdB || runIdA === runIdB}
+              onClick={() =>
+                evi?.openEvi({
+                  seedMessage: result
+                    ? `Explain regressions between runIdA=${runIdA} and runIdB=${runIdB}. Summarize success-rate delta and the top regressed cases.`
+                    : `Compare runIdA=${runIdA} and runIdB=${runIdB} and explain any regressions.`,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-control border border-border px-2.5 py-1.5 text-xs text-text-primary hover:bg-violet-50 disabled:opacity-40"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-violet-700" />
+              Ask Evi
+            </button>
+            <button type="button" onClick={onClose} className="rounded-control p-2 hover:bg-accent-soft">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-6 py-5">
@@ -150,6 +223,24 @@ export function CompareRunsPanel({
               ))}
             </select>
           </div>
+          <select
+            value={metric}
+            onChange={(event) => setMetric(event.target.value)}
+            className="mt-3 h-9 w-full rounded-control border border-border bg-surface px-2 text-sm"
+            aria-label="Metric to compare"
+          >
+            <option value="">All metrics (average)</option>
+            {(result
+              ? result.diagnostics.metrics
+                  .map((item) => item.metric)
+                  .filter((name) => DEFAULT_METRIC_OPTIONS.includes(name))
+              : DEFAULT_METRIC_OPTIONS
+            ).map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
           <Button
             className="mt-3 w-full"
             disabled={!runIdA || !runIdB || runIdA === runIdB || loading}
@@ -190,7 +281,7 @@ export function CompareRunsPanel({
                   </p>
                 </div>
                 <div className="rounded-card border border-border p-3">
-                  <p className="text-xs text-text-secondary">Avg score Δ</p>
+                  <p className="text-xs text-text-secondary">{metric ? `${metric} Δ` : "Avg score Δ"}</p>
                   <p className="mt-1 text-sm">
                     <DeltaPill value={result.summary.avgDelta} />
                   </p>

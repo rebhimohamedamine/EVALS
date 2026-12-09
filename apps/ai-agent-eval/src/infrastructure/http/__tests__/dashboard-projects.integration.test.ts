@@ -17,11 +17,13 @@ function sessionCookieFrom(response: Response): string {
   return setCookie.split(";")[0] as string;
 }
 
-async function json(response: Response): Promise<any> {
-  return response.json();
+async function json(response: Response): Promise<Record<string, unknown>> {
+  return response.json() as Promise<Record<string, unknown>>;
 }
 
-describe("dashboard projects — organization lockdown", () => {
+// Needs a real, reachable Postgres (see ephemeral-test-database.ts); skip
+// rather than crash when DATABASE_URL isn't configured (e.g. plain CI).
+describe.skipIf(!process.env["DATABASE_URL"])("dashboard projects — organization lockdown", () => {
   let testDb: EphemeralTestDatabase;
   let sql: postgres.Sql;
   let app: Hono;

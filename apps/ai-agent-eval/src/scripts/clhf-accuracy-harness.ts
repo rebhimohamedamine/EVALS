@@ -22,7 +22,6 @@
  *   DATABASE_URL        optional (JSON file stores used if unset)
  *   Judge env           JUDGE_API_URL / Azure / Ollama (required; stub scores are useless)
  */
-/* eslint-disable no-undef -- Bun/Node CLI script */
 
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

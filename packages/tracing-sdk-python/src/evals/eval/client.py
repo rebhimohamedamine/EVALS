@@ -59,6 +59,15 @@ def resolve_eval_api_key(explicit: Optional[str] = None) -> str:
     return "local-dev"
 
 
+def resolve_eval_project_id(explicit: Optional[str] = None) -> str:
+    project_id = (explicit or "").strip() or (os.environ.get("EVAL_PROJECT_ID") or "").strip()
+    if not project_id:
+        raise ValueError(
+            "[EvalClient] Missing EVAL_PROJECT_ID — set your project slug (e.g. qwery-core)."
+        )
+    return project_id
+
+
 def resolve_eval_base_url(base_url: Optional[str] = None) -> str:
     return base_url or os.environ.get("EVAL_BASE_URL") or "http://localhost:4097"
 
@@ -292,23 +301,46 @@ class EvalClient:
         return version.to_dict()
 
     def start_run(self, params: Dict[str, Any]) -> str:
-        run = self._post("/evaluation/runs", {
+        body: Dict[str, Any] = {
             "datasetId": params["datasetId"] if "datasetId" in params else params["dataset_id"],
             "agentVersion": params.get("agentVersion") or params.get("agent_version"),
             "agentUrl": params.get("agentUrl") or params.get("agent_url") or "inline://",
             "metrics": _normalize_metrics(params.get("metrics")),
-        })
+        }
+        self._apply_run_extras(body, params)
+        run = self._post("/evaluation/runs", body)
         return str(run["id"])
 
     def start_benchmark_run(self, params: Dict[str, Any]) -> str:
-        run = self._post("/evaluation/benchmarks/runs", {
+        body: Dict[str, Any] = {
             "datasetId": params["datasetId"] if "datasetId" in params else params["dataset_id"],
             "agentVersion": params.get("agentVersion") or params.get("agent_version"),
             "agentUrl": params.get("agentUrl") or params.get("agent_url") or "inline://",
             "metrics": _normalize_metrics(params.get("metrics")),
             "benchmarkMeta": params.get("benchmarkMeta") or params.get("benchmark_meta"),
-        })
+        }
+        self._apply_run_extras(body, params)
+        run = self._post("/evaluation/benchmarks/runs", body)
         return str(run["id"])
+
+    @staticmethod
+    def _apply_run_extras(body: Dict[str, Any], params: Dict[str, Any]) -> None:
+        profile_id = params.get("profileId") or params.get("profile_id")
+        if profile_id:
+            body["profileId"] = profile_id
+        metric_packs = params.get("metricPacks") or params.get("metric_packs")
+        if metric_packs:
+            body["metricPacks"] = metric_packs
+        source_command = params.get("sourceCommand") or params.get("source_command")
+        if source_command:
+            body["sourceCommand"] = source_command
+
+    def get_run(self, run_id: str) -> Dict[str, Any]:
+        return self._get(f"/evaluation/runs/{run_id}")
+
+    def list_results(self, run_id: str) -> List[Dict[str, Any]]:
+        data = self._get(f"/evaluation/runs/{run_id}/results")
+        return list(data.get("results") or [])
 
     def list_runs_for_dataset(self, dataset_id: str) -> List[Dict[str, Any]]:
         data = self._get(f"/evaluation/runs{_query({'datasetId': dataset_id})}")
@@ -456,9 +488,17 @@ class EvalClient:
         for output in outputs:
             turns = []
             for turn in output.get("turns") or []:
+                generated_output = turn["generatedOutput"] if "generatedOutput" in turn else (
+                    turn["generated_output"] if "generated_output" in turn else turn.get("agentResponse")
+                )
                 turns.append({
-                    "agentResponse": turn.get("generatedOutput") or turn.get("generated_output") or turn.get("agentResponse"),
+                    "agentResponse": generated_output,
                     "durationMs": turn.get("durationMs") or turn.get("duration_ms"),
+                    "messages": turn.get("messages"),
+                    "toolCalls": turn.get("toolCalls") or turn.get("tool_calls"),
+                    "stateBefore": turn.get("stateBefore") or turn.get("state_before"),
+                    "stateAfter": turn.get("stateAfter") or turn.get("state_after"),
+                    "goalProgress": turn.get("goalProgress") or turn.get("goal_progress"),
                     "customMetrics": turn.get("customMetrics") or turn.get("custom_metrics") or [],
                     "trace": turn.get("trace"),
                 })
@@ -466,6 +506,7 @@ class EvalClient:
                 "exampleId": output.get("exampleId") or output.get("example_id"),
                 "turns": turns,
                 "session": output.get("session"),
+                "stopReason": output.get("stopReason") or output.get("stop_reason"),
             })
         return self._post(f"/evaluation/conversations/runs/{run_id}/execute-inline", {"outputs": normalized})
 
@@ -481,8 +522,11 @@ class EvalClient:
     def execute_red_team_inline(self, params: Dict[str, Any]) -> Dict[str, Any]:
         return self._post("/evaluation/red-team/run-inline", params)
 
-    def list_red_team_runs(self) -> Dict[str, Any]:
-        return self._get("/evaluation/red-team/runs")
+    def list_red_team_runs(self, project_id: Optional[str] = None) -> Dict[str, Any]:
+        return self._get(f"/evaluation/red-team/runs{_query({'projectId': project_id})}")
+
+    def get_red_team_run(self, run_id: str) -> Dict[str, Any]:
+        return self._get(f"/evaluation/red-team/runs/{parse.quote(run_id)}")
 
     def create_red_team_run(self, params: Dict[str, Any]) -> Dict[str, Any]:
         return self._post("/evaluation/red-team/runs", params)
@@ -498,6 +542,17 @@ class EvalClient:
 
     def finalize_red_team_run(self, run_id: str, params: Dict[str, Any]) -> Dict[str, Any]:
         return self._post(f"/evaluation/red-team/runs/{parse.quote(run_id)}/finalize", params)
+
+    def record_prompt_optimization(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """Persists a prompt-optimizer OptimizationReport so it can be browsed in
+        the dashboard. Opt-in — the optimizer itself never calls this."""
+        return self._post("/evaluation/prompt-optimizations", params)
+
+    def list_prompt_optimizations(self, project_id: Optional[str] = None) -> Dict[str, Any]:
+        return self._get(f"/evaluation/prompt-optimizations{_query({'projectId': project_id})}")
+
+    def get_prompt_optimization(self, optimization_id: str) -> Dict[str, Any]:
+        return self._get(f"/evaluation/prompt-optimizations/{parse.quote(optimization_id)}")
 
     def versions_from_examples(self, dataset_id: str, examples: Iterable[Dict[str, Any]]) -> List[DatasetVersion]:
         groups: Dict[str, List[Dict[str, Any]]] = {}

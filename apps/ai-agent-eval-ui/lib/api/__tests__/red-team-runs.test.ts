@@ -77,6 +77,19 @@ describe("red-team-runs", () => {
         "Failed to load red team runs (500)",
       );
     });
+
+    it("forwards the session cookie header on server-side loads", async () => {
+      vi.stubEnv("NEXT_PUBLIC_EVALS_API_BASE_URL", "");
+      const mockFetch = vi.fn(async () => jsonResponse({ runs: [] }));
+      vi.stubGlobal("fetch", mockFetch);
+
+      await fetchRedTeamRuns("proj-1", { cookie: "qwery_session=abc" });
+
+      const [, options] = mockFetch.mock.calls[0] ?? [];
+      expect(options).toMatchObject({
+        headers: { cookie: "qwery_session=abc" },
+      });
+    });
   });
 
   describe("fetchRedTeamTaxonomy", () => {

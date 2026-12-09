@@ -218,13 +218,26 @@ export class PostgresDatasetRepository implements DatasetRepository {
     });
   }
 
-  async listExampleCounts(): Promise<Map<DatasetId, number>> {
+  async listExampleCounts(
+    datasetIds?: DatasetId[],
+  ): Promise<Map<DatasetId, number>> {
     return withDbRetry("counting dataset examples", async () => {
-      const rows = await this.sql<ExampleCountRow[]>`
-        SELECT dataset_id, COUNT(*)::int AS example_count
-        FROM eval_dataset_examples
-        GROUP BY dataset_id
-      `;
+      const ids =
+        datasetIds && datasetIds.length > 0
+          ? Array.from(new Set(datasetIds.map((id) => String(id))))
+          : null;
+      const rows = ids
+        ? await this.sql<ExampleCountRow[]>`
+            SELECT dataset_id, COUNT(*)::int AS example_count
+            FROM eval_dataset_examples
+            WHERE dataset_id = ANY(${ids})
+            GROUP BY dataset_id
+          `
+        : await this.sql<ExampleCountRow[]>`
+            SELECT dataset_id, COUNT(*)::int AS example_count
+            FROM eval_dataset_examples
+            GROUP BY dataset_id
+          `;
       return new Map(
         rows.map((row) => [
           row.dataset_id as DatasetId,

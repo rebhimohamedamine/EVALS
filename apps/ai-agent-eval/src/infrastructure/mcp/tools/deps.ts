@@ -9,6 +9,9 @@ import type { GetTraceUseCase } from "../../../application/use-cases/get-trace.u
 import type { ListTracesUseCase } from "../../../application/use-cases/list-traces.use-case";
 import type { StartEvaluationRunUseCase } from "../../../application/use-cases/start-evaluation-run.use-case";
 import type { ExecuteEvaluationInlineUseCase } from "../../../application/use-cases/execute-evaluation-inline.use-case";
+import type { RunDiagnosticScanUseCase } from "../../../application/use-cases/run-diagnostic-scan.use-case";
+import type { VerifyDiagnosticFixUseCase } from "../../../application/use-cases/verify-diagnostic-fix.use-case";
+import type { DiagnosticStore } from "../../persistence/diagnostic.store";
 
 export type McpUseCases = {
   getEvaluationRun: GetEvaluationRunUseCase;
@@ -22,6 +25,9 @@ export type McpUseCases = {
   listTraces: ListTracesUseCase;
   startEvaluationRun: StartEvaluationRunUseCase;
   executeEvaluationInline: ExecuteEvaluationInlineUseCase;
+  diagnosticStore: DiagnosticStore;
+  runDiagnosticScan: RunDiagnosticScanUseCase;
+  verifyDiagnosticFix: VerifyDiagnosticFixUseCase;
 };
 
 /** Bound once per MCP session, at the apiKey that authenticated it (see mcp-session.ts). */

@@ -11,6 +11,8 @@ import {
   createEphemeralTestDatabase,
   type EphemeralTestDatabase,
 } from "../../persistence/__tests__/ephemeral-test-database";
+import { createFakeAuthService } from "../../../application/__tests__/auth-fakes";
+import { setAuthServiceForProjectAuth } from "../../http/project-auth";
 
 const MCP_ACCEPT = "application/json, text/event-stream";
 const MCP_PROTOCOL_VERSION = "2024-11-05";
@@ -64,13 +66,23 @@ function unusedUseCases(): McpUseCases {
     listTraces: { execute: notCalled },
     startEvaluationRun: { execute: notCalled },
     executeEvaluationInline: { execute: notCalled },
+    diagnosticStore: { getIssue: notCalled, listIssues: notCalled, setIssueStatus: notCalled },
+    runDiagnosticScan: { execute: notCalled },
+    verifyDiagnosticFix: { execute: notCalled },
   } as unknown as McpUseCases;
 }
+
+// Unrestricted (no projectId/orgId) API key minted below, once, via the
+// in-memory fake AuthService — authorizeApiKeyProjectAccess (used by every
+// dataset/run-scoped tool) now resolves identities through a real
+// AuthService, with no more "local-dev" bypass, so tests need a key it can
+// actually resolve rather than an arbitrary literal.
+let testApiKey = "unset";
 
 function buildApp(useCases: McpUseCases): Hono<{ Variables: AuthVariables }> {
   const app = new Hono<{ Variables: AuthVariables }>();
   app.use("*", async (c, next) => {
-    c.set("apiKey", "mcp-test-key");
+    c.set("apiKey", testApiKey);
     await next();
   });
   app.route("/mcp", createMcpRoutes(useCases));
@@ -134,6 +146,18 @@ function toolText(result: unknown): string {
 }
 
 describe("MCP controller", () => {
+  beforeAll(async () => {
+    const authCtx = createFakeAuthService();
+    setAuthServiceForProjectAuth(authCtx.authService);
+    const { secret } = await authCtx.apiKeyStore.create({
+      name: "mcp-test",
+      projectId: null,
+      orgId: null,
+      createdBy: null,
+    });
+    testApiKey = secret;
+  });
+
   it("lists all phase 1 + 2 + 3 tools by default", async () => {
     const app = buildApp(unusedUseCases());
     const sessionId = await mcpInitialize(app);
@@ -168,6 +192,13 @@ describe("MCP controller", () => {
         "rerun",
         "rerun_failed_cases",
         "submit_case_results",
+        // diagnostics
+        "list_diagnostic_issues",
+        "get_diagnostic_issue",
+        "verify_diagnostic_fix",
+        "run_diagnostic_scan",
+        "resolve_diagnostic_issue",
+        "reopen_diagnostic_issue",
       ].sort(),
     );
   });
@@ -186,6 +217,10 @@ describe("MCP controller", () => {
       expect(names).not.toContain("rerun");
       expect(names).not.toContain("rerun_failed_cases");
       expect(names).not.toContain("submit_case_results");
+      expect(names).not.toContain("run_diagnostic_scan");
+      expect(names).not.toContain("resolve_diagnostic_issue");
+      expect(names).not.toContain("reopen_diagnostic_issue");
+      expect(names).toContain("verify_diagnostic_fix");
       expect(names).toContain("list_runs");
     } finally {
       if (original === undefined) delete process.env["MCP_READ_ONLY"];
@@ -640,7 +675,9 @@ describe("MCP controller", () => {
     expect(data.preview?.targets[0]?.currentlyPassed).toBe(false);
   });
 
-  describe("run_evaluation confirm — real enqueue", () => {
+  // Needs a real, reachable Postgres (see ephemeral-test-database.ts); skip
+  // rather than crash when DATABASE_URL isn't configured (e.g. plain CI).
+  describe.skipIf(!process.env["DATABASE_URL"])("run_evaluation confirm — real enqueue", () => {
     let testDb: EphemeralTestDatabase;
     const originalDatabaseUrl = process.env["DATABASE_URL"];
 

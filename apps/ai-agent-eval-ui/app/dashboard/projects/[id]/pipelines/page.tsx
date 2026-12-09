@@ -31,7 +31,7 @@ export default async function ProjectPipelinesPage({ params }: PipelinesPageProp
       fetchEvalConnectors(projectId, forwardedCookie),
       fetchEvalDatasets(projectId, forwardedCookie),
       fetchEvalPipelines(projectId, forwardedCookie),
-      fetchEvalBenchmarks(),
+      fetchEvalBenchmarks(forwardedCookie),
     ]);
 
     connectors = connectorRows;
@@ -39,7 +39,8 @@ export default async function ProjectPipelinesPage({ params }: PipelinesPageProp
     benchmarkDatasets = datasetRows.filter(isBenchmarkDataset);
     benchmarks = benchmarkRows;
     pipelines = pipelineRows;
-  } catch {
+  } catch (loadError) {
+    console.error("Failed to load pipelines workspace data on server", loadError);
     connectors = [];
     datasets = [];
     benchmarkDatasets = [];

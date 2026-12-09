@@ -14,8 +14,8 @@ function sessionCookieFrom(response: Response): string {
   return setCookie.split(";")[0] as string; // "qwery_session=<token>"
 }
 
-async function json(response: Response): Promise<any> {
-  return response.json();
+async function json(response: Response): Promise<Record<string, unknown>> {
+  return response.json() as Promise<Record<string, unknown>>;
 }
 
 // Regression coverage for a real gap: llm-judge-integrations.controller.ts
@@ -23,7 +23,9 @@ async function json(response: Response): Promise<any> {
 // visitor could read, create, modify, or delete another org's LLM-judge
 // provider integrations (including running metric evaluations against
 // their configured credentials), just by knowing or guessing a project id.
-describe("llm-judge integrations — organization lockdown", () => {
+// Needs a real, reachable Postgres (see ephemeral-test-database.ts); skip
+// rather than crash when DATABASE_URL isn't configured (e.g. plain CI).
+describe.skipIf(!process.env["DATABASE_URL"])("llm-judge integrations — organization lockdown", () => {
   let testDb: EphemeralTestDatabase;
   let sql: postgres.Sql;
   let app: Hono;
@@ -67,7 +69,7 @@ describe("llm-judge integrations — organization lockdown", () => {
     orgAProjectId = "org-a-project";
     await sql`
       INSERT INTO eval_projects (api_key, id, name, description, bookmarked, org_id, created_at, updated_at)
-      VALUES (${integratorKey}, ${orgAProjectId}, 'Org A Project', '', false, ${orgA.id}, NOW(), NOW())
+      VALUES (${integratorKey}, ${orgAProjectId}, 'Org A Project', '', false, ${orgA.id as string}, NOW(), NOW())
     `;
 
     const orgBSignup = await app.request("/auth/signup", {

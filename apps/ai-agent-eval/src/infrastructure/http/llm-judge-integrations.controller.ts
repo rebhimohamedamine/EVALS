@@ -112,7 +112,7 @@ async function resolveIntegration(
 
 export function createLLMJudgeIntegrationRoutes(
   store: LLMJudgeIntegrationStore,
-  observabilityMetricStore: ObservabilityMetricStore,
+  _observabilityMetricStore: ObservabilityMetricStore,
 ) {
   const app = new Hono();
 

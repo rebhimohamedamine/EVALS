@@ -1,16 +1,12 @@
-import { getMe } from "@/lib/api/auth";
 import { fetchDashboardTraces } from "@/lib/api/dashboard";
 import {
   fetchConversationDatasets,
   fetchEvalDatasets,
-  fetchEvalPipelineRuns,
+  fetchEvalPipelineRunsForPipelines,
   fetchEvalPipelines,
   fetchProjectTestRuns,
 } from "@/lib/api/evaluation";
-import { fetchPromptOptimizationReports } from "@/lib/api/prompt-optimizations";
 import { fetchPromptStudioPrompts } from "@/lib/api/prompt-studio";
-import { fetchRedTeamRuns } from "@/lib/api/red-team-runs";
-import { fetchExperimentWorkspace } from "@/lib/api/repository-experiments";
 import {
   buildTraceDayBuckets,
   flattenPipelineRuns,
@@ -19,29 +15,44 @@ import { buildWorkspaceOverview } from "@/lib/project-overview";
 import type { DailyBriefingData } from "@/types/project-activity";
 import type { EvalPipelineRunRecord } from "@/types/nocode-pipeline";
 
+const OVERVIEW_TRACE_LIMIT = 100;
+const OVERVIEW_PIPELINE_LIMIT = 8;
+
 async function loadPipelineRuns(
   projectId: string,
   extraHeaders?: HeadersInit,
 ): Promise<Array<EvalPipelineRunRecord & { pipelineName: string }>> {
   try {
     const pipelines = await fetchEvalPipelines(projectId, extraHeaders);
-    const limited = pipelines.slice(0, 8);
-    const runsByPipeline = await Promise.all(
-      limited.map(async (pipeline) => {
-        try {
-          const runs = await fetchEvalPipelineRuns(pipeline.id);
-          return { pipeline, runs };
-        } catch {
-          return { pipeline, runs: [] as EvalPipelineRunRecord[] };
-        }
-      }),
+    const limited = pipelines.slice(0, OVERVIEW_PIPELINE_LIMIT);
+    if (limited.length === 0) return [];
+
+    const runs = await fetchEvalPipelineRunsForPipelines(
+      limited.map((pipeline) => pipeline.id),
+      extraHeaders,
     );
-    return flattenPipelineRuns(runsByPipeline);
+    const byPipelineId = new Map<string, EvalPipelineRunRecord[]>();
+    for (const run of runs) {
+      const list = byPipelineId.get(run.pipelineId) ?? [];
+      list.push(run);
+      byPipelineId.set(run.pipelineId, list);
+    }
+
+    return flattenPipelineRuns(
+      limited.map((pipeline) => ({
+        pipeline,
+        runs: byPipelineId.get(pipeline.id) ?? [],
+      })),
+    );
   } catch {
     return [];
   }
 }
 
+/**
+ * First-paint overview: skip heavy experiment / red-team / prompt-opt payloads.
+ * Those pages remain the source of truth for deep detail.
+ */
 export async function loadDailyBriefing(
   projectId: string,
   extraHeaders?: HeadersInit,
@@ -49,18 +60,13 @@ export async function loadDailyBriefing(
   const errors: string[] = [];
 
   const [
-    session,
     testRuns,
     singleTurnDatasets,
     multiTurnDatasets,
     prompts,
-    promptOptimizations,
-    experimentWorkspace,
-    redTeamRunsResult,
     traces,
     pipelineRuns,
   ] = await Promise.all([
-    getMe().catch(() => null),
     fetchProjectTestRuns(projectId, undefined, extraHeaders).catch((error) => {
       errors.push(error instanceof Error ? error.message : "Failed to load eval runs.");
       return {
@@ -75,11 +81,15 @@ export async function loadDailyBriefing(
         },
       };
     }),
-    fetchEvalDatasets(projectId, extraHeaders).catch((error) => {
+    fetchEvalDatasets(projectId, extraHeaders, {
+      includeExampleCounts: false,
+    }).catch((error) => {
       errors.push(error instanceof Error ? error.message : "Failed to load datasets.");
       return [];
     }),
-    fetchConversationDatasets(projectId, extraHeaders).catch((error) => {
+    fetchConversationDatasets(projectId, extraHeaders, {
+      includeExampleCounts: false,
+    }).catch((error) => {
       errors.push(
         error instanceof Error ? error.message : "Failed to load multi-turn datasets.",
       );
@@ -89,22 +99,8 @@ export async function loadDailyBriefing(
       errors.push(error instanceof Error ? error.message : "Failed to load prompts.");
       return [];
     }),
-    fetchPromptOptimizationReports(projectId, extraHeaders).catch((error) => {
-      errors.push(
-        error instanceof Error ? error.message : "Failed to load prompt optimizations.",
-      );
-      return [];
-    }),
-    fetchExperimentWorkspace(projectId).catch((error) => {
-      errors.push(error instanceof Error ? error.message : "Failed to load experiments.");
-      return { repository: null, experiments: [], runs: [], error: null };
-    }),
-    fetchRedTeamRuns(projectId).catch((error) => {
-      errors.push(error instanceof Error ? error.message : "Failed to load red team runs.");
-      return { runs: [] };
-    }),
     fetchDashboardTraces(
-      { projectId, lookback: "30d", limit: 500 },
+      { projectId, lookback: "30d", limit: OVERVIEW_TRACE_LIMIT },
       extraHeaders,
     ).catch((error) => {
       errors.push(error instanceof Error ? error.message : "Failed to load traces.");
@@ -123,14 +119,14 @@ export async function loadDailyBriefing(
     singleTurnDatasets,
     multiTurnDatasets,
     prompts,
-    promptOptimizations,
-    experimentRuns: experimentWorkspace.runs,
-    redTeamRuns: redTeamRunsResult.runs,
+    promptOptimizations: [],
+    experimentRuns: [],
+    redTeamRuns: [],
     pipelineRuns,
     traceDayBuckets,
   };
 
-  const overview = buildWorkspaceOverview(activityInput, session?.user?.email);
+  const overview = buildWorkspaceOverview(activityInput, null);
 
   return {
     projectId,

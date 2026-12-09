@@ -118,7 +118,7 @@ function rowToTrace(row: TraceRow, steps: TraceStep[]): Trace {
 
 const schemaInitByClient = new WeakMap<postgres.Sql, Promise<void>>();
 
-async function ensureTraceSchema(sql: postgres.Sql): Promise<void> {
+export async function ensureTraceSchema(sql: postgres.Sql): Promise<void> {
   const existing = schemaInitByClient.get(sql);
   if (existing) {
     await existing;

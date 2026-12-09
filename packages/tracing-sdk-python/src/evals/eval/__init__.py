@@ -1,7 +1,24 @@
 """Python evaluation SDK for evals."""
 
 from .benchmark import load_benchmark
-from .client import EvalClient, EvalClientError, DatasetVersion, resolve_eval_api_key
+from .benchmarks import (
+    BirdBenchmark,
+    BirdTask,
+    bird_example_to_dataset_row,
+    load_bird_dataset_rows,
+    load_bird_examples,
+    load_wiki_sql_benchmark_from_disk,
+    load_wiki_sql_dataset_rows,
+    load_wiki_sql_examples,
+    wiki_sql_example_to_dataset_row,
+)
+from .client import (
+    EvalClient,
+    EvalClientError,
+    DatasetVersion,
+    resolve_eval_api_key,
+    resolve_eval_project_id,
+)
 from .dataset import (
     ConversationEvalDataset,
     EvalDataset,
@@ -14,7 +31,56 @@ from .dataset import (
     list_dataset_versions,
 )
 from .runner import eval_conversation, eval_suite
-from .red_team import redTeamSuite, red_team_suite
+from .red_team import (
+    create_red_team_attacker,
+    createRedTeamAttacker,
+    red_team_crescendo,
+    redTeamCrescendo,
+    red_team_goat,
+    redTeamGoat,
+    redTeamSuite,
+    red_team_suite,
+)
+from .recompute_metrics import recompute_metrics
+from .suite_runner import run_eval_suite
+from .experiment import define_suite_registry, experiment
+from .synthetic import (
+    create_synthetic_multi_turn_dataset_from_input,
+    create_synthetic_single_turn_dataset_from_input,
+    generate_synthetic_dataset,
+    synthetizer,
+)
+from .prompt_optimizer import (
+    DEFAULT_MODULE_ID,
+    GEPA,
+    GEPA_MIN_DELTA,
+    INSTRUCTION_TIPS,
+    MIPROv2,
+    PARETO_FRONTIER_MIN_DELTA,
+    BudgetExceededError,
+    DemoBootstrapper,
+    InstructionProposer,
+    Prompt,
+    PromptOptimizer,
+    Random,
+    Rewriter,
+    Scorer,
+    create_prompt_configuration,
+    draw_minibatch,
+    frequency_weights,
+    is_dominated,
+    mean_of_all,
+    optimize_prompt,
+    pareto_frontier,
+    pick_best_with_ties,
+    prompts_equivalent,
+    sample_categorical_tpe,
+    select_prompt_configuration_pareto,
+    sequence_similarity,
+    split_goldens,
+)
+
+eval_suite.run = run_eval_suite  # mirrors TS's `evalSuite.run` (suite-runner.ts)
 
 evalSuite = eval_suite
 evalConversation = eval_conversation
@@ -28,6 +94,8 @@ __all__ = [
     "add_conversation_rows_to_dataset",
     "add_rows_to_dataset",
     "create_dataset",
+    "define_suite_registry",
+    "experiment",
     "evalConversation",
     "evalSuite",
     "eval_conversation",
@@ -35,9 +103,57 @@ __all__ = [
     "get_dataset",
     "get_dataset_content",
     "load_benchmark",
+    "BirdBenchmark",
+    "BirdTask",
+    "bird_example_to_dataset_row",
+    "load_bird_dataset_rows",
+    "load_bird_examples",
+    "load_wiki_sql_benchmark_from_disk",
+    "load_wiki_sql_dataset_rows",
+    "load_wiki_sql_examples",
+    "wiki_sql_example_to_dataset_row",
     "list_conversation_dataset_versions",
     "list_dataset_versions",
     "redTeamSuite",
     "red_team_suite",
+    "create_red_team_attacker",
+    "createRedTeamAttacker",
+    "red_team_crescendo",
+    "redTeamCrescendo",
+    "red_team_goat",
+    "redTeamGoat",
+    "recompute_metrics",
     "resolve_eval_api_key",
+    "resolve_eval_project_id",
+    "generate_synthetic_dataset",
+    "synthetizer",
+    "create_synthetic_single_turn_dataset_from_input",
+    "create_synthetic_multi_turn_dataset_from_input",
+    "Prompt",
+    "Random",
+    "Rewriter",
+    "Scorer",
+    "PromptOptimizer",
+    "optimize_prompt",
+    "BudgetExceededError",
+    "GEPA",
+    "MIPROv2",
+    "sample_categorical_tpe",
+    "InstructionProposer",
+    "INSTRUCTION_TIPS",
+    "DemoBootstrapper",
+    "is_dominated",
+    "pareto_frontier",
+    "frequency_weights",
+    "select_prompt_configuration_pareto",
+    "pick_best_with_ties",
+    "GEPA_MIN_DELTA",
+    "PARETO_FRONTIER_MIN_DELTA",
+    "split_goldens",
+    "mean_of_all",
+    "draw_minibatch",
+    "prompts_equivalent",
+    "sequence_similarity",
+    "create_prompt_configuration",
+    "DEFAULT_MODULE_ID",
 ]

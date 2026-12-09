@@ -1,12 +1,13 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import {
   ArrowLeft,
   ChevronDown,
   ChevronRight,
+  DatabaseZap,
   Download,
   Filter,
   FlaskConical,
@@ -26,7 +27,7 @@ import { Pagination } from "@/components/ui/pagination";
 import { MetricRadarChart, type RadarAxis } from "@/components/metrics/MetricRadarChart";
 import { ScoreEvolutionChart } from "@/components/metrics/ScoreEvolutionChart";
 import { useProgressJobs } from "@/components/progress/ProgressJobsProvider";
-import { fetchBenchmarkRunDetail, rerunEvaluationCases, stopEvaluationRun } from "@/lib/api/evaluation";
+import { fetchBenchmarkRunDetail, deleteEvaluationRun, rerunEvaluationCases, stopEvaluationRun } from "@/lib/api/evaluation";
 import { subscribeDashboardStream } from "@/lib/api/dashboard-events";
 import { cn } from "@/lib/utils";
 import type {
@@ -44,11 +45,12 @@ import {
   scoreTextTone,
 } from "./benchmark-detail/format";
 import { SummaryCards } from "./benchmark-detail/SummaryCards";
+import { BenchmarkSummaryCard } from "./benchmark-detail/BenchmarkSummaryCard";
 import { InsightsPanel } from "./benchmark-detail/InsightsPanel";
 import { BreakdownBars } from "./benchmark-detail/BreakdownBars";
 import { ExecutionComparisonTable } from "./benchmark-detail/ExecutionComparisonTable";
 import { MetricScoresTable } from "./benchmark-detail/MetricScoresTable";
-import { MetadataCard } from "./benchmark-detail/MetadataCard";
+import { MetadataCard, caseModelLabel } from "./benchmark-detail/MetadataCard";
 import { CopyableId } from "./benchmark-detail/CopyableId";
 import { exportCasesToCsv } from "./benchmark-detail/csv-export";
 import { ExecutionRowsMiniTable } from "./benchmark-detail/ExecutionRowsMiniTable";
@@ -69,6 +71,11 @@ const SqlCodeBlock = dynamic(
     import("./benchmark-detail/SqlCodeBlock").then((mod) => mod.SqlCodeBlock),
   { ssr: false, loading: InlineLoadingFallback },
 );
+const AddCasesToDatasetDialog = dynamic(
+  () =>
+    import("./AddCasesToDatasetDialog").then((mod) => mod.AddCasesToDatasetDialog),
+  { ssr: false },
+);
 const CompareRunsPanel = dynamic(
   () =>
     import("./benchmark-detail/CompareRunsPanel").then(
@@ -85,6 +92,8 @@ type BenchmarkRunsViewProps = {
   projectId: string;
   series: VisibleBenchmarkSeries[];
   onDetailChange?: (open: boolean) => void;
+  /** Called after a version is deleted so the parent can drop it from state. */
+  onRunDeleted?: (runId: string) => void;
 };
 
 type SortKey = "name" | "score" | "versions" | "date";
@@ -178,17 +187,28 @@ function benchmarkDescription(series: TestRunSeries) {
   );
 }
 
-function connectorName(series: TestRunSeries) {
+function modelName(series: TestRunSeries, version?: TestRunVersion | null) {
+  const fromVersion = version?.model?.trim() || version?.agentVersion?.trim();
+  if (fromVersion) return fromVersion;
+  const latest = series.latest?.model?.trim() || series.latest?.agentVersion?.trim();
+  if (latest) return latest;
   const config =
     series.benchmark?.["config"] &&
     typeof series.benchmark["config"] === "object"
       ? (series.benchmark["config"] as Record<string, unknown>)
       : null;
   return (
-    recordValue(series.benchmark, ["connectorName", "connector"]) ??
-    recordValue(config, ["connectorName", "connector"]) ??
-    "Default connector"
+    recordValue(series.benchmark, ["model", "modelName"]) ??
+    recordValue(config, ["model", "modelName"]) ??
+    "Unknown model"
   );
+}
+
+function seriesModels(series: TestRunSeries) {
+  const names = series.versions
+    .map((version) => modelName(series, version))
+    .filter(Boolean);
+  return Array.from(new Set(names));
 }
 
 function domainName(series: TestRunSeries) {
@@ -448,6 +468,7 @@ function BenchmarkDetailView({
   const [selectedCaseIds, setSelectedCaseIds] = useState<Set<string>>(new Set());
   const [rerunInFlight, setRerunInFlight] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [addToDatasetOpen, setAddToDatasetOpen] = useState(false);
   const { startOperation, finishOperation, failOperation } = useProgressJobs();
 
   // Debounce free-text search into a server refetch rather than firing a
@@ -630,7 +651,8 @@ function BenchmarkDetailView({
             {series.visibleVersions.map((version) => (
               <option key={version.runId} value={version.runId}>
                 {version.isComplete ? "★ " : ""}
-                v{version.version} · {formatDate(version.createdAt)}
+                v{version.version} · {modelName(series, version)} · {formatPercent(version.passRate)} ·{" "}
+                {formatDate(version.createdAt)}
                 {!version.isComplete
                   ? ` (${version.status}, ${version.completedCases}/${version.datasetSize} cases)`
                   : version.runId === latestResultsRunId
@@ -649,6 +671,8 @@ function BenchmarkDetailView({
           </Button>
         </div>
       </div>
+
+      <BenchmarkSummaryCard summary={detail.run.benchmarkSummary} />
 
       <SummaryCards detail={detail} metric={metric} />
 
@@ -693,17 +717,29 @@ function BenchmarkDetailView({
         description={`${detail.summary.totalCases} total · click a row for full outputs`}
         bodyClassName="p-0"
         action={
-          detail.run.rerunnable ? (
+          <div className="flex items-center gap-2">
             <Button
               variant="outline"
               size="sm"
               disabled={selectedCaseIds.size === 0}
-              onClick={() => void handleRerunSelected()}
+              onClick={() => setAddToDatasetOpen(true)}
+              data-test="add-selected-to-dataset"
             >
-              <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-              Rerun selected{selectedCaseIds.size > 0 ? ` (${selectedCaseIds.size})` : ""}
+              <DatabaseZap className="mr-1.5 h-3.5 w-3.5" />
+              Add to dataset{selectedCaseIds.size > 0 ? ` (${selectedCaseIds.size})` : ""}
             </Button>
-          ) : undefined
+            {detail.run.rerunnable ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={selectedCaseIds.size === 0}
+                onClick={() => void handleRerunSelected()}
+              >
+                <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                Rerun selected{selectedCaseIds.size > 0 ? ` (${selectedCaseIds.size})` : ""}
+              </Button>
+            ) : null}
+          </div>
         }
       >
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3 sm:px-6">
@@ -762,6 +798,7 @@ function BenchmarkDetailView({
                 <th className="w-[112px] px-2 py-3">Execution Acc.</th>
                 <th className="w-[88px] px-2 py-3">Runtime</th>
                 <th className="w-[112px] px-2 py-3">Difficulty</th>
+                <th className="hidden w-[140px] px-2 py-3 lg:table-cell">Model</th>
                 <th className="hidden w-[128px] px-2 py-3 xl:table-cell">Domain</th>
                 <th className="w-10 px-2 py-3" />
               </tr>
@@ -814,6 +851,12 @@ function BenchmarkDetailView({
                     </td>
                     <td className="px-2 py-4 text-text-secondary">{formatLatency(item.latencyMs)}</td>
                     <td className="px-2 py-4 capitalize text-text-secondary">{item.difficulty}</td>
+                    <td
+                      className="hidden max-w-[140px] truncate px-2 py-4 font-mono text-xs text-text-secondary lg:table-cell"
+                      title={caseModelLabel(item, detail.run.model)}
+                    >
+                      {caseModelLabel(item, detail.run.model)}
+                    </td>
                     <td className="hidden truncate px-2 py-4 capitalize text-text-secondary xl:table-cell">
                       {item.domain}
                     </td>
@@ -823,7 +866,7 @@ function BenchmarkDetailView({
                   </tr>
                   {expandedCase === item.id ? (
                     <tr className="border-t border-border bg-accent-soft/40">
-                      <td colSpan={9} className="p-5">
+                      <td colSpan={10} className="p-5">
                         <div className="grid grid-cols-1 gap-6 xl:grid-cols-[65fr_35fr]">
                           <div className="min-w-0 space-y-4">
                             <div>
@@ -884,6 +927,7 @@ function BenchmarkDetailView({
                             <MetadataCard
                               item={item}
                               seriesVersion={selectedVersion?.version ?? detail.run.version}
+                              runModel={detail.run.model}
                             />
                           </div>
                         </div>
@@ -895,7 +939,7 @@ function BenchmarkDetailView({
               })}
               {cases.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center">
+                  <td colSpan={10} className="py-12 text-center">
                     <p className="text-sm text-text-secondary">
                       No test cases match the current filters.
                     </p>
@@ -944,6 +988,27 @@ function BenchmarkDetailView({
       </SectionCard>
 
       {compareOpen ? <CompareRunsPanel series={series} onClose={() => setCompareOpen(false)} /> : null}
+      {addToDatasetOpen ? (
+        <AddCasesToDatasetDialog
+          projectId={projectId}
+          targets={[
+            { runId: detail.run.id, exampleIds: Array.from(selectedCaseIds) },
+          ]}
+          summary={`${selectedCaseIds.size} selected case${selectedCaseIds.size === 1 ? "" : "s"}`}
+          onClose={() => setAddToDatasetOpen(false)}
+          onAdded={({ datasetName, count }) => {
+            setAddToDatasetOpen(false);
+            setSelectedCaseIds(new Set());
+            finishOperation(
+              startOperation({
+                title: `Added ${count} case${count === 1 ? "" : "s"} to ${datasetName}`,
+                label: benchmarkName(series),
+                dedupeKey: `add-to-dataset-${detail.run.id}-${Date.now()}`,
+              }),
+            );
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -952,23 +1017,40 @@ export function BenchmarkRunsView({
   projectId,
   series,
   onDetailChange,
+  onRunDeleted,
 }: BenchmarkRunsViewProps) {
+  const { startOperation, finishOperation, failOperation } = useProgressJobs();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [benchmarkFilter, setBenchmarkFilter] = useState<Set<string>>(new Set());
   const [difficultyFilter, setDifficultyFilter] = useState<Set<string>>(new Set());
   const [domainFilter, setDomainFilter] = useState<Set<string>>(new Set());
-  const [connectorFilter, setConnectorFilter] = useState<Set<string>>(new Set());
+  const [modelFilter, setModelFilter] = useState<Set<string>>(new Set());
   const [minimumScore, setMinimumScore] = useState(0);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [sortKey, setSortKey] = useState<SortKey>("date");
   const [sortAscending, setSortAscending] = useState(false);
   const [selectedSeries, setSelectedSeries] =
     useState<VisibleBenchmarkSeries | null>(null);
+  const [runSelection, setRunSelection] = useState<{
+    runIds: Set<string>;
+    dialogOpen: boolean;
+    notice: string | null;
+  }>({ runIds: new Set(), dialogOpen: false, notice: null });
   const [detail, setDetail] = useState<BenchmarkRunDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [casesQuery, setCasesQuery] = useState<CasesQueryState>(DEFAULT_CASES_QUERY);
   const [casesLoading, setCasesLoading] = useState(false);
+  const detailRequestRef = useRef<AbortController | null>(null);
+  // Guards refreshDetail against overlapping calls. It's invoked from three
+  // places — the 3s poll interval, the SSE "run completed" handler, and the
+  // manual refresh button — none of which used to wait for a prior refresh
+  // to land. On a run with large per-row metadata, one refresh can take far
+  // longer than 3s, so the poll stacked duplicate full-run queries on top of
+  // each other (unbounded, since the DB pool just queues them) until Postgres
+  // ran out of memory and crashed. Skipping a tick while one is in flight
+  // keeps at most one refreshDetail request outstanding at a time.
+  const refreshInFlightRef = useRef(false);
   const metricOptions = useMemo(() => {
     const stored = Array.from(
       new Set(
@@ -1004,9 +1086,12 @@ export function BenchmarkRunsView({
 
   const names = useMemo(() => Array.from(new Set(series.map(benchmarkName))), [series]);
   const domains = useMemo(() => Array.from(new Set(series.map(domainName))), [series]);
-  const connectors = useMemo(() => Array.from(new Set(series.map(connectorName))), [series]);
+  const models = useMemo(
+    () => Array.from(new Set(series.flatMap(seriesModels))).sort((a, b) => a.localeCompare(b)),
+    [series],
+  );
   const hasFilters =
-    benchmarkFilter.size + difficultyFilter.size + domainFilter.size + connectorFilter.size > 0 ||
+    benchmarkFilter.size + difficultyFilter.size + domainFilter.size + modelFilter.size > 0 ||
     minimumScore > 0;
 
   const filtered = useMemo(() => {
@@ -1015,7 +1100,12 @@ export function BenchmarkRunsView({
       if (!latest || latest.passRate * 100 < minimumScore) return false;
       if (benchmarkFilter.size && !benchmarkFilter.has(benchmarkName(item))) return false;
       if (domainFilter.size && !domainFilter.has(domainName(item))) return false;
-      if (connectorFilter.size && !connectorFilter.has(connectorName(item))) return false;
+      if (
+        modelFilter.size &&
+        !seriesModels(item).some((model) => modelFilter.has(model))
+      ) {
+        return false;
+      }
       if (
         difficultyFilter.size &&
         !Array.from(difficultyFilter).some(
@@ -1042,7 +1132,7 @@ export function BenchmarkRunsView({
     });
   }, [
     benchmarkFilter,
-    connectorFilter,
+    modelFilter,
     difficultyFilter,
     domainFilter,
     minimumScore,
@@ -1067,31 +1157,81 @@ export function BenchmarkRunsView({
     // search/result/difficulty filters (only the page resets); opening a
     // different series starts fresh — same semantics as before, just backed
     // by server state now instead of BenchmarkDetailView's own useState.
-    const nextCasesQuery: CasesQueryState =
-      selectedSeries?.id === item.id
-        ? { ...casesQuery, page: 1 }
-        : { ...DEFAULT_CASES_QUERY, pageSize: casesQuery.pageSize };
+    const sameSeries = selectedSeries?.id === item.id;
+    const nextCasesQuery: CasesQueryState = sameSeries
+      ? { ...casesQuery, page: 1 }
+      : { ...DEFAULT_CASES_QUERY, pageSize: casesQuery.pageSize };
+    detailRequestRef.current?.abort();
+    const controller = new AbortController();
+    detailRequestRef.current = controller;
     setSelectedSeries(item);
     setCasesQuery(nextCasesQuery);
     onDetailChange?.(true);
+    // Keep the previous detail painted while the next run loads so rapid
+    // version switches don't flash a full-page spinner / feel "stuck".
+    if (!sameSeries || !detail) {
+      setDetail(null);
+    }
     setDetailLoading(true);
     setDetailError(null);
     try {
-      setDetail(await fetchBenchmarkRunDetail(runId, nextCasesQuery));
+      const next = await fetchBenchmarkRunDetail(
+        runId,
+        nextCasesQuery,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setDetail(next);
     } catch {
+      if (controller.signal.aborted) return;
       setDetail(null);
       setDetailError("Could not load this benchmark run.");
     } finally {
-      setDetailLoading(false);
+      if (!controller.signal.aborted) setDetailLoading(false);
     }
   }
 
   async function refreshDetail(runId: string) {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
     try {
       setDetail(await fetchBenchmarkRunDetail(runId, casesQuery));
       setDetailError(null);
     } catch {
       // Keep the current detail visible; the next poll or manual refresh can recover.
+    } finally {
+      refreshInFlightRef.current = false;
+    }
+  }
+
+  async function deleteVersion(item: VisibleBenchmarkSeries, version: TestRunVersion) {
+    const label = `${benchmarkName(item)} v${version.version}`;
+    if (
+      !window.confirm(
+        `Delete ${label}? This permanently removes the run and all its case results.`,
+      )
+    ) {
+      return;
+    }
+    const operationId = startOperation({
+      title: "Deleting run…",
+      label,
+      dedupeKey: `delete-run-${version.runId}`,
+    });
+    try {
+      await deleteEvaluationRun(version.runId);
+      if (detail?.run.id === version.runId) {
+        setDetail(null);
+        setSelectedSeries(null);
+        onDetailChange?.(false);
+      }
+      onRunDeleted?.(version.runId);
+      finishOperation(operationId);
+    } catch (error) {
+      failOperation(
+        operationId,
+        error instanceof Error ? error.message : "Failed to delete run",
+      );
     }
   }
 
@@ -1107,17 +1247,44 @@ export function BenchmarkRunsView({
     };
     setCasesQuery(next);
     setCasesLoading(true);
+    detailRequestRef.current?.abort();
+    const controller = new AbortController();
+    detailRequestRef.current = controller;
     try {
-      setDetail(await fetchBenchmarkRunDetail(detail.run.id, next));
+      const response = await fetchBenchmarkRunDetail(
+        detail.run.id,
+        next,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      // Keep the already-painted summary/metrics shell; only swap the cases
+      // page payload so pagination feels like a table refresh, not a reload.
+      setDetail((current) =>
+        current
+          ? {
+              ...response,
+              run: current.run.id === response.run.id ? current.run : response.run,
+              summary: response.summary,
+              metrics: response.metrics,
+              difficulty: response.difficulty,
+              domains: response.domains,
+              difficultyOptions: response.difficultyOptions,
+              scoreEvolution: response.scoreEvolution,
+              casesPagination: response.casesPagination,
+              cases: response.cases,
+            }
+          : response,
+      );
     } catch {
+      if (controller.signal.aborted) return;
       // Keep the previously loaded page visible; the user can retry via the controls.
     } finally {
-      setCasesLoading(false);
+      if (!controller.signal.aborted) setCasesLoading(false);
     }
   }
 
   if (selectedSeries) {
-    if (detailLoading) {
+    if (detailLoading && !detail) {
       return (
         <section className="flex min-h-72 items-center justify-center rounded-card border border-border bg-surface text-sm text-text-secondary">
           Loading benchmark metrics and cases…
@@ -1149,13 +1316,14 @@ export function BenchmarkRunsView({
         series={selectedSeries}
         detail={detail}
         onBack={() => {
+          detailRequestRef.current?.abort();
           setSelectedSeries(null);
           setDetail(null);
           onDetailChange?.(false);
         }}
         metric={selectedMetric}
         casesQuery={casesQuery}
-        casesLoading={casesLoading}
+        casesLoading={casesLoading || detailLoading}
         onCasesQueryChange={(patch) => void updateCasesQuery(patch)}
         onRefresh={() => void refreshDetail(detail.run.id)}
         onVersionChange={(runId) => void openDetail(selectedSeries, runId)}
@@ -1174,9 +1342,16 @@ export function BenchmarkRunsView({
     setBenchmarkFilter(new Set());
     setDifficultyFilter(new Set());
     setDomainFilter(new Set());
-    setConnectorFilter(new Set());
+    setModelFilter(new Set());
     setMinimumScore(0);
   };
+  const toggleRunSelection = (runId: string) =>
+    setRunSelection((current) => {
+      const runIds = new Set(current.runIds);
+      if (runIds.has(runId)) runIds.delete(runId);
+      else runIds.add(runId);
+      return { ...current, runIds, notice: null };
+    });
 
   return (
     <div className="space-y-5">
@@ -1241,7 +1416,7 @@ export function BenchmarkRunsView({
             <MultiSelectFilter label="Benchmark name" values={names} selected={benchmarkFilter} onChange={setBenchmarkFilter} />
             <MultiSelectFilter label="Difficulty" values={[...difficulties]} selected={difficultyFilter} onChange={setDifficultyFilter} />
             <MultiSelectFilter label="Domain" values={domains} selected={domainFilter} onChange={setDomainFilter} />
-            <MultiSelectFilter label="Connector" values={connectors} selected={connectorFilter} onChange={setConnectorFilter} />
+            <MultiSelectFilter label="Model" values={models} selected={modelFilter} onChange={setModelFilter} />
             <label className="min-w-52 text-xs font-medium text-text-secondary">
               Score range: {minimumScore}–100%
               <input
@@ -1271,6 +1446,19 @@ export function BenchmarkRunsView({
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={runSelection.runIds.size === 0}
+              onClick={() =>
+                setRunSelection((current) => ({ ...current, dialogOpen: true }))
+              }
+              data-test="add-selected-runs-to-dataset"
+            >
+              <DatabaseZap className="mr-1.5 h-3.5 w-3.5" />
+              Add to dataset
+              {runSelection.runIds.size > 0 ? ` (${runSelection.runIds.size})` : ""}
+            </Button>
             <SlidersHorizontal className="h-4 w-4 text-text-tertiary" />
             <select
               value={sortKey}
@@ -1291,14 +1479,23 @@ export function BenchmarkRunsView({
             </button>
           </div>
         </div>
+        {runSelection.notice ? (
+          <p
+            className="border-b border-border bg-success-soft px-5 py-2 text-sm text-success"
+            data-test="add-to-dataset-notice"
+          >
+            {runSelection.notice}
+          </p>
+        ) : null}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1120px] text-sm">
             <thead className="border-b border-border bg-background/70 text-left text-[10.5px] uppercase tracking-wide text-text-tertiary">
               <tr>
+                <th className="w-10 px-4 py-3" title="Select runs to add to a dataset" />
                 <th className="w-10 px-4 py-3" />
                 <th className="px-4 py-3">Version</th>
                 <th className="px-4 py-3">Score</th>
-                <th className="px-4 py-3">Connector</th>
+                <th className="px-4 py-3">Model</th>
                 <th className="px-4 py-3">Latency</th>
                 <th className="px-4 py-3">Cases</th>
                 <th className="px-4 py-3">Date</th>
@@ -1317,6 +1514,18 @@ export function BenchmarkRunsView({
                 return (
                   <Fragment key={item.id}>
                     <tr className="border-b border-border bg-background/60 font-medium">
+                      <td className="px-4 py-4">
+                        {scoredVersion ? (
+                          <input
+                            type="checkbox"
+                            aria-label={`Select latest run of ${benchmarkName(item)}`}
+                            title="Select the latest scored run to add its cases to a dataset"
+                            checked={runSelection.runIds.has(scoredVersion.runId)}
+                            onChange={() => toggleRunSelection(scoredVersion.runId)}
+                            data-test="select-run"
+                          />
+                        ) : null}
+                      </td>
                       <td className="px-4 py-4">
                         <button
                           type="button"
@@ -1344,7 +1553,21 @@ export function BenchmarkRunsView({
                       <td className="px-4 py-4 text-text-primary">
                         {scoredVersion ? formatPercent(scoredVersion.passRate) : "—"}
                       </td>
-                      <td colSpan={4} />
+                      <td
+                        className="max-w-[220px] truncate px-4 py-4 font-mono text-xs text-text-secondary"
+                        title={scoredVersion ? modelName(item, scoredVersion) : undefined}
+                      >
+                        {scoredVersion ? modelName(item, scoredVersion) : "—"}
+                      </td>
+                      <td className="px-4 py-4 text-text-secondary">
+                        {scoredVersion ? formatLatency(scoredVersion.avgLatencyMs) : "—"}
+                      </td>
+                      <td className="px-4 py-4 text-text-secondary">
+                        {scoredVersion ? scoredVersion.totalCases : "—"}
+                      </td>
+                      <td className="px-4 py-4 text-text-secondary">
+                        {scoredVersion ? formatDate(scoredVersion.createdAt) : "—"}
+                      </td>
                       <td className="px-4 py-4">
                         <Button asChild variant="outline" size="sm">
                           <Link href={`/dashboard/projects/${encodeURIComponent(projectId)}/pipelines`}>
@@ -1357,12 +1580,24 @@ export function BenchmarkRunsView({
                     {isExpanded
                       ? item.visibleVersions.map((version) => (
                           <tr key={version.runId} className="border-b border-border text-[13px] font-normal hover:bg-accent-soft/40">
+                            <td className="px-4 py-3">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select run v${version.version}`}
+                                title="Select this run to add its cases to a dataset"
+                                checked={runSelection.runIds.has(version.runId)}
+                                onChange={() => toggleRunSelection(version.runId)}
+                                data-test="select-run"
+                              />
+                            </td>
                             <td />
                             <td className="py-3 pl-10 pr-4">
                               <span className="rounded-full bg-border/50 px-2 py-1 font-medium text-text-secondary">v{version.version}</span>
                             </td>
                             <td className="px-4 py-3 font-medium text-text-primary">{formatPercent(version.passRate)}</td>
-                            <td className="px-4 py-3 text-text-secondary">{connectorName(item)}</td>
+                            <td className="max-w-[220px] truncate px-4 py-3 font-mono text-xs text-text-secondary" title={modelName(item, version)}>
+                              {modelName(item, version)}
+                            </td>
                             <td className="px-4 py-3 text-text-secondary">
                               {formatLatency(version.avgLatencyMs)}
                             </td>
@@ -1374,20 +1609,20 @@ export function BenchmarkRunsView({
                                   <MoreHorizontal className="h-4 w-4" />
                                 </summary>
                                 <div className="absolute right-0 z-20 mt-1 w-40 rounded-card border border-border bg-surface p-1 shadow-xl">
-                                  {["View details", "Compare with…", "Export CSV", "Delete"].map((action) => (
-                                    <button
-                                      key={action}
-                                      type="button"
-                                      onClick={
-                                        action === "View details"
-                                          ? () => void openDetail(item, version.runId)
-                                          : undefined
-                                      }
-                                      className={cn("block w-full rounded px-3 py-2 text-left text-xs hover:bg-accent-soft", action === "Delete" && "text-error")}
-                                    >
-                                      {action}
-                                    </button>
-                                  ))}
+                                  <button
+                                    type="button"
+                                    onClick={() => void openDetail(item, version.runId)}
+                                    className="block w-full rounded px-3 py-2 text-left text-xs hover:bg-accent-soft"
+                                  >
+                                    View details
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void deleteVersion(item, version)}
+                                    className="block w-full rounded px-3 py-2 text-left text-xs text-error hover:bg-accent-soft"
+                                  >
+                                    Delete
+                                  </button>
                                 </div>
                               </details>
                             </td>
@@ -1399,7 +1634,7 @@ export function BenchmarkRunsView({
               })}
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="h-44 text-center text-sm text-text-secondary">
+                  <td colSpan={9} className="h-44 text-center text-sm text-text-secondary">
                     {hasFilters ? (
                       <>
                         No runs match your filters.{" "}
@@ -1417,6 +1652,24 @@ export function BenchmarkRunsView({
           </table>
         </div>
       </section>
+
+      {runSelection.dialogOpen ? (
+        <AddCasesToDatasetDialog
+          projectId={projectId}
+          targets={Array.from(runSelection.runIds, (runId) => ({ runId }))}
+          summary={`${runSelection.runIds.size} selected run${runSelection.runIds.size === 1 ? "" : "s"} (all cases)`}
+          onClose={() =>
+            setRunSelection((current) => ({ ...current, dialogOpen: false }))
+          }
+          onAdded={({ datasetName, count }) =>
+            setRunSelection({
+              runIds: new Set(),
+              dialogOpen: false,
+              notice: `Added ${count} case${count === 1 ? "" : "s"} to dataset "${datasetName}".`,
+            })
+          }
+        />
+      ) : null}
     </div>
   );
 }

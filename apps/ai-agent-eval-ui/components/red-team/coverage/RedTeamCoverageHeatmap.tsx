@@ -79,7 +79,7 @@ function cellClasses(aggregate: CellAggregate | undefined, isSelected: boolean) 
       : passRate >= 0.5
         ? "bg-amber-100 text-amber-800 hover:bg-amber-200"
         : "bg-red-100 text-red-800 hover:bg-red-200";
-  return cn(base, isSelected && "ring-2 ring-offset-1 ring-[#534AB7]");
+  return cn(base, isSelected && "ring-2 ring-offset-1 ring-[#1F4B4A]");
 }
 
 type RedTeamCoverageHeatmapProps = {

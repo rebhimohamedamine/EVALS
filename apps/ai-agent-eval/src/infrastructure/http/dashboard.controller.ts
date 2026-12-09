@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import postgres from "postgres";
 import type { GetTraceUseCase } from "../../application/use-cases/get-trace.use-case";
 import type { ListTracesUseCase } from "../../application/use-cases/list-traces.use-case";
@@ -16,6 +16,7 @@ import type { AuthenticatedIdentity } from "../../domain/user";
 import type { AuthVariables } from "./auth.middleware";
 import { subscribeDashboardEvents } from "../events/dashboard-event-bus";
 import { readTraceCostUsd } from "../../application/enrichment/cost-enrichment";
+import { loadProjectListMetadata } from "../persistence/project-list-metadata";
 import { getClickHouseClient } from "../clickhouse/client";
 import { listProjectStatsFromClickHouse } from "../clickhouse/clickhouse-project-stats";
 import {
@@ -36,7 +37,7 @@ type DashboardSpan = {
   durationMs: number;
   status: "ok" | "error";
   attributes: Record<string, string>;
-  events: Array<{ name: string; timestamp: string }>;
+  events: Array<{ name: string; timestamp: string; message?: string }>;
 };
 
 type DashboardTraceListItem = {
@@ -66,6 +67,8 @@ type DashboardProjectItem = {
   projectId: string;
   name: string;
   traceCount: number;
+  experimentCount: number;
+  owner: string | null;
   lastActive: string | null;
   bookmarked: boolean;
 };
@@ -185,9 +188,16 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
       "output.value": stringify(trace.output),
     },
     events: trace.error
-      ? [{ name: 'error', timestamp: (trace.endedAt ?? trace.startedAt).toISOString() }]
+      ? [
+          {
+            name: 'error',
+            timestamp: (trace.endedAt ?? trace.startedAt).toISOString(),
+            message: trace.error,
+          },
+        ]
       : [],
   };
+  if (trace.error) rootSpan.attributes['error.message'] = trace.error;
 
   const orderedSteps = [...trace.steps].sort(
     (a, b) => a.sequence - b.sequence,
@@ -228,6 +238,7 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
       attributes["artifacts"] = JSON.stringify(step.artifacts);
     }
     for (const [k, v] of Object.entries(step.metadata)) attributes[k] = String(v);
+    if (step.error) attributes['error.message'] = step.error;
 
     return {
       spanId: step.id,
@@ -238,7 +249,7 @@ function toSpanDetail(trace: Trace): DashboardTraceDetail {
       status: step.error ? "error" : "ok",
       attributes,
       events: step.error
-        ? [{ name: "error", timestamp: step.endedAt.toISOString() }]
+        ? [{ name: "error", timestamp: step.endedAt.toISOString(), message: step.error }]
         : [],
     };
   });
@@ -273,6 +284,8 @@ function toProjectItems(traces: Trace[]): DashboardProjectItem[] {
       projectId,
       name: formatProjectName(projectId),
       traceCount: data.traceCount,
+      experimentCount: 0,
+      owner: null,
       lastActive: data.lastActiveMs == null ? null : new Date(data.lastActiveMs).toISOString(),
       bookmarked: false,
     }))
@@ -285,7 +298,6 @@ function toProjectItems(traces: Trace[]): DashboardProjectItem[] {
 
 // ─── Dashboard HTML ───────────────────────────────────────────────────────────
 
-/* eslint-disable max-len */
 const DASHBOARD_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -484,7 +496,6 @@ body[data-theme='legacy'] a:hover{color:#a5b4fc}
 </html>`;
 
 // ─── Dashboard JS (external file avoids inline-script CSP in VS Code Simple Browser) ───
-/* eslint-disable max-len */
 const DASHBOARD_JS = `const API='/dashboard/api/traces';
 let allT=[],convMap={},selSessId=null,selTraceId=null;
 const KIND_COLORS={chain:'#6366f1',agent:'#8b5cf6',llm:'#f59e0b',retriever:'#10b981',tool:'#ec4899',sql:'#06b6d4'};
@@ -669,7 +680,6 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel()});
 initTheme();
 try{load()}catch(e){showLoadError(e.message||'Failed to load')}
 `;
-/* eslint-enable max-len */
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
 
@@ -746,7 +756,10 @@ function setCache<T>(cache: Map<string, CacheEntry<T>>, key: string, value: T): 
 // org to be forbidden from yet.
 class OrganizationResolutionError extends Error {}
 
-function dashboardErrorResponse(c: any, err: unknown) {
+function dashboardErrorResponse(
+  c: Context<{ Variables: AuthVariables }>,
+  err: unknown,
+) {
   if (err instanceof ProjectAccessDeniedError) {
     return c.json({ error: "Forbidden" }, 403);
   }
@@ -771,7 +784,7 @@ function dashboardErrorResponse(c: any, err: unknown) {
   return c.json({ error: err instanceof Error ? err.message : "Internal error" }, 500);
 }
 
-async function ensureEvalProjectsTable(sql: postgres.Sql): Promise<void> {
+export async function ensureEvalProjectsTable(sql: postgres.Sql): Promise<void> {
   if (ensuredProjectTables.has(sql)) return;
   await sql`
     CREATE TABLE IF NOT EXISTS eval_projects (
@@ -791,6 +804,7 @@ async function ensureEvalProjectsTable(sql: postgres.Sql): Promise<void> {
   // fires if eval_projects didn't exist yet at all (schema.sql not applied
   // first), so it can't assume organizations exists to backfill against.
   await sql`ALTER TABLE eval_projects ADD COLUMN IF NOT EXISTS org_id UUID`;
+  await sql`ALTER TABLE eval_projects ADD COLUMN IF NOT EXISTS created_by_user_id UUID`;
   await sql`
     CREATE INDEX IF NOT EXISTS idx_eval_projects_api_key_updated_at
     ON eval_projects (api_key, updated_at DESC)
@@ -851,6 +865,21 @@ async function resolveOrgIdForNewProject(params: {
   throw new ForbiddenError("This API key cannot create new projects.");
 }
 
+async function withProjectListMetadata(
+  sql: postgres.Sql,
+  projects: DashboardProjectItem[],
+): Promise<DashboardProjectItem[]> {
+  const metadata = await loadProjectListMetadata(
+    sql,
+    projects.map((project) => project.projectId),
+  );
+
+  return projects.map((project) => {
+    const projectMetadata = metadata.get(project.projectId);
+    return projectMetadata ? { ...project, ...projectMetadata } : project;
+  });
+}
+
 function mergeProjectsFromClickHouseStats(
   storedProjects: DashboardProjectRow[],
   stats: Array<{ projectId: string; traceCount: number; lastActive: string | null }>,
@@ -866,6 +895,8 @@ function mergeProjectsFromClickHouseStats(
       projectId: stat.projectId,
       name: stored?.name?.trim() || formatProjectName(stat.projectId),
       traceCount: stat.traceCount,
+      experimentCount: 0,
+      owner: null,
       lastActive: stat.lastActive,
       bookmarked: stored?.bookmarked ?? false,
     });
@@ -877,6 +908,8 @@ function mergeProjectsFromClickHouseStats(
       projectId: project.id,
       name: project.name?.trim() || formatProjectName(project.id),
       traceCount: 0,
+      experimentCount: 0,
+      owner: null,
       lastActive: null,
       bookmarked: project.bookmarked,
     });
@@ -915,6 +948,8 @@ function mergeProjectsFromMemory(
       projectId: project.id,
       name: project.name?.trim() || formatProjectName(project.id),
       traceCount: 0,
+      experimentCount: 0,
+      owner: null,
       lastActive: null,
       bookmarked: project.bookmarked,
     });
@@ -952,6 +987,8 @@ function mergeProjectsFromRows(
         projectId: project.id,
         name: project.name?.trim() || formatProjectName(project.id),
         traceCount: stats?.traceCount ?? 0,
+        experimentCount: 0,
+        owner: null,
         lastActive: stats?.lastActive ?? null,
         bookmarked: project.bookmarked,
       };
@@ -1194,10 +1231,18 @@ export function createDashboardRoutes(
           LIMIT ${limit}
         `;
 
-        if (clickhouse && apiKey) {
+        if (clickhouse && (apiKey || storedProjects.length > 0)) {
+          // Unbounded lookbacks used to scan all of trace_summaries. Because the
+          // query below is scoped to this caller's stored projects, "all" is
+          // safe here and yields the true total trace count per project.
+          const statsSince =
+            lookbackMs == null ? null : new Date(Date.now() - lookbackMs);
           const chStats = await listProjectStatsFromClickHouse({
             client: clickhouse,
             apiKey,
+            since: statsSince,
+            limit,
+            projectIds: storedProjects.map((project) => project.id),
           });
           const merged = mergeProjectsFromClickHouseStats(storedProjects, chStats);
           // listProjectStatsFromClickHouse is keyed by apiKey only (no org
@@ -1206,37 +1251,63 @@ export function createDashboardRoutes(
           // so without this, another tenant's projects with trace data
           // under the same api_key would leak into a scoped request.
           const payload = {
-            projects: accessibleProjectIds || orgId
-              ? merged.filter((p) => storedProjects.some((sp) => sp.id === p.projectId))
-              : merged,
+            projects: await withProjectListMetadata(
+              sql,
+              accessibleProjectIds || orgId
+                ? merged.filter((p) => storedProjects.some((sp) => sp.id === p.projectId))
+                : merged,
+            ),
           };
           setCache(projectCache, cacheKey, payload);
           return c.json(payload);
         }
 
         const since = lookbackMs == null ? null : new Date(Date.now() - lookbackMs);
+        // A session caller has no api_key of its own, so scope by the projects
+        // already authorized above (same as the trace list's projectScoped mode).
+        const scopedProjectIds = storedProjects.flatMap((project) =>
+          expandProjectIdsForQuery(project.id),
+        );
+        const traceScope = unrestricted
+          ? sql`TRUE`
+          : apiKey
+            ? sql`api_key = ${apiKey}`
+            : scopedProjectIds.length > 0
+              ? sql`project_id = ANY(${scopedProjectIds})`
+              : sql`FALSE`;
         const traceStats = await sql<DashboardProjectStatsRow[]>`
           SELECT
             project_id,
             COUNT(*)::text AS trace_count,
             MAX(started_at) AS last_active
           FROM traces
-          WHERE ${unrestricted ? sql`TRUE` : sql`api_key = ${apiKey}`}
+          WHERE ${traceScope}
           ${since ? sql`AND started_at >= ${since}` : sql``}
           GROUP BY project_id
           ORDER BY MAX(started_at) DESC
           LIMIT ${limit}
         `;
 
-        const payload = { projects: mergeProjectsFromRows(storedProjects, traceStats) };
+        const payload = {
+          projects: await withProjectListMetadata(
+            sql,
+            mergeProjectsFromRows(storedProjects, traceStats),
+          ),
+        };
         setCache(projectCache, cacheKey, payload);
         return c.json(payload);
       }
 
       if (clickhouse) {
+        const statsSince =
+          lookbackMs == null
+            ? new Date(Date.now() - 30 * 86_400_000)
+            : new Date(Date.now() - lookbackMs);
         const chStats = await listProjectStatsFromClickHouse({
           client: clickhouse,
           apiKey,
+          since: statsSince,
+          limit,
         });
         const memoryProjects = Array.from(getMemoryProjects(apiKey).values());
         const payload = {
@@ -1391,22 +1462,26 @@ export function createDashboardRoutes(
         bookmarked: boolean;
         updated_at: Date;
       }[]>`
-        INSERT INTO eval_projects (api_key, id, name, description, bookmarked, org_id, created_at, updated_at)
-        VALUES (${apiKey}, ${projectId}, ${name}, ${description}, ${bookmarkedInput}, ${orgId}, ${now}, ${now})
+        INSERT INTO eval_projects (api_key, id, name, description, bookmarked, org_id, created_by_user_id, created_at, updated_at)
+        VALUES (${apiKey}, ${projectId}, ${name}, ${description}, ${bookmarkedInput}, ${orgId}, ${identity.userId}, ${now}, ${now})
         ON CONFLICT (api_key, id)
         DO UPDATE
           SET name = EXCLUDED.name,
               description = EXCLUDED.description,
-              updated_at = EXCLUDED.updated_at
+              updated_at = EXCLUDED.updated_at,
+              created_by_user_id = COALESCE(eval_projects.created_by_user_id, EXCLUDED.created_by_user_id)
         RETURNING id, name, bookmarked, updated_at
       `;
 
       projectCache.clear();
+      const savedProjectId = saved?.id ?? projectId;
+      const metadata = await loadProjectListMetadata(sql, [savedProjectId]);
       return c.json({
-        projectId: saved?.id ?? projectId,
+        projectId: savedProjectId,
         name: saved?.name ?? name,
         bookmarked: saved?.bookmarked ?? bookmarkedInput,
         updatedAt: (saved?.updated_at ?? now).toISOString(),
+        owner: metadata.get(savedProjectId)?.owner ?? null,
         // Only present the one time a key was just minted for this project —
         // same "shown once at creation" rule as POST /auth/api-keys.
         ...(mintedApiKey ? { apiKey: mintedApiKey } : {}),

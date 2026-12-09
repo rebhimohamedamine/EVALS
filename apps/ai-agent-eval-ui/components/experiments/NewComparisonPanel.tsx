@@ -77,7 +77,7 @@ function RefPicker({
             }}
             className={cn(
               "flex w-full items-center justify-between px-3 py-2 text-left text-[13px] hover:bg-gray-50",
-              value === option ? "bg-violet-50 font-medium text-[#534AB7]" : "text-gray-700",
+              value === option ? "bg-accent-soft font-medium text-[#1F4B4A]" : "text-gray-700",
             )}
           >
             <span className="font-mono">{option}</span>
@@ -224,7 +224,7 @@ export function NewComparisonPanel({
                                 : [...current, metric],
                             );
                           }}
-                          className="accent-[#534AB7]"
+                          className="accent-[#1F4B4A]"
                         />
                         {metric}
                       </label>
@@ -244,7 +244,7 @@ export function NewComparisonPanel({
           </Button>
           <Button
             type="button"
-            className="bg-[#534AB7] text-white hover:bg-[#463E9F]"
+            className="bg-[#1F4B4A] text-white hover:bg-[#193F3E]"
             disabled={submitting || !experimentId || !beforeRef.trim() || !afterRef.trim()}
             onClick={() => void handleSubmit()}
           >

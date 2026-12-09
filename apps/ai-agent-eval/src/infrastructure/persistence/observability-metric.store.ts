@@ -100,4 +100,39 @@ export class ObservabilityMetricStore {
           : String(row.updated_at),
     }));
   }
+
+  async getResultsForEntity(params: {
+    projectId: string;
+    level: ObservabilityLevel;
+    entityId: string;
+  }): Promise<SavedObservabilityMetricResult | null> {
+    const rows = await this.sql<
+      Array<{
+        project_id: string;
+        level: ObservabilityLevel;
+        entity_id: string;
+        metrics: ObservabilityMetricPayload[];
+        updated_at: Date | string;
+      }>
+    >`
+      SELECT project_id, level, entity_id, metrics, updated_at
+      FROM observability_metric_results
+      WHERE project_id = ${params.projectId}
+        AND level = ${params.level}
+        AND entity_id = ${params.entityId}
+      LIMIT 1
+    `;
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      projectId: row.project_id,
+      level: row.level,
+      entityId: row.entity_id,
+      metrics: row.metrics,
+      updatedAt:
+        row.updated_at instanceof Date
+          ? row.updated_at.toISOString()
+          : String(row.updated_at),
+    };
+  }
 }

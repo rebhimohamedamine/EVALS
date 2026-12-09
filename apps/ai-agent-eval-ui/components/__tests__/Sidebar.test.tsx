@@ -86,9 +86,7 @@ describe("Sidebar", () => {
     expect(screen.queryByRole("link", { name: /Connectors/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Logs/ })).not.toBeInTheDocument();
     expect(screen.queryByText("Alpha Project")).not.toBeInTheDocument();
-    await vi.waitFor(() => {
-      expect(fetchHomeProjects).toHaveBeenCalled();
-    });
+    expect(fetchHomeProjects).not.toHaveBeenCalled();
   });
 
   it("does not mark Projects active on the org dashboard route", () => {
@@ -112,7 +110,7 @@ describe("Sidebar", () => {
     );
     expect(screen.getByRole("link", { name: /Logs/ })).toHaveAttribute(
       "href",
-      "/dashboard/projects/proj-b/logs",
+      "/dashboard/projects/proj-b/observability/all-traces",
     );
     expect(screen.getByRole("link", { name: /Connectors/ })).toHaveAttribute(
       "href",
@@ -129,6 +127,10 @@ describe("Sidebar", () => {
     expect(screen.getByRole("link", { name: /^Home$/ })).toHaveAttribute(
       "href",
       "/dashboard/projects/proj-b/overview",
+    );
+    expect(screen.getByRole("link", { name: /^Setup$/ })).toHaveAttribute(
+      "href",
+      "/dashboard/projects/proj-b/setup",
     );
     expect(screen.getByRole("link", { name: /^Workspace$/ })).toHaveAttribute("href", "/dashboard");
     expect(screen.getByText("Observability")).toBeInTheDocument();
@@ -179,7 +181,8 @@ describe("Sidebar", () => {
   });
 
   it("clears a stale stored project id that is not in the caller's list", async () => {
-    window.localStorage.setItem("evals-active-project-id", "proj-foreign");
+    // Projects load in-project; a matched id absent from the accessible list is wiped.
+    vi.mocked(usePathname).mockReturnValue("/dashboard/projects/proj-foreign/overview");
 
     render(<Sidebar />);
 

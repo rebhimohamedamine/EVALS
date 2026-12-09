@@ -105,7 +105,7 @@ export function ProjectsTable({
               type="button"
               variant="ghost"
               size="icon"
-              className="h-7 w-7 text-gray-400 hover:bg-gray-100 hover:text-[#534AB7]"
+              className="h-7 w-7 text-gray-400 hover:bg-gray-100 hover:text-[#1F4B4A]"
               disabled={disabled}
               aria-label={bookmarked ? "Remove bookmark" : "Bookmark project"}
               title={bookmarked ? "Remove bookmark" : "Bookmark project"}
@@ -117,7 +117,7 @@ export function ProjectsTable({
               <Star
                 className={cn(
                   "h-4 w-4",
-                  bookmarked && "fill-[#534AB7] text-[#534AB7]",
+                  bookmarked && "fill-[#1F4B4A] text-[#1F4B4A]",
                   disabled && "opacity-50",
                 )}
               />

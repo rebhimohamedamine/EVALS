@@ -936,7 +936,8 @@ export async function fetchDashboardProjects(
     "/projects",
     {
       limit: options.limit ?? 2000,
-      lookback: options.lookback ?? "all",
+      // 30d keeps ClickHouse project-stats bounded; pass lookback:"all" explicitly if needed.
+      lookback: options.lookback ?? "30d",
       orgId: options.orgId,
     },
     extraHeaders,
@@ -950,6 +951,9 @@ export type SavedDashboardProject = {
   name: string;
   bookmarked: boolean;
   updatedAt: string;
+  owner?: string | null;
+  // Present only when a key was minted for this create — never re-derivable.
+  apiKey?: string;
 };
 
 export async function createDashboardProject(input: {
@@ -1051,10 +1055,14 @@ export async function fetchDashboardMetricDetail(
 }
 
 export async function fetchHomeProjects(
-  options: { orgId?: string } = {},
+  options: { orgId?: string; lookback?: string; limit?: number } = {},
   extraHeaders?: HeadersInit,
 ) {
-  const projects = await fetchDashboardProjects(options, extraHeaders);
+  // The home table shows all-time trace counts, so it must not use the 30d default.
+  const projects = await fetchDashboardProjects(
+    { ...options, lookback: options.lookback ?? "all" },
+    extraHeaders,
+  );
 
   return projects.map<Project>((project) => {
     const isSample =
@@ -1067,10 +1075,10 @@ export async function fetchHomeProjects(
       name: project.name,
       isSample,
       logStreams: project.traceCount,
-      experiments: 0,
+      experiments: project.experimentCount,
       lastModified: formatRelativeTime(project.lastActive),
       created,
-      owner: "Workspace",
+      owner: project.owner ?? "—",
       bookmarked: project.bookmarked,
     };
   });

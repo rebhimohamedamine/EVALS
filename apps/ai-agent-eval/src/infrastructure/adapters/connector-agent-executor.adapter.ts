@@ -3,6 +3,7 @@ import type {
   AgentResponse,
 } from "../../domain/ports/agent-executor.port";
 import type { NoCodePipelineRepository } from "../persistence/nocode-pipeline.repository";
+import type { EvalConnectorId } from "../../domain/nocode-pipeline";
 
 function renderTemplate(template: unknown, values: Record<string, unknown>): unknown {
   if (typeof template === "string") {
@@ -71,7 +72,7 @@ export class ConnectorAgentExecutorAdapter implements AgentExecutorPort {
     }
 
     let connector = await this.connectorRepo.findConnectorById(
-      connectorNameOrUrl as any,
+      connectorNameOrUrl as EvalConnectorId,
     );
     if (!connector) {
       connector = await this.connectorRepo.findConnectorByName(connectorNameOrUrl);

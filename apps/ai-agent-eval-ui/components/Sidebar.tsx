@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Activity,
   BookOpen,
   ChevronDown,
   Database,
@@ -21,6 +22,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   PlugZap,
+  Rocket,
   ScrollText,
   Settings,
   ShieldAlert,
@@ -48,6 +50,7 @@ type NavSection = {
 };
 
 const ACTIVE_PROJECT_STORAGE_KEY = "evals-active-project-id";
+const ACTIVE_ORG_STORAGE_KEY = "evals-active-org-id";
 
 const orgSections: NavSection[] = [
   {
@@ -86,6 +89,11 @@ function projectSections(projectRoot: string): NavSection[] {
           exact: true,
           aliases: [projectRoot],
         },
+        {
+          label: "Setup",
+          icon: Rocket,
+          href: `${projectRoot}/setup`,
+        },
       ],
     },
     {
@@ -93,6 +101,7 @@ function projectSections(projectRoot: string): NavSection[] {
       items: [
         { label: "Logs", icon: ScrollText, href: `${projectRoot}/observability/all-traces` },
         { label: "Dashboards", icon: LayoutDashboard, href: `${projectRoot}/dashboard` },
+        { label: "Diagnostics", icon: Activity, href: `${projectRoot}/diagnostics` },
       ],
     },
     {
@@ -132,7 +141,6 @@ function NavLink({
   return (
     <Link
       href={item.href}
-      prefetch
       title={item.label}
       className={cn(
         "flex w-full items-center gap-2.5 rounded-md px-2.5 py-[7px] text-[13px] transition-colors",
@@ -225,11 +233,16 @@ export function Sidebar() {
   }, [matchedProjectId]);
 
   useEffect(() => {
+    // Defer projects fetch until the switcher needs it. The home page already
+    // loads org-scoped projects — mounting both caused 2–4× /dashboard/api/projects.
+    if (!inProject && !projectPickerOpen) return;
+
     let subscribed = true;
 
     async function loadProjects() {
       try {
-        const data = await fetchHomeProjects();
+        const orgId = window.localStorage.getItem(ACTIVE_ORG_STORAGE_KEY)?.trim() || undefined;
+        const data = await fetchHomeProjects({ orgId, lookback: "30d" });
         if (subscribed) {
           setProjects(data);
           setProjectsLoaded(true);
@@ -247,10 +260,10 @@ export function Sidebar() {
     return () => {
       subscribed = false;
     };
-  }, []);
+  }, [inProject, projectPickerOpen]);
 
   useEffect(() => {
-    if (!projectsLoaded || !storedProjectId) return;
+    if (!projectsLoaded || !storedProjectId || projects.length === 0) return;
     if (!projects.some((project) => project.id === storedProjectId)) {
       window.localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY);
       setStoredProjectId(null);

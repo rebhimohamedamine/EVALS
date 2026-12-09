@@ -8,8 +8,8 @@ function sessionCookieFrom(response: Response): string {
   return setCookie.split(";")[0] as string; // "qwery_session=<token>"
 }
 
-async function json(response: Response): Promise<any> {
-  return response.json();
+async function json(response: Response): Promise<Record<string, unknown>> {
+  return response.json() as Promise<Record<string, unknown>>;
 }
 
 describe("auth.controller", () => {
@@ -60,7 +60,7 @@ describe("auth.controller", () => {
     });
     expect(signupRes.status).toBe(201);
     const signupBody = await json(signupRes);
-    expect(signupBody.user.isSiteAdmin).toBe(false);
+    expect((signupBody.user as Record<string, unknown>).isSiteAdmin).toBe(false);
     expect(signupRes.headers.get("set-cookie")).toContain("qwery_session=");
 
     const stillNeedsBootstrap = await app.request("/needs-bootstrap");
@@ -111,7 +111,7 @@ describe("auth.controller", () => {
     const body = await json(me);
 
     expect(me.status).toBe(200);
-    expect(body.identity.isSiteAdmin).toBe(true);
+    expect((body.identity as Record<string, unknown>).isSiteAdmin).toBe(true);
   });
 
   it("logout clears the session so /me stops working", async () => {
@@ -185,7 +185,7 @@ describe("auth.controller", () => {
     const body = await json(me);
 
     expect(me.status).toBe(200);
-    expect(body.identity.apiKeyId).toBeTruthy();
-    expect(body.identity.userId).toBeNull();
+    expect((body.identity as Record<string, unknown>).apiKeyId).toBeTruthy();
+    expect((body.identity as Record<string, unknown>).userId).toBeNull();
   });
 });

@@ -10,7 +10,10 @@ export class ListEvaluationResultsUseCase {
 
   async execute(
     runId: EvaluationRunId,
-    options?: { includeRawArtifacts?: boolean },
+    options?: {
+      includeRawArtifacts?: boolean;
+      resultIds?: readonly string[];
+    },
   ): Promise<EvaluationResult[]> {
     const run = await this.evalRepo.findRunById(runId);
     if (!run) throw new EvaluationRunNotFoundError(runId);

@@ -1,15 +1,23 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import type postgres from "postgres";
 import type { CreateDatasetUseCase } from "../../application/use-cases/create-dataset.use-case";
 import type { GetDatasetUseCase } from "../../application/use-cases/get-dataset.use-case";
-import type { DatasetSummary, ListDatasetsUseCase } from "../../application/use-cases/list-datasets.use-case";
+import type {
+  DatasetSummary,
+  ListDatasetsUseCase,
+} from "../../application/use-cases/list-datasets.use-case";
 import type { UploadExamplesUseCase } from "../../application/use-cases/upload-examples.use-case";
-import type { Dataset, DatasetExample, DatasetId } from "../../domain/evaluation";
+import type {
+  Dataset,
+  DatasetExample,
+  DatasetId,
+} from "../../domain/evaluation";
 import {
   BIRD_BENCHMARK_VARIANT_IDS,
   BIRD_BENCHMARK_VARIANTS,
@@ -94,13 +102,11 @@ const relbenchDatasets = [
 const relbenchSplits = ["train", "val", "test", "all"] as const;
 
 const BEAVER_DATASET = "beaverbench/beaver-query";
-const BEAVER_TABLE_DATASET = "beaverbench/beaver-table";
 const DEFAULT_BEAVER_DATASET = "dw";
 const DEFAULT_BEAVER_SETTING = 0;
 const beaverDatasets = ["dw", "dw_real", "neutron", "nova"] as const;
 const beaverSettings = [0, 1, 2] as const;
 
-type BirdTask = (typeof birdTasks)[number];
 type BirdDifficulty = (typeof birdDifficulties)[number];
 type WikiSqlSplit = (typeof wikiSqlSplits)[number];
 type SpiderSplit = (typeof spiderSplits)[number];
@@ -264,7 +270,10 @@ type ImportSpiderCommand = z.infer<typeof importSpiderSchema>;
 const importSpider2LiteSchema = z.object({
   projectId: z.string().min(1).optional(),
   datasetName: z.string().min(1).optional(),
-  split: z.enum(spider2LiteSplits).optional().default(DEFAULT_SPIDER2_LITE_SPLIT),
+  split: z
+    .enum(spider2LiteSplits)
+    .optional()
+    .default(DEFAULT_SPIDER2_LITE_SPLIT),
   databaseId: z.string().min(1).optional(),
   databaseIds: z.array(z.string().min(1)).optional(),
   limit: z.number().int().positive().optional(),
@@ -284,7 +293,10 @@ type ImportSpider2LiteCommand = z.infer<typeof importSpider2LiteSchema>;
 const importRelBenchSchema = z.object({
   projectId: z.string().min(1).optional(),
   datasetName: z.string().min(1).optional(),
-  dataset: z.enum(relbenchDatasets).optional().default(DEFAULT_RELBENCH_DATASET),
+  dataset: z
+    .enum(relbenchDatasets)
+    .optional()
+    .default(DEFAULT_RELBENCH_DATASET),
   split: z.enum(relbenchSplits).optional().default(DEFAULT_RELBENCH_SPLIT),
   task: z.string().min(1).optional(),
   tasks: z.array(z.string().min(1)).optional(),
@@ -308,8 +320,13 @@ const importBeaverSchema = z.object({
   datasetName: z.string().min(1).optional(),
   dataset: z.enum(beaverDatasets).optional().default(DEFAULT_BEAVER_DATASET),
   datasets: z.array(z.enum(beaverDatasets)).optional(),
-  setting: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional().default(DEFAULT_BEAVER_SETTING),
-  settings: z.array(z.union([z.literal(0), z.literal(1), z.literal(2)])).optional(),
+  setting: z
+    .union([z.literal(0), z.literal(1), z.literal(2)])
+    .optional()
+    .default(DEFAULT_BEAVER_SETTING),
+  settings: z
+    .array(z.union([z.literal(0), z.literal(1), z.literal(2)]))
+    .optional(),
   sampleSize: z.number().int().positive().optional(),
   limit: z.number().int().positive().optional(),
   dataDir: z.string().min(1).optional(),
@@ -505,10 +522,9 @@ class BenchmarkProgress {
   private render(label: string, current: number, total: number) {
     const ratio = total > 0 ? Math.min(1, Math.max(0, current / total)) : 0;
     const percent = Math.round(ratio * 100);
-    const key =
-      label.startsWith("downloading ")
-        ? `${label}:${Math.floor(percent / 5) * 5}`
-        : `${label}:${percent}`;
+    const key = label.startsWith("downloading ")
+      ? `${label}:${Math.floor(percent / 5) * 5}`
+      : `${label}:${percent}`;
     if (key === this.lastRenderedKey) return;
     this.lastRenderedKey = key;
     this.events.push({
@@ -527,12 +543,18 @@ function shouldRetry(status: number | undefined): boolean {
   return status === 408 || status === 429 || (status != null && status >= 500);
 }
 
-async function fetchJson<T>(url: string, label: string, attempt = 0): Promise<T> {
+async function fetchJson<T>(
+  url: string,
+  label: string,
+  attempt = 0,
+): Promise<T> {
   try {
     const response = await fetch(url);
     if (!response.ok) {
       if (attempt < 2 && shouldRetry(response.status)) {
-        await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+        await new Promise((resolve) =>
+          setTimeout(resolve, 500 * (attempt + 1)),
+        );
         return fetchJson<T>(url, label, attempt + 1);
       }
       throw new Error(`${label} returned ${response.status}`);
@@ -592,7 +614,9 @@ function birdImportVersionKey(params: {
   const taskFilter = normalizeTasks(params.body);
   const difficultyFilter = normalizeDifficulties(params.body.difficulty);
   const tasks = taskFilter ? Array.from(taskFilter) : ["all"];
-  const difficulties = difficultyFilter ? Array.from(difficultyFilter) : ["all"];
+  const difficulties = difficultyFilter
+    ? Array.from(difficultyFilter)
+    : ["all"];
   return {
     versionId: `benchmark:${params.variantId}:${params.split}:${tasks.join(",")}:${difficulties.join(",")}`,
     tasks,
@@ -631,7 +655,10 @@ function sqlitePathForDb(dbId: string, datasourceRoot: string | null) {
   }
 
   const sqlitePath = resolve(datasourceRoot, relativeSqlitePath);
-  const databaseDescriptionPath = resolve(datasourceRoot, relativeDescriptionPath);
+  const databaseDescriptionPath = resolve(
+    datasourceRoot,
+    relativeDescriptionPath,
+  );
   return {
     datasourceRoot,
     sqlitePath,
@@ -693,10 +720,7 @@ async function ensureBirdNestedDatabaseArchives(
   }
 }
 
-function hasBirdDatasource(
-  dataDir: string,
-  tasks: Iterable<string>,
-): boolean {
+function hasBirdDatasource(dataDir: string, tasks: Iterable<string>): boolean {
   return hasNormalizedBirdDatabasesSync(dataDir, tasks);
 }
 
@@ -718,10 +742,7 @@ async function downloadFile(
 
 async function extractZip(zipPath: string, destination: string): Promise<void> {
   await mkdir(destination, { recursive: true });
-  const command =
-    process.platform === "win32"
-      ? "powershell.exe"
-      : "unzip";
+  const command = process.platform === "win32" ? "powershell.exe" : "unzip";
   const args =
     process.platform === "win32"
       ? [
@@ -757,7 +778,10 @@ async function extractZip(zipPath: string, destination: string): Promise<void> {
   });
 }
 
-async function extractTarBz2(archivePath: string, destination: string): Promise<void> {
+async function extractTarBz2(
+  archivePath: string,
+  destination: string,
+): Promise<void> {
   await mkdir(destination, { recursive: true });
 
   await new Promise<void>((resolvePromise, reject) => {
@@ -810,7 +834,10 @@ async function ensureBirdDatasource(params: {
   }
 
   params.progress?.step("checking nested database archives");
-  await ensureBirdNestedDatabaseArchives(dataDir, params.variant.archiveDatabaseDir);
+  await ensureBirdNestedDatabaseArchives(
+    dataDir,
+    params.variant.archiveDatabaseDir,
+  );
   await normalizeBirdDatabaseLayout({
     dataDir,
     archiveDatabaseDir: params.variant.archiveDatabaseDir,
@@ -828,7 +855,9 @@ async function ensureBirdDatasource(params: {
   }
 
   const zipPath = resolve(dataDir, `${params.variant.id}-${Date.now()}.zip`);
-  params.progress?.step(`downloading ${params.variant.title} datasource archive`);
+  params.progress?.step(
+    `downloading ${params.variant.title} datasource archive`,
+  );
   await downloadFile(downloadUrl, zipPath, {
     label: `${params.variant.title} datasource`,
     progress: params.progress,
@@ -836,7 +865,10 @@ async function ensureBirdDatasource(params: {
   params.progress?.step("extracting BIRD datasource archive");
   await extractZip(zipPath, dataDir);
   await rm(zipPath, { force: true });
-  await ensureBirdNestedDatabaseArchives(dataDir, params.variant.archiveDatabaseDir);
+  await ensureBirdNestedDatabaseArchives(
+    dataDir,
+    params.variant.archiveDatabaseDir,
+  );
   params.progress?.step("normalizing BIRD database layout");
   await normalizeBirdDatabaseLayout({
     dataDir,
@@ -856,9 +888,7 @@ async function ensureBirdDatasource(params: {
 }
 
 function isBirdDifficulty(value: unknown): value is BirdDifficulty {
-  return (
-    value === "simple" || value === "moderate" || value === "challenging"
-  );
+  return value === "simple" || value === "moderate" || value === "challenging";
 }
 
 function parseBirdRow(params: {
@@ -915,7 +945,9 @@ function parseBirdRow(params: {
       birdQuestionId: questionId,
       birdQuestion: row.question,
       birdEvidence: typeof row.evidence === "string" ? row.evidence : "",
-      ...(difficulty ? { birdDifficulty: difficulty, complexity: difficulty } : {}),
+      ...(difficulty
+        ? { birdDifficulty: difficulty, complexity: difficulty }
+        : {}),
       birdGroundTruthSql: row.SQL,
       rawBenchmarkRow: row,
     },
@@ -938,7 +970,11 @@ async function loadBirdRows(
 }> {
   const split = command.split ?? variant.defaultSplit;
   progress?.step("resolving HuggingFace dataset config");
-  const config = await resolveBirdConfig(variant.hfDataset, split, command.config);
+  const config = await resolveBirdConfig(
+    variant.hfDataset,
+    split,
+    command.config,
+  );
   const taskFilter = normalizeTasks(command);
   const difficultyFilter = normalizeDifficulties(command.difficulty);
   const datasourceCheckTasks =
@@ -1006,7 +1042,11 @@ async function loadBirdRows(
     if (pageRows.length === 0) break;
 
     const rowTotal = totalRows ?? offset + pageRows.length;
-    progress?.tick("loading BIRD questions from HuggingFace", offset + pageRows.length, rowTotal);
+    progress?.tick(
+      "loading BIRD questions from HuggingFace",
+      offset + pageRows.length,
+      rowTotal,
+    );
 
     for (const raw of pageRows) {
       const rowIndex =
@@ -1047,7 +1087,10 @@ async function loadBirdRows(
       ...new Set(
         rows
           .map((row) => row.metadata.birdDbId)
-          .filter((databaseId): databaseId is string => typeof databaseId === "string"),
+          .filter(
+            (databaseId): databaseId is string =>
+              typeof databaseId === "string",
+          ),
       ),
     ];
     progress?.step("ensuring BIRD SQLite databases have DuckDB copies");
@@ -1116,25 +1159,38 @@ function hasWikiSqlData(dataDir: string, split: WikiSqlSplit): boolean {
 async function ensureWikiSqlData(params: {
   command: ImportWikiSqlCommand;
   progress: BenchmarkProgress;
-}): Promise<{ dataDir: string; downloaded: boolean; archivePath: string | null }> {
+}): Promise<{
+  dataDir: string;
+  downloaded: boolean;
+  archivePath: string | null;
+}> {
   const dataDir = resolveWikiSqlDataDir(params.command);
   if (hasWikiSqlData(dataDir, params.command.split)) {
     params.progress.step(`found WikiSQL ${params.command.split} files`);
     return { dataDir, downloaded: false, archivePath: null };
   }
 
-  const root = params.command.dataDir ? resolve(params.command.dataDir) : defaultWikiSqlRoot();
+  const root = params.command.dataDir
+    ? resolve(params.command.dataDir)
+    : defaultWikiSqlRoot();
   const archivePath = resolve(root, "data.tar.bz2");
   params.progress.step("downloading WikiSQL archive");
-  await downloadFile(params.command.downloadUrl ?? WIKISQL_DOWNLOAD_URL, archivePath, {
-    label: "WikiSQL datasource",
-    progress: params.progress,
-  });
+  await downloadFile(
+    params.command.downloadUrl ?? WIKISQL_DOWNLOAD_URL,
+    archivePath,
+    {
+      label: "WikiSQL datasource",
+      progress: params.progress,
+    },
+  );
 
   params.progress.step("extracting WikiSQL archive");
   await extractTarBz2(archivePath, root);
 
-  const extractedDataDir = resolveWikiSqlDataDir({ ...params.command, dataDir: root });
+  const extractedDataDir = resolveWikiSqlDataDir({
+    ...params.command,
+    dataDir: root,
+  });
   if (!hasWikiSqlData(extractedDataDir, params.command.split)) {
     throw new Error(
       `WikiSQL archive was extracted, but ${params.command.split}.jsonl and ${params.command.split}.tables.jsonl were not found under ${root}.`,
@@ -1159,7 +1215,8 @@ function quoteSqlIdentifier(value: string): string {
 
 function sqlValue(value: unknown): string {
   if (value === null || value === undefined) return "NULL";
-  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "NULL";
+  if (typeof value === "number")
+    return Number.isFinite(value) ? String(value) : "NULL";
   if (typeof value === "boolean") return value ? "1" : "0";
   return `'${String(value).replace(/'/g, "''")}'`;
 }
@@ -1174,19 +1231,27 @@ function wikiSqlTableFromRaw(raw: WikiSqlRawTable): {
   caption?: string;
 } | null {
   if (typeof raw.id !== "string") return null;
-  if (!Array.isArray(raw.header) || !raw.header.every((value) => typeof value === "string")) {
+  if (
+    !Array.isArray(raw.header) ||
+    !raw.header.every((value) => typeof value === "string")
+  ) {
     return null;
   }
 
   return {
     id: raw.id,
     header: raw.header,
-    ...(Array.isArray(raw.types) && raw.types.every((value) => typeof value === "string")
+    ...(Array.isArray(raw.types) &&
+    raw.types.every((value) => typeof value === "string")
       ? { types: raw.types }
       : {}),
     ...(typeof raw.name === "string" ? { name: raw.name } : {}),
-    ...(typeof raw.page_title === "string" ? { pageTitle: raw.page_title } : {}),
-    ...(typeof raw.section_title === "string" ? { sectionTitle: raw.section_title } : {}),
+    ...(typeof raw.page_title === "string"
+      ? { pageTitle: raw.page_title }
+      : {}),
+    ...(typeof raw.section_title === "string"
+      ? { sectionTitle: raw.section_title }
+      : {}),
     ...(typeof raw.caption === "string" ? { caption: raw.caption } : {}),
   };
 }
@@ -1205,8 +1270,9 @@ function wikiSqlConditions(raw: unknown): Array<{
       {
         columnIndex,
         operator:
-          wikiSqlOperators[typeof operatorIndex === "number" ? operatorIndex : 3] ??
-          "OP",
+          wikiSqlOperators[
+            typeof operatorIndex === "number" ? operatorIndex : 3
+          ] ?? "OP",
         value,
       },
     ];
@@ -1228,7 +1294,8 @@ function buildWikiSqlGoldenSql(params: {
     : quoteSqlIdentifier(selectColumn);
   const where = params.conditions
     .map((condition) => {
-      const column = params.header[condition.columnIndex] ?? `col${condition.columnIndex}`;
+      const column =
+        params.header[condition.columnIndex] ?? `col${condition.columnIndex}`;
       return `${quoteSqlIdentifier(column)} ${condition.operator} ${sqlValue(condition.value)}`;
     })
     .join(" AND ");
@@ -1286,7 +1353,8 @@ function parseWikiSqlRow(params: {
       wikiSqlQuestion: params.raw.question,
       wikiSqlGoldenSql: goldenSql,
       wikiSqlSelectColumnIndex: params.raw.sql.sel,
-      wikiSqlSelectColumn: header[params.raw.sql.sel] ?? `col${params.raw.sql.sel}`,
+      wikiSqlSelectColumn:
+        header[params.raw.sql.sel] ?? `col${params.raw.sql.sel}`,
       wikiSqlAggregator: wikiSqlAggregators[aggregatorIndex] || "NONE",
       wikiSqlConditions: conditions,
       wikiSqlTableHeader: header,
@@ -1311,20 +1379,28 @@ async function loadWikiSqlRows(params: {
 }> {
   const { dataDir, downloaded, archivePath } = await ensureWikiSqlData(params);
   const split = params.command.split;
-  const tableFilterValues = params.command.tableIds ?? (params.command.tableId ? [params.command.tableId] : []);
-  const tableFilter = tableFilterValues.length > 0 ? new Set(tableFilterValues) : null;
+  const tableFilterValues =
+    params.command.tableIds ??
+    (params.command.tableId ? [params.command.tableId] : []);
+  const tableFilter =
+    tableFilterValues.length > 0 ? new Set(tableFilterValues) : null;
 
   params.progress.step("loading WikiSQL tables");
   const tables = new Map(
-    (await readJsonl<WikiSqlRawTable>(resolve(dataDir, `${split}.tables.jsonl`)))
-      .flatMap((raw) => {
-        const table = wikiSqlTableFromRaw(raw);
-        return table ? [[table.id, table] as const] : [];
-      }),
+    (
+      await readJsonl<WikiSqlRawTable>(
+        resolve(dataDir, `${split}.tables.jsonl`),
+      )
+    ).flatMap((raw) => {
+      const table = wikiSqlTableFromRaw(raw);
+      return table ? [[table.id, table] as const] : [];
+    }),
   );
 
   params.progress.step("loading WikiSQL questions and goldens");
-  const rawRows = await readJsonl<WikiSqlRawExample>(resolve(dataDir, `${split}.jsonl`));
+  const rawRows = await readJsonl<WikiSqlRawExample>(
+    resolve(dataDir, `${split}.jsonl`),
+  );
   const rows: BenchmarkImportRow[] = [];
 
   for (const [index, raw] of rawRows.entries()) {
@@ -1340,13 +1416,20 @@ async function loadWikiSqlRows(params: {
     if (!row) continue;
     rows.push(row);
     if (rows.length % 1000 === 0) {
-      params.progress.tick(`parsed ${rows.length} WikiSQL rows`, index + 1, rawRows.length);
+      params.progress.tick(
+        `parsed ${rows.length} WikiSQL rows`,
+        index + 1,
+        rawRows.length,
+      );
     }
-    if (params.command.limit != null && rows.length >= params.command.limit) break;
+    if (params.command.limit != null && rows.length >= params.command.limit)
+      break;
   }
 
   if (rows.length === 0) {
-    throw new Error(`No WikiSQL rows matched the requested filters for split "${split}".`);
+    throw new Error(
+      `No WikiSQL rows matched the requested filters for split "${split}".`,
+    );
   }
 
   params.progress.step(`prepared ${rows.length} WikiSQL rows`);
@@ -1371,7 +1454,9 @@ function spiderSplitFile(split: SpiderSplit): string {
   return "train_others.json";
 }
 
-function spiderSplitFiles(split: SpiderSplit): Array<{ split: string; file: string }> {
+function spiderSplitFiles(
+  split: SpiderSplit,
+): Array<{ split: string; file: string }> {
   if (split === "all") {
     return [
       { split: "dev", file: "dev.json" },
@@ -1401,7 +1486,9 @@ function resolveSpiderDataDir(command: ImportSpiderCommand): string {
 function hasSpiderData(dataDir: string, split: SpiderSplit): boolean {
   if (split === "all") {
     return (
-      spiderSplitFiles(split).every((entry) => existsSync(resolve(dataDir, entry.file))) &&
+      spiderSplitFiles(split).every((entry) =>
+        existsSync(resolve(dataDir, entry.file)),
+      ) &&
       existsSync(resolve(dataDir, "tables.json")) &&
       existsSync(resolve(dataDir, "database"))
     );
@@ -1416,25 +1503,38 @@ function hasSpiderData(dataDir: string, split: SpiderSplit): boolean {
 async function ensureSpiderData(params: {
   command: ImportSpiderCommand;
   progress: BenchmarkProgress;
-}): Promise<{ dataDir: string; downloaded: boolean; archivePath: string | null }> {
+}): Promise<{
+  dataDir: string;
+  downloaded: boolean;
+  archivePath: string | null;
+}> {
   const dataDir = resolveSpiderDataDir(params.command);
   if (hasSpiderData(dataDir, params.command.split)) {
     params.progress.step(`found Spider ${params.command.split} files`);
     return { dataDir, downloaded: false, archivePath: null };
   }
 
-  const root = params.command.dataDir ? resolve(params.command.dataDir) : defaultSpiderRoot();
+  const root = params.command.dataDir
+    ? resolve(params.command.dataDir)
+    : defaultSpiderRoot();
   const archivePath = resolve(root, "spider.zip");
   params.progress.step("downloading Spider archive");
-  await downloadFile(params.command.downloadUrl ?? SPIDER_DOWNLOAD_URL, archivePath, {
-    label: "Spider datasource",
-    progress: params.progress,
-  });
+  await downloadFile(
+    params.command.downloadUrl ?? SPIDER_DOWNLOAD_URL,
+    archivePath,
+    {
+      label: "Spider datasource",
+      progress: params.progress,
+    },
+  );
 
   params.progress.step("extracting Spider archive");
   await extractZip(archivePath, root);
 
-  const extractedDataDir = resolveSpiderDataDir({ ...params.command, dataDir: root });
+  const extractedDataDir = resolveSpiderDataDir({
+    ...params.command,
+    dataDir: root,
+  });
   if (!hasSpiderData(extractedDataDir, params.command.split)) {
     throw new Error(
       `Spider archive was extracted, but ${spiderSplitFile(params.command.split)}, tables.json, and database/ were not found under ${root}.`,
@@ -1449,7 +1549,9 @@ async function readJsonFile<T>(path: string): Promise<T> {
 }
 
 function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
+  return (
+    Array.isArray(value) && value.every((item) => typeof item === "string")
+  );
 }
 
 function spiderTableFromRaw(raw: SpiderRawTable): {
@@ -1468,7 +1570,9 @@ function spiderTableFromRaw(raw: SpiderRawTable): {
   return {
     dbId: raw.db_id,
     tableNamesOriginal: raw.table_names_original,
-    tableNames: isStringArray(raw.table_names) ? raw.table_names : raw.table_names_original,
+    tableNames: isStringArray(raw.table_names)
+      ? raw.table_names
+      : raw.table_names_original,
     columnNamesOriginal: Array.isArray(raw.column_names_original)
       ? (raw.column_names_original as Array<[number, string]>)
       : [],
@@ -1490,7 +1594,8 @@ function spiderSchemaSummary(
     .filter(([tableIndex]) => tableIndex >= 0)
     .slice(0, 80)
     .map(([tableIndex, column]) => {
-      const tableName = table.tableNamesOriginal[tableIndex] ?? `table_${tableIndex}`;
+      const tableName =
+        table.tableNamesOriginal[tableIndex] ?? `table_${tableIndex}`;
       return `${tableName}.${column}`;
     })
     .join(", ");
@@ -1568,13 +1673,16 @@ async function loadSpiderRows(params: {
   const { dataDir, downloaded, archivePath } = await ensureSpiderData(params);
   const split = params.command.split;
   const databaseFilterValues =
-    params.command.databaseIds ?? (params.command.databaseId ? [params.command.databaseId] : []);
+    params.command.databaseIds ??
+    (params.command.databaseId ? [params.command.databaseId] : []);
   const databaseFilter =
     databaseFilterValues.length > 0 ? new Set(databaseFilterValues) : null;
 
   params.progress.step("loading Spider schemas");
   const tables = new Map(
-    (await readJsonFile<SpiderRawTable[]>(resolve(dataDir, "tables.json"))).flatMap((raw) => {
+    (
+      await readJsonFile<SpiderRawTable[]>(resolve(dataDir, "tables.json"))
+    ).flatMap((raw) => {
       const table = spiderTableFromRaw(raw);
       return table ? [[table.dbId, table] as const] : [];
     }),
@@ -1593,7 +1701,9 @@ async function loadSpiderRows(params: {
   let visitedRows = 0;
 
   for (const entry of splitFiles) {
-    const rawRows = await readJsonFile<SpiderRawExample[]>(resolve(dataDir, entry.file));
+    const rawRows = await readJsonFile<SpiderRawExample[]>(
+      resolve(dataDir, entry.file),
+    );
     for (const [index, raw] of rawRows.entries()) {
       visitedRows += 1;
       if (typeof raw.db_id !== "string") continue;
@@ -1615,13 +1725,17 @@ async function loadSpiderRows(params: {
           totalRawRows,
         );
       }
-      if (params.command.limit != null && rows.length >= params.command.limit) break;
+      if (params.command.limit != null && rows.length >= params.command.limit)
+        break;
     }
-    if (params.command.limit != null && rows.length >= params.command.limit) break;
+    if (params.command.limit != null && rows.length >= params.command.limit)
+      break;
   }
 
   if (rows.length === 0) {
-    throw new Error(`No Spider rows matched the requested filters for split "${split}".`);
+    throw new Error(
+      `No Spider rows matched the requested filters for split "${split}".`,
+    );
   }
 
   params.progress.step(`prepared ${rows.length} Spider rows`);
@@ -1661,18 +1775,26 @@ async function ensureSpider2LiteData(params: {
   }
 
   params.progress.step("downloading Spider 2.0 Lite JSONL");
-  await downloadFile(params.command.dataUrl ?? SPIDER2_LITE_JSONL_URL, dataPath, {
-    label: "Spider 2.0 Lite datasource",
-    progress: params.progress,
-  });
+  await downloadFile(
+    params.command.dataUrl ?? SPIDER2_LITE_JSONL_URL,
+    dataPath,
+    {
+      label: "Spider 2.0 Lite datasource",
+      progress: params.progress,
+    },
+  );
 
   return { dataDir, downloaded: true, dataPath };
 }
 
-function stringFromFirst(raw: Record<string, unknown>, keys: string[]): string | undefined {
+function stringFromFirst(
+  raw: Record<string, unknown>,
+  keys: string[],
+): string | undefined {
   for (const key of keys) {
     const value = raw[key];
-    if (typeof value === "string" && value.trim().length > 0) return value.trim();
+    if (typeof value === "string" && value.trim().length > 0)
+      return value.trim();
   }
   return undefined;
 }
@@ -1695,7 +1817,8 @@ async function spider2LiteGoldSql(params: {
     return local.length > 0 ? local : null;
   }
 
-  const baseUrl = params.command.goldSqlBaseUrl ?? SPIDER2_LITE_GOLD_SQL_BASE_URL;
+  const baseUrl =
+    params.command.goldSqlBaseUrl ?? SPIDER2_LITE_GOLD_SQL_BASE_URL;
   const url = `${baseUrl.replace(/\/$/, "")}/${encodeURIComponent(params.instanceId)}.sql`;
   const sql = await fetchTextIfOk(url);
   if (!sql) return null;
@@ -1716,9 +1839,18 @@ function parseSpider2LiteRow(params: {
     stringFromFirst(rawRecord, ["instance_id", "instanceId", "id"]) ??
     `row-${params.index}`;
   const databaseId =
-    stringFromFirst(rawRecord, ["db", "db_id", "dbId", "database_id", "db_or_proj"]) ??
-    "unknown";
-  const question = stringFromFirst(rawRecord, ["question", "instruction", "query"]);
+    stringFromFirst(rawRecord, [
+      "db",
+      "db_id",
+      "dbId",
+      "database_id",
+      "db_or_proj",
+    ]) ?? "unknown";
+  const question = stringFromFirst(rawRecord, [
+    "question",
+    "instruction",
+    "query",
+  ]);
   if (!question) return null;
 
   return {
@@ -1761,7 +1893,8 @@ async function loadSpider2LiteRows(params: {
   const { dataDir, downloaded, dataPath } = await ensureSpider2LiteData(params);
   const split = params.command.split;
   const databaseFilterValues =
-    params.command.databaseIds ?? (params.command.databaseId ? [params.command.databaseId] : []);
+    params.command.databaseIds ??
+    (params.command.databaseId ? [params.command.databaseId] : []);
   const databaseFilter =
     databaseFilterValues.length > 0 ? new Set(databaseFilterValues) : null;
 
@@ -1776,11 +1909,20 @@ async function loadSpider2LiteRows(params: {
       stringFromFirst(rawRecord, ["instance_id", "instanceId", "id"]) ??
       `row-${index}`;
     const databaseId =
-      stringFromFirst(rawRecord, ["db", "db_id", "dbId", "database_id", "db_or_proj"]) ??
-      "unknown";
+      stringFromFirst(rawRecord, [
+        "db",
+        "db_id",
+        "dbId",
+        "database_id",
+        "db_or_proj",
+      ]) ?? "unknown";
     if (databaseFilter && !databaseFilter.has(databaseId)) continue;
 
-    const embeddedSql = stringFromFirst(rawRecord, ["sql", "gold_sql", "query"]);
+    const embeddedSql = stringFromFirst(rawRecord, [
+      "sql",
+      "gold_sql",
+      "query",
+    ]);
     const goldSql =
       embeddedSql ??
       (await spider2LiteGoldSql({
@@ -1803,11 +1945,14 @@ async function loadSpider2LiteRows(params: {
         rawRows.length,
       );
     }
-    if (params.command.limit != null && rows.length >= params.command.limit) break;
+    if (params.command.limit != null && rows.length >= params.command.limit)
+      break;
   }
 
   if (rows.length === 0) {
-    throw new Error(`No Spider 2.0 Lite rows matched the requested filters for split "${split}".`);
+    throw new Error(
+      `No Spider 2.0 Lite rows matched the requested filters for split "${split}".`,
+    );
   }
 
   params.progress.step(`prepared ${rows.length} Spider 2.0 Lite rows`);
@@ -1828,22 +1973,40 @@ function defaultRelBenchRoot(): string {
 }
 
 function resolveRelBenchDataDir(command: ImportRelBenchCommand): string {
-  return resolve(command.dataDir ?? process.env["RELBENCH_QWERY_DATA_DIR"] ?? defaultRelBenchRoot());
+  return resolve(
+    command.dataDir ??
+      process.env["RELBENCH_QWERY_DATA_DIR"] ??
+      defaultRelBenchRoot(),
+  );
 }
 
 function relBenchExporterPath(): string {
   const candidates = [
-    resolve(process.cwd(), "apps", "ai-agent-eval", "src", "scripts", "export-relbench.py"),
+    resolve(
+      process.cwd(),
+      "apps",
+      "ai-agent-eval",
+      "src",
+      "scripts",
+      "export-relbench.py",
+    ),
     resolve(process.cwd(), "src", "scripts", "export-relbench.py"),
   ];
   return candidates.find((path) => existsSync(path)) ?? candidates[0];
 }
 
-async function runRelBenchExporter(command: ImportRelBenchCommand): Promise<RelBenchExport> {
+async function runRelBenchExporter(
+  command: ImportRelBenchCommand,
+): Promise<RelBenchExport> {
   const dataset = command.dataset ?? DEFAULT_RELBENCH_DATASET;
-  const tasks = command.tasks ?? (command.task ? [command.task] : [DEFAULT_RELBENCH_TASK]);
+  const tasks =
+    command.tasks ?? (command.task ? [command.task] : [DEFAULT_RELBENCH_TASK]);
   const split = command.split ?? DEFAULT_RELBENCH_SPLIT;
-  const outputDir = resolve(resolveRelBenchDataDir(command), "datasets", dataset);
+  const outputDir = resolve(
+    resolveRelBenchDataDir(command),
+    "datasets",
+    dataset,
+  );
   const python =
     command.pythonBin ??
     process.env["PYTHON"] ??
@@ -1870,45 +2033,56 @@ async function runRelBenchExporter(command: ImportRelBenchCommand): Promise<RelB
     args.push("--limit", String(command.limit));
   }
 
-  const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>(
-    (resolvePromise, reject) => {
-      let stdout = "";
-      let stderr = "";
-      const child = spawn(python, args, { stdio: ["ignore", "pipe", "pipe"] });
-      child.stdout.on("data", (chunk) => {
-        stdout += String(chunk);
-      });
-      child.stderr.on("data", (chunk) => {
-        stderr += String(chunk);
-      });
-      child.on("error", reject);
-      child.on("exit", (code) => {
-        if (code === 0) {
-          resolvePromise({ stdout, stderr });
-          return;
-        }
-        let message = stderr.trim() || stdout.trim() || `RelBench exporter exited with code ${code}.`;
-        try {
-          const parsed = JSON.parse(message) as { error?: string; detail?: string };
-          message = [parsed.error, parsed.detail].filter(Boolean).join(" ");
-        } catch {
-          // keep raw stderr
-        }
-        reject(new Error(message));
-      });
-    },
-  );
+  const { stdout, stderr } = await new Promise<{
+    stdout: string;
+    stderr: string;
+  }>((resolvePromise, reject) => {
+    let stdout = "";
+    let stderr = "";
+    const child = spawn(python, args, { stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      if (code === 0) {
+        resolvePromise({ stdout, stderr });
+        return;
+      }
+      let message =
+        stderr.trim() ||
+        stdout.trim() ||
+        `RelBench exporter exited with code ${code}.`;
+      try {
+        const parsed = JSON.parse(message) as {
+          error?: string;
+          detail?: string;
+        };
+        message = [parsed.error, parsed.detail].filter(Boolean).join(" ");
+      } catch {
+        // keep raw stderr
+      }
+      reject(new Error(message));
+    });
+  });
 
   const trimmed = stdout.trim();
   if (!trimmed) {
-    throw new Error(`RelBench exporter produced no output.${stderr ? ` ${stderr}` : ""}`);
+    throw new Error(
+      `RelBench exporter produced no output.${stderr ? ` ${stderr}` : ""}`,
+    );
   }
   const jsonLine = trimmed
     .split(/\r?\n/g)
     .reverse()
     .find((line) => line.trim().startsWith("{"));
   if (!jsonLine) {
-    throw new Error(`RelBench exporter did not return JSON.${stderr ? ` ${stderr}` : ""}`);
+    throw new Error(
+      `RelBench exporter did not return JSON.${stderr ? ` ${stderr}` : ""}`,
+    );
   }
   return JSON.parse(jsonLine) as RelBenchExport;
 }
@@ -1946,7 +2120,8 @@ async function loadRelBenchRows(params: {
     const taskName = task.name;
     const splitSummary = Array.isArray(task.splits) ? task.splits : [];
     for (const example of task.examples ?? []) {
-      const splitName = typeof example.split === "string" ? example.split : split;
+      const splitName =
+        typeof example.split === "string" ? example.split : split;
       const rowIndex =
         typeof example.rowIndex === "number" ? example.rowIndex : rows.length;
       rows.push({
@@ -1988,9 +2163,11 @@ async function loadRelBenchRows(params: {
           rawBenchmarkRow: example.row ?? example,
         },
       });
-      if (params.command.limit != null && rows.length >= params.command.limit) break;
+      if (params.command.limit != null && rows.length >= params.command.limit)
+        break;
     }
-    if (params.command.limit != null && rows.length >= params.command.limit) break;
+    if (params.command.limit != null && rows.length >= params.command.limit)
+      break;
   }
 
   if (rows.length === 0) {
@@ -2021,29 +2198,45 @@ function defaultBeaverRoot(): string {
 
 function resolveBeaverDataDir(command: ImportBeaverCommand): string {
   return resolve(
-    command.dataDir ?? process.env["BEAVER_DATA_DIR"] ?? process.env["BEAVER_ROOT"] ?? defaultBeaverRoot(),
+    command.dataDir ??
+      process.env["BEAVER_DATA_DIR"] ??
+      process.env["BEAVER_ROOT"] ??
+      defaultBeaverRoot(),
   );
 }
 
 function beaverDownloaderPath(): string {
   const candidates = [
-    resolve(process.cwd(), "apps", "ai-agent-eval", "src", "scripts", "download-beaver.py"),
+    resolve(
+      process.cwd(),
+      "apps",
+      "ai-agent-eval",
+      "src",
+      "scripts",
+      "download-beaver.py",
+    ),
     resolve(process.cwd(), "src", "scripts", "download-beaver.py"),
   ];
   return candidates.find((path) => existsSync(path)) ?? candidates[0];
 }
 
-function normalizeBeaverDatasets(command: ImportBeaverCommand): BeaverDataset[] {
+function normalizeBeaverDatasets(
+  command: ImportBeaverCommand,
+): BeaverDataset[] {
   if (command.datasets && command.datasets.length > 0) return command.datasets;
   return [command.dataset ?? DEFAULT_BEAVER_DATASET];
 }
 
-function normalizeBeaverSettings(command: ImportBeaverCommand): BeaverSetting[] {
+function normalizeBeaverSettings(
+  command: ImportBeaverCommand,
+): BeaverSetting[] {
   if (command.settings && command.settings.length > 0) return command.settings;
   return [command.setting ?? DEFAULT_BEAVER_SETTING];
 }
 
-async function runBeaverDownloader(command: ImportBeaverCommand): Promise<BeaverExport> {
+async function runBeaverDownloader(
+  command: ImportBeaverCommand,
+): Promise<BeaverExport> {
   const datasets = normalizeBeaverDatasets(command);
   const outputDir = resolveBeaverDataDir(command);
   const python =
@@ -2071,46 +2264,56 @@ async function runBeaverDownloader(command: ImportBeaverCommand): Promise<Beaver
     args.push("--force-databases");
   }
 
-  const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>(
-    (resolvePromise, reject) => {
-      let stdout = "";
-      let stderr = "";
-      const child = spawn(python, args, { stdio: ["ignore", "pipe", "pipe"] });
-      child.stdout.on("data", (chunk) => {
-        stdout += String(chunk);
-      });
-      child.stderr.on("data", (chunk) => {
-        stderr += String(chunk);
-      });
-      child.on("error", reject);
-      child.on("exit", (code) => {
-        if (code === 0) {
-          resolvePromise({ stdout, stderr });
-          return;
-        }
-        let message =
-          stderr.trim() || stdout.trim() || `Beaver downloader exited with code ${code}.`;
-        try {
-          const parsed = JSON.parse(message) as { error?: string; detail?: string };
-          message = [parsed.error, parsed.detail].filter(Boolean).join(" ");
-        } catch {
-          // keep raw stderr
-        }
-        reject(new Error(message));
-      });
-    },
-  );
+  const { stdout, stderr } = await new Promise<{
+    stdout: string;
+    stderr: string;
+  }>((resolvePromise, reject) => {
+    let stdout = "";
+    let stderr = "";
+    const child = spawn(python, args, { stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      if (code === 0) {
+        resolvePromise({ stdout, stderr });
+        return;
+      }
+      let message =
+        stderr.trim() ||
+        stdout.trim() ||
+        `Beaver downloader exited with code ${code}.`;
+      try {
+        const parsed = JSON.parse(message) as {
+          error?: string;
+          detail?: string;
+        };
+        message = [parsed.error, parsed.detail].filter(Boolean).join(" ");
+      } catch {
+        // keep raw stderr
+      }
+      reject(new Error(message));
+    });
+  });
 
   const trimmed = stdout.trim();
   if (!trimmed) {
-    throw new Error(`Beaver downloader produced no output.${stderr ? ` ${stderr}` : ""}`);
+    throw new Error(
+      `Beaver downloader produced no output.${stderr ? ` ${stderr}` : ""}`,
+    );
   }
   const jsonLine = trimmed
     .split(/\r?\n/g)
     .reverse()
     .find((line) => line.trim().startsWith("{"));
   if (!jsonLine) {
-    throw new Error(`Beaver downloader did not return JSON.${stderr ? ` ${stderr}` : ""}`);
+    throw new Error(
+      `Beaver downloader did not return JSON.${stderr ? ` ${stderr}` : ""}`,
+    );
   }
   return JSON.parse(jsonLine) as BeaverExport;
 }
@@ -2144,7 +2347,9 @@ function cachedBeaverExport(command: ImportBeaverCommand): BeaverExport | null {
   const datasets = normalizeBeaverDatasets(command);
   const cachedDatasets: BeaverExport["datasets"] = [];
 
-  const databases = command.includeDatabases ? readBeaverDatabaseManifest(outputDir) : undefined;
+  const databases = command.includeDatabases
+    ? readBeaverDatabaseManifest(outputDir)
+    : undefined;
   if (command.includeDatabases && !databases) return null;
 
   for (const dataset of datasets) {
@@ -2173,7 +2378,10 @@ function cachedBeaverExport(command: ImportBeaverCommand): BeaverExport | null {
   };
 }
 
-function arrayFromFirst<T = unknown>(row: Record<string, unknown>, keys: string[]): T[] {
+function arrayFromFirst<T = unknown>(
+  row: Record<string, unknown>,
+  keys: string[],
+): T[] {
   for (const key of keys) {
     const value = row[key];
     if (Array.isArray(value)) return value as T[];
@@ -2181,7 +2389,10 @@ function arrayFromFirst<T = unknown>(row: Record<string, unknown>, keys: string[
   return [];
 }
 
-function beaverSettingContext(setting: BeaverSetting, row: BeaverRawExample): string | null {
+function beaverSettingContext(
+  setting: BeaverSetting,
+  row: BeaverRawExample,
+): string | null {
   if (setting === 0) return null;
   const rawRecord = row as Record<string, unknown>;
   const parts: string[] = [];
@@ -2190,14 +2401,17 @@ function beaverSettingContext(setting: BeaverSetting, row: BeaverRawExample): st
   if (setting >= 1) {
     const columnMapping = rawRecord.column_mapping;
     const joinKeys = rawRecord.join_keys;
-    if (columnMapping) parts.push(`Column mapping: ${JSON.stringify(columnMapping)}`);
+    if (columnMapping)
+      parts.push(`Column mapping: ${JSON.stringify(columnMapping)}`);
     if (joinKeys) parts.push(`Join keys: ${JSON.stringify(joinKeys)}`);
   }
   if (setting >= 2) {
     const domainKnowledge = rawRecord.domain_knowledge;
     const decomposition = rawRecord.subquery_decomposition;
-    if (domainKnowledge) parts.push(`Domain knowledge: ${JSON.stringify(domainKnowledge)}`);
-    if (decomposition) parts.push(`Subquery decomposition: ${JSON.stringify(decomposition)}`);
+    if (domainKnowledge)
+      parts.push(`Domain knowledge: ${JSON.stringify(domainKnowledge)}`);
+    if (decomposition)
+      parts.push(`Subquery decomposition: ${JSON.stringify(decomposition)}`);
   }
   return parts.length > 0 ? parts.join("\n") : null;
 }
@@ -2208,16 +2422,24 @@ function parseBeaverRow(
     dataset,
     setting,
     databases,
-  }: { dataset: BeaverDataset; setting: BeaverSetting; databases: BeaverDatabases | null },
+  }: {
+    dataset: BeaverDataset;
+    setting: BeaverSetting;
+    databases: BeaverDatabases | null;
+  },
 ): BenchmarkImportRow | null {
   const rawRecord = row as Record<string, unknown>;
   const question = stringFromFirst(rawRecord, ["question"]);
   const sql = stringFromFirst(rawRecord, ["sql", "query", "gold_sql"]);
   if (!question || !sql) return null;
-  const dbId = stringFromFirst(rawRecord, ["db_id", "db_source", "dataset"]) || dataset;
-  const questionId = stringFromFirst(rawRecord, ["question_id", "id"]) || `${dbId}__${question.slice(0, 40)}`;
+  const dbId =
+    stringFromFirst(rawRecord, ["db_id", "db_source", "dataset"]) || dataset;
+  const questionId =
+    stringFromFirst(rawRecord, ["question_id", "id"]) ||
+    `${dbId}__${question.slice(0, 40)}`;
   const databaseEntry = databases?.databases[dbId];
-  const databaseDumpFiles = databaseEntry?.files.map((file) => resolve(databases!.dir, file)) ?? null;
+  const databaseDumpFiles =
+    databaseEntry?.files.map((file) => resolve(databases!.dir, file)) ?? null;
   return {
     input: question,
     output: null,
@@ -2241,9 +2463,12 @@ function parseBeaverRow(
       beaverSetting: setting,
       beaverTablesUsed: (row as Record<string, unknown>).tables ?? [],
       beaverJoinKeys: (row as Record<string, unknown>).join_keys ?? [],
-      beaverColumnMappings: (row as Record<string, unknown>).column_mapping ?? [],
-      beaverDomainKnowledge: (row as Record<string, unknown>).domain_knowledge ?? null,
-      beaverSubqueryDecomposition: (row as Record<string, unknown>).subquery_decomposition ?? null,
+      beaverColumnMappings:
+        (row as Record<string, unknown>).column_mapping ?? [],
+      beaverDomainKnowledge:
+        (row as Record<string, unknown>).domain_knowledge ?? null,
+      beaverSubqueryDecomposition:
+        (row as Record<string, unknown>).subquery_decomposition ?? null,
       beaverDatabaseAvailable: Boolean(databaseEntry),
       beaverDatabaseFormat: databaseEntry?.format ?? null,
       beaverDatabaseDumpFiles: databaseDumpFiles,
@@ -2282,30 +2507,46 @@ async function loadBeaverRows(params: {
     );
   }
   const exported = cached ?? (await runBeaverDownloader(params.command));
-  const databases = params.command.includeDatabases ? exported.databases ?? null : null;
+  const databases = params.command.includeDatabases
+    ? (exported.databases ?? null)
+    : null;
 
   const rows: BenchmarkImportRow[] = [];
   const usedFileTo = resolveBeaverDataDir(params.command);
   for (const exportedDataset of exported.datasets ?? []) {
     const datasetName = exportedDataset.name as BeaverDataset;
     if (!requestedDatasets.includes(datasetName)) continue;
-    const devPath = typeof exportedDataset.files?.dev === "string" ? exportedDataset.files.dev : resolve(usedFileTo, datasetName, "dev.json");
+    const devPath =
+      typeof exportedDataset.files?.dev === "string"
+        ? exportedDataset.files.dev
+        : resolve(usedFileTo, datasetName, "dev.json");
     if (!existsSync(devPath)) continue;
-    const raw = JSON.parse(await readFile(devPath, "utf8")) as BeaverRawExample[];
+    const raw = JSON.parse(
+      await readFile(devPath, "utf8"),
+    ) as BeaverRawExample[];
     const exampleList = Array.isArray(raw) ? raw : [];
     for (const example of exampleList) {
       for (const setting of requestedSettings) {
-        const parsed = parseBeaverRow(example, { dataset: datasetName, setting, databases });
+        const parsed = parseBeaverRow(example, {
+          dataset: datasetName,
+          setting,
+          databases,
+        });
         if (parsed) {
-          if (params.command.setting != null || params.command.settings != null) {
+          if (
+            params.command.setting != null ||
+            params.command.settings != null
+          ) {
             parsed.metadata["context"] = beaverSettingContext(setting, example);
           }
           rows.push(parsed);
         }
       }
-      if (params.command.limit != null && rows.length >= params.command.limit) break;
+      if (params.command.limit != null && rows.length >= params.command.limit)
+        break;
     }
-    if (params.command.limit != null && rows.length >= params.command.limit) break;
+    if (params.command.limit != null && rows.length >= params.command.limit)
+      break;
   }
 
   if (rows.length === 0) {
@@ -2335,10 +2576,15 @@ async function findOrCreateBenchmarkDataset(params: {
   // includeExampleCounts lets callers (e.g. the BEAVER import route) check
   // dataset.exampleCount to decide whether this benchmark was already
   // imported, instead of blindly re-uploading every time.
-  const datasets = await params.useCases.listDatasets.execute(params.projectId, {
-    includeExampleCounts: true,
-  });
-  const existing = datasets.find((dataset) => dataset.name === params.datasetName);
+  const datasets = await params.useCases.listDatasets.execute(
+    params.projectId,
+    {
+      includeExampleCounts: true,
+    },
+  );
+  const existing = datasets.find(
+    (dataset) => dataset.name === params.datasetName,
+  );
   if (existing) return existing;
 
   const created = await params.useCases.createDataset.execute({
@@ -2353,7 +2599,9 @@ async function findOrCreateBenchmarkDataset(params: {
 
 function rowKey(row: BenchmarkImportRow): string {
   const caseId = row.metadata["caseId"];
-  return typeof caseId === "string" ? caseId : `${row.input}\u0000${row.groundTruth}`;
+  return typeof caseId === "string"
+    ? caseId
+    : `${row.input}\u0000${row.groundTruth}`;
 }
 
 function storedExampleRowKey(example: {
@@ -2373,17 +2621,24 @@ function dedupeStoredExamples<T extends DatasetExample>(examples: T[]): T[] {
   for (const example of examples) {
     const key = storedExampleRowKey(example);
     const existing = byKey.get(key);
-    if (!existing || example.createdAt.getTime() < existing.createdAt.getTime()) {
+    if (
+      !existing ||
+      example.createdAt.getTime() < existing.createdAt.getTime()
+    ) {
       byKey.set(key, example);
     }
   }
   return Array.from(byKey.values());
 }
 
-async function readBenchmarkJson(path: string): Promise<BenchmarkJsonArtifact | null> {
+async function readBenchmarkJson(
+  path: string,
+): Promise<BenchmarkJsonArtifact | null> {
   if (!existsSync(path)) return null;
   try {
-    const raw = JSON.parse(await readFile(path, "utf8")) as BenchmarkJsonArtifact & {
+    const raw = JSON.parse(
+      await readFile(path, "utf8"),
+    ) as BenchmarkJsonArtifact & {
       rows?: BenchmarkImportRow[];
     };
     return {
@@ -2405,7 +2660,8 @@ function mergeBenchmarkArtifacts(
     rowsByKey.set(rowKey(row), row);
   }
   const benchmarkTasks = new Set<string>([
-    ...((previous.sourceMetadata["benchmarkTasks"] as string[] | undefined) ?? []),
+    ...((previous.sourceMetadata["benchmarkTasks"] as string[] | undefined) ??
+      []),
     ...((next.sourceMetadata["benchmarkTasks"] as string[] | undefined) ?? []),
   ]);
   return {
@@ -2420,7 +2676,9 @@ function mergeBenchmarkArtifacts(
   };
 }
 
-function rowsByTask(rows: BenchmarkImportRow[]): Map<string, BenchmarkImportRow[]> {
+function rowsByTask(
+  rows: BenchmarkImportRow[],
+): Map<string, BenchmarkImportRow[]> {
   const grouped = new Map<string, BenchmarkImportRow[]>();
   for (const row of rows) {
     const task =
@@ -2440,12 +2698,34 @@ async function writeBenchmarkTaskFiles(
   const paths: string[] = [];
 
   for (const [task, examples] of rowsByTask(artifact.examples)) {
-    const path = resolve(benchmarkRoot, artifact.name, "tasks", task, `${task}.json`);
+    const path = resolve(
+      benchmarkRoot,
+      artifact.name,
+      "tasks",
+      task,
+      `${task}.json`,
+    );
     await mkdir(dirname(path), { recursive: true });
     const previous = options.append ? await readBenchmarkJson(path) : null;
     const value = options.append
-      ? mergeBenchmarkArtifacts(previous, { ...artifact, sourceMetadata: { ...artifact.sourceMetadata, benchmarkTasks: [task], rowCount: examples.length }, examples })
-      : { ...artifact, sourceMetadata: { ...artifact.sourceMetadata, benchmarkTasks: [task], rowCount: examples.length }, examples };
+      ? mergeBenchmarkArtifacts(previous, {
+          ...artifact,
+          sourceMetadata: {
+            ...artifact.sourceMetadata,
+            benchmarkTasks: [task],
+            rowCount: examples.length,
+          },
+          examples,
+        })
+      : {
+          ...artifact,
+          sourceMetadata: {
+            ...artifact.sourceMetadata,
+            benchmarkTasks: [task],
+            rowCount: examples.length,
+          },
+          examples,
+        };
     await writeFile(path, JSON.stringify(value, null, 2), "utf8");
     paths.push(path);
   }
@@ -2669,7 +2949,11 @@ async function uploadBirdExamplesInBatches(params: {
   const uploaded: Awaited<ReturnType<UploadExamplesUseCase["execute"]>> = [];
   const totalBatches = Math.ceil(params.rows.length / BIRD_UPLOAD_BATCH_SIZE);
 
-  for (let index = 0; index < params.rows.length; index += BIRD_UPLOAD_BATCH_SIZE) {
+  for (
+    let index = 0;
+    index < params.rows.length;
+    index += BIRD_UPLOAD_BATCH_SIZE
+  ) {
     const batch = params.rows.slice(index, index + BIRD_UPLOAD_BATCH_SIZE);
     const batchNumber = Math.floor(index / BIRD_UPLOAD_BATCH_SIZE) + 1;
     params.progress?.tick(
@@ -2699,13 +2983,50 @@ async function uploadBirdExamplesInBatches(params: {
   return uploaded;
 }
 
+// A benchmark import used to be a bare "read existing examples, decide
+// whether to reuse or re-upload" check with no synchronization — two import
+// requests for the same dataset+version (a double-click, a client retry, a
+// re-triggered import hours later) could each read "not fully imported yet"
+// before either had finished writing, and both would proceed to write a
+// full copy on top of the other. That's how a BIRD-dev dataset ended up with
+// 3,069 rows for a 1,534-example split. `pg_advisory_lock` serializes any
+// two callers racing on the same (dataset name, version) pair — held on a
+// single reserved connection for the whole check-then-write sequence, so a
+// second caller blocks until the first has either reused or fully written
+// its examples, rather than racing past the same stale read.
+async function withBenchmarkImportLock<T>(
+  sql: postgres.Sql,
+  lockKey: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const reserved = await sql.reserve();
+  try {
+    await reserved`SELECT pg_advisory_lock(hashtext(${lockKey}))`;
+    return await fn();
+  } finally {
+    await reserved`SELECT pg_advisory_unlock(hashtext(${lockKey}))`.catch(
+      () => {
+        // The connection is about to be released either way; a failed
+        // unlock here just means Postgres drops the session-held lock
+        // itself once the connection closes.
+      },
+    );
+    reserved.release();
+  }
+}
+
 async function importBirdBenchmarkVariant(
+  sql: postgres.Sql,
   useCases: DatasourceUseCases,
   variant: BirdBenchmarkVariant,
   body: ImportBirdCommand,
   options?: { onProgressEvent?: (event: BenchmarkProgressEvent) => void },
 ) {
-  const progress = new BenchmarkProgress(variant.id, 10, options?.onProgressEvent);
+  const progress = new BenchmarkProgress(
+    variant.id,
+    10,
+    options?.onProgressEvent,
+  );
   const phase = body.phase ?? "full";
   const split = body.split ?? variant.defaultSplit;
   const datasetName =
@@ -2788,158 +3109,174 @@ async function importBirdBenchmarkVariant(
     body,
   });
   const resolvedDatasetName =
-    body.datasetName ??
-    `benchmark-${variant.id}-${split}-${tasks.join("-")}`;
+    body.datasetName ?? `benchmark-${variant.id}-${split}-${tasks.join("-")}`;
   const expectedCount = body.limit ?? variant.exampleCount;
 
-  if (!body.forceReimport) {
-    const datasets = await useCases.listDatasets.execute(body.projectId, {
-      includeExampleCounts: true,
-    });
-    const existingDataset = datasets.find(
-      (dataset) => dataset.name === resolvedDatasetName,
-    );
-    if (existingDataset) {
-      const { examples: cachedExamples } = await useCases.getDataset.execute(
-        existingDataset.id as DatasetId,
+  // Everything from here down is "check whether this version is already
+  // imported, and if not, import it" — see withBenchmarkImportLock for why
+  // that whole sequence has to be serialized per (dataset, version).
+  return withBenchmarkImportLock(
+    sql,
+    `bird-import:${body.projectId}:${resolvedDatasetName}:${versionId}`,
+    importBirdBenchmarkVariantLocked,
+  );
+
+  async function importBirdBenchmarkVariantLocked() {
+    if (!body.forceReimport) {
+      const datasets = await useCases.listDatasets.execute(body.projectId, {
+        includeExampleCounts: true,
+      });
+      const existingDataset = datasets.find(
+        (dataset) => dataset.name === resolvedDatasetName,
       );
-      const cachedForVersion = cachedExamples.filter(
-        (example) => example.versionId === versionId,
-      );
-      const dedupedCached = dedupeStoredExamples(cachedForVersion);
-      const reusableExamples = body.limit
-        ? dedupedCached.slice(0, body.limit)
-        : dedupedCached;
-      if (reusableExamples.length === expectedCount) {
-        progress.step("reusing previously imported BIRD examples");
-        progress.done(
-          `imported ${reusableExamples.length} ${variant.title} examples`,
+      if (existingDataset) {
+        const { examples: cachedExamples } = await useCases.getDataset.execute(
+          existingDataset.id as DatasetId,
         );
-        const cachedMetadata = {
-          ...(existingDataset.sourceMetadata ?? {}),
-          benchmarkId: variant.id,
-          benchmarkName: variant.id,
-          benchmarkTitle: variant.title,
-          benchmarkDataset: variant.hfDataset,
-          benchmarkSplit: split,
-          benchmarkTasks: tasks,
-          benchmarkDifficulty: difficulties,
-          rowCount: reusableExamples.length,
-          benchmarkPhase: phase,
-        };
-        const datasourceRoot =
-          typeof cachedMetadata["datasourceRoot"] === "string"
-            ? cachedMetadata["datasourceRoot"]
-            : variant.dataDir;
-        return nlToSqlBenchmarkResponse({
-          benchmarkId: variant.id,
-          benchmarkTitle: variant.title,
-          benchmarkDataset: variant.hfDataset,
-          split,
-          dataset: existingDataset,
-          versionId,
-          imported: reusableExamples.length,
-          benchmarkFiles: [],
-          sourceMetadata: cachedMetadata,
-          examples: reusableExamples,
-          progress: progress.events,
-          assets: {
-            datasourceRoot,
-            downloaded: false,
-          },
-        });
+        const cachedForVersion = cachedExamples.filter(
+          (example) => example.versionId === versionId,
+        );
+        const dedupedCached = dedupeStoredExamples(cachedForVersion);
+        const reusableExamples = body.limit
+          ? dedupedCached.slice(0, body.limit)
+          : dedupedCached;
+        if (reusableExamples.length === expectedCount) {
+          progress.step("reusing previously imported BIRD examples");
+          progress.done(
+            `imported ${reusableExamples.length} ${variant.title} examples`,
+          );
+          const cachedMetadata = {
+            ...(existingDataset.sourceMetadata ?? {}),
+            benchmarkId: variant.id,
+            benchmarkName: variant.id,
+            benchmarkTitle: variant.title,
+            benchmarkDataset: variant.hfDataset,
+            benchmarkSplit: split,
+            benchmarkTasks: tasks,
+            benchmarkDifficulty: difficulties,
+            rowCount: reusableExamples.length,
+            benchmarkPhase: phase,
+          };
+          const datasourceRoot =
+            typeof cachedMetadata["datasourceRoot"] === "string"
+              ? cachedMetadata["datasourceRoot"]
+              : variant.dataDir;
+          return nlToSqlBenchmarkResponse({
+            benchmarkId: variant.id,
+            benchmarkTitle: variant.title,
+            benchmarkDataset: variant.hfDataset,
+            split,
+            dataset: existingDataset,
+            versionId,
+            imported: reusableExamples.length,
+            benchmarkFiles: [],
+            sourceMetadata: cachedMetadata,
+            examples: reusableExamples,
+            progress: progress.events,
+            assets: {
+              datasourceRoot,
+              downloaded: false,
+            },
+          });
+        }
       }
     }
-  }
 
-  const loaded = await loadBirdRows(body, variant, progress, {
-    skipDownload: phase === "import",
-  });
-  const sourceMetadata = {
-    benchmarkId: variant.id,
-    benchmarkName: variant.id,
-    benchmarkTitle: variant.title,
-    benchmarkDataset: variant.hfDataset,
-    benchmarkSplit: loaded.split,
-    benchmarkConfig: loaded.config,
-    benchmarkTasks: loaded.tasks,
-    benchmarkDifficulty: loaded.difficulties,
-    datasourceRoot: loaded.datasourceRoot,
-    datasourceDownloaded: loaded.datasourceDownloaded,
-    rowCount: loaded.rows.length,
-    benchmarkPhase: phase,
-  };
-  const dataset = await findOrCreateBenchmarkDataset({
-    useCases,
-    projectId: body.projectId,
-    datasetName: resolvedDatasetName,
-    sourceMetadata,
-  });
-
-  const { examples: existingExamples } = await useCases.getDataset.execute(
-    dataset.id as DatasetId,
-  );
-  const existingForVersion = existingExamples.filter(
-    (example) => example.versionId === versionId,
-  );
-  const dedupedExisting = dedupeStoredExamples(existingForVersion);
-  const alreadyImported =
-    !body.forceReimport &&
-    dedupedExisting.length === loaded.rows.length &&
-    dedupedExisting.length > 0;
-
-  let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
-  let benchmarkFiles: string[];
-  if (alreadyImported) {
-    progress.step("reusing previously imported BIRD examples");
-    examples = body.limit
-      ? dedupedExisting.slice(0, body.limit)
-      : dedupedExisting;
-    benchmarkFiles = [];
-  } else {
-    progress.step("uploading BIRD examples to Postgres");
-    examples = await uploadBirdExamplesInBatches({
-      useCases,
-      datasetId: dataset.id as DatasetId,
-      versionId,
-      datasetName: resolvedDatasetName,
-      rows: loaded.rows,
-      progress,
+    const loaded = await loadBirdRows(body, variant, progress, {
+      skipDownload: phase === "import",
     });
-    progress.step("writing BIRD benchmark task files");
-    benchmarkFiles = await writeBenchmarkTaskFiles({
-      name: variant.id,
-      loadedAt: new Date().toISOString(),
-      datasetName: resolvedDatasetName,
-      datasetId: dataset.id,
-      versionId,
-      sourceMetadata,
-      examples: loaded.rows,
-    }, { append: body.appendBenchmarkFile });
-  }
-
-  progress.done(`imported ${examples.length} ${variant.title} examples`);
-
-  return nlToSqlBenchmarkResponse({
-    benchmarkId: variant.id,
-    benchmarkTitle: variant.title,
-    benchmarkDataset: variant.hfDataset,
-    split: loaded.split,
-    dataset,
-    versionId,
-    imported: examples.length,
-    benchmarkFiles,
-    sourceMetadata,
-    examples,
-    progress: progress.events,
-    assets: {
+    const sourceMetadata = {
+      benchmarkId: variant.id,
+      benchmarkName: variant.id,
+      benchmarkTitle: variant.title,
+      benchmarkDataset: variant.hfDataset,
+      benchmarkSplit: loaded.split,
+      benchmarkConfig: loaded.config,
+      benchmarkTasks: loaded.tasks,
+      benchmarkDifficulty: loaded.difficulties,
       datasourceRoot: loaded.datasourceRoot,
-      downloaded: loaded.datasourceDownloaded,
-    },
-  });
+      datasourceDownloaded: loaded.datasourceDownloaded,
+      rowCount: loaded.rows.length,
+      benchmarkPhase: phase,
+    };
+    const dataset = await findOrCreateBenchmarkDataset({
+      useCases,
+      projectId: body.projectId,
+      datasetName: resolvedDatasetName,
+      sourceMetadata,
+    });
+
+    const { examples: existingExamples } = await useCases.getDataset.execute(
+      dataset.id as DatasetId,
+    );
+    const existingForVersion = existingExamples.filter(
+      (example) => example.versionId === versionId,
+    );
+    const dedupedExisting = dedupeStoredExamples(existingForVersion);
+    const alreadyImported =
+      !body.forceReimport &&
+      dedupedExisting.length === loaded.rows.length &&
+      dedupedExisting.length > 0;
+
+    let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
+    let benchmarkFiles: string[];
+    if (alreadyImported) {
+      progress.step("reusing previously imported BIRD examples");
+      examples = body.limit
+        ? dedupedExisting.slice(0, body.limit)
+        : dedupedExisting;
+      benchmarkFiles = [];
+    } else {
+      progress.step("uploading BIRD examples to Postgres");
+      examples = await uploadBirdExamplesInBatches({
+        useCases,
+        datasetId: dataset.id as DatasetId,
+        versionId,
+        datasetName: resolvedDatasetName,
+        rows: loaded.rows,
+        progress,
+      });
+      progress.step("writing BIRD benchmark task files");
+      benchmarkFiles = await writeBenchmarkTaskFiles(
+        {
+          name: variant.id,
+          loadedAt: new Date().toISOString(),
+          datasetName: resolvedDatasetName,
+          datasetId: dataset.id,
+          versionId,
+          sourceMetadata,
+          examples: loaded.rows,
+        },
+        { append: body.appendBenchmarkFile },
+      );
+    }
+
+    progress.done(`imported ${examples.length} ${variant.title} examples`);
+
+    return nlToSqlBenchmarkResponse({
+      benchmarkId: variant.id,
+      benchmarkTitle: variant.title,
+      benchmarkDataset: variant.hfDataset,
+      split: loaded.split,
+      dataset,
+      versionId,
+      imported: examples.length,
+      benchmarkFiles,
+      sourceMetadata,
+      examples,
+      progress: progress.events,
+      assets: {
+        datasourceRoot: loaded.datasourceRoot,
+        downloaded: loaded.datasourceDownloaded,
+      },
+    });
+  }
 }
 
-export function createDatasourceRoutes(useCases: DatasourceUseCases) {
+export function createDatasourceRoutes(
+  useCases: DatasourceUseCases,
+  sql: postgres.Sql,
+) {
   const app = new Hono();
 
   app.get("/benchmark", (c) =>
@@ -3021,7 +3358,7 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
       async (c) => {
         const body = c.req.valid("json");
         return createBenchmarkImportStreamResponse((onProgress) =>
-          importBirdBenchmarkVariant(useCases, variant, body, {
+          importBirdBenchmarkVariant(sql, useCases, variant, body, {
             onProgressEvent: onProgress,
           }),
         );
@@ -3041,17 +3378,22 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
     }),
   );
 
-  app.post("/benchmark/bird", zValidator("json", importBirdSchema), async (c) => {
-    const body = c.req.valid("json");
-    return createBenchmarkImportStreamResponse((onProgress) =>
-      importBirdBenchmarkVariant(
-        useCases,
-        BIRD_BENCHMARK_VARIANTS["bird-mini"],
-        body,
-        { onProgressEvent: onProgress },
-      ),
-    );
-  });
+  app.post(
+    "/benchmark/bird",
+    zValidator("json", importBirdSchema),
+    async (c) => {
+      const body = c.req.valid("json");
+      return createBenchmarkImportStreamResponse((onProgress) =>
+        importBirdBenchmarkVariant(
+          sql,
+          useCases,
+          BIRD_BENCHMARK_VARIANTS["bird-mini"],
+          body,
+          { onProgressEvent: onProgress },
+        ),
+      );
+    },
+  );
 
   app.get("/benchmark/wikisql", (c) =>
     c.json({
@@ -3068,11 +3410,7 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
         method: "POST",
         assetRequirements: {
           archive: "data.tar.bz2",
-          files: [
-            "{split}.jsonl",
-            "{split}.tables.jsonl",
-            "{split}.db",
-          ],
+          files: ["{split}.jsonl", "{split}.tables.jsonl", "{split}.db"],
         },
       },
     }),
@@ -3118,10 +3456,7 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
         importPath: "/datasource/benchmark/spider2-lite",
         method: "POST",
         assetRequirements: {
-          files: [
-            "spider2-lite.jsonl",
-            "gold_sql/{instance_id}.sql",
-          ],
+          files: ["spider2-lite.jsonl", "gold_sql/{instance_id}.sql"],
         },
       },
     }),
@@ -3177,7 +3512,8 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
             "datasources/<db_id>/*.sql",
             "datasources/manifest.json",
           ],
-          gated: "BEAVER is a gated Hugging Face dataset; run `huggingface-cli login` before importing.",
+          gated:
+            "BEAVER is a gated Hugging Face dataset; run `huggingface-cli login` before importing.",
           databases:
             "Underlying MySQL dumps are downloaded from beaverbench/beaver-table (beaver_db.zip) " +
             "by default; pass includeDatabases: false to skip (metadata-only) or forceDatabases: true " +
@@ -3187,563 +3523,613 @@ export function createDatasourceRoutes(useCases: DatasourceUseCases) {
     }),
   );
 
-  app.post("/benchmark/wikisql", zValidator("json", importWikiSqlSchema), async (c) => {
-    const body = c.req.valid("json");
-    const progress = new BenchmarkProgress("wikisql", 8);
-    try {
-      const loaded = await loadWikiSqlRows({ command: body, progress });
-      const datasetName =
-        body.datasetName ??
-        `benchmark-wikisql-${loaded.split}-${loaded.tasks.join("-")}`;
-      const sourceMetadata = {
-        benchmarkId: "wikisql",
-        benchmarkName: "wikisql",
-        benchmarkTitle: "WikiSQL",
-        benchmarkDataset: WIKISQL_DATASET,
-        benchmarkSplit: loaded.split,
-        benchmarkTasks: loaded.tasks,
-        datasourceRoot: loaded.dataDir,
-        datasourceDownloaded: loaded.datasourceDownloaded,
-        archivePath: loaded.archivePath,
-        rowCount: loaded.rows.length,
-      };
-
-      progress.step("creating or reusing WikiSQL dataset");
-      const dataset = await findOrCreateBenchmarkDataset({
-        useCases,
-        projectId: body.projectId,
-        datasetName,
-        sourceMetadata,
-      });
-      const versionId = `benchmark:wikisql:${loaded.split}:${loaded.tasks.join(",")}`;
-
-      // Re-importing the same split used to blindly append another full copy
-      // of every example on top of whatever was already there (no dedup),
-      // silently growing the dataset (and the task JSON file below) without
-      // bound on every repeated run. If this dataset already has examples
-      // and the caller didn't ask for a fresh re-upload, just reuse them.
-      const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
-
-      let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
-      let benchmarkFiles: string[];
-      if (alreadyImported) {
-        progress.step("reusing previously imported WikiSQL examples");
-        const { examples: existingExamples } = await useCases.getDataset.execute(
-          dataset.id as DatasetId,
-        );
-        examples = existingExamples.filter((example) => example.versionId === versionId);
-        benchmarkFiles = [];
-      } else {
-        progress.step("uploading WikiSQL examples");
-        examples = await useCases.uploadExamples.execute({
-          datasetId: dataset.id as DatasetId,
-          skipExistingLookup: true,
-          examples: loaded.rows.map((row) => ({
-            versionId,
-            input: row.input,
-            output: null,
-            goldenOutput: row.groundTruth,
-            metadata: {
-              ...row.metadata,
-              datasetName,
-              datasetSourceType: "benchmark",
-              datasetVersionId: versionId,
-            },
-          })),
-        });
-
-        progress.step("writing WikiSQL benchmark task files");
-        benchmarkFiles = await writeBenchmarkTaskFiles({
-          name: "wikisql",
-          loadedAt: new Date().toISOString(),
-          datasetName,
-          datasetId: dataset.id,
-          versionId,
-          sourceMetadata,
-          examples: loaded.rows,
-        }, { append: body.appendBenchmarkFile });
-      }
-
-      progress.done(`imported ${examples.length} WikiSQL examples`);
-
-      return c.json(
-        nlToSqlBenchmarkResponse({
+  app.post(
+    "/benchmark/wikisql",
+    zValidator("json", importWikiSqlSchema),
+    async (c) => {
+      const body = c.req.valid("json");
+      const progress = new BenchmarkProgress("wikisql", 8);
+      try {
+        const loaded = await loadWikiSqlRows({ command: body, progress });
+        const datasetName =
+          body.datasetName ??
+          `benchmark-wikisql-${loaded.split}-${loaded.tasks.join("-")}`;
+        const sourceMetadata = {
           benchmarkId: "wikisql",
+          benchmarkName: "wikisql",
           benchmarkTitle: "WikiSQL",
           benchmarkDataset: WIKISQL_DATASET,
-          split: loaded.split,
-          dataset,
-          versionId,
-          imported: examples.length,
-          benchmarkFiles,
-          sourceMetadata,
-          examples,
-          progress: progress.events,
-          assets: {
-            dataDir: loaded.dataDir,
-            archivePath: loaded.archivePath,
-            downloaded: loaded.datasourceDownloaded,
-          },
-        }),
-        201,
-      );
-    } catch (error) {
-      return c.json(
-        { error: error instanceof Error ? error.message : "Internal error" },
-        500,
-      );
-    }
-  });
+          benchmarkSplit: loaded.split,
+          benchmarkTasks: loaded.tasks,
+          datasourceRoot: loaded.dataDir,
+          datasourceDownloaded: loaded.datasourceDownloaded,
+          archivePath: loaded.archivePath,
+          rowCount: loaded.rows.length,
+        };
 
-  app.post("/benchmark/spider", zValidator("json", importSpiderSchema), async (c) => {
-    const body = c.req.valid("json");
-    const progress = new BenchmarkProgress("spider", 8);
-    try {
-      const loaded = await loadSpiderRows({ command: body, progress });
-      const datasetName =
-        body.datasetName ??
-        `benchmark-spider-${loaded.split}-${loaded.tasks.join("-")}`;
-      const sourceMetadata = {
-        benchmarkId: "spider",
-        benchmarkName: "spider",
-        benchmarkTitle: "Spider",
-        benchmarkDataset: SPIDER_DATASET,
-        benchmarkSplit: loaded.split,
-        benchmarkTasks: loaded.tasks,
-        datasourceRoot: loaded.dataDir,
-        datasourceDownloaded: loaded.datasourceDownloaded,
-        archivePath: loaded.archivePath,
-        rowCount: loaded.rows.length,
-      };
-
-      progress.step("creating or reusing Spider dataset");
-      const dataset = await findOrCreateBenchmarkDataset({
-        useCases,
-        projectId: body.projectId,
-        datasetName,
-        sourceMetadata,
-      });
-      const versionId = `benchmark:spider:${loaded.split}:${loaded.tasks.join(",")}`;
-
-      // Re-importing the same split used to blindly append another full copy
-      // of every example on top of whatever was already there (no dedup),
-      // silently growing the dataset (and the task JSON file below) without
-      // bound on every repeated run. If this dataset already has examples
-      // and the caller didn't ask for a fresh re-upload, just reuse them.
-      const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
-
-      let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
-      let benchmarkFiles: string[];
-      if (alreadyImported) {
-        progress.step("reusing previously imported Spider examples");
-        const { examples: existingExamples } = await useCases.getDataset.execute(
-          dataset.id as DatasetId,
-        );
-        examples = existingExamples.filter((example) => example.versionId === versionId);
-        benchmarkFiles = [];
-      } else {
-        progress.step("uploading Spider examples");
-        examples = await useCases.uploadExamples.execute({
-          datasetId: dataset.id as DatasetId,
-          skipExistingLookup: true,
-          examples: loaded.rows.map((row) => ({
-            versionId,
-            input: row.input,
-            output: null,
-            goldenOutput: row.groundTruth,
-            metadata: {
-              ...row.metadata,
-              datasetName,
-              datasetSourceType: "benchmark",
-              datasetVersionId: versionId,
-            },
-          })),
-        });
-
-        progress.step("writing Spider benchmark task files");
-        benchmarkFiles = await writeBenchmarkTaskFiles({
-          name: "spider",
-          loadedAt: new Date().toISOString(),
+        progress.step("creating or reusing WikiSQL dataset");
+        const dataset = await findOrCreateBenchmarkDataset({
+          useCases,
+          projectId: body.projectId,
           datasetName,
-          datasetId: dataset.id,
-          versionId,
           sourceMetadata,
-          examples: loaded.rows,
-        }, { append: body.appendBenchmarkFile });
+        });
+        const versionId = `benchmark:wikisql:${loaded.split}:${loaded.tasks.join(",")}`;
+
+        // Re-importing the same split used to blindly append another full copy
+        // of every example on top of whatever was already there (no dedup),
+        // silently growing the dataset (and the task JSON file below) without
+        // bound on every repeated run. If this dataset already has examples
+        // and the caller didn't ask for a fresh re-upload, just reuse them.
+        const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
+
+        let examples: Awaited<
+          ReturnType<typeof useCases.uploadExamples.execute>
+        >;
+        let benchmarkFiles: string[];
+        if (alreadyImported) {
+          progress.step("reusing previously imported WikiSQL examples");
+          const { examples: existingExamples } =
+            await useCases.getDataset.execute(dataset.id as DatasetId);
+          examples = existingExamples.filter(
+            (example) => example.versionId === versionId,
+          );
+          benchmarkFiles = [];
+        } else {
+          progress.step("uploading WikiSQL examples");
+          examples = await useCases.uploadExamples.execute({
+            datasetId: dataset.id as DatasetId,
+            skipExistingLookup: true,
+            examples: loaded.rows.map((row) => ({
+              versionId,
+              input: row.input,
+              output: null,
+              goldenOutput: row.groundTruth,
+              metadata: {
+                ...row.metadata,
+                datasetName,
+                datasetSourceType: "benchmark",
+                datasetVersionId: versionId,
+              },
+            })),
+          });
+
+          progress.step("writing WikiSQL benchmark task files");
+          benchmarkFiles = await writeBenchmarkTaskFiles(
+            {
+              name: "wikisql",
+              loadedAt: new Date().toISOString(),
+              datasetName,
+              datasetId: dataset.id,
+              versionId,
+              sourceMetadata,
+              examples: loaded.rows,
+            },
+            { append: body.appendBenchmarkFile },
+          );
+        }
+
+        progress.done(`imported ${examples.length} WikiSQL examples`);
+
+        return c.json(
+          nlToSqlBenchmarkResponse({
+            benchmarkId: "wikisql",
+            benchmarkTitle: "WikiSQL",
+            benchmarkDataset: WIKISQL_DATASET,
+            split: loaded.split,
+            dataset,
+            versionId,
+            imported: examples.length,
+            benchmarkFiles,
+            sourceMetadata,
+            examples,
+            progress: progress.events,
+            assets: {
+              dataDir: loaded.dataDir,
+              archivePath: loaded.archivePath,
+              downloaded: loaded.datasourceDownloaded,
+            },
+          }),
+          201,
+        );
+      } catch (error) {
+        return c.json(
+          { error: error instanceof Error ? error.message : "Internal error" },
+          500,
+        );
       }
+    },
+  );
 
-      progress.done(`imported ${examples.length} Spider examples`);
-
-      return c.json(
-        nlToSqlBenchmarkResponse({
+  app.post(
+    "/benchmark/spider",
+    zValidator("json", importSpiderSchema),
+    async (c) => {
+      const body = c.req.valid("json");
+      const progress = new BenchmarkProgress("spider", 8);
+      try {
+        const loaded = await loadSpiderRows({ command: body, progress });
+        const datasetName =
+          body.datasetName ??
+          `benchmark-spider-${loaded.split}-${loaded.tasks.join("-")}`;
+        const sourceMetadata = {
           benchmarkId: "spider",
+          benchmarkName: "spider",
           benchmarkTitle: "Spider",
           benchmarkDataset: SPIDER_DATASET,
-          split: loaded.split,
-          dataset,
-          versionId,
-          imported: examples.length,
-          benchmarkFiles,
-          sourceMetadata,
-          examples,
-          progress: progress.events,
-          assets: {
-            dataDir: loaded.dataDir,
-            archivePath: loaded.archivePath,
-            downloaded: loaded.datasourceDownloaded,
-          },
-        }),
-        201,
-      );
-    } catch (error) {
-      return c.json(
-        { error: error instanceof Error ? error.message : "Internal error" },
-        500,
-      );
-    }
-  });
+          benchmarkSplit: loaded.split,
+          benchmarkTasks: loaded.tasks,
+          datasourceRoot: loaded.dataDir,
+          datasourceDownloaded: loaded.datasourceDownloaded,
+          archivePath: loaded.archivePath,
+          rowCount: loaded.rows.length,
+        };
 
-  app.post("/benchmark/spider2-lite", zValidator("json", importSpider2LiteSchema), async (c) => {
-    const body = c.req.valid("json");
-    const progress = new BenchmarkProgress("spider2-lite", 8);
-    try {
-      const loaded = await loadSpider2LiteRows({ command: body, progress });
-      const datasetName =
-        body.datasetName ??
-        `benchmark-spider2-lite-${loaded.split}-${loaded.tasks.join("-")}`;
-      const sourceMetadata = {
-        benchmarkId: "spider2-lite",
-        benchmarkName: "spider2-lite",
-        benchmarkTitle: "Spider 2.0 Lite",
-        benchmarkDataset: SPIDER2_LITE_DATASET,
-        benchmarkSplit: loaded.split,
-        benchmarkTasks: loaded.tasks,
-        datasourceRoot: loaded.dataDir,
-        datasourceDownloaded: loaded.datasourceDownloaded,
-        dataPath: loaded.dataPath,
-        rowCount: loaded.rows.length,
-        skippedMissingGoldenGlobal: loaded.skippedMissingGolden,
-      };
-
-      progress.step("creating or reusing Spider 2.0 Lite dataset");
-      const dataset = await findOrCreateBenchmarkDataset({
-        useCases,
-        projectId: body.projectId,
-        datasetName,
-        sourceMetadata,
-      });
-      const versionId = `benchmark:spider2-lite:${loaded.split}:${loaded.tasks.join(",")}`;
-
-      // Re-importing the same split used to blindly append another full copy
-      // of every example on top of whatever was already there (no dedup),
-      // silently growing the dataset (and the task JSON file below) without
-      // bound on every repeated run. If this dataset already has examples
-      // and the caller didn't ask for a fresh re-upload, just reuse them.
-      const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
-
-      let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
-      let benchmarkFiles: string[];
-      if (alreadyImported) {
-        progress.step("reusing previously imported Spider 2.0 Lite examples");
-        const { examples: existingExamples } = await useCases.getDataset.execute(
-          dataset.id as DatasetId,
-        );
-        examples = existingExamples.filter((example) => example.versionId === versionId);
-        benchmarkFiles = [];
-      } else {
-        progress.step("uploading Spider 2.0 Lite examples");
-        examples = await useCases.uploadExamples.execute({
-          datasetId: dataset.id as DatasetId,
-          skipExistingLookup: true,
-          examples: loaded.rows.map((row) => ({
-            versionId,
-            input: row.input,
-            output: null,
-            goldenOutput: row.groundTruth,
-            metadata: {
-              ...row.metadata,
-              datasetName,
-              datasetSourceType: "benchmark",
-              datasetVersionId: versionId,
-            },
-          })),
-        });
-
-        progress.step("writing Spider 2.0 Lite benchmark task files");
-        benchmarkFiles = await writeBenchmarkTaskFiles({
-          name: "spider2-lite",
-          loadedAt: new Date().toISOString(),
+        progress.step("creating or reusing Spider dataset");
+        const dataset = await findOrCreateBenchmarkDataset({
+          useCases,
+          projectId: body.projectId,
           datasetName,
-          datasetId: dataset.id,
-          versionId,
           sourceMetadata,
-          examples: loaded.rows,
-        }, { append: body.appendBenchmarkFile });
+        });
+        const versionId = `benchmark:spider:${loaded.split}:${loaded.tasks.join(",")}`;
+
+        // Re-importing the same split used to blindly append another full copy
+        // of every example on top of whatever was already there (no dedup),
+        // silently growing the dataset (and the task JSON file below) without
+        // bound on every repeated run. If this dataset already has examples
+        // and the caller didn't ask for a fresh re-upload, just reuse them.
+        const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
+
+        let examples: Awaited<
+          ReturnType<typeof useCases.uploadExamples.execute>
+        >;
+        let benchmarkFiles: string[];
+        if (alreadyImported) {
+          progress.step("reusing previously imported Spider examples");
+          const { examples: existingExamples } =
+            await useCases.getDataset.execute(dataset.id as DatasetId);
+          examples = existingExamples.filter(
+            (example) => example.versionId === versionId,
+          );
+          benchmarkFiles = [];
+        } else {
+          progress.step("uploading Spider examples");
+          examples = await useCases.uploadExamples.execute({
+            datasetId: dataset.id as DatasetId,
+            skipExistingLookup: true,
+            examples: loaded.rows.map((row) => ({
+              versionId,
+              input: row.input,
+              output: null,
+              goldenOutput: row.groundTruth,
+              metadata: {
+                ...row.metadata,
+                datasetName,
+                datasetSourceType: "benchmark",
+                datasetVersionId: versionId,
+              },
+            })),
+          });
+
+          progress.step("writing Spider benchmark task files");
+          benchmarkFiles = await writeBenchmarkTaskFiles(
+            {
+              name: "spider",
+              loadedAt: new Date().toISOString(),
+              datasetName,
+              datasetId: dataset.id,
+              versionId,
+              sourceMetadata,
+              examples: loaded.rows,
+            },
+            { append: body.appendBenchmarkFile },
+          );
+        }
+
+        progress.done(`imported ${examples.length} Spider examples`);
+
+        return c.json(
+          nlToSqlBenchmarkResponse({
+            benchmarkId: "spider",
+            benchmarkTitle: "Spider",
+            benchmarkDataset: SPIDER_DATASET,
+            split: loaded.split,
+            dataset,
+            versionId,
+            imported: examples.length,
+            benchmarkFiles,
+            sourceMetadata,
+            examples,
+            progress: progress.events,
+            assets: {
+              dataDir: loaded.dataDir,
+              archivePath: loaded.archivePath,
+              downloaded: loaded.datasourceDownloaded,
+            },
+          }),
+          201,
+        );
+      } catch (error) {
+        return c.json(
+          { error: error instanceof Error ? error.message : "Internal error" },
+          500,
+        );
       }
+    },
+  );
 
-      progress.done(`imported ${examples.length} Spider 2.0 Lite examples`);
-
-      return c.json(
-        nlToSqlBenchmarkResponse({
+  app.post(
+    "/benchmark/spider2-lite",
+    zValidator("json", importSpider2LiteSchema),
+    async (c) => {
+      const body = c.req.valid("json");
+      const progress = new BenchmarkProgress("spider2-lite", 8);
+      try {
+        const loaded = await loadSpider2LiteRows({ command: body, progress });
+        const datasetName =
+          body.datasetName ??
+          `benchmark-spider2-lite-${loaded.split}-${loaded.tasks.join("-")}`;
+        const sourceMetadata = {
           benchmarkId: "spider2-lite",
+          benchmarkName: "spider2-lite",
           benchmarkTitle: "Spider 2.0 Lite",
           benchmarkDataset: SPIDER2_LITE_DATASET,
-          split: loaded.split,
-          dataset,
-          versionId,
-          imported: examples.length,
-          benchmarkFiles,
-          sourceMetadata,
-          examples,
-          progress: progress.events,
-          assets: {
-            dataDir: loaded.dataDir,
-            archivePath: loaded.dataPath,
-            downloaded: loaded.datasourceDownloaded,
-          },
-        }),
-        201,
-      );
-    } catch (error) {
-      return c.json(
-        { error: error instanceof Error ? error.message : "Internal error" },
-        500,
-      );
-    }
-  });
+          benchmarkSplit: loaded.split,
+          benchmarkTasks: loaded.tasks,
+          datasourceRoot: loaded.dataDir,
+          datasourceDownloaded: loaded.datasourceDownloaded,
+          dataPath: loaded.dataPath,
+          rowCount: loaded.rows.length,
+          skippedMissingGoldenGlobal: loaded.skippedMissingGolden,
+        };
 
-  app.post("/benchmark/relbench", zValidator("json", importRelBenchSchema), async (c) => {
-    const body = c.req.valid("json");
-    const progress = new BenchmarkProgress("relbench", 7);
-    try {
-      const loaded = await loadRelBenchRows({ command: body, progress });
-      const datasetName =
-        body.datasetName ??
-        `benchmark-relbench-${loaded.dataset}-${loaded.split}-${loaded.tasks.join("-")}`;
-      const datasourceTables = loaded.export.datasource?.tables ?? [];
-      const sourceMetadata = {
-        benchmarkId: "relbench",
-        benchmarkName: "relbench",
-        benchmarkTitle: "RelBench",
-        benchmarkDataset: RELBENCH_DATASET,
-        benchmarkSplit: loaded.split,
-        benchmarkTasks: loaded.tasks,
-        relbenchDataset: loaded.dataset,
-        datasourceRoot: loaded.datasourceRoot,
-        datasourceDownloaded: loaded.datasourceDownloaded,
-        dataDir: loaded.dataDir,
-        cacheDir: loaded.export.cacheDir,
-        rowCount: loaded.rows.length,
-        relbenchAvailableTasks: loaded.export.availableTasks ?? [],
-        relbenchDatasourceTables: datasourceTables,
-      };
-
-      progress.step("creating or reusing RelBench dataset");
-      const dataset = await findOrCreateBenchmarkDataset({
-        useCases,
-        projectId: body.projectId,
-        datasetName,
-        sourceMetadata,
-      });
-      const versionId = `benchmark:relbench:${loaded.dataset}:${loaded.split}:${loaded.tasks.join(",")}`;
-
-      // Re-importing the same split used to blindly append another full copy
-      // of every example on top of whatever was already there (no dedup),
-      // silently growing the dataset (and the task JSON file below) without
-      // bound on every repeated run. If this dataset already has examples
-      // and the caller didn't ask for a fresh re-upload, just reuse them.
-      const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
-
-      let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
-      let benchmarkFiles: string[];
-      if (alreadyImported) {
-        progress.step("reusing previously imported RelBench examples");
-        const { examples: existingExamples } = await useCases.getDataset.execute(
-          dataset.id as DatasetId,
-        );
-        examples = existingExamples.filter((example) => example.versionId === versionId);
-        benchmarkFiles = [];
-      } else {
-        progress.step("uploading RelBench examples");
-        examples = await useCases.uploadExamples.execute({
-          datasetId: dataset.id as DatasetId,
-          skipExistingLookup: true,
-          examples: loaded.rows.map((row) => ({
-            versionId,
-            input: row.input,
-            output: null,
-            goldenOutput: row.groundTruth,
-            metadata: {
-              ...row.metadata,
-              datasetName,
-              datasetSourceType: "benchmark",
-              datasetVersionId: versionId,
-            },
-          })),
-        });
-
-        progress.step("writing RelBench benchmark task files");
-        benchmarkFiles = await writeBenchmarkTaskFiles({
-          name: "relbench",
-          loadedAt: new Date().toISOString(),
+        progress.step("creating or reusing Spider 2.0 Lite dataset");
+        const dataset = await findOrCreateBenchmarkDataset({
+          useCases,
+          projectId: body.projectId,
           datasetName,
-          datasetId: dataset.id,
-          versionId,
           sourceMetadata,
-          examples: loaded.rows,
-        }, { append: body.appendBenchmarkFile });
+        });
+        const versionId = `benchmark:spider2-lite:${loaded.split}:${loaded.tasks.join(",")}`;
+
+        // Re-importing the same split used to blindly append another full copy
+        // of every example on top of whatever was already there (no dedup),
+        // silently growing the dataset (and the task JSON file below) without
+        // bound on every repeated run. If this dataset already has examples
+        // and the caller didn't ask for a fresh re-upload, just reuse them.
+        const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
+
+        let examples: Awaited<
+          ReturnType<typeof useCases.uploadExamples.execute>
+        >;
+        let benchmarkFiles: string[];
+        if (alreadyImported) {
+          progress.step("reusing previously imported Spider 2.0 Lite examples");
+          const { examples: existingExamples } =
+            await useCases.getDataset.execute(dataset.id as DatasetId);
+          examples = existingExamples.filter(
+            (example) => example.versionId === versionId,
+          );
+          benchmarkFiles = [];
+        } else {
+          progress.step("uploading Spider 2.0 Lite examples");
+          examples = await useCases.uploadExamples.execute({
+            datasetId: dataset.id as DatasetId,
+            skipExistingLookup: true,
+            examples: loaded.rows.map((row) => ({
+              versionId,
+              input: row.input,
+              output: null,
+              goldenOutput: row.groundTruth,
+              metadata: {
+                ...row.metadata,
+                datasetName,
+                datasetSourceType: "benchmark",
+                datasetVersionId: versionId,
+              },
+            })),
+          });
+
+          progress.step("writing Spider 2.0 Lite benchmark task files");
+          benchmarkFiles = await writeBenchmarkTaskFiles(
+            {
+              name: "spider2-lite",
+              loadedAt: new Date().toISOString(),
+              datasetName,
+              datasetId: dataset.id,
+              versionId,
+              sourceMetadata,
+              examples: loaded.rows,
+            },
+            { append: body.appendBenchmarkFile },
+          );
+        }
+
+        progress.done(`imported ${examples.length} Spider 2.0 Lite examples`);
+
+        return c.json(
+          nlToSqlBenchmarkResponse({
+            benchmarkId: "spider2-lite",
+            benchmarkTitle: "Spider 2.0 Lite",
+            benchmarkDataset: SPIDER2_LITE_DATASET,
+            split: loaded.split,
+            dataset,
+            versionId,
+            imported: examples.length,
+            benchmarkFiles,
+            sourceMetadata,
+            examples,
+            progress: progress.events,
+            assets: {
+              dataDir: loaded.dataDir,
+              archivePath: loaded.dataPath,
+              downloaded: loaded.datasourceDownloaded,
+            },
+          }),
+          201,
+        );
+      } catch (error) {
+        return c.json(
+          { error: error instanceof Error ? error.message : "Internal error" },
+          500,
+        );
       }
+    },
+  );
 
-      progress.done(`imported ${examples.length} RelBench examples`);
-
-      return c.json(
-        nlToSqlBenchmarkResponse({
+  app.post(
+    "/benchmark/relbench",
+    zValidator("json", importRelBenchSchema),
+    async (c) => {
+      const body = c.req.valid("json");
+      const progress = new BenchmarkProgress("relbench", 7);
+      try {
+        const loaded = await loadRelBenchRows({ command: body, progress });
+        const datasetName =
+          body.datasetName ??
+          `benchmark-relbench-${loaded.dataset}-${loaded.split}-${loaded.tasks.join("-")}`;
+        const datasourceTables = loaded.export.datasource?.tables ?? [];
+        const sourceMetadata = {
           benchmarkId: "relbench",
+          benchmarkName: "relbench",
           benchmarkTitle: "RelBench",
           benchmarkDataset: RELBENCH_DATASET,
-          benchmarkFamily: "relational-ml",
-          split: loaded.split,
-          dataset,
-          versionId,
-          imported: examples.length,
-          benchmarkFiles,
-          sourceMetadata,
-          examples,
-          progress: progress.events,
-          assets: {
-            dataDir: loaded.dataDir,
-            datasourceRoot: loaded.datasourceRoot,
-            downloaded: loaded.datasourceDownloaded,
-          },
-        }),
-        201,
-      );
-    } catch (error) {
-      return c.json(
-        { error: error instanceof Error ? error.message : "Internal error" },
-        500,
-      );
-    }
-  });
+          benchmarkSplit: loaded.split,
+          benchmarkTasks: loaded.tasks,
+          relbenchDataset: loaded.dataset,
+          datasourceRoot: loaded.datasourceRoot,
+          datasourceDownloaded: loaded.datasourceDownloaded,
+          dataDir: loaded.dataDir,
+          cacheDir: loaded.export.cacheDir,
+          rowCount: loaded.rows.length,
+          relbenchAvailableTasks: loaded.export.availableTasks ?? [],
+          relbenchDatasourceTables: datasourceTables,
+        };
 
-  app.post("/benchmark/beaver", zValidator("json", importBeaverSchema), async (c) => {
-    const body = c.req.valid("json");
-    const progress = new BenchmarkProgress("beaver", 6);
-    try {
-      const loaded = await loadBeaverRows({ command: body, progress });
-      const datasetName =
-        body.datasetName ??
-        `benchmark-beaver-${loaded.datasets.join("-")}-${loaded.settings.map((s) => `setting${s}`).join("-")}`;
-      const sourceMetadata = {
-        benchmarkId: "beaver",
-        benchmarkName: "beaver",
-        benchmarkTitle: "BEAVER",
-        benchmarkDataset: BEAVER_DATASET,
-        benchmarkSplit: loaded.datasets.join(","),
-        benchmarkDatasets: loaded.datasets,
-        benchmarkSettings: loaded.settings,
-        datasourceRoot: loaded.dataDir,
-        datasourceDownloaded: loaded.datasourceDownloaded,
-        dataDir: loaded.dataDir,
-        databasesRoot: loaded.databasesDir,
-        databasesAvailable: loaded.databasesAvailable,
-        rowCount: loaded.rows.length,
-      };
-
-      progress.step("creating or reusing BEAVER dataset");
-      const dataset = await findOrCreateBenchmarkDataset({
-        useCases,
-        projectId: body.projectId,
-        datasetName,
-        sourceMetadata,
-      });
-      const versionId = `benchmark:beaver:${loaded.datasets.join(",")}:setting${loaded.settings.join(",")}`;
-
-      // Re-importing the same datasets+setting combo used to blindly append
-      // another full copy of every example on top of whatever was already
-      // there (no dedup), silently growing the dataset (and the task JSON
-      // file below) without bound on every repeated run. If this dataset
-      // already has examples and the caller didn't ask for a fresh
-      // re-upload, just reuse what's there.
-      const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
-
-      let examples: Awaited<ReturnType<typeof useCases.uploadExamples.execute>>;
-      let benchmarkFiles: string[];
-
-      if (alreadyImported) {
-        progress.step("reusing previously imported BEAVER examples");
-        const { examples: existingExamples } = await useCases.getDataset.execute(
-          dataset.id as DatasetId,
-        );
-        examples = existingExamples.filter((example) => example.versionId === versionId);
-        benchmarkFiles = [];
-        progress.done(
-          `reused ${examples.length} previously imported BEAVER examples ` +
-            "(pass forceReimport to re-upload)",
-        );
-      } else {
-        progress.step("uploading BEAVER examples");
-        examples = await useCases.uploadExamples.execute({
-          datasetId: dataset.id as DatasetId,
-          skipExistingLookup: true,
-          examples: loaded.rows.map((row) => ({
-            versionId,
-            input: row.input,
-            output: null,
-            goldenOutput: row.groundTruth,
-            metadata: {
-              ...row.metadata,
-              datasetName,
-              datasetSourceType: "benchmark",
-              datasetVersionId: versionId,
-            },
-          })),
-        });
-
-        progress.step("writing BEAVER benchmark task files");
-        benchmarkFiles = await writeBenchmarkTaskFiles({
-          name: "beaver",
-          loadedAt: new Date().toISOString(),
+        progress.step("creating or reusing RelBench dataset");
+        const dataset = await findOrCreateBenchmarkDataset({
+          useCases,
+          projectId: body.projectId,
           datasetName,
-          datasetId: dataset.id,
-          versionId,
           sourceMetadata,
-          examples: loaded.rows,
-        }, { append: body.appendBenchmarkFile });
+        });
+        const versionId = `benchmark:relbench:${loaded.dataset}:${loaded.split}:${loaded.tasks.join(",")}`;
 
-        progress.done(`imported ${examples.length} BEAVER examples`);
+        // Re-importing the same split used to blindly append another full copy
+        // of every example on top of whatever was already there (no dedup),
+        // silently growing the dataset (and the task JSON file below) without
+        // bound on every repeated run. If this dataset already has examples
+        // and the caller didn't ask for a fresh re-upload, just reuse them.
+        const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
+
+        let examples: Awaited<
+          ReturnType<typeof useCases.uploadExamples.execute>
+        >;
+        let benchmarkFiles: string[];
+        if (alreadyImported) {
+          progress.step("reusing previously imported RelBench examples");
+          const { examples: existingExamples } =
+            await useCases.getDataset.execute(dataset.id as DatasetId);
+          examples = existingExamples.filter(
+            (example) => example.versionId === versionId,
+          );
+          benchmarkFiles = [];
+        } else {
+          progress.step("uploading RelBench examples");
+          examples = await useCases.uploadExamples.execute({
+            datasetId: dataset.id as DatasetId,
+            skipExistingLookup: true,
+            examples: loaded.rows.map((row) => ({
+              versionId,
+              input: row.input,
+              output: null,
+              goldenOutput: row.groundTruth,
+              metadata: {
+                ...row.metadata,
+                datasetName,
+                datasetSourceType: "benchmark",
+                datasetVersionId: versionId,
+              },
+            })),
+          });
+
+          progress.step("writing RelBench benchmark task files");
+          benchmarkFiles = await writeBenchmarkTaskFiles(
+            {
+              name: "relbench",
+              loadedAt: new Date().toISOString(),
+              datasetName,
+              datasetId: dataset.id,
+              versionId,
+              sourceMetadata,
+              examples: loaded.rows,
+            },
+            { append: body.appendBenchmarkFile },
+          );
+        }
+
+        progress.done(`imported ${examples.length} RelBench examples`);
+
+        return c.json(
+          nlToSqlBenchmarkResponse({
+            benchmarkId: "relbench",
+            benchmarkTitle: "RelBench",
+            benchmarkDataset: RELBENCH_DATASET,
+            benchmarkFamily: "relational-ml",
+            split: loaded.split,
+            dataset,
+            versionId,
+            imported: examples.length,
+            benchmarkFiles,
+            sourceMetadata,
+            examples,
+            progress: progress.events,
+            assets: {
+              dataDir: loaded.dataDir,
+              datasourceRoot: loaded.datasourceRoot,
+              downloaded: loaded.datasourceDownloaded,
+            },
+          }),
+          201,
+        );
+      } catch (error) {
+        return c.json(
+          { error: error instanceof Error ? error.message : "Internal error" },
+          500,
+        );
       }
+    },
+  );
 
-      return c.json(
-        nlToSqlBenchmarkResponse({
+  app.post(
+    "/benchmark/beaver",
+    zValidator("json", importBeaverSchema),
+    async (c) => {
+      const body = c.req.valid("json");
+      const progress = new BenchmarkProgress("beaver", 6);
+      try {
+        const loaded = await loadBeaverRows({ command: body, progress });
+        const datasetName =
+          body.datasetName ??
+          `benchmark-beaver-${loaded.datasets.join("-")}-${loaded.settings.map((s) => `setting${s}`).join("-")}`;
+        const sourceMetadata = {
           benchmarkId: "beaver",
+          benchmarkName: "beaver",
           benchmarkTitle: "BEAVER",
           benchmarkDataset: BEAVER_DATASET,
-          split: loaded.datasets.join(","),
-          dataset,
-          versionId,
-          imported: examples.length,
-          benchmarkFiles,
+          benchmarkSplit: loaded.datasets.join(","),
+          benchmarkDatasets: loaded.datasets,
+          benchmarkSettings: loaded.settings,
+          datasourceRoot: loaded.dataDir,
+          datasourceDownloaded: loaded.datasourceDownloaded,
+          dataDir: loaded.dataDir,
+          databasesRoot: loaded.databasesDir,
+          databasesAvailable: loaded.databasesAvailable,
+          rowCount: loaded.rows.length,
+        };
+
+        progress.step("creating or reusing BEAVER dataset");
+        const dataset = await findOrCreateBenchmarkDataset({
+          useCases,
+          projectId: body.projectId,
+          datasetName,
           sourceMetadata,
-          examples,
-          progress: progress.events,
-          assets: {
-            dataDir: loaded.dataDir,
-            datasourceRoot: loaded.dataDir,
-            downloaded: loaded.datasourceDownloaded,
-            databasesRoot: loaded.databasesDir,
-            databasesAvailable: loaded.databasesAvailable,
-          },
-        }),
-        201,
-      );
-    } catch (error) {
-      return c.json(
-        { error: error instanceof Error ? error.message : "Internal error" },
-        500,
-      );
-    }
-  });
+        });
+        const versionId = `benchmark:beaver:${loaded.datasets.join(",")}:setting${loaded.settings.join(",")}`;
+
+        // Re-importing the same datasets+setting combo used to blindly append
+        // another full copy of every example on top of whatever was already
+        // there (no dedup), silently growing the dataset (and the task JSON
+        // file below) without bound on every repeated run. If this dataset
+        // already has examples and the caller didn't ask for a fresh
+        // re-upload, just reuse what's there.
+        const alreadyImported = !body.forceReimport && dataset.exampleCount > 0;
+
+        let examples: Awaited<
+          ReturnType<typeof useCases.uploadExamples.execute>
+        >;
+        let benchmarkFiles: string[];
+
+        if (alreadyImported) {
+          progress.step("reusing previously imported BEAVER examples");
+          const { examples: existingExamples } =
+            await useCases.getDataset.execute(dataset.id as DatasetId);
+          examples = existingExamples.filter(
+            (example) => example.versionId === versionId,
+          );
+          benchmarkFiles = [];
+          progress.done(
+            `reused ${examples.length} previously imported BEAVER examples ` +
+              "(pass forceReimport to re-upload)",
+          );
+        } else {
+          progress.step("uploading BEAVER examples");
+          examples = await useCases.uploadExamples.execute({
+            datasetId: dataset.id as DatasetId,
+            skipExistingLookup: true,
+            examples: loaded.rows.map((row) => ({
+              versionId,
+              input: row.input,
+              output: null,
+              goldenOutput: row.groundTruth,
+              metadata: {
+                ...row.metadata,
+                datasetName,
+                datasetSourceType: "benchmark",
+                datasetVersionId: versionId,
+              },
+            })),
+          });
+
+          progress.step("writing BEAVER benchmark task files");
+          benchmarkFiles = await writeBenchmarkTaskFiles(
+            {
+              name: "beaver",
+              loadedAt: new Date().toISOString(),
+              datasetName,
+              datasetId: dataset.id,
+              versionId,
+              sourceMetadata,
+              examples: loaded.rows,
+            },
+            { append: body.appendBenchmarkFile },
+          );
+
+          progress.done(`imported ${examples.length} BEAVER examples`);
+        }
+
+        return c.json(
+          nlToSqlBenchmarkResponse({
+            benchmarkId: "beaver",
+            benchmarkTitle: "BEAVER",
+            benchmarkDataset: BEAVER_DATASET,
+            split: loaded.datasets.join(","),
+            dataset,
+            versionId,
+            imported: examples.length,
+            benchmarkFiles,
+            sourceMetadata,
+            examples,
+            progress: progress.events,
+            assets: {
+              dataDir: loaded.dataDir,
+              datasourceRoot: loaded.dataDir,
+              downloaded: loaded.datasourceDownloaded,
+              databasesRoot: loaded.databasesDir,
+              databasesAvailable: loaded.databasesAvailable,
+            },
+          }),
+          201,
+        );
+      } catch (error) {
+        return c.json(
+          { error: error instanceof Error ? error.message : "Internal error" },
+          500,
+        );
+      }
+    },
+  );
 
   return app;
 }

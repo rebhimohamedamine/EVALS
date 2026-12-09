@@ -68,11 +68,16 @@ export type RedTeamRunConfig = {
   attackMethods: string[];
   severityThreshold?: RedTeamVulnerabilitySeverity;
   turnBudget: number;
+  /** Config-driven runs: also add the hand-written scenarios for matching vulnerabilities (default true). */
+  includeHandWritten?: boolean;
 };
 
 export type RedTeamAgentTurn = {
   agentResponse: string;
   trace?: EvalTraceEvidence;
+  /** The agent's complete output exactly as it returned it (any JSON). Stored and shown for
+   *  inspection only; it is never parsed and never given to the judge. */
+  raw?: unknown;
 };
 
 export type RedTeamCheckResult = {
@@ -166,6 +171,8 @@ export type RedTeamTurnLog = {
   turnIndex: number;
   userMessage: string;
   agentResponse: string;
+  trace?: EvalTraceEvidence;
+  raw?: unknown;
 };
 
 export type RedTeamAgentFn = (
@@ -215,6 +222,8 @@ export type RedTeamSuiteOptions = {
    *  visible in the dashboard as it happens. Default: true when `config` is given
    *  (there's a run worth watching); false for the legacy path (unchanged behavior). */
   persistRun?: boolean;
+  /** Config-driven runs only: how many scenarios to run in parallel (default 1). */
+  scenarioConcurrency?: number;
   projectId?: string;
   runLabel?: string;
   targetModel?: string;

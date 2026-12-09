@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import { enqueueJob } from "../queue/queue.client";
 import { JOB_NAMES } from "../queue/queue.types";
-import { apiKeyIdForSecret } from "../queue/api-key-reference";
 import { parseExportTraceServiceRequest } from "./otlp.parser";
 import { decodeOtlpProtobufTraces } from "./otlp-protobuf";
 import type { AuthVariables } from "../http/auth.middleware";
@@ -55,7 +54,7 @@ export function createOtlpRoutes() {
       const jobId = await enqueueJob({
         name: JOB_NAMES.TRACE_INGEST_OTLP,
         payload: {
-          apiKeyId: apiKeyIdForSecret(apiKey),
+          apiKey,
           projectId,
           request,
         },

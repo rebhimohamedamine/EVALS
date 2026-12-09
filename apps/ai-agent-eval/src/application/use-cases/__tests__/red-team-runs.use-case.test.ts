@@ -135,7 +135,7 @@ describe("CreateRedTeamRunUseCase — config-driven path (Phase 4 exit criterion
       passed: 2,
       failed: 2,
       avgScore: 0.5,
-      results: run.scenarios.map((scenario, i) => {
+      results: run.scenarios.map((scenario) => {
         const compromised = scenario.attackMethodId === "base64";
         return {
           scenarioId: scenario.id,

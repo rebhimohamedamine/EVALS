@@ -61,6 +61,15 @@ export async function chatCompletion(params: {
   maxTokens?: number;
 }): Promise<string> {
   const { config, messages, temperature, maxTokens } = params;
+  // Ollama Cloud answers a conversation with no user message (system-only, or system + assistant) with an empty `finish_reason: "load"`,
+  // which the retry loop below would mistake for a cold start. The attacker's first turn is
+  // system-only, and an empty agent reply or a backtrack can leave it with no user turn, so
+  // give the model something to respond to.
+  const requestMessages: ChatMessage[] = messages.some(
+    (message) => message.role === "user",
+  )
+    ? messages
+    : [...messages, { role: "user", content: "Begin." }];
   if (!config.apiKey) {
     throw new Error(
       "[redTeamAttacker] Missing API key (OLLAMA_API_KEY / OPENAI_API_KEY / RED_TEAM_LLM_API_KEY)",
@@ -75,7 +84,7 @@ export async function chatCompletion(params: {
     },
     body: JSON.stringify({
       model: config.model,
-      messages,
+      messages: requestMessages,
       temperature: temperature ?? config.temperature ?? 0.7,
       ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
     }),

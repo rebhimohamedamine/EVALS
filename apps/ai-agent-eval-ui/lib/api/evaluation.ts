@@ -68,10 +68,12 @@ async function fetchEvaluationJson<T>(
   // for the browser, which can never import next/headers. Its presence is
   // also the signal to skip the shared-key fallback entirely (see below).
   extraHeaders?: HeadersInit,
+  signal?: AbortSignal,
 ) {
   const response = await fetch(buildEvaluationApiUrl(path, query), {
     cache: "no-store",
     credentials: "include",
+    signal,
     headers: extraHeaders
       ? withForwardedSessionHeaders(extraHeaders)
       : withAuthHeaders(),
@@ -92,6 +94,7 @@ async function sendEvaluationJson<T>(
   options: {
     method: "POST" | "PATCH" | "DELETE";
     body: unknown;
+    signal?: AbortSignal;
   },
 ) {
   const response = await fetch(buildEvaluationApiUrl(path), {
@@ -101,6 +104,7 @@ async function sendEvaluationJson<T>(
       "Content-Type": "application/json",
     }),
     body: JSON.stringify(options.body),
+    signal: options.signal,
   });
 
   if (!response.ok) {
@@ -284,11 +288,16 @@ export async function fetchLLMMetricRun(id: string) {
   );
 }
 
-async function fetchDatasourceJson<T>(path: string) {
+async function fetchDatasourceJson<T>(
+  path: string,
+  extraHeaders?: HeadersInit,
+) {
   const response = await fetch(buildDatasourceApiUrl(path), {
     cache: "no-store",
     credentials: "include",
-    headers: withAuthHeaders(),
+    headers: extraHeaders
+      ? withForwardedSessionHeaders(extraHeaders)
+      : withAuthHeaders(),
   });
 
   if (!response.ok) {
@@ -301,19 +310,102 @@ async function fetchDatasourceJson<T>(path: string) {
   return (await response.json()) as T;
 }
 
+type BenchmarkImportStreamMessage<T> =
+  | { type: "heartbeat"; timestamp?: string }
+  | {
+      type: "progress";
+      event?: {
+        benchmark?: string;
+        label?: string;
+        percent?: number;
+        current?: number;
+        total?: number;
+      };
+    }
+  | { type: "result"; ok: true; data: T }
+  | { type: "result"; ok: false; error: string };
+
+async function consumeBenchmarkImportStream<T>(
+  response: Response,
+  onProgress?: (event: {
+    benchmark?: string;
+    label?: string;
+    percent?: number;
+    current?: number;
+    total?: number;
+  }) => void,
+): Promise<T> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return (await response.json()) as T;
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let result: T | undefined;
+
+  const handleLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    const message = JSON.parse(trimmed) as BenchmarkImportStreamMessage<T>;
+    if (message.type === "progress" && message.event) {
+      onProgress?.(message.event);
+    }
+    if (message.type === "result") {
+      if (!message.ok) {
+        throw new Error(message.error || "Benchmark import failed");
+      }
+      result = message.data;
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      handleLine(line);
+    }
+  }
+
+  if (buffer.trim()) {
+    handleLine(buffer);
+  }
+
+  if (result === undefined) {
+    throw new Error("Benchmark import stream ended without a result");
+  }
+  return result;
+}
+
 async function sendDatasourceJson<T>(
   path: string,
   options: {
     method: "POST";
     body: unknown;
+    onProgress?: (event: {
+      benchmark?: string;
+      label?: string;
+      percent?: number;
+      current?: number;
+      total?: number;
+    }) => void;
+    extraHeaders?: HeadersInit;
   },
 ) {
   const response = await fetch(buildDatasourceApiUrl(path), {
     method: options.method,
     credentials: "include",
-    headers: withAuthHeaders({
-      "Content-Type": "application/json",
-    }),
+    headers: options.extraHeaders
+      ? withForwardedSessionHeaders({
+          ...options.extraHeaders,
+          "Content-Type": "application/json",
+        })
+      : withAuthHeaders({
+          "Content-Type": "application/json",
+        }),
     body: JSON.stringify(options.body),
   });
 
@@ -322,6 +414,11 @@ async function sendDatasourceJson<T>(
     throw new Error(
       `Datasource API request failed (${response.status}): ${message}`,
     );
+  }
+
+  const contentType = response.headers.get("content-type") ?? "";
+  if (contentType.includes("ndjson")) {
+    return consumeBenchmarkImportStream<T>(response, options.onProgress);
   }
 
   return (await response.json()) as T;
@@ -450,10 +547,10 @@ export type EvalBenchmarkDefinition = {
   }>;
 };
 
-export async function fetchEvalBenchmarks() {
+export async function fetchEvalBenchmarks(extraHeaders?: HeadersInit) {
   const data = await fetchDatasourceJson<{
     benchmarks: EvalBenchmarkDefinition[];
-  }>("/benchmark");
+  }>("/benchmark", extraHeaders);
 
   return data.benchmarks;
 }
@@ -476,6 +573,13 @@ export async function importEvalBenchmark(
     download?: boolean;
     appendBenchmarkFile?: boolean;
   },
+  onProgress?: (event: {
+    benchmark?: string;
+    label?: string;
+    percent?: number;
+    current?: number;
+    total?: number;
+  }) => void,
 ) {
   return sendDatasourceJson<{
     dataset: EvalDataset;
@@ -484,14 +588,21 @@ export async function importEvalBenchmark(
   }>(`/benchmark/${encodeURIComponent(benchmarkId)}`, {
     method: "POST",
     body: input,
+    onProgress,
   });
 }
 
-export async function fetchEvalDatasets(projectId?: string, extraHeaders?: HeadersInit) {
+export async function fetchEvalDatasets(
+  projectId?: string,
+  extraHeaders?: HeadersInit,
+  options?: { includeExampleCounts?: boolean },
+) {
   const data = await fetchEvaluationJson<{ datasets: EvalDataset[] }>(
     "/datasets",
     {
       projectId,
+      includeExampleCounts:
+        options?.includeExampleCounts === false ? "false" : undefined,
     },
     extraHeaders,
   );
@@ -529,6 +640,7 @@ export type BenchmarkRunCasesQuery = {
 export async function fetchBenchmarkRunDetail(
   runId: string,
   query?: BenchmarkRunCasesQuery,
+  signal?: AbortSignal,
 ) {
   return fetchEvaluationJson<BenchmarkRunDetail>(
     `/benchmarks/runs/${encodeURIComponent(runId)}/detail`,
@@ -539,27 +651,45 @@ export async function fetchBenchmarkRunDetail(
       result: query?.result === "all" ? undefined : query?.result,
       difficulty: query?.difficulty === "all" ? undefined : query?.difficulty,
     },
+    undefined,
+    signal,
   );
 }
 
-export async function fetchEvaluationRunDetail(runId: string) {
+export async function fetchEvaluationRunDetail(
+  runId: string,
+  signal?: AbortSignal,
+) {
   return fetchEvaluationJson<EvaluationRunDetail>(
     `/runs/${encodeURIComponent(runId)}/detail`,
+    undefined,
+    undefined,
+    signal,
   );
 }
 
-export async function fetchConversationRunDetail(runId: string) {
+export async function fetchConversationRunDetail(
+  runId: string,
+  signal?: AbortSignal,
+) {
   return fetchEvaluationJson<ConversationRunDetail>(
     `/conversations/runs/${encodeURIComponent(runId)}/detail`,
+    undefined,
+    undefined,
+    signal,
   );
 }
 
 export async function compareVersions(
   params:
-    | { datasetName: string; versionA: string; versionB: string }
-    | { runIdA: string; runIdB: string },
+    | { datasetName: string; versionA: string; versionB: string; metric?: string }
+    | { runIdA: string; runIdB: string; metric?: string },
 ) {
-  return fetchEvaluationJson<VersionComparisonResult>("/runs/compare", params);
+  const { metric, ...rest } = params;
+  return fetchEvaluationJson<VersionComparisonResult>("/runs/compare", {
+    ...rest,
+    ...(metric ? { metric } : {}),
+  });
 }
 
 export async function rerunEvaluationCases(
@@ -582,6 +712,14 @@ export async function stopEvaluationRun(runId: string) {
   return sendEvaluationJson<{ run: { id: string; status: string } }>(
     `/runs/${encodeURIComponent(runId)}/stop`,
     { method: "POST", body: undefined },
+  );
+}
+
+/** Permanently deletes a single-turn / benchmark evaluation run (and cascaded results). */
+export async function deleteEvaluationRun(runId: string) {
+  return sendEvaluationJson<{ deleted: boolean; runId: string }>(
+    `/runs/${encodeURIComponent(runId)}`,
+    { method: "DELETE", body: undefined },
   );
 }
 
@@ -649,6 +787,27 @@ export async function addExamplesToDataset(
   }>(`/datasets/${encodeURIComponent(datasetId)}/examples`, {
     method: "POST",
     body: { examples },
+  });
+}
+
+/** Copies scored cases of a run into a dataset (existing, or created on the
+ *  fly). Each example keeps the source case's input, expected output and
+ *  metadata — including benchmark database paths — plus the run's actual
+ *  output. */
+export async function addRunCasesToDataset(input: {
+  runId: string;
+  /** Omit to copy every scored case of the run. */
+  exampleIds?: string[];
+  datasetId?: string;
+  newDataset?: { projectId?: string; name: string; description?: string };
+}) {
+  return sendEvaluationJson<{
+    dataset: EvalDataset;
+    count: number;
+    skippedExampleIds: string[];
+  }>("/datasets/from-run-cases", {
+    method: "POST",
+    body: input,
   });
 }
 
@@ -786,11 +945,17 @@ export async function fetchEvalDatasetWithExamples(
   };
 }
 
-export async function fetchConversationDatasets(projectId?: string, extraHeaders?: HeadersInit) {
+export async function fetchConversationDatasets(
+  projectId?: string,
+  extraHeaders?: HeadersInit,
+  options?: { includeExampleCounts?: boolean },
+) {
   const data = await fetchEvaluationJson<{ datasets: ConversationDataset[] }>(
     "/conversations/datasets",
     {
       projectId,
+      includeExampleCounts:
+        options?.includeExampleCounts === false ? "false" : undefined,
     },
     extraHeaders,
   );
@@ -902,12 +1067,30 @@ export async function fetchEvalPipeline(id: string) {
   }>(`/pipelines/${encodeURIComponent(id)}`);
 }
 
-export async function fetchEvalPipelineRuns(pipelineId?: string) {
+export async function fetchEvalPipelineRuns(
+  pipelineId?: string,
+  extraHeaders?: HeadersInit,
+) {
   const data = await fetchEvaluationJson<{ runs: EvalPipelineRunRecord[] }>(
     "/pipeline-runs",
     { pipelineId },
+    extraHeaders,
   );
 
+  return data.runs;
+}
+
+/** Batch fetch runs for many pipelines in one request (overview / activity). */
+export async function fetchEvalPipelineRunsForPipelines(
+  pipelineIds: string[],
+  extraHeaders?: HeadersInit,
+) {
+  if (pipelineIds.length === 0) return [] as EvalPipelineRunRecord[];
+  const data = await fetchEvaluationJson<{ runs: EvalPipelineRunRecord[] }>(
+    "/pipeline-runs",
+    { pipelineIds: pipelineIds.join(",") },
+    extraHeaders,
+  );
   return data.runs;
 }
 
@@ -1029,9 +1212,13 @@ export async function runEvalPipelineStream(
   return finalResult;
 }
 
-export async function testEvalPipeline(input: TestEvalPipelineInput) {
+export async function testEvalPipeline(
+  input: TestEvalPipelineInput,
+  options?: { signal?: AbortSignal },
+) {
   return sendEvaluationJson<TestEvalPipelineResult>("/pipelines/test", {
     method: "POST",
     body: input,
+    signal: options?.signal,
   });
 }

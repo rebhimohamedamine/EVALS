@@ -68,6 +68,8 @@ export {
   runWithSession,
   getCurrentSession,
   requireCurrentSession,
+  runWithStep,
+  getCurrentStepId,
 } from "./context/session-context";
 
 // ─── Types ────────────────────────────────────────────────────────────────────

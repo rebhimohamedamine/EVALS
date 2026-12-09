@@ -82,6 +82,10 @@ export type CreateTracePayload = {
 };
 
 export type AddStepPayload = {
+  /** Step id. Defaults to a generated uuid when omitted. */
+  id?: string;
+  /** Parent step id. Defaults to the currently active step (see `TraceSession.withActiveStep`), or null at the root. */
+  parentId?: string | null;
   type: StepType;
   name: string;
   input: unknown;

@@ -1,12 +1,12 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import type {
   Dataset,
@@ -20,7 +20,6 @@ import {
   newDatasetId,
   PASS_THRESHOLD,
 } from "../../domain/evaluation";
-import type { EvalTraceEvidence } from "../../domain/evaluation";
 import type {
   EvalConnector,
   EvalConnectorId,
@@ -44,10 +43,7 @@ import {
   DatasetQualityGateError,
   EvaluationRunNotFoundError,
 } from "../../application/evaluation-errors";
-import {
-  buildDuckDbFromSQLite,
-  type BuildDuckDbFromSQLiteParams,
-} from "../duckdb/sqlite-to-duckdb";
+import { buildDuckDbFromSQLite } from "../duckdb/sqlite-to-duckdb";
 import { NoCodePipelineRepository } from "../persistence/nocode-pipeline.repository";
 import { executePipelineFileReader } from "../../application/pipeline-file-reader";
 import { resolveBenchmarkMetricsConfig } from "../../application/benchmark-metric-config";
@@ -98,6 +94,7 @@ const testConnectorSchema = z.object({
 });
 
 const pipelineNodeTypeSchema = z.enum([
+  "entry",
   "trigger",
   "dataset",
   "file_reader",
@@ -105,6 +102,7 @@ const pipelineNodeTypeSchema = z.enum([
   "loop",
   "code",
   "connector",
+  "agent",
   "evaluator",
   "aggregator",
 ]);
@@ -122,8 +120,8 @@ const pipelineEdgeSchema = z.object({
   id: z.string().optional(),
   from: z.string().min(1),
   to: z.string().min(1),
-  fromPort: z.enum(["default", "loop", "done"]).optional(),
-  toPort: z.enum(["default"]).optional(),
+  fromPort: z.string().min(1).optional(),
+  toPort: z.string().min(1).optional(),
 });
 
 const createPipelineSchema = z.object({
@@ -210,27 +208,6 @@ type PipelineInlineOutput = {
 const DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS = 600_000;
 const DEFAULT_PIPELINE_CODE_NODE_TIMEOUT_MS = 300_000;
 
-type CodeNodeHelpers = {
-  existsSync: typeof existsSync;
-  fs: {
-    copyFile: typeof copyFile;
-    mkdir: typeof mkdir;
-    readFile: typeof readFile;
-    rm: typeof rm;
-    writeFile: typeof writeFile;
-  };
-  path: {
-    dirname: typeof dirname;
-    join: typeof join;
-    resolve: typeof resolve;
-  };
-  tmpdir: typeof tmpdir;
-  outputDir: string;
-  buildDuckDbFromSQLite: (
-    params: BuildDuckDbFromSQLiteParams,
-  ) => ReturnType<typeof buildDuckDbFromSQLite>;
-};
-
 const execFileAsync = promisify(execFile);
 
 function findNode(
@@ -271,17 +248,91 @@ function evaluatorConfig(
   };
 }
 
-function codeNodes(pipeline: EvalPipeline): EvalPipelineNode[] {
-  return pipeline.nodes.filter((node) => node.type === "code");
+function isWorkflowRootNode(node: EvalPipelineNode): boolean {
+  return node.type === "entry" || node.type === "trigger";
 }
 
-function pipelineDatasetId(pipeline: EvalPipeline): string | undefined {
-  const node = findNode(pipeline, "dataset") ?? findNode(pipeline, "benchmark");
-  return node ? stringConfigValue(node.config, "datasetId") : undefined;
+function isDatasetSourceNode(node: EvalPipelineNode): boolean {
+  return (
+    node.type === "entry" ||
+    node.type === "dataset" ||
+    node.type === "benchmark"
+  );
 }
 
-function triggerNodes(pipeline: EvalPipeline): EvalPipelineNode[] {
-  return pipeline.nodes.filter((node) => node.type === "trigger");
+function entryWorkflowInputs(
+  config: Record<string, unknown>,
+): Record<string, unknown> {
+  const inputs = Array.isArray(config["workflowInputs"])
+    ? config["workflowInputs"]
+    : [];
+  const values: Record<string, unknown> = {};
+  for (const item of inputs) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    const name = typeof record["name"] === "string" ? record["name"].trim() : "";
+    if (!name) continue;
+    values[name] = record["default"] ?? "";
+  }
+  return values;
+}
+
+async function buildDatasetSourceOutput(params: {
+  node: EvalPipelineNode;
+  datasetId: string;
+  getDataset: GetDatasetUseCase;
+  workflowId?: string;
+  workflowName?: string;
+}): Promise<{
+  output: Record<string, unknown>;
+  contextPatch: Record<string, unknown>;
+  projectId: string;
+}> {
+  const { dataset, examples: loadedExamples } = await params.getDataset.execute(
+    params.datasetId as DatasetId,
+  );
+  const examples = uniqueDatasetExamples(loadedExamples);
+  const example = examples[0];
+  if (!example) {
+    throw new Error("Dataset has no examples to test.");
+  }
+  const input = parseInput(example.input);
+  const datasetInfo = datasetNodeInfo(dataset);
+  const contextPatch = templateContext({
+    input,
+    rawInput: example.input,
+    context: example.context,
+    groundTruth: example.goldenOutput,
+    metadata: {
+      ...datasetInfo.sourceMetadata,
+      ...example.metadata,
+    },
+    exampleId: example.id,
+  }) as Record<string, unknown>;
+  const datasetOutput: Record<string, unknown> = {
+    dataset: datasetInfo,
+    example: benchmarkOutputForExample({
+      dataset: datasetInfo,
+      example,
+    }),
+    benchmark: contextPatch["benchmark"],
+    cases: examples.map((item) =>
+      benchmarkOutputForExample({
+        dataset: datasetInfo,
+        example: item,
+      }),
+    ),
+  };
+  const output =
+    params.node.type === "entry"
+      ? flattenEntryDatasetOutput({
+          node: params.node,
+          datasetOutput,
+          workflowId: params.workflowId,
+          workflowName: params.workflowName,
+        })
+      : datasetOutput;
+  return { output, contextPatch, projectId: dataset.projectId };
 }
 
 async function executeCodeNode(
@@ -300,7 +351,130 @@ async function executeCodeNode(
     return executePythonCodeNode(node, input);
   }
 
+  if (language === "typescript" || language === "ts") {
+    return executeTypeScriptCodeNode(node, input);
+  }
+
   return executeJavaScriptCodeNode(node, input);
+}
+
+function codeLooksLikeCallableClass(code: string) {
+  return (
+    /\bclass\s+\w+/.test(code) &&
+    /\bdef\s+__call__\s*\(/.test(code)
+  );
+}
+
+function agentCodeCallInputs(
+  input: unknown,
+  declaredInputs: string[],
+): Record<string, unknown> {
+  if (input === undefined || input === null) {
+    return Object.fromEntries(declaredInputs.map((key) => [key, null]));
+  }
+
+  if (typeof input !== "object" || Array.isArray(input)) {
+    const key = declaredInputs[0] ?? "input";
+    return { [key]: input };
+  }
+
+  const record = input as Record<string, unknown>;
+  if (declaredInputs.length === 0) {
+    return record;
+  }
+
+  const kwargs: Record<string, unknown> = {};
+  let matched = 0;
+  for (const key of declaredInputs) {
+    if (record[key] !== undefined) {
+      kwargs[key] = record[key];
+      matched += 1;
+    }
+  }
+  if (matched > 0) return kwargs;
+
+  if (declaredInputs.length === 1) {
+    const only = declaredInputs[0]!;
+    if (record["output"] !== undefined && Object.keys(record).length <= 3) {
+      return { [only]: record["output"] };
+    }
+    return { [only]: record };
+  }
+
+  return {
+    ...Object.fromEntries(declaredInputs.map((key) => [key, null])),
+    ...record,
+  };
+}
+
+function declaredAgentInputNames(node: EvalPipelineNode): string[] {
+  const raw = node.config["inputs"];
+  if (!Array.isArray(raw)) return ["input"];
+  const names = raw
+    .map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+      const identifier = (item as Record<string, unknown>)["identifier"];
+      return typeof identifier === "string" && identifier.trim().length > 0
+        ? identifier.trim()
+        : null;
+    })
+    .filter((value): value is string => Boolean(value));
+  return names.length > 0 ? names : ["input"];
+}
+
+function declaredAgentOutputNames(node: EvalPipelineNode): string[] {
+  const raw = node.config["outputs"];
+  if (!Array.isArray(raw)) return ["output"];
+  const names = raw
+    .map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+      const identifier = (item as Record<string, unknown>)["identifier"];
+      return typeof identifier === "string" && identifier.trim().length > 0
+        ? identifier.trim()
+        : null;
+    })
+    .filter((value): value is string => Boolean(value));
+  return names.length > 0 ? names : ["output"];
+}
+
+type BunTranspiler = {
+  transformSync: (code: string) => string;
+};
+
+type BunGlobal = {
+  Transpiler?: new (options: { loader: "ts" | "js" }) => BunTranspiler;
+};
+
+function transpileTypeScript(code: string): string {
+  const bun = (globalThis as { Bun?: BunGlobal }).Bun;
+  if (bun?.Transpiler) {
+    return new bun.Transpiler({ loader: "ts" }).transformSync(code);
+  }
+  throw new Error(
+    "TypeScript code nodes require the Bun runtime (Bun.Transpiler).",
+  );
+}
+
+async function executeTypeScriptCodeNode(
+  node: EvalPipelineNode,
+  input: unknown,
+): Promise<Record<string, unknown>> {
+  const code = typeof node.config["code"] === "string" ? node.config["code"] : "";
+  if (code.trim().length === 0) {
+    return {};
+  }
+  const js = transpileTypeScript(code);
+  return executeJavaScriptCodeNode(
+    {
+      ...node,
+      config: {
+        ...node.config,
+        language: "javascript",
+        code: js,
+      },
+    },
+    input,
+  );
 }
 
 async function executeJavaScriptCodeNode(
@@ -351,22 +525,95 @@ async function executePythonCodeNode(
       .toString(16)
       .slice(2)}.py`,
   );
-  const wrappedCode = [
-    "import json",
-    "import os",
-    "input = json.loads(os.environ.get('QWERY_CODE_INPUT_JSON', '{}'))",
-    "output = None",
-    code,
-    "print(json.dumps(output))",
-    "",
-  ].join("\n");
+
+  const useCallableClass =
+    isAgentCodeNode(node) || codeLooksLikeCallableClass(code);
+
+  const wrappedCode = useCallableClass
+    ? [
+        "import json",
+        "import os",
+        "import inspect",
+        "import traceback",
+        "_payload = json.loads(os.environ.get('QWERY_CODE_INPUT_JSON', '{}'))",
+        "_inputs = _payload.get('inputs', {}) if isinstance(_payload, dict) else {}",
+        "_declared_outputs = _payload.get('outputs', []) if isinstance(_payload, dict) else []",
+        "if not isinstance(_inputs, dict):",
+        "    _inputs = {'input': _inputs}",
+        "_globals = {'__name__': '__user_code__'}",
+        "exec(compile(" + JSON.stringify(code) + ", '<agent-code>', 'exec'), _globals)",
+        "_callable_cls = None",
+        "_forward_cls = None",
+        "for _value in _globals.values():",
+        "    if not inspect.isclass(_value):",
+        "        continue",
+        "    if '__call__' in _value.__dict__ and callable(_value.__dict__['__call__']):",
+        "        if _callable_cls is None:",
+        "            _callable_cls = _value",
+        "        continue",
+        "    if hasattr(_value, 'forward') and callable(getattr(_value, 'forward')):",
+        "        if _forward_cls is None:",
+        "            _forward_cls = _value",
+        "if _callable_cls is not None:",
+        "    _instance = _callable_cls()",
+        "    _fn = _instance.__call__",
+        "elif _forward_cls is not None:",
+        "    _instance = _forward_cls()",
+        "    _fn = _instance.forward",
+        "elif callable(_globals.get('execute')):",
+        "    _fn = _globals['execute']",
+        "else:",
+        "    raise NameError(",
+        "        'user code must define a class with __call__(self, **inputs), '",
+        "        'a class with forward(self, **inputs), or a top-level execute(**inputs) -> dict'",
+        "    )",
+        "_sig = inspect.signature(_fn)",
+        "_kwargs = {}",
+        "for _name, _param in _sig.parameters.items():",
+        "    if _name == 'self':",
+        "        continue",
+        "    if _name in _inputs:",
+        "        _kwargs[_name] = _inputs[_name]",
+        "    elif _param.default is not inspect.Parameter.empty:",
+        "        continue",
+        "    else:",
+        "        _kwargs[_name] = None",
+        "_result = _fn(**_kwargs)",
+        "if _result is None:",
+        "    _result = {}",
+        "if not isinstance(_result, dict):",
+        "    raise TypeError(",
+        "        f'user-code entrypoint must return dict or None — got {type(_result).__name__}'",
+        "    )",
+        "for _name in _declared_outputs:",
+        "    if _name not in _result:",
+        "        raise KeyError(f'missing_output: {_name}')",
+        "print(json.dumps(_result))",
+        "",
+      ].join("\n")
+    : [
+        "import json",
+        "import os",
+        "input = json.loads(os.environ.get('QWERY_CODE_INPUT_JSON', '{}'))",
+        "output = None",
+        code,
+        "print(json.dumps(output))",
+        "",
+      ].join("\n");
+
+  const envPayload = useCallableClass
+    ? JSON.stringify({
+        inputs: agentCodeCallInputs(input, declaredAgentInputNames(node)),
+        outputs: declaredAgentOutputNames(node),
+      })
+    : JSON.stringify(input ?? {});
 
   await writeFile(scriptPath, wrappedCode, "utf8");
   try {
     const { stdout } = await execFileAsync("python", [scriptPath], {
       env: {
         ...process.env,
-        QWERY_CODE_INPUT_JSON: JSON.stringify(input ?? {}),
+        QWERY_CODE_INPUT_JSON: envPayload,
       },
       timeout: timeoutMs,
       maxBuffer: 10 * 1024 * 1024,
@@ -410,33 +657,105 @@ function firstRecordValue(
   return undefined;
 }
 
-async function applyCodeNodes(
-  pipeline: EvalPipeline,
-  outputsByNodeId: Map<string, unknown>,
-): Promise<Record<string, unknown>> {
-  const mergedCodeOutput: Record<string, unknown> = {};
-
-  for (const node of testNodeOrder(pipeline.nodes, pipeline.edges)) {
-    if (node.type !== "code") continue;
-    const output = await executeCodeNode(
-      node,
-      connectedNodeInput(pipeline.edges, node.id, outputsByNodeId),
-    );
-    Object.assign(mergedCodeOutput, output);
-    outputsByNodeId.set(node.id, output);
-  }
-
-  return mergedCodeOutput;
-}
-
-function pipelineConnectorId(pipeline: EvalPipeline): string | undefined {
-  const node = findNode(pipeline, "connector");
-  return node ? stringConfigValue(node.config, "connectorId") : undefined;
-}
-
 function nodeConnectorId(nodes: EvalPipelineNode[]): string | undefined {
-  const node = nodes.find((item) => item.type === "connector");
+  const node = nodes.find(
+    (item) => item.type === "agent" || item.type === "connector",
+  );
   return node ? stringConfigValue(node.config, "connectorId") : undefined;
+}
+
+function isAgentCodeNode(node: EvalPipelineNode) {
+  return node.type === "agent" && node.config["agentType"] === "code";
+}
+
+function isAgentHttpNode(node: EvalPipelineNode) {
+  if (node.type === "connector") return true;
+  if (node.type !== "agent") return false;
+  return node.config["agentType"] !== "code";
+}
+
+function inlineConnectorFromNode(node: EvalPipelineNode): EvalConnector {
+  const methodRaw = node.config["method"];
+  const method =
+    methodRaw === "GET" ||
+    methodRaw === "POST" ||
+    methodRaw === "PUT" ||
+    methodRaw === "PATCH" ||
+    methodRaw === "DELETE"
+      ? methodRaw
+      : "POST";
+  const headers =
+    node.config["headers"] &&
+    typeof node.config["headers"] === "object" &&
+    !Array.isArray(node.config["headers"])
+      ? (node.config["headers"] as Record<string, string>)
+      : {};
+  const timeoutMs =
+    typeof node.config["timeoutMs"] === "number" &&
+    Number.isFinite(node.config["timeoutMs"])
+      ? node.config["timeoutMs"]
+      : DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS;
+  const retries =
+    typeof node.config["retries"] === "number" &&
+    Number.isFinite(node.config["retries"])
+      ? node.config["retries"]
+      : 0;
+  const responsePath =
+    typeof node.config["responsePath"] === "string"
+      ? node.config["responsePath"]
+      : null;
+
+  return {
+    id: `inline:${node.id}` as EvalConnectorId,
+    projectId: "inline",
+    name: node.label ?? "HTTP agent",
+    type: "http",
+    config: {
+      url: typeof node.config["url"] === "string" ? node.config["url"] : "",
+      method,
+      headers,
+      payloadTemplate: node.config["payloadTemplate"] ?? {},
+      responsePath,
+      timeoutMs: Math.max(timeoutMs, DEFAULT_PIPELINE_CONNECTOR_TIMEOUT_MS),
+      retries,
+    },
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+}
+
+async function resolveAgentHttpConnector(params: {
+  node: EvalPipelineNode;
+  repository: NoCodePipelineRepository;
+  authorizeConnector: (
+    c: Context<{ Variables: AuthVariables }>,
+    connector: EvalConnector,
+  ) => Promise<void>;
+  c: Context<{ Variables: AuthVariables }>;
+  fallbackConnectorId?: string;
+}): Promise<EvalConnector> {
+  const httpSource = params.node.config["httpSource"];
+  const preferInline = httpSource === "inline";
+  const connectorId = preferInline
+    ? undefined
+    : stringConfigValue(params.node.config, "connectorId") ??
+      params.fallbackConnectorId;
+  if (connectorId) {
+    const connector = await params.repository.findConnectorById(
+      connectorId as EvalConnectorId,
+    );
+    if (!connector) throw new Error("HTTP agent not found.");
+    await params.authorizeConnector(params.c, connector);
+    return mergeConnectorWithNodeConfig(connector, params.node.config);
+  }
+  const url = stringConfigValue(params.node.config, "url");
+  if (!url) {
+    throw new Error("HTTP agent has no connectorId or URL.");
+  }
+  return mergeConnectorWithNodeConfig(
+    inlineConnectorFromNode(params.node),
+    params.node.config,
+  );
 }
 
 function mergeConnectorWithNodeConfig(
@@ -723,24 +1042,7 @@ function benchmarkOutputForExample(params: {
     : item;
 }
 
-function summarizeLoopResult(value: unknown): unknown {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const record = value as Record<string, unknown>;
-  const item =
-    record["item"] && typeof record["item"] === "object"
-      ? (record["item"] as Record<string, unknown>)
-      : undefined;
-  return {
-    ...(record["caseId"] ? { caseId: record["caseId"] } : {}),
-    ...(record["passed"] !== undefined ? { passed: record["passed"] } : {}),
-    ...(record["score"] !== undefined ? { score: record["score"] } : {}),
-    ...(record["generatedOutput"] !== undefined
-      ? { generatedOutput: record["generatedOutput"] }
-      : {}),
-    ...(item?.["id"] ? { caseId: item["id"] } : {}),
-    ...(item?.["input"] ? { input: item["input"] } : {}),
-  };
-}
+
 
 function testNodeOrder(
   nodes: EvalPipelineNode[],
@@ -803,7 +1105,7 @@ function triggerNodeOrder(
   };
 
   for (const node of nodes) {
-    if (node.type === "trigger") walk(node.id);
+    if (isWorkflowRootNode(node)) walk(node.id);
   }
 
   if (reachable.size === 0) return [];
@@ -811,6 +1113,24 @@ function triggerNodeOrder(
     nodes.filter((node) => reachable.has(node.id)),
     edges.filter((edge) => reachable.has(edge.from) && reachable.has(edge.to)),
   ).filter((node) => nodeById.has(node.id));
+}
+
+function normalizeLoopEdges<
+  T extends { from: string; fromPort?: string },
+>(
+  nodes: Array<{ id: string; type: string }>,
+  edges: T[],
+): T[] {
+  const loopIds = new Set(
+    nodes.filter((node) => node.type === "loop").map((node) => node.id),
+  );
+  return edges.map((edge) => {
+    if (!loopIds.has(edge.from)) return edge;
+    const fromPort =
+      edge.fromPort && edge.fromPort !== "default" ? edge.fromPort : "loop";
+    if (fromPort === edge.fromPort) return edge;
+    return { ...edge, fromPort };
+  });
 }
 
 function reachableFromPort(
@@ -829,7 +1149,11 @@ function reachableFromPort(
   const visited = new Set<string>();
   const walk = (nodeId: string) => {
     for (const edge of outgoing.get(nodeId) ?? []) {
-      if (nodeId === startNodeId && edge.fromPort !== fromPort) continue;
+      if (nodeId === startNodeId) {
+        const port = edge.fromPort ?? "loop";
+        if (fromPort === "loop" && port === "done") continue;
+        if (fromPort === "done" && port !== "done") continue;
+      }
       if (edge.to === startNodeId || visited.has(edge.to)) continue;
       visited.add(edge.to);
       walk(edge.to);
@@ -845,19 +1169,82 @@ function edgeOutputKey(edge: { from: string; fromPort?: string }): string {
     : edge.from;
 }
 
-function incomingOutputKeys(
-  edges: Array<{ from: string; to: string; fromPort?: string }>,
+function publishPortOutputs(
   nodeId: string,
+  output: unknown,
+  outputsByNodeId: Map<string, unknown>,
+) {
+  outputsByNodeId.set(nodeId, output);
+  if (!output || typeof output !== "object" || Array.isArray(output)) return;
+  for (const [key, value] of Object.entries(output as Record<string, unknown>)) {
+    outputsByNodeId.set(`${nodeId}:${key}`, value);
+  }
+}
+
+function flattenEntryDatasetOutput(params: {
+  node: EvalPipelineNode;
+  datasetOutput: Record<string, unknown>;
+  workflowId?: string;
+  workflowName?: string;
+}): Record<string, unknown> {
+  const cases = Array.isArray(params.datasetOutput["cases"])
+    ? (params.datasetOutput["cases"] as unknown[])
+    : [];
+  const example =
+    cases[0] ??
+    params.datasetOutput["example"] ??
+    null;
+  const exampleRecord =
+    example && typeof example === "object" && !Array.isArray(example)
+      ? (example as Record<string, unknown>)
+      : {};
+
+  return {
+    triggeredAt: new Date().toISOString(),
+    ...(params.workflowId ? { workflowId: params.workflowId } : {}),
+    ...(params.workflowName ? { workflowName: params.workflowName } : {}),
+    ...entryWorkflowInputs(params.node.config),
+    cases,
+    ...(params.datasetOutput["dataset"]
+      ? { dataset: params.datasetOutput["dataset"] }
+      : {}),
+    ...(params.datasetOutput["benchmark"]
+      ? { benchmark: params.datasetOutput["benchmark"] }
+      : {}),
+    input: exampleRecord["input"] ?? exampleRecord["question"],
+    question: exampleRecord["question"] ?? exampleRecord["input"],
+    groundTruth: exampleRecord["groundTruth"] ?? exampleRecord["goldenOutput"],
+    goldenOutput: exampleRecord["goldenOutput"] ?? exampleRecord["groundTruth"],
+    context: exampleRecord["context"],
+    evidence: exampleRecord["evidence"],
+    difficulty: exampleRecord["difficulty"],
+    databaseId: exampleRecord["databaseId"],
+    sqlitePath: exampleRecord["sqlitePath"],
+    metadata: exampleRecord["metadata"],
+  };
+}
+
+function incomingOutputKeys(
+  edges: Array<{ from: string; to: string; fromPort?: string; toPort?: string }>,
+  nodeId: string,
+  toPort?: string,
 ): string[] {
-  return edges.filter((edge) => edge.to === nodeId).map(edgeOutputKey);
+  return edges
+    .filter((edge) => {
+      if (edge.to !== nodeId) return false;
+      if (!toPort || toPort === "default") return true;
+      return (edge.toPort ?? "default") === toPort;
+    })
+    .map(edgeOutputKey);
 }
 
 function connectedInputContext(
-  edges: Array<{ from: string; to: string; fromPort?: string }>,
+  edges: Array<{ from: string; to: string; fromPort?: string; toPort?: string }>,
   nodeId: string,
   outputsByNodeId: Map<string, unknown>,
+  toPort = "default",
 ): Record<string, unknown> {
-  const inputs = incomingOutputKeys(edges, nodeId)
+  const inputs = incomingOutputKeys(edges, nodeId, toPort)
     .map((key) => outputsByNodeId.get(key))
     .map(normalizeNodeInput)
     .filter((value) => value !== undefined);
@@ -868,11 +1255,12 @@ function connectedInputContext(
 }
 
 function connectedNodeInput(
-  edges: Array<{ from: string; to: string; fromPort?: string }>,
+  edges: Array<{ from: string; to: string; fromPort?: string; toPort?: string }>,
   nodeId: string,
   outputsByNodeId: Map<string, unknown>,
+  toPort = "default",
 ): unknown {
-  const inputs = incomingOutputKeys(edges, nodeId)
+  const inputs = incomingOutputKeys(edges, nodeId, toPort)
     .map((key) => outputsByNodeId.get(key))
     .map(normalizeNodeInput)
     .filter((value) => value !== undefined);
@@ -880,25 +1268,6 @@ function connectedNodeInput(
   if (inputs.length === 0) return {};
   if (inputs.length === 1) return inputs[0];
   return inputs;
-}
-
-function stringArrayConfig(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === "string")
-    : [];
-}
-
-function completeMetricsConfig(input: unknown): EvaluationMetricsConfig {
-  const config = objectRecord(input) ?? {};
-  return {
-    sql: stringArrayConfig(config["sql"]) as EvaluationMetricsConfig["sql"],
-    chart: stringArrayConfig(config["chart"]) as EvaluationMetricsConfig["chart"],
-    tool: stringArrayConfig(config["tool"]) as EvaluationMetricsConfig["tool"],
-    overall: stringArrayConfig(config["overall"]) as EvaluationMetricsConfig["overall"],
-    span: stringArrayConfig(config["span"]) as EvaluationMetricsConfig["span"],
-    trace: stringArrayConfig(config["trace"]) as EvaluationMetricsConfig["trace"],
-    session: stringArrayConfig(config["session"]) as EvaluationMetricsConfig["session"],
-  };
 }
 
 function defaultCandidateOutput(input: unknown): unknown {
@@ -1074,6 +1443,31 @@ function valueAtPath(source: unknown, path: string): unknown {
   }, source);
 }
 
+function resolveLoopItems(
+  loopInput: unknown,
+  itemsPath: string,
+): unknown[] | null {
+  if (Array.isArray(loopInput)) return loopInput;
+
+  const candidates = [
+    valueAtPath({ input: loopInput }, itemsPath),
+    valueAtPath(loopInput, itemsPath),
+    itemsPath.startsWith("input.")
+      ? valueAtPath(loopInput, itemsPath.slice("input.".length))
+      : undefined,
+    loopInput &&
+    typeof loopInput === "object" &&
+    !Array.isArray(loopInput)
+      ? (loopInput as Record<string, unknown>)["cases"]
+      : undefined,
+  ];
+
+  for (const candidate of candidates) {
+    if (Array.isArray(candidate)) return candidate;
+  }
+  return null;
+}
+
 function stringifyOutput(value: unknown): string {
   if (typeof value === "string") return value;
   if (value === undefined || value === null) return "";
@@ -1102,6 +1496,76 @@ function boundedOutputPreview(
   };
 }
 
+function isLoopDoneOutput(value: unknown): boolean {
+  const record = objectRecord(value);
+  return Boolean(record && Array.isArray(record["runs"]));
+}
+
+/** Keep per-run items for the UI dropdown; drop the duplicated results[] and bound body outputs. */
+function slimLoopDoneOutput(value: unknown): unknown {
+  const record = objectRecord(value);
+  if (!record) return boundedOutputPreview(value);
+  const runs = Array.isArray(record["runs"]) ? record["runs"] : [];
+  const total =
+    typeof record["total"] === "number" ? record["total"] : runs.length;
+  return {
+    ...(typeof record["itemsPath"] === "string"
+      ? { itemsPath: record["itemsPath"] }
+      : {}),
+    total,
+    runs: runs.map((run, index) => {
+      if (!run || typeof run !== "object" || Array.isArray(run)) {
+        return { index, total, nodes: [] as unknown[] };
+      }
+      const row = run as Record<string, unknown>;
+      const nodes = Array.isArray(row["nodes"]) ? row["nodes"] : [];
+      return {
+        index: typeof row["index"] === "number" ? row["index"] : index,
+        total: typeof row["total"] === "number" ? row["total"] : total,
+        ...(typeof row["caseId"] === "string" ? { caseId: row["caseId"] } : {}),
+        item: row["item"],
+        nodes: nodes.flatMap((node) => {
+          if (!node || typeof node !== "object" || Array.isArray(node)) {
+            return [];
+          }
+          const body = node as Record<string, unknown>;
+          return [
+            {
+              nodeId: String(body["nodeId"] ?? ""),
+              ...(typeof body["type"] === "string" ? { type: body["type"] } : {}),
+              ...(typeof body["label"] === "string"
+                ? { label: body["label"] }
+                : {}),
+              status: body["status"] === "error" ? "error" : "success",
+              ...(typeof body["error"] === "string"
+                ? { error: body["error"] }
+                : {}),
+              ...(body["output"] !== undefined
+                ? {
+                    output: boundedOutputPreview(
+                      body["output"],
+                      MAX_RESULT_PREVIEW_CHARS,
+                    ),
+                  }
+                : {}),
+            },
+          ];
+        }),
+      };
+    }),
+  };
+}
+
+function previewEmittedNodeOutput(
+  output: unknown,
+  port?: string,
+): unknown {
+  if (port === "done" || isLoopDoneOutput(output)) {
+    return slimLoopDoneOutput(output);
+  }
+  return boundedOutputPreview(output);
+}
+
 function pipelineRunForClient(
   run: EvalPipelineRunRecord,
 ): EvalPipelineRunRecord {
@@ -1113,7 +1577,7 @@ function pipelineRunForClient(
         output:
           execution.output === undefined
             ? undefined
-            : boundedOutputPreview(execution.output),
+            : previewEmittedNodeOutput(execution.output, execution.port),
       }),
     ),
   };
@@ -1362,39 +1826,6 @@ async function executeWithRetry(
   throw lastError ?? new Error("Connector call failed");
 }
 
-function traceForConnectorCall(params: {
-  connector: EvalConnector;
-  result?: ConnectorExecutionResult;
-  error?: Error;
-}): EvalTraceEvidence {
-  const now = new Date().toISOString();
-  return {
-    finalOutput: stringifyOutput(params.result?.output),
-    failureMode: params.error ? "connector_error" : "none",
-    totalLatencyMs: params.result?.latencyMs ?? 0,
-    spans: [
-      {
-        name: `connector:${params.connector.name}`,
-        component: "code",
-        toolName: "http_connector",
-        input: stringifyOutput(params.result?.request ?? {
-          url: params.connector.config.url,
-          method: params.connector.config.method,
-        }),
-        output: stringifyOutput(params.result?.response ?? null),
-        startedAt: now,
-        endedAt: now,
-        latencyMs: params.result?.latencyMs ?? 0,
-        error: params.error?.message,
-        metadata: {
-          connectorId: params.connector.id,
-          responsePath: params.connector.config.responsePath,
-        },
-      },
-    ],
-  };
-}
-
 function httpError(err: unknown): { status: 400 | 404 | 422 | 500; error: string } {
   if (err instanceof DatasetNotFoundError) {
     return { status: 404, error: err.message };
@@ -1417,18 +1848,27 @@ export function createNoCodePipelineRoutes(
 ) {
   const app = new Hono<{ Variables: AuthVariables }>();
 
-  async function getAuthorizedPipeline(c: any, pipelineId: EvalPipelineId) {
+  async function getAuthorizedPipeline(
+    c: Context<{ Variables: AuthVariables }>,
+    pipelineId: EvalPipelineId,
+  ) {
     const pipeline = await repository.findPipelineById(pipelineId);
     if (!pipeline) return null;
     await requireProjectAccess(c, pipeline.projectId);
     return pipeline;
   }
 
-  async function authorizeConnector(c: any, connector: EvalConnector) {
+  async function authorizeConnector(
+    c: Context<{ Variables: AuthVariables }>,
+    connector: EvalConnector,
+  ) {
     await requireProjectAccess(c, connector.projectId);
   }
 
-  async function getAuthorizedPipelineRun(c: any, runId: string) {
+  async function getAuthorizedPipelineRun(
+    c: Context<{ Variables: AuthVariables }>,
+    runId: string,
+  ) {
     const run = await repository.findPipelineRunById(runId);
     if (!run) return null;
     const pipeline = await getAuthorizedPipeline(c, run.pipelineId);
@@ -1549,6 +1989,27 @@ export function createNoCodePipelineRoutes(
 
   app.get("/pipeline-runs", async (c) => {
     const pipelineId = c.req.query("pipelineId") as EvalPipelineId | undefined;
+    const pipelineIdsRaw = c.req.query("pipelineIds")?.trim();
+    if (pipelineIdsRaw) {
+      const pipelineIds = Array.from(
+        new Set(
+          pipelineIdsRaw
+            .split(",")
+            .map((id) => id.trim())
+            .filter(Boolean),
+        ),
+      ) as EvalPipelineId[];
+      if (pipelineIds.length === 0) return c.json({ runs: [] });
+      if (pipelineIds.length > 32) {
+        return c.json({ error: "pipelineIds accepts at most 32 ids" }, 400);
+      }
+      for (const id of pipelineIds) {
+        const pipeline = await getAuthorizedPipeline(c, id);
+        if (!pipeline) return c.json({ error: `Pipeline not found: ${id}` }, 404);
+      }
+      const runs = await repository.listPipelineRunsForPipelineIds(pipelineIds);
+      return c.json({ runs });
+    }
     if (pipelineId) {
       const pipeline = await getAuthorizedPipeline(c, pipelineId);
       if (!pipeline) return c.json({ error: "Pipeline not found" }, 404);
@@ -1617,18 +2078,99 @@ export function createNoCodePipelineRoutes(
     async (c) => {
       const body = c.req.valid("json");
       const abortSignal = c.req.raw.signal;
+      const edges = normalizeLoopEdges(body.nodes, body.edges);
       const orderedNodes = testNodeOrder(
         body.nodes,
-        body.edges,
+        edges,
         body.targetNodeId,
       );
       const results: PipelineNodeTestResult[] = [];
       const context: Record<string, unknown> = {};
       const outputsByNodeId = new Map<string, unknown>();
+      const loopBodySkipIds = new Set<string>();
       let failed = false;
+
+      const executeBodyNode = async (
+        node: EvalPipelineNode,
+      ): Promise<unknown> => {
+        if (abortSignal.aborted) {
+          throw new Error("Pipeline test stopped");
+        }
+        if (node.type === "file_reader") {
+          const output = await executePipelineFileReader(node);
+          publishPortOutputs(node.id, output, outputsByNodeId);
+          return output;
+        }
+        if (node.type === "code" || isAgentCodeNode(node)) {
+          const output = await executeCodeNode(
+            node,
+            connectedNodeInput(edges, node.id, outputsByNodeId),
+          );
+          context["code"] = {
+            ...(context["code"] &&
+            typeof context["code"] === "object" &&
+            !Array.isArray(context["code"])
+              ? (context["code"] as Record<string, unknown>)
+              : {}),
+            ...output,
+          };
+          publishPortOutputs(node.id, output, outputsByNodeId);
+          return output;
+        }
+        if (isAgentHttpNode(node)) {
+          const effectiveConnector = await resolveAgentHttpConnector({
+            node,
+            repository,
+            authorizeConnector,
+            c,
+            fallbackConnectorId:
+              body.connectorId ?? nodeConnectorId(body.nodes),
+          });
+          const connectorContext = connectedInputContext(
+            edges,
+            node.id,
+            outputsByNodeId,
+          );
+          const output = await executeWithRetry(
+            effectiveConnector,
+            connectorContext,
+            abortSignal,
+            { restrictToConnectedInput: true },
+          );
+          context["connector"] = output.output;
+          publishPortOutputs(node.id, output.output, outputsByNodeId);
+          return output.output;
+        }
+        if (node.type === "evaluator") {
+          const currentCase = connectedNodeInput(
+            edges,
+            node.id,
+            outputsByNodeId,
+          );
+          const output = await evaluatePipelineNode({
+            node,
+            input: currentCase,
+            caseInput: currentCase,
+            exampleGolden: stringifyOutput(context["groundTruth"]),
+            metricScorer: useCases.scoreCaseMetrics,
+          });
+          publishPortOutputs(node.id, output, outputsByNodeId);
+          return output;
+        }
+        const output = connectedNodeInput(
+          edges,
+          node.id,
+          outputsByNodeId,
+        );
+        publishPortOutputs(node.id, output, outputsByNodeId);
+        return output;
+      };
 
       for (const node of orderedNodes) {
         const started = Date.now();
+        if (loopBodySkipIds.has(node.id)) {
+          continue;
+        }
         if (failed) {
           results.push({
             nodeId: node.id,
@@ -1645,52 +2187,39 @@ export function createNoCodePipelineRoutes(
             throw new Error("Pipeline test stopped");
           }
 
-          if (node.type === "dataset" || node.type === "benchmark") {
+          if (isDatasetSourceNode(node)) {
             const datasetId =
               body.datasetId ?? stringConfigValue(node.config, "datasetId");
+            if (node.type === "entry" && !datasetId) {
+              const output = {
+                triggeredAt: new Date().toISOString(),
+                ...entryWorkflowInputs(node.config),
+              };
+              publishPortOutputs(node.id, output, outputsByNodeId);
+              results.push({
+                nodeId: node.id,
+                type: node.type,
+                label: node.label,
+                status: "success",
+                output,
+                latencyMs: Date.now() - started,
+              });
+              continue;
+            }
             if (!datasetId) {
               throw new Error("Dataset or benchmark node has no datasetId.");
             }
-            const { dataset, examples: loadedExamples } = await useCases.getDataset.execute(
-              datasetId as DatasetId,
-            );
-            await requireProjectAccess(c, dataset.projectId);
-            const examples = uniqueDatasetExamples(loadedExamples);
-            const example = examples[0];
-            if (!example) {
-              throw new Error("Dataset has no examples to test.");
-            }
-            const input = parseInput(example.input);
-            const datasetInfo = datasetNodeInfo(dataset);
-            Object.assign(
-              context,
-              templateContext({
-                input,
-                rawInput: example.input,
-                context: example.context,
-                groundTruth: example.goldenOutput,
-                metadata: {
-                  ...datasetInfo.sourceMetadata,
-                  ...example.metadata,
-                },
-                exampleId: example.id,
-              }),
-            );
-            const output = {
-              dataset: datasetInfo,
-              example: benchmarkOutputForExample({
-                dataset: datasetInfo,
-                example,
-              }),
-              benchmark: context["benchmark"],
-              cases: examples.map((item) =>
-                benchmarkOutputForExample({
-                  dataset: datasetInfo,
-                  example: item,
-                }),
-              ),
-            };
-            outputsByNodeId.set(node.id, output);
+            const { output, contextPatch, projectId } =
+              await buildDatasetSourceOutput({
+                node,
+                datasetId,
+                getDataset: useCases.getDataset,
+                workflowId: node.type === "entry" ? node.id : undefined,
+                workflowName: node.type === "entry" ? node.label : undefined,
+              });
+            await requireProjectAccess(c, projectId);
+            Object.assign(context, contextPatch);
+            publishPortOutputs(node.id, output, outputsByNodeId);
             results.push({
               nodeId: node.id,
               type: node.type,
@@ -1704,7 +2233,7 @@ export function createNoCodePipelineRoutes(
 
           if (node.type === "file_reader") {
             const output = await executePipelineFileReader(node);
-            outputsByNodeId.set(node.id, output);
+            publishPortOutputs(node.id, output, outputsByNodeId);
             results.push({
               nodeId: node.id,
               type: node.type,
@@ -1718,7 +2247,7 @@ export function createNoCodePipelineRoutes(
 
           if (node.type === "loop") {
             const loopInput = connectedNodeInput(
-              body.edges,
+              edges,
               node.id,
               outputsByNodeId,
             );
@@ -1726,8 +2255,8 @@ export function createNoCodePipelineRoutes(
               typeof node.config["itemsPath"] === "string"
                 ? node.config["itemsPath"]
                 : "input.cases";
-            const rawItems = valueAtPath({ input: loopInput }, itemsPath);
-            if (!Array.isArray(rawItems)) {
+            const rawItems = resolveLoopItems(loopInput, itemsPath);
+            if (!rawItems) {
               throw new Error(
                 `Loop items path "${itemsPath}" did not resolve to an array.`,
               );
@@ -1737,20 +2266,104 @@ export function createNoCodePipelineRoutes(
                 ? Math.max(0, Math.floor(node.config["maxItems"]))
                 : 0;
             const items = maxItems > 0 ? rawItems.slice(0, maxItems) : rawItems;
+            const bodyIds = reachableFromPort(node.id, "loop", edges);
+            for (const bodyId of bodyIds) loopBodySkipIds.add(bodyId);
+            const bodyNodes = testNodeOrder(
+              body.nodes.filter(
+                (item) => bodyIds.has(item.id) && item.id !== node.id,
+              ),
+              edges,
+            );
+            const runResults: Array<{
+              index: number;
+              total: number;
+              caseId?: string;
+              item: unknown;
+              nodes: Array<{
+                nodeId: string;
+                type: EvalPipelineNode["type"];
+                label?: string;
+                status: "success" | "error";
+                output?: unknown;
+                error?: string;
+              }>;
+              output?: unknown;
+            }> = [];
+
+            for (let index = 0; index < items.length; index++) {
+              const item = items[index];
+              const itemRecord =
+                item && typeof item === "object" && !Array.isArray(item)
+                  ? (item as Record<string, unknown>)
+                  : {};
+              const caseId =
+                typeof itemRecord["id"] === "string"
+                  ? itemRecord["id"]
+                  : String(index + 1);
+              const loopItem = {
+                index,
+                total: items.length,
+                item,
+              };
+              outputsByNodeId.set(node.id, loopItem);
+              outputsByNodeId.set(`${node.id}:loop`, loopItem);
+              outputsByNodeId.set(`loop-item:${index}`, loopItem);
+
+              const runNodes: (typeof runResults)[number]["nodes"] = [];
+              let lastOutput: unknown = loopItem;
+              for (const bodyNode of bodyNodes) {
+                try {
+                  const bodyOutput = await executeBodyNode(bodyNode);
+                  lastOutput = bodyOutput;
+                  runNodes.push({
+                    nodeId: bodyNode.id,
+                    type: bodyNode.type,
+                    label: bodyNode.label,
+                    status: "success",
+                    output: bodyOutput,
+                  });
+                } catch (err) {
+                  const message =
+                    err instanceof Error ? err.message : String(err);
+                  runNodes.push({
+                    nodeId: bodyNode.id,
+                    type: bodyNode.type,
+                    label: bodyNode.label,
+                    status: "error",
+                    error: message,
+                  });
+                  runResults.push({
+                    index,
+                    total: items.length,
+                    caseId,
+                    item,
+                    nodes: runNodes,
+                    output: lastOutput,
+                  });
+                  throw err;
+                }
+              }
+              runResults.push({
+                index,
+                total: items.length,
+                caseId,
+                item,
+                nodes: runNodes,
+                output:
+                  bodyNodes.length > 0
+                    ? lastOutput
+                    : { index, total: items.length, item },
+              });
+            }
+
             const output = {
               itemsPath,
               total: items.length,
-              current: items[0]
-                ? {
-                    index: 0,
-                    total: items.length,
-                    item: items[0],
-                    previousResults: [],
-                  }
-                : null,
-              preview: items.slice(0, 5),
+              results: runResults.map((run) => run.output),
+              runs: runResults,
             };
             outputsByNodeId.set(node.id, output);
+            outputsByNodeId.set(`${node.id}:done`, output);
             results.push({
               nodeId: node.id,
               type: node.type,
@@ -1762,10 +2375,10 @@ export function createNoCodePipelineRoutes(
             continue;
           }
 
-          if (node.type === "code") {
+          if (node.type === "code" || isAgentCodeNode(node)) {
             const output = await executeCodeNode(
               node,
-              connectedNodeInput(body.edges, node.id, outputsByNodeId),
+              connectedNodeInput(edges, node.id, outputsByNodeId),
             );
             context["code"] = {
               ...(context["code"] &&
@@ -1775,7 +2388,7 @@ export function createNoCodePipelineRoutes(
                 : {}),
               ...output,
             };
-            outputsByNodeId.set(node.id, output);
+            publishPortOutputs(node.id, output, outputsByNodeId);
             results.push({
               nodeId: node.id,
               type: node.type,
@@ -1787,25 +2400,17 @@ export function createNoCodePipelineRoutes(
             continue;
           }
 
-          if (node.type === "connector") {
-            const connectorId =
-              body.connectorId ??
-              stringConfigValue(node.config, "connectorId") ??
-              nodeConnectorId(body.nodes);
-            if (!connectorId) {
-              throw new Error("Connector node has no connectorId.");
-            }
-            const connector = await repository.findConnectorById(
-              connectorId as EvalConnectorId,
-            );
-            if (!connector) throw new Error("Connector not found.");
-            await authorizeConnector(c, connector);
-            const effectiveConnector = mergeConnectorWithNodeConfig(
-              connector,
-              node.config,
-            );
+          if (isAgentHttpNode(node)) {
+            const effectiveConnector = await resolveAgentHttpConnector({
+              node,
+              repository,
+              authorizeConnector,
+              c,
+              fallbackConnectorId:
+                body.connectorId ?? nodeConnectorId(body.nodes),
+            });
             const connectorContext = connectedInputContext(
-              body.edges,
+              edges,
               node.id,
               outputsByNodeId,
             );
@@ -1816,7 +2421,7 @@ export function createNoCodePipelineRoutes(
               { restrictToConnectedInput: true },
             );
             context["connector"] = output.output;
-            outputsByNodeId.set(node.id, output.output);
+            publishPortOutputs(node.id, output.output, outputsByNodeId);
             results.push({
               nodeId: node.id,
               type: node.type,
@@ -1831,12 +2436,12 @@ export function createNoCodePipelineRoutes(
           if (node.type === "evaluator") {
             const output = await evaluatePipelineNode({
               node,
-              input: connectedNodeInput(body.edges, node.id, outputsByNodeId),
+              input: connectedNodeInput(edges, node.id, outputsByNodeId),
               caseInput: context,
               exampleGolden: stringifyOutput(context["groundTruth"]),
               metricScorer: useCases.scoreCaseMetrics,
             });
-            outputsByNodeId.set(node.id, output);
+            publishPortOutputs(node.id, output, outputsByNodeId);
             results.push({
               nodeId: node.id,
               type: node.type,
@@ -1896,25 +2501,27 @@ export function createNoCodePipelineRoutes(
 
       const body = c.req.valid("json");
       const abortSignal = c.req.raw.signal;
-      const orderedNodes = triggerNodeOrder(pipeline.nodes, pipeline.edges);
+      const orderedNodes = triggerNodeOrder(
+        pipeline.nodes,
+        normalizeLoopEdges(pipeline.nodes, pipeline.edges),
+      );
       if (orderedNodes.length === 0) {
         return c.json(
-          { error: "Workflow has no Trigger workflow chain to execute." },
+          { error: "Workflow has no entry point chain to execute." },
           400,
         );
       }
-      const workflowEdges = pipeline.edges.filter((edge) =>
-        orderedNodes.some((node) => node.id === edge.from) &&
-        orderedNodes.some((node) => node.id === edge.to),
+      const workflowEdges = normalizeLoopEdges(pipeline.nodes, pipeline.edges).filter(
+        (edge) =>
+          orderedNodes.some((node) => node.id === edge.from) &&
+          orderedNodes.some((node) => node.id === edge.to),
       );
       const executionSnapshot: EvalPipeline = {
         ...pipeline,
         nodes: orderedNodes,
         edges: workflowEdges,
       };
-      const datasetNode = orderedNodes.find(
-        (node) => node.type === "dataset" || node.type === "benchmark",
-      );
+      const datasetNode = orderedNodes.find((node) => isDatasetSourceNode(node));
       const datasetId =
         body.datasetId ??
         (datasetNode ? stringConfigValue(datasetNode.config, "datasetId") : undefined);
@@ -1924,7 +2531,7 @@ export function createNoCodePipelineRoutes(
         await requireProjectAccess(c, dataset.projectId);
         benchmarkId = stringConfigValue(dataset.sourceMetadata, "benchmarkId");
       }
-      const firstConnectorNode = orderedNodes.find((node) => node.type === "connector");
+      const firstConnectorNode = orderedNodes.find((node) => isAgentHttpNode(node));
       const evalConfig = evaluatorConfig(
         {
           ...pipeline,
@@ -2031,7 +2638,7 @@ export function createNoCodePipelineRoutes(
                     output:
                       event.output === undefined
                         ? undefined
-                        : boundedOutputPreview(event.output),
+                        : previewEmittedNodeOutput(event.output, event.port),
                   };
                   nodeExecutions.push({ ...clientEvent, recordedAt });
                   if (nodeExecutions.length > MAX_STORED_NODE_EXECUTIONS) {
@@ -2123,6 +2730,30 @@ export function createNoCodePipelineRoutes(
                         workflowId: pipeline.id,
                         workflowName: pipeline.name,
                       };
+                    } else if (node.type === "entry") {
+                      if (benchmarkCollectionOutput && dataset && example) {
+                        nodeOutput = flattenEntryDatasetOutput({
+                          node,
+                          datasetOutput: {
+                            ...benchmarkCollectionOutput,
+                            dataset: datasetNodeInfo(dataset),
+                            example: benchmarkOutputForExample({
+                              dataset: datasetNodeInfo(dataset),
+                              example,
+                            }),
+                            benchmark: context["benchmark"],
+                          },
+                          workflowId: pipeline.id,
+                          workflowName: pipeline.name,
+                        });
+                      } else {
+                        nodeOutput = {
+                          triggeredAt: new Date().toISOString(),
+                          workflowId: pipeline.id,
+                          workflowName: pipeline.name,
+                          ...entryWorkflowInputs(node.config),
+                        };
+                      }
                     } else if (node.type === "dataset" || node.type === "benchmark") {
                       if (!dataset || !example) {
                         throw new Error("Dataset or benchmark node has no datasetId.");
@@ -2139,28 +2770,21 @@ export function createNoCodePipelineRoutes(
                         };
                     } else if (node.type === "file_reader") {
                       nodeOutput = await executePipelineFileReader(node);
-                    } else if (node.type === "code") {
+                    } else if (node.type === "code" || isAgentCodeNode(node)) {
                       const output = await executeCodeNode(
                         node,
                         connectedNodeInput(workflowEdges, node.id, outputsByNodeId),
                       );
                       nodeOutput =
                         output["output"] ?? output["generatedOutput"] ?? output;
-                    } else if (node.type === "connector") {
-                      const connectorId =
-                        body.connectorId ?? stringConfigValue(node.config, "connectorId");
-                      if (!connectorId) {
-                        throw new Error("Connector node has no connectorId.");
-                      }
-                      const connector = await repository.findConnectorById(
-                        connectorId as EvalConnectorId,
-                      );
-                      if (!connector) throw new Error("Connector not found.");
-                      await authorizeConnector(c, connector);
-                      const effectiveConnector = mergeConnectorWithNodeConfig(
-                        connector,
-                        node.config,
-                      );
+                    } else if (isAgentHttpNode(node)) {
+                      const effectiveConnector = await resolveAgentHttpConnector({
+                        node,
+                        repository,
+                        authorizeConnector,
+                        c,
+                        fallbackConnectorId: body.connectorId,
+                      });
                       const result = await executeWithRetry(
                         effectiveConnector,
                         connectedInputContext(workflowEdges, node.id, outputsByNodeId),
@@ -2221,7 +2845,7 @@ export function createNoCodePipelineRoutes(
                       );
                     }
 
-                    outputsByNodeId.set(node.id, nodeOutput);
+                    publishPortOutputs(node.id, nodeOutput, outputsByNodeId);
                     emitNode({
                       nodeId: node.id,
                       status: "success",
@@ -2247,12 +2871,12 @@ export function createNoCodePipelineRoutes(
                           typeof node.config["itemsPath"] === "string"
                             ? node.config["itemsPath"]
                             : "input.cases";
-                        const rawItems = valueAtPath({ input: loopInput }, itemsPath);
+                        const rawItems = resolveLoopItems(loopInput, itemsPath);
                         const maxItems =
                           typeof node.config["maxItems"] === "number"
                             ? Math.max(0, Math.floor(node.config["maxItems"]))
                             : 0;
-                        const items = Array.isArray(rawItems)
+                        const items = rawItems
                           ? maxItems > 0
                             ? rawItems.slice(0, maxItems)
                             : rawItems
@@ -2271,7 +2895,21 @@ export function createNoCodePipelineRoutes(
                           orderedNodes.filter((item) => bodyIds.has(item.id)),
                           workflowEdges,
                         );
-                        const results: unknown[] = [];
+                        const results: Array<{
+                          index: number;
+                          total: number;
+                          caseId?: string;
+                          item: unknown;
+                          nodes: Array<{
+                            nodeId: string;
+                            type: EvalPipelineNode["type"];
+                            label?: string;
+                            status: "success" | "error";
+                            output?: unknown;
+                            error?: string;
+                          }>;
+                          output?: unknown;
+                        }> = [];
                         for (let index = 0; index < items.length; index++) {
                           const item = items[index];
                           const itemRecord =
@@ -2291,7 +2929,6 @@ export function createNoCodePipelineRoutes(
                             index,
                             total: items.length,
                             item,
-                            previousResults: results.map(summarizeLoopResult),
                           };
                           outputsByNodeId.set(node.id, loopItem);
                           outputsByNodeId.set(`${node.id}:loop`, loopItem);
@@ -2304,23 +2941,59 @@ export function createNoCodePipelineRoutes(
                             iteration,
                           });
                           let lastOutput: unknown = loopItem;
+                          const runNodes: (typeof results)[number]["nodes"] = [];
                           for (const bodyNode of bodyNodes) {
                             if (bodyNode.id === node.id) continue;
-                            lastOutput = await executeNode(bodyNode, iteration);
+                            try {
+                              lastOutput = await executeNode(bodyNode, iteration);
+                              runNodes.push({
+                                nodeId: bodyNode.id,
+                                type: bodyNode.type,
+                                label: bodyNode.label,
+                                status: "success",
+                                output: lastOutput,
+                              });
+                            } catch (err) {
+                              const message =
+                                err instanceof Error ? err.message : String(err);
+                              runNodes.push({
+                                nodeId: bodyNode.id,
+                                type: bodyNode.type,
+                                label: bodyNode.label,
+                                status: "error",
+                                error: message,
+                              });
+                              results.push({
+                                index,
+                                total: items.length,
+                                caseId,
+                                item,
+                                nodes: runNodes,
+                                output: lastOutput,
+                              });
+                              throw err;
+                            }
                           }
-                          results.push(
-                            bodyNodes.length > 0
-                              ? lastOutput
-                              : {
-                                  index,
-                                  total: items.length,
-                                  item,
-                                },
-                          );
+                          results.push({
+                            index,
+                            total: items.length,
+                            caseId,
+                            item,
+                            nodes: runNodes,
+                            output:
+                              bodyNodes.length > 0
+                                ? lastOutput
+                                : {
+                                    index,
+                                    total: items.length,
+                                    item,
+                                  },
+                          });
                         }
                         const doneOutput = {
                           total: items.length,
-                          results,
+                          results: results.map((run) => run.output),
+                          runs: results,
                         };
                         outputsByNodeId.set(node.id, doneOutput);
                         outputsByNodeId.set(`${node.id}:done`, doneOutput);
@@ -2518,9 +3191,10 @@ export function createNoCodePipelineRoutes(
             };
 
         const outputs: PipelineInlineOutput[] = [];
-        const examples = datasetPayload
+        const datasetExamples = datasetPayload
           ? uniqueDatasetExamples(datasetPayload.examples)
-          : [null];
+          : [];
+        const examples = datasetPayload ? datasetExamples : [null];
         for (const example of examples) {
           if (abortSignal.aborted) {
             if (datasetPayload) {
@@ -2566,8 +3240,41 @@ export function createNoCodePipelineRoutes(
                 workflowId: pipeline.id,
                 workflowName: pipeline.name,
               };
-              outputsByNodeId.set(node.id, triggerOutput);
+              publishPortOutputs(node.id, triggerOutput, outputsByNodeId);
               generatedOutput = triggerOutput;
+              continue;
+            }
+
+            if (node.type === "entry") {
+              const entryOutput =
+                dataset && example
+                  ? flattenEntryDatasetOutput({
+                      node,
+                      datasetOutput: {
+                        dataset: datasetNodeInfo(dataset),
+                        example: benchmarkOutputForExample({
+                          dataset: datasetNodeInfo(dataset),
+                          example,
+                        }),
+                        benchmark: context["benchmark"],
+                        cases: datasetExamples.map((item) =>
+                          benchmarkOutputForExample({
+                            dataset: datasetNodeInfo(dataset),
+                            example: item,
+                          }),
+                        ),
+                      },
+                      workflowId: pipeline.id,
+                      workflowName: pipeline.name,
+                    })
+                  : {
+                      triggeredAt: new Date().toISOString(),
+                      workflowId: pipeline.id,
+                      workflowName: pipeline.name,
+                      ...entryWorkflowInputs(node.config),
+                    };
+              publishPortOutputs(node.id, entryOutput, outputsByNodeId);
+              generatedOutput = entryOutput;
               continue;
             }
 
@@ -2583,49 +3290,51 @@ export function createNoCodePipelineRoutes(
                   example,
                 }),
                 benchmark: context["benchmark"],
+                cases: datasetExamples.map((item) =>
+                  benchmarkOutputForExample({
+                    dataset: datasetInfo,
+                    example: item,
+                  }),
+                ),
               };
-              outputsByNodeId.set(node.id, benchmarkOutput);
+              publishPortOutputs(node.id, benchmarkOutput, outputsByNodeId);
               generatedOutput = benchmarkOutput;
               continue;
             }
 
             if (node.type === "file_reader") {
               const output = await executePipelineFileReader(node);
-              outputsByNodeId.set(node.id, output);
+              publishPortOutputs(node.id, output, outputsByNodeId);
               generatedOutput = output;
               continue;
             }
 
             try {
-              if (node.type === "code") {
+              if (node.type === "code" || isAgentCodeNode(node)) {
                 const output = await executeCodeNode(
                   node,
                   connectedNodeInput(workflowEdges, node.id, outputsByNodeId),
                 );
-                outputsByNodeId.set(node.id, output);
+                publishPortOutputs(node.id, output, outputsByNodeId);
                 generatedOutput = output["output"] ?? output["generatedOutput"] ?? output;
                 continue;
               }
 
-              if (node.type === "connector") {
-                const connectorId =
-                  body.connectorId ?? stringConfigValue(node.config, "connectorId");
-                if (!connectorId) throw new Error("Connector node has no connectorId.");
-                const connector = await repository.findConnectorById(
-                  connectorId as EvalConnectorId,
-                );
-                if (!connector) throw new Error("Connector not found.");
-                const effectiveConnector = mergeConnectorWithNodeConfig(
-                  connector,
-                  node.config,
-                );
+              if (isAgentHttpNode(node)) {
+                const effectiveConnector = await resolveAgentHttpConnector({
+                  node,
+                  repository,
+                  authorizeConnector,
+                  c,
+                  fallbackConnectorId: body.connectorId,
+                });
                 const result = await executeWithRetry(
                   effectiveConnector,
                   connectedInputContext(workflowEdges, node.id, outputsByNodeId),
                   abortSignal,
                   { restrictToConnectedInput: true },
                 );
-                outputsByNodeId.set(node.id, result.output);
+                publishPortOutputs(node.id, result.output, outputsByNodeId);
                 generatedOutput = result.output;
                 continue;
               }
@@ -2638,13 +3347,13 @@ export function createNoCodePipelineRoutes(
                   exampleGolden: example?.goldenOutput ?? "",
                   metricScorer: useCases.scoreCaseMetrics,
                 });
-                outputsByNodeId.set(node.id, output);
+                publishPortOutputs(node.id, output, outputsByNodeId);
                 generatedOutput = output;
                 continue;
               }
 
               const output = connectedNodeInput(workflowEdges, node.id, outputsByNodeId);
-              outputsByNodeId.set(node.id, output);
+              publishPortOutputs(node.id, output, outputsByNodeId);
               generatedOutput = output;
             } catch (err) {
               const error = err instanceof Error ? err : new Error(String(err));

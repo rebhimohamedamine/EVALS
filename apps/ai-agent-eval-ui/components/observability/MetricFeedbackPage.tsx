@@ -274,7 +274,7 @@ export function MetricFeedbackPage() {
             <select
               value={correctedValue}
               onChange={(event) => setCorrectedValue(event.target.value)}
-              className="mt-3 h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm font-medium text-gray-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-violet-200"
+              className="mt-3 h-10 w-full rounded-md border border-gray-300 bg-white px-3 text-sm font-medium text-gray-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-accent/20"
             >
               <option value="">Select value</option>
               {options.map((option) => (
@@ -291,7 +291,7 @@ export function MetricFeedbackPage() {
               value={rationale}
               onChange={(event) => setRationale(event.target.value)}
               rows={6}
-              className="mt-3 w-full resize-none rounded-md border border-gray-300 bg-white px-3 py-3 text-sm text-gray-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-violet-200"
+              className="mt-3 w-full resize-none rounded-md border border-gray-300 bg-white px-3 py-3 text-sm text-gray-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-accent/20"
               placeholder="Please provide a rationale for the corrected value. (Recommended)"
             />
           </label>
@@ -311,7 +311,7 @@ export function MetricFeedbackPage() {
           <button
             type="button"
             disabled={submitting || submitted || !correctedValue}
-            className="mt-6 flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-4 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="mt-6 flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-white transition hover:bg-[#193F3E] disabled:cursor-not-allowed disabled:opacity-60"
             onClick={() => void submit()}
           >
             {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquarePlus className="h-4 w-4" />}

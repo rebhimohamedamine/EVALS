@@ -27,7 +27,14 @@ import type {
   DashboardChartType,
 } from "@/types/dashboard-record";
 
-const SERIES_COLORS = ["#3B82F6", "#EC4899", "#EAB308", "#10B981", "#8B5CF6", "#F97316"];
+const SERIES_COLORS = [
+  "#3B82F6",
+  "#EC4899",
+  "#EAB308",
+  "#10B981",
+  "#8B5CF6",
+  "#F97316",
+];
 
 type ChartSeries = {
   key: string;
@@ -61,18 +68,17 @@ export function DashboardChartPreview({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const projectSignature = series.map((item) => `${item.key}:${item.label}`).join("|");
+  const projectSignature = JSON.stringify(series);
 
   useEffect(() => {
     let cancelled = false;
     const lookup = parseMetricLookup(metricId, metricName);
-    const projects = projectSignature
-      .split("|")
-      .filter(Boolean)
-      .map((entry) => {
-        const [projectId, ...nameParts] = entry.split(":");
-        return { projectId, name: nameParts.join(":") || projectId };
-      });
+    const projects = (JSON.parse(projectSignature) as ChartSeries[]).map(
+      (item) => ({
+        projectId: item.key,
+        name: item.label,
+      }),
+    );
 
     setLoading(true);
     setError(null);
@@ -93,7 +99,11 @@ export function DashboardChartPreview({
       })
       .catch((loadError) => {
         if (!cancelled) {
-          setError(loadError instanceof Error ? loadError.message : "Failed to load metric data");
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Failed to load metric data",
+          );
           setResult(null);
           setLoading(false);
         }
@@ -105,6 +115,9 @@ export function DashboardChartPreview({
   }, [aggregation, analysisMode, metricId, metricName, projectSignature]);
 
   const seriesKeys = result?.seriesKeys ?? [];
+  const seriesLabels = result?.seriesLabels ?? {};
+  const missingProjects =
+    result?.projectStatuses.filter((status) => status.status !== "ok") ?? [];
   const data = result?.points ?? [];
   const summary = result?.summary;
 
@@ -113,14 +126,21 @@ export function DashboardChartPreview({
       <div className="shrink-0 border-b border-gray-200 px-4 py-3">
         <div className="mt-0.5 flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-gray-950">{title || metricName}</h3>
+            <h3 className="text-sm font-semibold text-gray-950">
+              {title || metricName}
+            </h3>
             <p className="mt-0.5 text-xs text-gray-500">
-              {metricName} · {analysisMode === "compare" ? "Compare" : "Aggregate"} ·{" "}
+              {metricName} ·{" "}
+              {analysisMode === "compare" ? "Compare" : "Aggregate"} ·{" "}
               {aggregationLabel(aggregation)}
             </p>
           </div>
           <p className="text-lg font-semibold tabular-nums text-gray-950">
-            {loading ? "…" : summary === null || summary === undefined ? "—" : summary.toLocaleString()}{" "}
+            {loading
+              ? "…"
+              : summary === null || summary === undefined
+                ? "—"
+                : summary.toLocaleString()}{" "}
             <span className="text-xs font-medium tracking-wide text-gray-400">
               {aggregationLabel(aggregation)}
             </span>
@@ -146,7 +166,10 @@ export function DashboardChartPreview({
             {chartType === "bar" ? (
               <BarChart data={data}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-                <XAxis dataKey="label" tick={{ fill: "#9CA3AF", fontSize: 11 }} />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: "#9CA3AF", fontSize: 11 }}
+                />
                 <YAxis tick={{ fill: "#9CA3AF", fontSize: 11 }} />
                 <Tooltip />
                 <Legend />
@@ -154,6 +177,7 @@ export function DashboardChartPreview({
                   <Bar
                     key={key}
                     dataKey={key}
+                    name={seriesLabels[key] ?? key}
                     fill={SERIES_COLORS[index % SERIES_COLORS.length]}
                     radius={[4, 4, 0, 0]}
                   />
@@ -162,7 +186,10 @@ export function DashboardChartPreview({
             ) : chartType === "area" ? (
               <AreaChart data={data}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-                <XAxis dataKey="label" tick={{ fill: "#9CA3AF", fontSize: 11 }} />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: "#9CA3AF", fontSize: 11 }}
+                />
                 <YAxis tick={{ fill: "#9CA3AF", fontSize: 11 }} />
                 <Tooltip />
                 <Legend />
@@ -171,6 +198,7 @@ export function DashboardChartPreview({
                     key={key}
                     type="monotone"
                     dataKey={key}
+                    name={seriesLabels[key] ?? key}
                     stroke={SERIES_COLORS[index % SERIES_COLORS.length]}
                     fill={SERIES_COLORS[index % SERIES_COLORS.length]}
                     fillOpacity={0.15}
@@ -181,7 +209,10 @@ export function DashboardChartPreview({
             ) : (
               <LineChart data={data}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-                <XAxis dataKey="label" tick={{ fill: "#9CA3AF", fontSize: 11 }} />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: "#9CA3AF", fontSize: 11 }}
+                />
                 <YAxis tick={{ fill: "#9CA3AF", fontSize: 11 }} />
                 <Tooltip />
                 <Legend />
@@ -190,6 +221,7 @@ export function DashboardChartPreview({
                     key={key}
                     type="monotone"
                     dataKey={key}
+                    name={seriesLabels[key] ?? key}
                     stroke={SERIES_COLORS[index % SERIES_COLORS.length]}
                     strokeWidth={2}
                     dot={false}
@@ -202,9 +234,24 @@ export function DashboardChartPreview({
         )}
       </div>
 
+      {missingProjects.length > 0 ? (
+        <p
+          className="shrink-0 border-t border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-800"
+          data-test="dashboard-missing-projects"
+        >
+          {missingProjects
+            .map((status) =>
+              status.status === "error"
+                ? `${status.name}: failed to load`
+                : `${status.name}: no scored results for this metric`,
+            )
+            .join(" · ")}
+        </p>
+      ) : null}
+
       <p className="shrink-0 border-t border-gray-100 px-4 py-2 text-xs text-gray-400">
         {result?.source === "live"
-          ? "Live scored metric values"
+          ? "Live metric values"
           : "Waiting for scored metric results"}
       </p>
     </div>

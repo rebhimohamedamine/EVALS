@@ -288,7 +288,7 @@ export function CreateDatasetModal({
             data-test="create-dataset-upload-progress"
           >
             <div
-              className="h-2 rounded-full bg-[#534AB7] transition-all"
+              className="h-2 rounded-full bg-[#1F4B4A] transition-all"
               style={{ width: `${uploadPercent}%` }}
             />
           </div>
@@ -324,7 +324,7 @@ export function CreateDatasetModal({
             <div
               className={cn(
                 "rounded-md border border-dashed p-3 transition-colors",
-                dragActive ? "border-[#534AB7] bg-violet-50" : "border-gray-200 bg-gray-50",
+                dragActive ? "border-[#1F4B4A] bg-accent-soft" : "border-gray-200 bg-gray-50",
               )}
               onDragOver={(event) => {
                 event.preventDefault();

@@ -75,38 +75,41 @@ export function MultiTurnRunDetail({ runId, onBack }: MultiTurnRunDetailProps) {
   const [caseSearch, setCaseSearch] = useState("");
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
-    fetchConversationRunDetail(runId)
+    fetchConversationRunDetail(runId, controller.signal)
       .then((result) => {
-        if (cancelled) return;
         setDetail(result);
         setError(null);
       })
       .catch(() => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setError("Could not load this test run.");
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [runId]);
 
   const isComplete = detail?.run.isComplete ?? true;
   useEffect(() => {
     if (isComplete) return;
+    const controller = new AbortController();
     const id = window.setInterval(() => {
-      fetchConversationRunDetail(runId)
+      fetchConversationRunDetail(runId, controller.signal)
         .then(setDetail)
         .catch(() => undefined);
     }, 3000);
-    return () => window.clearInterval(id);
+    return () => {
+      controller.abort();
+      window.clearInterval(id);
+    };
   }, [isComplete, runId]);
 
-  if (loading) {
+  if (loading && !detail) {
     return (
       <section className="flex min-h-72 items-center justify-center rounded-card border border-border bg-surface text-sm text-text-secondary">
         Loading test run…

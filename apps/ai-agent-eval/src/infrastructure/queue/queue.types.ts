@@ -16,6 +16,8 @@ export const JOB_NAMES = {
   METRIC_RETUNE: "metric.retune",
   METRIC_RECALCULATE: "metric.recalculate",
   PROMPT_OPTIMIZATION_RUN: "prompt.optimization.run",
+  DIAGNOSTIC_SCAN: "diagnostic.scan",
+  DIAGNOSTIC_SCAN_DAILY: "diagnostic.scan.daily",
 } as const;
 
 export type JobName = (typeof JOB_NAMES)[keyof typeof JOB_NAMES];
@@ -45,7 +47,7 @@ export type LlmJudgeMetricRunJobPayload = {
 };
 
 export type OtlpIngestJobPayload = {
-  apiKeyId: string;
+  apiKey: string;
   projectId?: string;
   request: Record<string, unknown>;
 };
@@ -53,7 +55,7 @@ export type OtlpIngestJobPayload = {
 export type MonitorEvalJobPayload = {
   monitorId: string;
   traceId: string;
-  apiKeyId: string;
+  apiKey: string;
 };
 
 export type MetricRetuneJobPayload = {
@@ -65,7 +67,7 @@ export type MetricRetuneJobPayload = {
 export type MetricRecalculateJobPayload = {
   projectId: string;
   metricName: string;
-  apiKeyId: string;
+  apiKey: string;
   createdBy?: string;
   versionId?: string;
 };
@@ -99,6 +101,14 @@ export type PromptOptimizationRunJobPayload = {
   promptId?: string;
 };
 
+export type DiagnosticScanJobPayload = {
+  projectId: string;
+};
+
+export type DiagnosticScanDailyJobPayload = {
+  triggeredAt?: string;
+};
+
 export type JobPayloadByName = {
   [JOB_NAMES.JUDGE_INTERACTION]: JudgeInteractionJobPayload;
   [JOB_NAMES.EVAL_RUN_EXECUTE]: EvalRunExecuteJobPayload;
@@ -109,6 +119,8 @@ export type JobPayloadByName = {
   [JOB_NAMES.METRIC_RETUNE]: MetricRetuneJobPayload;
   [JOB_NAMES.METRIC_RECALCULATE]: MetricRecalculateJobPayload;
   [JOB_NAMES.PROMPT_OPTIMIZATION_RUN]: PromptOptimizationRunJobPayload;
+  [JOB_NAMES.DIAGNOSTIC_SCAN]: DiagnosticScanJobPayload;
+  [JOB_NAMES.DIAGNOSTIC_SCAN_DAILY]: DiagnosticScanDailyJobPayload;
 };
 
 export type QueueJobRecord = {

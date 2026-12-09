@@ -14,7 +14,9 @@ export interface ConversationDatasetRepository {
   // instead of every project's datasets. undefined = no restriction
   // requested (internal/system callers); null = identity is unrestricted.
   listDatasets(projectId?: string, accessibleProjectIds?: string[] | null): Promise<ConversationDataset[]>;
-  listExampleCounts(): Promise<Map<ConversationDatasetId, number>>;
+  listExampleCounts(
+    datasetIds?: ConversationDatasetId[],
+  ): Promise<Map<ConversationDatasetId, number>>;
   saveExamples(examples: ConversationExample[]): Promise<void>;
   listExamples(datasetId: ConversationDatasetId): Promise<ConversationExample[]>;
   findExampleById(id: ConversationExampleId): Promise<ConversationExample | null>;

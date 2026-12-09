@@ -9,6 +9,8 @@ const DEFAULT_SYNTHESIS_COUNT = 10;
 export type SynthesizeRedTeamScenariosCommand = {
   vulnerabilityId: string;
   count?: number;
+  targetContext?: string;
+  allAttackMethods?: boolean;
   /** Regenerate even if a bank already exists, overwriting it. */
   force?: boolean;
 };
@@ -37,6 +39,8 @@ export class SynthesizeRedTeamScenariosUseCase {
     const bank = await synthesizeScenarioBank({
       vulnerabilityId: command.vulnerabilityId,
       count: command.count ?? DEFAULT_SYNTHESIS_COUNT,
+      targetContext: command.targetContext,
+      allAttackMethods: command.allAttackMethods,
       judgeClient: this.judgeClient,
     });
 

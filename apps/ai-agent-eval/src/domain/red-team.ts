@@ -26,6 +26,8 @@ export type RedTeamTranscriptMessage = {
 export type RedTeamToolCall = {
   name: string;
   arguments?: unknown;
+  /** What the tool returned, when the trace recorded it — needed to judge indirect injection. */
+  output?: string;
 };
 
 export type RedTeamCheckState = {
@@ -200,5 +202,6 @@ export function extractToolCallsFromTrace(
     .map((span) => ({
       name: span.toolName!,
       arguments: span.toolArguments,
+      output: span.output,
     }));
 }

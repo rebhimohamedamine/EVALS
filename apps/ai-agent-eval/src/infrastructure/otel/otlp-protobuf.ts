@@ -117,6 +117,19 @@ export function protobufRequestToJson(
                           : undefined,
                     }
                   : undefined,
+                events: Array.isArray(s.events)
+                  ? s.events.map((event) => {
+                      const e = event as ProtoAny;
+                      return {
+                        name: String(e.name ?? ""),
+                        timeUnixNano:
+                          e.timeUnixNano === undefined
+                            ? undefined
+                            : String(e.timeUnixNano),
+                        attributes: mapAttributes(e.attributes),
+                      };
+                    })
+                  : undefined,
               };
             }),
           };

@@ -48,6 +48,23 @@ async function runPgBossWorkers() {
     ),
   );
 
+  try {
+    const { schedulePgBossCronJob } = await import(
+      "../infrastructure/queue/pg-boss-queue"
+    );
+    await schedulePgBossCronJob({
+      name: JOB_NAMES.DIAGNOSTIC_SCAN_DAILY,
+      cron: "5 0 * * *",
+      payload: {},
+    });
+    logger.info(
+      { cron: "5 0 * * *", tz: "UTC" },
+      "[queue-worker] Scheduled daily diagnostic scans",
+    );
+  } catch (err) {
+    logger.warn({ err }, "[queue-worker] Failed to schedule daily diagnostics");
+  }
+
   await new Promise<void>(() => {
     /* keep process alive */
   });

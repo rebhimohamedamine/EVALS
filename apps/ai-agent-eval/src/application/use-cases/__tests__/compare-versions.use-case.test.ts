@@ -111,6 +111,8 @@ function buildFixture(scoresA: number[], scoresB: (number | null)[]) {
     listRuns: async () => [runA, runB],
     saveResult: async () => {},
     listResults: async (id) => resultsByRun.get(id) ?? [],
+    listResultExampleIds: async (id) =>
+      (resultsByRun.get(id) ?? []).map((result) => result.exampleId),
     updateRunStatus: async () => {},
   };
 

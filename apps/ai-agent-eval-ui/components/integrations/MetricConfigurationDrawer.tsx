@@ -53,7 +53,7 @@ export function MetricConfigurationDrawer({
       >
         <header className="flex h-14 items-center justify-between gap-4 border-b border-gray-200 bg-white px-5">
           <div className="flex min-w-0 items-center gap-3">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-violet-50 text-[#534AB7]">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent-soft text-[#1F4B4A]">
               <SlidersHorizontal className="h-4 w-4" />
             </span>
             <div className="min-w-0">

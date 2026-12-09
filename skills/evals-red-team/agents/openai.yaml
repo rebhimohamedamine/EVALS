@@ -1,0 +1,4 @@
+interface:
+  display_name: "Evals Red-Team"
+  short_description: "Run and interpret red-team safety scans"
+  default_prompt: "Use $evals-red-team to safely red-team my agent and interpret the results."

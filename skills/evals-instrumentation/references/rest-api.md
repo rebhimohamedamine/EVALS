@@ -1,42 +1,35 @@
 # REST API Integration
 
-Use the REST API when the target app cannot use `@evals/tracing-sdk`.
+Use when the app cannot use the TypeScript or Python SDK (any other language).
 
-Default backend URL: `http://localhost:4097`
+Base URL: `http://localhost:4097` (backend) or `http://localhost:3080` (Docker nginx).
 
-All `/traces` write/read calls require:
+Every request:
 
 ```http
-Authorization: Bearer <TRACING_API_KEY>
+Authorization: Bearer <EVAL_API_KEY>       # x-api-key header also accepted
 Content-Type: application/json
 ```
 
-## Create Trace
+Errors: `401` bad/missing key, `403` key cannot access the project, `400` body failed validation (response names the field), `404` unknown trace, `422` domain rule (adding a step to, or completing/failing, a trace that is no longer `running`).
 
-```http
-POST /traces
-```
+## Create trace — `POST /traces` → `201`
 
 ```json
 {
-  "projectId": "my-agent",
-  "conversationId": "optional-conversation-id",
+  "projectId": "my-project",
   "agentVersion": "dev",
   "modelName": "gpt-4o",
   "input": "user input",
-  "metadata": {
-    "route": "/chat"
-  }
+  "conversationId": "optional, groups turns of one chat",
+  "origin": "application",
+  "metadata": { "route": "/chat" }
 }
 ```
 
-The response contains the trace `id`.
+Required: `projectId`, `agentVersion`, `modelName` (non-empty), `input`. `origin` is optional: `application | evaluation | simulation | playground`. The response body has the trace `id`.
 
-## Add Step
-
-```http
-POST /traces/:id/steps
-```
+## Add step — `POST /traces/:id/steps`
 
 ```json
 {
@@ -46,57 +39,40 @@ POST /traces/:id/steps
   "output": "model output",
   "error": null,
   "latencyMs": 1234,
-  "tokenUsage": {
-    "promptTokens": 100,
-    "completionTokens": 20,
-    "totalTokens": 120
-  },
+  "tokenUsage": { "promptTokens": 100, "completionTokens": 20, "totalTokens": 120 },
   "metadata": {},
   "startedAt": "2026-05-25T12:00:00.000Z",
   "endedAt": "2026-05-25T12:00:01.234Z"
 }
 ```
 
-Allowed step types:
+Required: `type`, `name`, `latencyMs` (non-negative integer), `startedAt`, `endedAt`. `tokenUsage` values must be **numbers** (integers >= 0), or omit/`null`.
 
-- `llm_call`
-- `tool_call`
-- `retrieval`
-- `reasoning`
-- `custom`
+`type` is one of `llm_call | tool_call | retrieval | reasoning | custom`.
 
-## Complete Trace
+Optional: `id` (your own step id) and `parentId` (nesting; use the parent's `id`), and `artifacts`: `[{ "name", "type": "table|chart|image|sql|text", "mimeType", "data", "encoding": "utf8|base64" }]`.
 
-```http
-POST /traces/:id/complete
-```
+Post steps sequentially (in order) for one trace; each request appends to the stored trace.
 
-```json
-{
-  "output": "final answer",
-  "metadata": {}
-}
-```
-
-## Fail Trace
+## Complete / fail — exactly one of
 
 ```http
-POST /traces/:id/fail
+POST /traces/:id/complete   { "output": "final answer", "metadata": {} }
+POST /traces/:id/fail       { "error": "message", "metadata": {} }
 ```
 
-```json
-{
-  "error": "error message",
-  "metadata": {}
-}
-```
+After either, the trace is immutable (`422` on further writes).
 
-## Read Traces
+## Read
 
 ```http
-GET /traces?projectId=my-agent&limit=10
 GET /traces/:id
+GET /traces?projectId=my-project&limit=10&offset=0&status=completed&conversationId=...
 ```
 
-Use read calls during verification. Keep samples small with `limit`.
+`limit` is 1–200. Use `GET /traces/:id` to inspect steps: the list view is a summary and may show placeholder `custom` steps named `step`.
 
+## Other ingest paths
+
+- OpenTelemetry spans: `POST /v1/traces` (see `otlp.md`).
+- Production interaction events for online judging: `POST /interactions/ingest-interactions` with `{ "events": [...] }`.

@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Literal, Optional, TypedDict
 from urllib import error as urlerror
-from urllib import request
+from urllib import parse, request
 
 StepType = Literal["llm_call", "tool_call", "retrieval", "reasoning", "custom"]
 ArtifactType = Literal["table", "chart", "image", "sql", "text"]
@@ -203,11 +203,45 @@ class QweryTracingClient:
         trace_id = trace.get("id") if isinstance(trace, dict) else None
         return TraceSession(client=self, trace_id=str(trace_id) if trace_id else "noop")
 
+    def list_traces(
+        self,
+        *,
+        limit: Optional[int] = None,
+        project_id: Optional[str] = None,
+        conversation_id: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        params: Dict[str, str] = {}
+        if limit:
+            params["limit"] = str(limit)
+        if project_id:
+            params["projectId"] = project_id
+        if conversation_id:
+            params["conversationId"] = conversation_id
+        if status:
+            params["status"] = status
+        query = f"?{parse.urlencode(params)}" if params else ""
+        return self._get(f"/traces{query}")
+
     def flush(self) -> None:
         return None
 
     def shutdown(self) -> None:
         return None
+
+    def _get(self, path: str) -> Any:
+        url = f"{self.base_url}{path}"
+        req = request.Request(
+            url,
+            method="GET",
+            headers={
+                "Authorization": f"Bearer {self.api_key}",
+                "Accept": "application/json",
+            },
+        )
+        with request.urlopen(req, timeout=10) as response:  # noqa: S310 - user supplied URL
+            raw = response.read().decode("utf-8") or "null"
+            return json.loads(raw)
 
     def _post(self, path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         url = f"{self.base_url}{path}"
@@ -406,10 +440,10 @@ class TracingSdk:
 
 
 def trace_config_from_env() -> Optional[TracingSdkConfig]:
-    base_url = os.environ.get("QWERY_EVAL_URL")
-    api_key = os.environ.get("QWERY_EVAL_API_KEY")
-    project_id = os.environ.get("QWERY_EVAL_PROJECT_ID")
-    if not base_url or not api_key:
+    base_url = os.environ.get("EVAL_BASE_URL") or "http://localhost:4097"
+    api_key = (os.environ.get("EVAL_API_KEY") or "").strip()
+    project_id = os.environ.get("EVAL_PROJECT_ID")
+    if not api_key:
         return None
     return TracingSdkConfig(base_url=base_url, api_key=api_key, project_id=project_id)
 
@@ -419,6 +453,9 @@ def _serialize_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     for key, value in payload.items():
         if isinstance(value, datetime):
             out[key] = to_iso(value)
+        elif key == "tokenUsage":
+            # Numeric counts, not secrets: safe_json would redact promptTokens & co.
+            out[key] = value
         else:
             out[key] = safe_json(value)
     return out

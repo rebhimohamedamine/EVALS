@@ -7,6 +7,7 @@ import type postgres from "postgres";
 import type { CreateDatasetUseCase } from "../../application/use-cases/create-dataset.use-case";
 import type { UpdateDatasetSourceMetadataUseCase } from "../../application/use-cases/update-dataset-source-metadata.use-case";
 import type { UploadExamplesUseCase } from "../../application/use-cases/upload-examples.use-case";
+import { packExampleMetadata } from "../../application/dataset-example-metadata";
 import type { ListDatasetsUseCase } from "../../application/use-cases/list-datasets.use-case";
 import type { GetDatasetUseCase } from "../../application/use-cases/get-dataset.use-case";
 import type { ListDatasetVersionsUseCase } from "../../application/use-cases/list-dataset-versions.use-case";
@@ -20,9 +21,10 @@ import type { ListEvaluationRunsUseCase } from "../../application/use-cases/list
 import type { ListEvaluationRunSummariesUseCase } from "../../application/use-cases/list-evaluation-run-summaries.use-case";
 import type { ListEvaluationResultsUseCase } from "../../application/use-cases/list-evaluation-results.use-case";
 import type {
+  DatasetExampleId,
   DatasetId,
+  EvaluationResultId,
   EvaluationRunId,
-  MetricResult,
 } from "../../domain/evaluation";
 import type {
   ConversationDatasetId,
@@ -42,7 +44,6 @@ import {
   computeSpanMetrics,
   computeTraceMetrics,
   PASS_THRESHOLD,
-  newEvaluationResultId,
 } from "../../domain/evaluation";
 import { computeRunCompleteness } from "../../domain/run-completeness";
 import {
@@ -51,6 +52,7 @@ import {
 } from "../../domain/dataset-version";
 import { publishDashboardEvent } from "../events/dashboard-event-bus";
 import type { CreateDatasetFromTracesUseCase } from "../../application/use-cases/create-dataset-from-traces.use-case";
+import type { AddRunCasesToDatasetUseCase } from "../../application/use-cases/add-run-cases-to-dataset.use-case";
 import type { EvaluateTracesDirectlyUseCase } from "../../application/use-cases/evaluate-traces-directly.use-case";
 import type { ExecuteEvaluationInlineUseCase } from "../../application/use-cases/execute-evaluation-inline.use-case";
 import type { CompareVersionsUseCase } from "../../application/use-cases/compare-versions.use-case";
@@ -86,6 +88,7 @@ import {
   listAccessibleProjectIdsForRequest,
   requireOptionalProjectAccess,
   requireProjectAccess,
+  type ProjectAuthContext,
 } from "./project-auth";
 import { getAdminApiKey } from "../persistence/project-scope";
 import { resolveProjectApiKey } from "../persistence/project-org";
@@ -338,6 +341,21 @@ const createDatasetFromTracesSchema = z.object({
   name: z.string().min(1),
   description: z.string().optional(),
   examples: z.array(fromTracesExampleSchema).min(1),
+});
+
+const addRunCasesToDatasetSchema = z.object({
+  runId: z.string().min(1),
+  exampleIds: z.array(z.string().min(1)).min(1).optional(),
+  datasetId: z.string().min(1).optional(),
+  newDataset: z
+    .object({
+      projectId: z.string().min(1).optional(),
+      name: z.string().trim().min(1),
+      description: z.string().optional(),
+    })
+    .optional(),
+}).refine((value) => Boolean(value.datasetId) !== Boolean(value.newDataset), {
+  message: "Provide exactly one of datasetId or newDataset",
 });
 
 const startRunSchema = z.object({
@@ -655,7 +673,7 @@ async function persistBenchmarkMeta(params: {
 
   await sql`
     UPDATE eval_runs
-    SET benchmark_meta = ${sql.json(normalizedMeta as any)}
+    SET benchmark_meta = ${sql.json(normalizedMeta as unknown as Parameters<postgres.Sql["json"]>[0])}
     WHERE id = ${runId}
   `;
 }
@@ -664,6 +682,8 @@ type TestRunVersion = {
   runId: string;
   version: number;
   agentVersion: string;
+  /** From `eval_results.metadata.connectorResponse.model`, else agentVersion. */
+  model: string;
   origin: "benchmark" | "pipeline" | "script" | "evaluation";
   status: string;
   createdAt: string;
@@ -940,6 +960,7 @@ function summarizeTestRunResults(
 
 type EvalUseCases = {
   createDatasetFromTraces: CreateDatasetFromTracesUseCase;
+  addRunCasesToDataset: AddRunCasesToDatasetUseCase;
   evaluateTracesDirectly: EvaluateTracesDirectlyUseCase;
   createDataset: CreateDatasetUseCase;
   updateDatasetSourceMetadata: UpdateDatasetSourceMetadataUseCase;
@@ -1087,6 +1108,31 @@ function toHttpError(
   };
 }
 
+// Row shape of GET /benchmarks/runs/:runId/detail's slim index query — hoisted
+// out of the handler so the process-local cache above it can be typed against
+// the same shape.
+type BenchmarkDetailIndexMetric = {
+  metric: string;
+  category: string;
+  score: number;
+  passed: boolean;
+};
+type BenchmarkDetailIndexRow = {
+  id: string;
+  example_id: string;
+  duration_ms: number | null;
+  metrics: BenchmarkDetailIndexMetric[] | null;
+  difficulty: string | null;
+  domain: string | null;
+  question: string | null;
+  predicted_sql: string | null;
+  golden_sql: string | null;
+  final_answer: string | null;
+  connector: string | null;
+  model: string | null;
+  case_id: string | null;
+};
+
 export function createEvaluationRoutes(
   useCases: EvalUseCases,
   sql: postgres.Sql,
@@ -1096,7 +1142,27 @@ export function createEvaluationRoutes(
   const app = new Hono<{ Variables: AuthVariables }>();
   const traceEvals = traceEvalStore ?? new TraceEvalStore(sql);
 
-  async function getAuthorizedDataset(c: any, datasetId: DatasetId) {
+  // GET /benchmarks/runs/:runId/detail's slim index query has to detoast the
+  // full `metadata` JSONB of every result row of the run (Postgres can't
+  // partially decompress a JSONB value), which on a run whose rows carry
+  // large raw connector/agent payloads costs tens to hundreds of MB per call
+  // — paid identically for every page flip and every 3s UI poll tick, even
+  // when nothing about the run has changed. This caches that query's rows
+  // per run, invalidated by a cheap (indexed, no-JSONB) fingerprint of the
+  // run's result count + latest write, so an unchanged run's poll/page-flip
+  // is a cache hit instead of a repeat full-run decompression. Bounded and
+  // process-local: fine for this endpoint's read-mostly access pattern, and
+  // it just falls back to a fresh query on a cold/evicted entry.
+  const MAX_BENCHMARK_DETAIL_INDEX_CACHE_ENTRIES = 50;
+  const benchmarkDetailIndexCache = new Map<
+    string,
+    { fingerprint: string; indexRows: BenchmarkDetailIndexRow[] }
+  >();
+
+  async function getAuthorizedDataset(
+    c: Context<{ Variables: AuthVariables }>,
+    datasetId: DatasetId,
+  ) {
     const result = await useCases.getDataset.execute(datasetId);
     await requireProjectAccess(c, result.dataset.projectId);
     return result;
@@ -1108,19 +1174,25 @@ export function createEvaluationRoutes(
   // examples anyway. Loading every example first — including datasets with
   // tens of KB of embedded schema/context per example — just to check
   // authorization was dominating run-detail latency for large datasets.
-  async function authorizeDataset(c: any, datasetId: DatasetId) {
+  async function authorizeDataset(
+    c: Context<{ Variables: AuthVariables }>,
+    datasetId: DatasetId,
+  ) {
     const dataset = await useCases.getDataset.executeDatasetOnly(datasetId);
     await requireProjectAccess(c, dataset.projectId);
   }
 
-  async function getAuthorizedEvaluationRun(c: any, runId: EvaluationRunId) {
+  async function getAuthorizedEvaluationRun(
+    c: Context<{ Variables: AuthVariables }>,
+    runId: EvaluationRunId,
+  ) {
     const run = await useCases.getEvaluationRun.execute(runId);
     await authorizeDataset(c, run.datasetId);
     return run;
   }
 
   async function getAuthorizedConversationDataset(
-    c: any,
+    c: ProjectAuthContext,
     datasetId: ConversationDatasetId,
   ) {
     if (!hasConversationEvalUseCases(useCases)) {
@@ -1132,14 +1204,14 @@ export function createEvaluationRoutes(
   }
 
   async function authorizeConversationDataset(
-    c: any,
+    c: ProjectAuthContext,
     datasetId: ConversationDatasetId,
   ) {
     await getAuthorizedConversationDataset(c, datasetId);
   }
 
   async function getAuthorizedConversationRun(
-    c: any,
+    c: ProjectAuthContext,
     runId: ConversationEvalRunId,
   ) {
     if (!hasConversationEvalUseCases(useCases)) {
@@ -1690,7 +1762,15 @@ export function createEvaluationRoutes(
         ? undefined
         : await listAccessibleProjectIdsForRequest(c);
       const datasets =
-        await useCases.listConversationDatasets.execute(projectId, accessibleProjectIds);
+        await useCases.listConversationDatasets.execute(
+          projectId,
+          accessibleProjectIds,
+          {
+            includeExampleCounts:
+              c.req.query("includeExampleCounts")?.trim().toLowerCase() !==
+              "false",
+          },
+        );
       return c.json({ datasets });
     } catch (err) {
       const mapped = toHttpError(err, formatUnknownError(err));
@@ -2195,6 +2275,51 @@ export function createEvaluationRoutes(
     },
   );
 
+  // ── Run cases → dataset ───────────────────────────────────────────────────
+
+  app.post(
+    "/datasets/from-run-cases",
+    zValidator("json", addRunCasesToDatasetSchema),
+    async (c) => {
+      const body = c.req.valid("json");
+      try {
+        const run = await getAuthorizedEvaluationRun(
+          c,
+          body.runId as EvaluationRunId,
+        );
+        if (body.datasetId) {
+          await authorizeDataset(c, body.datasetId as DatasetId);
+        } else if (body.newDataset?.projectId) {
+          await requireProjectAccess(c, body.newDataset.projectId);
+        }
+        const result = await useCases.addRunCasesToDataset.execute({
+          runId: run.id,
+          exampleIds: body.exampleIds as DatasetExampleId[] | undefined,
+          target: body.datasetId
+            ? { datasetId: body.datasetId as DatasetId }
+            : { newDataset: body.newDataset! },
+        });
+        return c.json(
+          {
+            dataset: result.dataset,
+            count: result.examples.length,
+            skippedExampleIds: result.skippedExampleIds,
+          },
+          201,
+        );
+      } catch (err) {
+        if (
+          err instanceof DatasetNotFoundError ||
+          err instanceof EvaluationRunNotFoundError
+        ) {
+          return c.json({ error: err.message }, 404);
+        }
+        const mapped = toHttpError(err);
+        return c.json({ error: mapped.error }, mapped.status);
+      }
+    },
+  );
+
   app.post("/datasets", zValidator("json", createDatasetSchema), async (c) => {
     const body = c.req.valid("json");
     await requireProjectAccess(c, body.projectId ?? "default");
@@ -2208,8 +2333,8 @@ export function createEvaluationRoutes(
         currentVersionId: body.currentVersionId,
       });
       return c.json(dataset, 201);
-    } catch (err: any) {
-      if (err.message && err.message.includes("already exists")) {
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("already exists")) {
         return c.json({ error: err.message }, 409);
       }
       return c.json(
@@ -2228,7 +2353,12 @@ export function createEvaluationRoutes(
     const accessibleProjectIds = projectId
       ? undefined
       : await listAccessibleProjectIdsForRequest(c);
-    const datasets = await useCases.listDatasets.execute(projectId, { accessibleProjectIds });
+    const includeExampleCounts =
+      c.req.query("includeExampleCounts")?.trim().toLowerCase() !== "false";
+    const datasets = await useCases.listDatasets.execute(projectId, {
+      accessibleProjectIds,
+      includeExampleCounts,
+    });
     return c.json({ datasets });
   });
 
@@ -2406,7 +2536,7 @@ export function createEvaluationRoutes(
                   ? JSON.stringify(example.context)
                   : undefined,
             goldenOutput: example.groundTruth ?? example.goldenOutput!,
-            metadata: example.metadata,
+            metadata: packExampleMetadata(example),
           })),
         });
         return c.json({ count: examples.length, examples }, 201);
@@ -2473,7 +2603,8 @@ export function createEvaluationRoutes(
         datasetIds: [...projectDatasetIds],
       });
 
-      const [resultSummaryByRunId, benchmarkMetaByRunId] = await Promise.all([
+      const [resultSummaryByRunId, benchmarkMetaByRunId, modelByRunId] =
+        await Promise.all([
         (async () => {
           // Deliberately NOT selecting er.metadata here: it's an unbounded
           // JSONB blob (avg ~38KB, some rows up to 19MB, across this one
@@ -2525,6 +2656,27 @@ export function createEvaluationRoutes(
             rows
               .filter((row) => row.benchmark_meta)
               .map((row) => [row.id, row.benchmark_meta!]),
+          );
+        })(),
+        // One metadata peek per run (not per case): enough for the list
+        // "Model" column without re-detoasting every result row above.
+        (async () => {
+          const rows = await sql<
+            { run_id: string; model: string | null }[]
+          >`
+            SELECT DISTINCT ON (er.run_id)
+              er.run_id,
+              NULLIF(er.metadata#>>'{connectorResponse,model}', '') AS model
+            FROM eval_results er
+            JOIN eval_runs r ON r.id = er.run_id
+            JOIN eval_datasets d ON d.id = r.dataset_id
+            WHERE d.project_id = ${projectId}
+            ORDER BY er.run_id, er.created_at ASC
+          `;
+          return new Map(
+            rows
+              .filter((row) => row.model)
+              .map((row) => [row.run_id, row.model!]),
           );
         })(),
       ]);
@@ -2609,6 +2761,7 @@ export function createEvaluationRoutes(
           runId: run.id,
           version: 0,
           agentVersion: run.agentVersion,
+          model: modelByRunId.get(run.id) ?? run.agentVersion,
           origin: inferTestRunOrigin({
             benchmark,
             agentUrl: run.agentUrl,
@@ -2679,6 +2832,7 @@ export function createEvaluationRoutes(
               runId: run.id,
               version: 0,
               agentVersion: run.agentVersion,
+              model: run.agentVersion,
               origin: "evaluation",
               status: run.status,
               createdAt: run.createdAt.toISOString(),
@@ -2849,147 +3003,201 @@ export function createEvaluationRoutes(
     const runId = c.req.param("runId") as EvaluationRunId;
     try {
       const run = await getAuthorizedEvaluationRun(c, runId);
-      // This view never reads metadata.artifacts.rawResponse/toolCalls or
-      // metadata.connectorResponse.results (see the case-building code
-      // below) — they're scoring-time-only fields that can run several
-      // hundred KB per case for benchmarks against wide/production schemas
-      // (e.g. beaver), and pulling them for every case just to compute a
-      // pass rate is what made large runs slow to load and time out.
-      const results = await useCases.listEvaluationResults.execute(runId, {
-        includeRawArtifacts: false,
-      });
-      // Completeness needs every id in the dataset (to know how big the full
-      // dataset is), but the case-building below only ever looks up examples
-      // by the ids present in `results` — so only those are fetched in full.
-      // Some benchmark datasets (e.g. beaver, against a real production
-      // schema) carry tens of KB of embedded schema/context per example;
-      // loading all of them regardless of how many the run actually covers
-      // is what kept large-but-partial runs slow even after trimming
-      // eval_results.metadata.
-      const resultExampleIds = results.map((result) => result.exampleId);
-      const [datasetExampleIds, examples] = await Promise.all([
-        useCases.getDataset.executeIdsOnly(run.datasetId),
-        useCases.getDataset.executeForExampleIds(run.datasetId, resultExampleIds),
-      ]);
-      const exampleById = new Map(examples.map((example) => [example.id, example]));
-      const completeness = computeRunCompleteness(datasetExampleIds, resultExampleIds);
-      const benchmarkMeta =
-        (
-          await sql<{ benchmark_meta: BenchmarkMetaPayload | null }[]>`
+
+      // Two-phase load:
+      // 1) Slim index over EVERY result (metrics without detail/details,
+      //    scalar metadata projections only) — enough for aggregates,
+      //    filters, and pagination. Avoids shipping multi-MB JSON + every
+      //    dataset example on every page flip.
+      // 2) Full hydrate ONLY for the current page's result ids (still
+      //    strips rawResponse/toolCalls/connector results).
+      //
+      // The slim index query still has to detoast every row's full metadata
+      // JSONB to path into it, so on a run with large raw connector/agent
+      // payloads it's expensive regardless of pageSize — and this endpoint
+      // is polled every 3s while a run is in progress. Check a cheap
+      // (indexed, no-JSONB) fingerprint of the run's results first; only
+      // re-run the expensive query when something actually changed.
+      const [fingerprintRow, datasetExampleIds, benchmarkMetaRow] =
+        await Promise.all([
+          sql<{ count: number; last_write: Date | null }[]>`
+            SELECT count(*)::int AS count, max(er.updated_at) AS last_write
+            FROM eval_results er
+            WHERE er.run_id = ${runId}
+          `,
+          useCases.getDataset.executeIdsOnly(run.datasetId),
+          sql<{ benchmark_meta: BenchmarkMetaPayload | null }[]>`
             SELECT benchmark_meta
             FROM eval_runs
             WHERE id = ${runId}
             LIMIT 1
-          `
-        )[0]?.benchmark_meta ?? null;
+          `,
+        ]);
 
+      const benchmarkMeta = benchmarkMetaRow[0]?.benchmark_meta ?? null;
       if (!benchmarkMeta) {
         return c.json({ error: "Benchmark run not found" }, 404);
       }
 
-      const cases = results.map((result, index) => {
-        const metadata = result.metadata ?? {};
-        const example = exampleById.get(result.exampleId);
-        const artifacts =
-          metadata["artifacts"] && typeof metadata["artifacts"] === "object"
-            ? (metadata["artifacts"] as Record<string, unknown>)
-            : {};
-        const connectorResponse =
-          metadata["connectorResponse"] &&
-          typeof metadata["connectorResponse"] === "object"
-            ? (metadata["connectorResponse"] as Record<string, unknown>)
-            : {};
+      const fingerprint = `${fingerprintRow[0]?.count ?? 0}:${
+        fingerprintRow[0]?.last_write?.toISOString() ?? ""
+      }`;
+      const cached = benchmarkDetailIndexCache.get(runId);
+      let indexRows: BenchmarkDetailIndexRow[];
+      if (cached && cached.fingerprint === fingerprint) {
+        indexRows = cached.indexRows;
+      } else {
+        indexRows = await sql<BenchmarkDetailIndexRow[]>`
+          SELECT
+            er.id,
+            er.example_id,
+            er.duration_ms,
+            (
+              SELECT COALESCE(jsonb_agg(
+                jsonb_build_object(
+                  'metric', m.value->>'metric',
+                  'category', m.value->>'category',
+                  'score', (m.value->>'score')::double precision,
+                  'passed', (m.value->>'passed')::boolean
+                )
+              ), '[]'::jsonb)
+              FROM jsonb_array_elements(COALESCE(er.metrics, '[]'::jsonb)) AS m(value)
+            ) AS metrics,
+            COALESCE(
+              er.metadata->>'benchmarkDifficulty',
+              er.metadata->>'difficulty',
+              ''
+            ) AS difficulty,
+            COALESCE(
+              NULLIF(er.metadata->>'domain', ''),
+              NULLIF(er.metadata->>'spiderDbId', ''),
+              NULLIF(er.metadata->>'birdDbId', ''),
+              NULLIF(er.metadata->>'beaverDbId', ''),
+              NULLIF(er.metadata->>'wikiSqlTableId', ''),
+              NULLIF(er.metadata->>'benchmarkTask', ''),
+              'General'
+            ) AS domain,
+            COALESCE(
+              er.metadata->>'spiderQuestion',
+              er.metadata->>'birdQuestion',
+              er.metadata->>'wikiSqlQuestion',
+              er.metadata->>'spider2LiteQuestion',
+              er.metadata->>'question',
+              ''
+            ) AS question,
+            COALESCE(
+              er.metadata#>>'{artifacts,sql}',
+              er.metadata->>'predictedSql',
+              ''
+            ) AS predicted_sql,
+            COALESCE(
+              er.metadata->>'spiderGoldenSql',
+              er.metadata->>'birdGoldenSql',
+              er.metadata->>'birdGroundTruthSql',
+              er.metadata->>'wikiSqlGoldenSql',
+              er.metadata->>'spider2LiteGoldenSql',
+              ''
+            ) AS golden_sql,
+            COALESCE(
+              er.metadata#>>'{artifacts,finalAnswer}',
+              er.agent_output,
+              ''
+            ) AS final_answer,
+            COALESCE(
+              NULLIF(er.metadata#>>'{connectorResponse,model}', ''),
+              NULLIF(er.metadata#>>'{connectorResponse,connectorName}', ''),
+              ${run.agentVersion}
+            ) AS model,
+            COALESCE(
+              NULLIF(er.metadata->>'spiderDbId', ''),
+              NULLIF(er.metadata->>'birdDbId', ''),
+              NULLIF(er.metadata->>'beaverDbId', ''),
+              NULLIF(er.metadata->>'wikiSqlTableId', ''),
+              ''
+            ) AS connector,
+            COALESCE(er.metadata->>'caseId', er.example_id) AS case_id
+          FROM eval_results er
+          WHERE er.run_id = ${runId}
+          ORDER BY er.created_at ASC
+        `;
+        if (benchmarkDetailIndexCache.size >= MAX_BENCHMARK_DETAIL_INDEX_CACHE_ENTRIES) {
+          const oldestKey = benchmarkDetailIndexCache.keys().next().value;
+          if (oldestKey !== undefined) benchmarkDetailIndexCache.delete(oldestKey);
+        }
+        benchmarkDetailIndexCache.set(runId, { fingerprint, indexRows });
+      }
+
+      const resultExampleIds = indexRows.map((row) => row.example_id);
+      const completeness = computeRunCompleteness(
+        datasetExampleIds,
+        resultExampleIds,
+      );
+
+      type IndexCase = {
+        id: string;
+        exampleId: string;
+        caseId: string;
+        index: number;
+        question: string;
+        predictedSql: string;
+        goldenSql: string;
+        finalAnswer: string;
+        passed: boolean;
+        score: number;
+        latencyMs: number | null;
+        difficulty: string;
+        domain: string;
+        connector: string;
+        model: string;
+        metrics: Array<{
+          name: string;
+          category: string;
+          score: number;
+          passed: boolean;
+        }>;
+      };
+
+      const indexCases: IndexCase[] = indexRows.map((row, index) => {
+        const metrics = Array.isArray(row.metrics) ? row.metrics : [];
         const primary =
-          result.metrics.find((metric) => metric.metric === "execution_accuracy") ??
-          result.metrics.find(
+          metrics.find((metric) => metric.metric === "execution_accuracy") ??
+          metrics.find(
             (metric) => String(metric.metric) === "bird_final_composite_score",
           ) ??
-          result.metrics.find((metric) => metric.metric === "exact_match") ??
+          metrics.find((metric) => metric.metric === "exact_match") ??
           null;
         const score =
           primary?.score ??
-          (result.metrics.length > 0
-            ? result.metrics.reduce((sum, metric) => sum + metric.score, 0) /
-              result.metrics.length
+          (metrics.length > 0
+            ? metrics.reduce((sum, metric) => sum + metric.score, 0) /
+              metrics.length
             : 0);
-        const question =
-          metadata["spiderQuestion"] ??
-          metadata["birdQuestion"] ??
-          metadata["wikiSqlQuestion"] ??
-          metadata["spider2LiteQuestion"] ??
-          metadata["question"] ??
-          (example?.input || null) ??
-          `Case ${index + 1}`;
-        const goldenSql =
-          metadata["spiderGoldenSql"] ??
-          metadata["birdGoldenSql"] ??
-          metadata["birdGroundTruthSql"] ??
-          metadata["wikiSqlGoldenSql"] ??
-          metadata["spider2LiteGoldenSql"] ??
-          (example?.goldenOutput || null) ??
-          "";
-        const predictedSql =
-          (typeof artifacts["sql"] === "string" ? artifacts["sql"] : null) ??
-          (typeof metadata["predictedSql"] === "string"
-            ? metadata["predictedSql"]
-            : "");
-        const durationMs =
-          typeof metadata["durationMs"] === "number"
-            ? metadata["durationMs"]
-            : null;
-
+        const goldenSql = row.golden_sql ?? "";
+        const difficulty =
+          row.difficulty && row.difficulty.trim().length > 0
+            ? row.difficulty
+            : inferSqlDifficulty(goldenSql);
         return {
-          id: result.id,
-          exampleId: result.exampleId,
-          caseId:
-            typeof metadata["caseId"] === "string"
-              ? metadata["caseId"]
-              : result.exampleId,
+          id: row.id,
+          exampleId: row.example_id,
+          caseId: row.case_id ?? row.example_id,
           index: index + 1,
-          question: String(question),
-          predictedSql,
-          goldenSql: String(goldenSql),
-          finalAnswer:
-            typeof artifacts["finalAnswer"] === "string"
-              ? artifacts["finalAnswer"]
-              : result.agentOutput,
+          question: row.question || `Case ${index + 1}`,
+          predictedSql: row.predicted_sql ?? "",
+          goldenSql,
+          finalAnswer: row.final_answer ?? "",
           passed: primary ? primary.passed : score >= PASS_THRESHOLD,
           score,
-          latencyMs: durationMs,
-          difficulty:
-            typeof metadata["benchmarkDifficulty"] === "string"
-              ? metadata["benchmarkDifficulty"]
-              : typeof metadata["difficulty"] === "string"
-                ? metadata["difficulty"]
-                : inferSqlDifficulty(String(goldenSql)),
-          domain:
-            typeof metadata["domain"] === "string"
-              ? metadata["domain"]
-              : String(
-                  metadata["spiderDbId"] ??
-                    metadata["birdDbId"] ??
-                    metadata["beaverDbId"] ??
-                    metadata["wikiSqlTableId"] ??
-                    metadata["benchmarkTask"] ??
-                    "General",
-                ),
-          connector:
-            typeof connectorResponse["connectorName"] === "string"
-              ? connectorResponse["connectorName"]
-              : typeof connectorResponse["model"] === "string"
-                ? connectorResponse["model"]
-                : "Default connector",
-          model:
-            typeof connectorResponse["model"] === "string"
-              ? connectorResponse["model"]
-              : run.agentVersion,
-          metrics: result.metrics.map((metric) => ({
+          latencyMs: row.duration_ms,
+          difficulty,
+          domain: row.domain || "General",
+          connector: row.connector || "",
+          model: row.model || run.agentVersion,
+          metrics: metrics.map((metric) => ({
             name: metric.metric,
             category: metric.category,
             score: metric.score,
             passed: metric.passed,
-            detail: metric.detail ?? null,
-            details: metric.details ?? null,
           })),
         };
       });
@@ -2998,7 +3206,7 @@ export function createEvaluationRoutes(
         string,
         { category: string; total: number; passed: number; count: number }
       >();
-      for (const item of cases) {
+      for (const item of indexCases) {
         for (const metric of item.metrics) {
           const bucket = metricBuckets.get(metric.name) ?? {
             category: metric.category,
@@ -3015,7 +3223,7 @@ export function createEvaluationRoutes(
 
       const groupBreakdown = (key: "difficulty" | "domain") =>
         Array.from(
-          cases.reduce((groups, item) => {
+          indexCases.reduce((groups, item) => {
             const label = item[key];
             const current = groups.get(label) ?? { total: 0, passed: 0 };
             current.total += 1;
@@ -3032,33 +3240,19 @@ export function createEvaluationRoutes(
           }))
           .sort((left, right) => right.total - left.total);
 
-      const passed = cases.filter((item) => item.passed).length;
-      const latencyValues = cases
+      const passed = indexCases.filter((item) => item.passed).length;
+      const latencyValues = indexCases
         .map((item) => item.latencyMs)
         .filter((value): value is number => typeof value === "number");
-
-      // Score evolution needs every case in run order, not just the page
-      // being returned below, so it's derived here off the full `cases`
-      // array and shipped as a plain number array — cheap even for a huge
-      // run — rather than the UI trying to derive it from one page of cases.
-      const scoreEvolution = [...cases]
-        .sort((a, b) => a.index - b.index)
-        .map((item) => item.score);
-
-      // The difficulty filter's option list needs every difficulty seen in
-      // the run, not just whichever ones happen to land on the current page.
+      const scoreEvolution = indexCases.map((item) => item.score);
       const difficultyOptions = Array.from(
-        new Set(cases.map((item) => item.difficulty)),
+        new Set(indexCases.map((item) => item.difficulty)),
       );
 
-      // Cases are filtered and paginated here, server-side: a "big"
-      // benchmark run can have thousands of cases, each carrying full
-      // per-metric execution samples, and shipping every case on every load
-      // is what was making large runs fail to load in the first place.
       const resultFilterParam = c.req.query("result");
       const difficultyFilterParam = c.req.query("difficulty");
       const searchParam = c.req.query("search")?.trim().toLowerCase() ?? "";
-      const filteredCases = cases.filter((item) => {
+      const filteredCases = indexCases.filter((item) => {
         if (resultFilterParam === "pass" && !item.passed) return false;
         if (resultFilterParam === "fail" && item.passed) return false;
         if (
@@ -3088,10 +3282,103 @@ export function createEvaluationRoutes(
         Number.isFinite(pageParam) && pageParam > 0
           ? Math.min(Math.trunc(pageParam), totalPages)
           : 1;
-      const pagedCases = filteredCases.slice(
+      const pageIndexCases = filteredCases.slice(
         (page - 1) * pageSize,
         page * pageSize,
       );
+      const pageResultIds = pageIndexCases.map(
+        (item) => item.id as EvaluationResultId,
+      );
+
+      // Hydrate only this page: full metric detail/details + example join.
+      const [pageResults, pageExamples] = await Promise.all([
+        useCases.listEvaluationResults.execute(runId, {
+          includeRawArtifacts: false,
+          resultIds: pageResultIds,
+        }),
+        useCases.getDataset.executeForExampleIds(
+          run.datasetId,
+          pageIndexCases.map((item) => item.exampleId as DatasetExampleId),
+        ),
+      ]);
+      const resultById = new Map(
+        pageResults.map((result) => [result.id as string, result]),
+      );
+      const exampleById = new Map(
+        pageExamples.map((example) => [example.id as string, example]),
+      );
+
+      const pagedCases = pageIndexCases.map((indexCase) => {
+        const result = resultById.get(indexCase.id);
+        if (!result) {
+          return {
+            ...indexCase,
+            metrics: indexCase.metrics.map((metric) => ({
+              ...metric,
+              detail: null,
+              details: null,
+            })),
+          };
+        }
+        const metadata = result.metadata ?? {};
+        const example = exampleById.get(result.exampleId);
+        const artifacts =
+          metadata["artifacts"] && typeof metadata["artifacts"] === "object"
+            ? (metadata["artifacts"] as Record<string, unknown>)
+            : {};
+        const question =
+          metadata["spiderQuestion"] ??
+          metadata["birdQuestion"] ??
+          metadata["wikiSqlQuestion"] ??
+          metadata["spider2LiteQuestion"] ??
+          metadata["question"] ??
+          (example?.input || null) ??
+          indexCase.question;
+        const goldenSql =
+          metadata["spiderGoldenSql"] ??
+          metadata["birdGoldenSql"] ??
+          metadata["birdGroundTruthSql"] ??
+          metadata["wikiSqlGoldenSql"] ??
+          metadata["spider2LiteGoldenSql"] ??
+          (example?.goldenOutput || null) ??
+          indexCase.goldenSql;
+        const predictedSql =
+          (typeof artifacts["sql"] === "string" ? artifacts["sql"] : null) ??
+          (typeof metadata["predictedSql"] === "string"
+            ? metadata["predictedSql"]
+            : indexCase.predictedSql);
+
+        return {
+          ...indexCase,
+          question: String(question),
+          predictedSql,
+          goldenSql: String(goldenSql),
+          finalAnswer:
+            typeof artifacts["finalAnswer"] === "string"
+              ? artifacts["finalAnswer"]
+              : result.agentOutput || indexCase.finalAnswer,
+          model: (() => {
+            const connectorResponse =
+              metadata["connectorResponse"] &&
+              typeof metadata["connectorResponse"] === "object"
+                ? (metadata["connectorResponse"] as Record<string, unknown>)
+                : {};
+            const fromMeta =
+              typeof connectorResponse["model"] === "string"
+                ? connectorResponse["model"].trim()
+                : "";
+            return fromMeta || indexCase.model || run.agentVersion;
+          })(),
+          metrics: result.metrics.map((metric) => ({
+            name: metric.metric,
+            category: metric.category,
+            score: metric.score,
+            passed: metric.passed,
+            detail: metric.detail ?? null,
+            details: metric.details ?? null,
+          })),
+        };
+      });
 
       return c.json({
         run: {
@@ -3103,18 +3390,24 @@ export function createEvaluationRoutes(
           status: run.status,
           createdAt: run.createdAt.toISOString(),
           completedAt: run.completedAt?.toISOString() ?? null,
-          connector: cases.find((item) => item.connector)?.connector ?? null,
-          model: cases.find((item) => item.model)?.model ?? run.agentVersion,
+          connector:
+            indexCases.find((item) => item.connector)?.connector ?? null,
+          model:
+            indexCases.find((item) => item.model)?.model ?? run.agentVersion,
           rerunnable: canRerunEvaluationRun(run),
           isComplete: completeness.isComplete,
           completedCases: completeness.completedCases,
           datasetSize: completeness.totalCases,
+          // The official, non-decomposable metric for benchmarks that aren't
+          // scored by averaging per-case metrics (e.g. RelBench's roc_auc /
+          // nmae) — set once at run creation, never computed from `cases`.
+          benchmarkSummary: benchmarkMeta.summary ?? null,
         },
         summary: {
-          totalCases: cases.length,
+          totalCases: indexCases.length,
           passedCases: passed,
-          failedCases: cases.length - passed,
-          passRate: cases.length > 0 ? passed / cases.length : 0,
+          failedCases: indexCases.length - passed,
+          passRate: indexCases.length > 0 ? passed / indexCases.length : 0,
           avgLatencyMs:
             latencyValues.length > 0
               ? latencyValues.reduce((sum, value) => sum + value, 0) /
@@ -3500,6 +3793,28 @@ export function createEvaluationRoutes(
     }
   });
 
+  // Permanently deletes a single-turn / benchmark evaluation run and its
+  // cascaded results. Used by the Test Runs version menu "Delete" action.
+  app.delete("/runs/:runId", async (c) => {
+    const runId = c.req.param("runId") as EvaluationRunId;
+    try {
+      const run = await getAuthorizedEvaluationRun(c, runId);
+      const dataset = await useCases.getDataset.executeDatasetOnly(run.datasetId);
+      await sql`DELETE FROM eval_runs WHERE id = ${runId}`;
+      publishDashboardEvent({
+        type: "eval.run.completed",
+        projectId: dataset.projectId,
+        runId,
+        status: "deleted",
+      });
+      return c.json({ deleted: true, runId });
+    } catch (err) {
+      if (err instanceof EvaluationRunNotFoundError)
+        return c.json({ error: err.message }, 404);
+      throw err;
+    }
+  });
+
   // Marks a run "running" again when a client script resumes scoring into it
   // (e.g. EVAL_RUN_ID + EVAL_CASE_IDS after a stop or partial completion).
   app.post("/runs/:runId/resume", async (c) => {
@@ -3610,6 +3925,7 @@ export function createEvaluationRoutes(
     const versionB = c.req.query("versionB");
     const runIdA = c.req.query("runIdA");
     const runIdB = c.req.query("runIdB");
+    const metric = c.req.query("metric") || undefined;
     try {
       // Two ways to pick the pair to compare: by agentVersion (only useful
       // when a dataset has ≥2 distinct agent versions — most don't, every
@@ -3622,6 +3938,7 @@ export function createEvaluationRoutes(
         const result = await useCases.compareVersions.execute({
           runIdA: runIdA as EvaluationRunId,
           runIdB: runIdB as EvaluationRunId,
+          metric,
         });
         return c.json(result);
       }
@@ -3638,6 +3955,7 @@ export function createEvaluationRoutes(
         datasetName,
         versionA,
         versionB,
+        metric,
       });
       return c.json(result);
     } catch (err) {

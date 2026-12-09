@@ -176,7 +176,9 @@ function parseJudgeResponse(text: string, model: string): JudgeResponse {
     throw new Error("Judge response did not contain a metrics array.");
   }
   return {
-    model,
+    // Prefer the model the provider itself reports running (useful behind
+    // routing layers like Ollama) over the one we requested.
+    model: parsed.model ?? model,
     overallConfidence:
       typeof parsed.overall_confidence === "number"
         ? parsed.overall_confidence

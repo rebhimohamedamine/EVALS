@@ -72,4 +72,33 @@ describe("EvalsCallbackHandler", () => {
     await handler.handleLLMError(new Error("fail"), "run-err");
     expect(session.addLlmStep.mock.calls[0][0].error).toBe("fail");
   });
+
+  it("carries LangChain's own run/parent-run ids as id/parentId", async () => {
+    const session = mockSession();
+    const handler = new EvalsCallbackHandler({ session });
+
+    await handler.handleToolStart(
+      { name: "sql_executor" },
+      JSON.stringify({ q: "select 1" }),
+      "tool-run-1",
+      "chain-run-0",
+    );
+    await handler.handleToolEnd({ rows: [] }, "tool-run-1");
+
+    await handler.handleChatModelStart(
+      {},
+      [[{ role: "user", content: "hi" }]],
+      "llm-run-2",
+      "tool-run-1",
+    );
+    await handler.handleLLMEnd({ generations: [[{ text: "ok" }]] }, "llm-run-2");
+
+    const toolStep = session.addToolStep.mock.calls[0][0];
+    const llmStep = session.addLlmStep.mock.calls[0][0];
+
+    expect(toolStep.id).toBe("tool-run-1");
+    expect(toolStep.parentId).toBe("chain-run-0");
+    expect(llmStep.id).toBe("llm-run-2");
+    expect(llmStep.parentId).toBe("tool-run-1");
+  });
 });

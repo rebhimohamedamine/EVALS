@@ -332,7 +332,7 @@ export function AnnotationPanel({ traceId, spanId, title = "Annotations" }: Anno
                     Cancel
                   </Button>
                 ) : null}
-                <Button type="submit" disabled={saving} variant="outline" className="h-10 rounded-xl border-[#534AB7] px-4 text-[#534AB7] hover:bg-[#534AB7]/5 hover:text-[#463E9F]">
+                <Button type="submit" disabled={saving} variant="outline" className="h-10 rounded-xl border-[#1F4B4A] px-4 text-[#1F4B4A] hover:bg-[#1F4B4A]/5 hover:text-[#193F3E]">
                   {editing ? <Check className="mr-2 h-4 w-4" /> : <Plus className="mr-2 h-4 w-4" />}
                   {editing ? "Save" : "Add"}
                 </Button>

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { TriangleAlert } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Pagination } from "@/components/ui/pagination";
@@ -268,7 +270,7 @@ export function TraceTable({
                   }}
                   onChange={togglePage}
                   aria-label="Select all traces on this page"
-                  className="h-4 w-4 rounded border-gray-300 opacity-0 accent-[#534AB7] transition-opacity group-hover:opacity-100 focus:opacity-100"
+                  className="h-4 w-4 rounded border-gray-300 opacity-0 accent-[#1F4B4A] transition-opacity group-hover:opacity-100 focus:opacity-100"
                 />
               </TableHead>
               {!hidden.has("index") ? <TableHead>#</TableHead> : null}
@@ -305,7 +307,7 @@ export function TraceTable({
                         checked={selectedRowIds.has(row.traceId)}
                         onChange={() => toggleRow(row.traceId)}
                         aria-label={`Select trace ${row.traceId}`}
-                        className={`h-4 w-4 rounded border-gray-300 accent-[#534AB7] transition-opacity ${selectedRowIds.has(row.traceId) ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
+                        className={`h-4 w-4 rounded border-gray-300 accent-[#1F4B4A] transition-opacity ${selectedRowIds.has(row.traceId) ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
                       />
                     </TableCell>
                     {!hidden.has("index") ? (
@@ -355,12 +357,16 @@ export function TraceTable({
                     {!hidden.has("status") ? (
                       <TableCell>
                         <Badge
+                          data-test="trace-status"
                           className={
                             row.status === "ok"
                               ? "rounded-full bg-emerald-100 text-emerald-700"
-                              : "rounded-full bg-red-100 text-red-700"
+                              : "gap-1 rounded-full bg-red-100 font-semibold text-red-700"
                           }
                         >
+                          {row.status === "error" ? (
+                            <TriangleAlert className="h-3 w-3" aria-hidden="true" />
+                          ) : null}
                           {row.status}
                         </Badge>
                       </TableCell>
@@ -392,8 +398,21 @@ export function TraceTable({
               })
             ) : (
               <TableRow>
-                <TableCell className="h-24 text-center text-gray-500" colSpan={Math.max(1, visibleColumnCount)}>
-                  No traces available for the selected filters.
+                <TableCell className="h-28 text-center text-gray-500" colSpan={Math.max(1, visibleColumnCount)}>
+                  <div className="space-y-2">
+                    <p>No traces available for the selected filters.</p>
+                    <p>
+                      <Link
+                        href={`/dashboard/projects/${encodeURIComponent(projectId)}/setup`}
+                        className="font-medium text-[#1F4B4A] hover:underline"
+                        data-test="trace-table-setup-cta"
+                      >
+                        Instrument this project
+                      </Link>
+                      {" · "}
+                      send a first trace, then refresh.
+                    </p>
+                  </div>
                 </TableCell>
               </TableRow>
             )}

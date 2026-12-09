@@ -72,16 +72,11 @@ describe("repository-experiments", () => {
         repositoryId: "repo-1",
         createdAt: "2024-06-01T00:00:00Z",
       });
-      const otherRepoRun = makeRun({
-        id: "run-other",
-        repositoryId: "repo-2",
-        createdAt: "2024-12-01T00:00:00Z",
-      });
 
       const mockFetch = vi.fn(async (input: string | URL) => {
         const url = String(input);
         if (url.includes("/experiment-runs")) {
-          return jsonResponse({ runs: [olderRun, newerRun, otherRepoRun] });
+          return jsonResponse({ runs: [olderRun, newerRun] });
         }
         return jsonResponse({ repository, experiments });
       });
@@ -101,7 +96,7 @@ describe("repository-experiments", () => {
       );
       const runsCallUrl = String(mockFetch.mock.calls[1][0]);
       expect(runsCallUrl).toBe(
-        "https://api.example.com/repositories/experiment-runs",
+        "https://api.example.com/repositories/experiment-runs?repositoryId=repo-1&limit=100",
       );
     });
 

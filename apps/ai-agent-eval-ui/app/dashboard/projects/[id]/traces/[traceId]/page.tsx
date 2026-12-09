@@ -238,7 +238,7 @@ export default async function TraceDetailsPage({ params, searchParams = {} }: Tr
                 <ChevronRight className="h-4 w-4" />
               </Button>
             )}
-            <Button asChild size="sm" className="ml-2 h-8 rounded-md bg-[#534AB7] hover:bg-[#463E9F]">
+            <Button asChild size="sm" className="ml-2 h-8 rounded-md bg-[#1F4B4A] hover:bg-[#193F3E]">
               <Link href={`/dashboard/projects/${params.id}/integrations`}>
                 <Settings2 className="mr-2 h-4 w-4" />
                 Configure metrics

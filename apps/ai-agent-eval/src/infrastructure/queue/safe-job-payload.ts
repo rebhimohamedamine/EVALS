@@ -1,4 +1,3 @@
-import type { JobName, JobPayloadByName } from "./queue.types";
 import { apiKeyIdForSecret } from "./api-key-reference";
 
 const SENSITIVE_KEY_PATTERN =
@@ -8,23 +7,6 @@ type JsonRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function normalizeLegacyPayloadForRetry<N extends JobName>(
-  payload: JobPayloadByName[N],
-): JobPayloadByName[N] {
-  if (!isRecord(payload)) return payload;
-  if (typeof payload["apiKey"] !== "string" || typeof payload["apiKeyId"] === "string") {
-    return payload;
-  }
-
-  const { apiKey, ...rest } = payload as unknown as JsonRecord & {
-    apiKey: string;
-  };
-  return {
-    ...rest,
-    apiKeyId: apiKeyIdForSecret(apiKey),
-  } as JobPayloadByName[N];
 }
 
 export function redactSensitivePayload(value: unknown): unknown {

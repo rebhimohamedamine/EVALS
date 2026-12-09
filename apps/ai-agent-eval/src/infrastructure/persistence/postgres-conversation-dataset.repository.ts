@@ -10,7 +10,7 @@ import type {
 import type { ConversationDatasetVersionRecord } from "../../domain/dataset-version-record";
 import { withDbRetry } from "./db-retry";
 
-function toJsonValue(value: unknown): any {
+function toJsonValue(value: unknown): Parameters<postgres.Sql["json"]>[0] {
   return JSON.parse(JSON.stringify(value ?? null));
 }
 
@@ -284,13 +284,26 @@ export class PostgresConversationDatasetRepository
     });
   }
 
-  async listExampleCounts(): Promise<Map<ConversationDatasetId, number>> {
+  async listExampleCounts(
+    datasetIds?: ConversationDatasetId[],
+  ): Promise<Map<ConversationDatasetId, number>> {
     return withDbRetry("counting conversation examples", async () => {
-      const rows = await this.sql<ExampleCountRow[]>`
-        SELECT dataset_id, COUNT(*)::int AS example_count
-        FROM conversation_examples
-        GROUP BY dataset_id
-      `;
+      const ids =
+        datasetIds && datasetIds.length > 0
+          ? Array.from(new Set(datasetIds.map((id) => String(id))))
+          : null;
+      const rows = ids
+        ? await this.sql<ExampleCountRow[]>`
+            SELECT dataset_id, COUNT(*)::int AS example_count
+            FROM conversation_examples
+            WHERE dataset_id = ANY(${ids})
+            GROUP BY dataset_id
+          `
+        : await this.sql<ExampleCountRow[]>`
+            SELECT dataset_id, COUNT(*)::int AS example_count
+            FROM conversation_examples
+            GROUP BY dataset_id
+          `;
       return new Map(
         rows.map((row) => [
           row.dataset_id as ConversationDatasetId,

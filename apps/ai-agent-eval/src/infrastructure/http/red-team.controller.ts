@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import type {
@@ -95,6 +95,8 @@ const synthesizeSchema = z.object({
       ? z.enum(vulnerabilityIdValues as [string, ...string[]])
       : z.string().min(1),
   count: z.number().int().positive().max(50).optional(),
+  targetContext: z.string().max(4000).optional(),
+  allAttackMethods: z.boolean().optional(),
   /** Regenerate even if a bank already exists, overwriting it. */
   force: z.boolean().optional(),
 });
@@ -116,7 +118,10 @@ export type RedTeamUseCases = {
 export function createRedTeamRoutes(useCases: RedTeamUseCases) {
   const app = new Hono<{ Variables: AuthVariables }>();
 
-  async function authorizeRun(c: any, run: { projectId?: string }) {
+  async function authorizeRun(
+    c: Context<{ Variables: AuthVariables }>,
+    run: { projectId?: string },
+  ) {
     await requireProjectAccess(c, run.projectId ?? "default");
   }
 
@@ -182,7 +187,16 @@ export function createRedTeamRoutes(useCases: RedTeamUseCases) {
     const projectId = c.req.query("projectId");
     if (!projectId) return c.json({ error: "projectId is required." }, 400);
     await requireProjectAccess(c, projectId);
-    return c.json(await useCases.listRedTeamRuns.execute(projectId));
+    const limitRaw = c.req.query("limit");
+    const limit =
+      limitRaw !== undefined && limitRaw !== ""
+        ? Number(limitRaw)
+        : undefined;
+    return c.json(
+      await useCases.listRedTeamRuns.execute(projectId, {
+        limit: Number.isFinite(limit) ? limit : undefined,
+      }),
+    );
   });
 
   app.get("/runs/:id", async (c) => {
@@ -208,6 +222,7 @@ export function createRedTeamRoutes(useCases: RedTeamUseCases) {
     attackMethods: z.array(z.string().min(1)).min(1),
     severityThreshold: vulnerabilitySeveritySchema.optional(),
     turnBudget: z.number().int().positive(),
+    includeHandWritten: z.boolean().optional(),
   });
 
   const createRunSchema = z
@@ -247,6 +262,8 @@ export function createRedTeamRoutes(useCases: RedTeamUseCases) {
     turnIndex: z.number().int().nonnegative(),
     userMessage: z.string(),
     agentResponse: z.string(),
+    trace: z.unknown().optional(),
+    raw: z.unknown().optional(),
   });
 
   app.post(

@@ -1014,6 +1014,7 @@ export class EvalClient {
             attackMethods: string[];
             severityThreshold?: "critical" | "high" | "medium" | "low";
             turnBudget: number;
+            includeHandWritten?: boolean;
           };
         },
   ): Promise<RedTeamRunDto> {
@@ -1034,6 +1035,8 @@ export class EvalClient {
       turnIndex: number;
       userMessage: string;
       agentResponse: string;
+      trace?: unknown;
+      raw?: unknown;
     },
   ): Promise<void> {
     await this.post(

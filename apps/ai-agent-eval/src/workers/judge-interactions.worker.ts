@@ -119,12 +119,17 @@ async function main() {
   };
 
   try {
-    await (sql as unknown as { listen: Function }).listen(channel, () => {
+    await (
+      sql as unknown as { listen: (channel: string, cb: () => void) => Promise<void> }
+    ).listen(channel, () => {
       void runBatch("notify");
     });
 
     await runBatch("start");
-    if (runOnce) return;
+    if (runOnce) {
+      logger.info("[judge-worker] Stopped");
+      return;
+    }
 
     while (true) {
       await sleep(sleepMs);
@@ -133,15 +138,15 @@ async function main() {
   } finally {
     try {
       await (
-        sql as unknown as { listen?: { sql?: { end: Function } } }
+        sql as unknown as {
+          listen?: { sql?: { end: (opts?: { timeout?: number }) => Promise<void> } };
+        }
       ).listen?.sql?.end?.({ timeout: 0 });
     } catch {
       /* ignore */
     }
     await sql.end();
   }
-
-  logger.info("[judge-worker] Stopped");
 }
 
 main().catch(async (err) => {
